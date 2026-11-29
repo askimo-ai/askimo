@@ -90,7 +90,6 @@ import io.askimo.core.logging.LoggingService
 import io.askimo.core.logging.currentFileLogger
 import io.askimo.core.mcp.McpInstanceService
 import io.askimo.core.providers.ModelProvider
-import io.askimo.core.providers.llama.LlamaCapabilityChecker
 import io.askimo.core.providers.llama.LlamaServerCatalog
 import io.askimo.core.providers.llama.LlamaServerProcessManager
 import io.askimo.core.user.domain.UserProfile
@@ -112,7 +111,6 @@ import io.askimo.desktop.settings.AIProviderViewModel
 import io.askimo.desktop.settings.SettingsSection
 import io.askimo.desktop.settings.aboutDialog
 import io.askimo.desktop.settings.fileViewerDialog
-import io.askimo.desktop.settings.formatCapabilityFailures
 import io.askimo.desktop.settings.localLlmQuickSetupDialog
 import io.askimo.desktop.settings.providerWizardDialog
 import io.askimo.desktop.settings.settingsViewWithSidebar
@@ -1613,20 +1611,15 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                     subtitle = stringResource("provider.setup.required.use_local_ai.subtitle"),
                                     onClick = {
                                         val platformSupported = LlamaServerCatalog.detectCurrentPlatform() != null
-                                        val capability = LlamaCapabilityChecker.check()
-                                        if (platformSupported && capability.isCapable) {
+                                        if (platformSupported) {
                                             showProviderSetupDialog = false
                                             localAiCapabilityFailureMessage = null
                                             showLocalLlmQuickSetupDialog = true
                                         } else {
-                                            localAiCapabilityFailureMessage = if (!platformSupported) {
+                                            // Only an unsupported OS/arch blocks this path; RAM is
+                                            // advisory-only, shown per-model in the picker instead.
+                                            localAiCapabilityFailureMessage =
                                                 LocalizationManager.getString("settings.local_llm.binary.unsupported_platform")
-                                            } else {
-                                                LocalizationManager.getString(
-                                                    "settings.local_llm.binary.insufficient_hardware",
-                                                    formatCapabilityFailures(capability),
-                                                )
-                                            }
                                         }
                                     },
                                     modifier = Modifier.weight(1f),

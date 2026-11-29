@@ -188,10 +188,43 @@ object HuggingFaceGgufBrowser {
     private val STARTER_FAMILIES = listOf("gemma", "llama", "qwen")
 
     /**
-     * Sweet-spot file-size range (decimal GB) for [starterPicks]: downloadable quickly, fits the
-     * 16 GB-RAM minimum [LlamaCapabilityChecker] requires, and avoids toy 1-2B quants.
+     * Fallback file-size range (decimal GB) used by [starterSizeRange] when [LlamaCapabilityChecker]
+     * can't determine total RAM — the original, RAM-agnostic sweet spot: downloadable quickly and
+     * avoids toy 1-2B quants.
      */
-    private val STARTER_SIZE_RANGE = 3_000_000_000L..5_000_000_000L
+    private val STARTER_SIZE_RANGE_FALLBACK = 3_000_000_000L..5_000_000_000L
+
+    /** Narrowest/widest a [starterSizeRange] result is ever allowed to be, regardless of detected RAM. */
+    private const val STARTER_SIZE_RANGE_MIN_UPPER_BYTES = 2_000_000_000L
+    private const val STARTER_SIZE_RANGE_MAX_UPPER_BYTES = 8_000_000_000L
+    private const val STARTER_SIZE_RANGE_MIN_LOWER_BYTES = 1_500_000_000L
+
+    /**
+     * Fraction of total RAM targeted by [starterSizeRange]'s upper/lower bound — chosen to land a
+     * quick-setup recommendation in [ModelRamFit.COMFORTABLE] territory (see
+     * [LlamaCapabilityChecker.classify]'s `COMFORTABLE_RAM_FRACTION`) with headroom to spare,
+     * rather than right at the edge of what the machine can run.
+     */
+    private const val STARTER_SIZE_UPPER_RAM_FRACTION = 0.4
+    private const val STARTER_SIZE_LOWER_RAM_FRACTION = 0.15
+
+    /**
+     * Sweet-spot file-size range for [starterPicks], scaled off the *detected* machine's total
+     * RAM (via [LlamaCapabilityChecker.totalRamBytes]) rather than a single hardcoded assumption —
+     * a quick-setup recommendation should fit comfortably on whatever machine it's actually
+     * running on, from an 8 GB laptop to a 64 GB workstation, not just the old fixed 16 GB
+     * baseline. Falls back to [STARTER_SIZE_RANGE_FALLBACK] if RAM couldn't be determined.
+     */
+    private fun starterSizeRange(totalRamBytes: Long = LlamaCapabilityChecker.totalRamBytes()): LongRange {
+        if (totalRamBytes <= 0L) return STARTER_SIZE_RANGE_FALLBACK
+
+        val upper = (totalRamBytes * STARTER_SIZE_UPPER_RAM_FRACTION).toLong()
+            .coerceIn(STARTER_SIZE_RANGE_MIN_UPPER_BYTES, STARTER_SIZE_RANGE_MAX_UPPER_BYTES)
+        val lower = (totalRamBytes * STARTER_SIZE_LOWER_RAM_FRACTION).toLong()
+            .coerceAtLeast(STARTER_SIZE_RANGE_MIN_LOWER_BYTES)
+            .coerceAtMost(upper - STARTER_SIZE_RANGE_MIN_UPPER_BYTES / 4)
+        return lower..upper
+    }
 
     /**
      * How many raw repos to fetch per family before filtering/ranking — deliberately generous:
@@ -224,15 +257,22 @@ object HuggingFaceGgufBrowser {
 
     /**
      * Matches a leading parameter-count hint in a repo/file name, e.g. `8B` in
-     * `Meta-Llama-3.1-8B-Instruct-GGUF` or `9b` in `gemma-2-9b-it`. Used to prefer repos in the
-     * ~6-10B range likely to quantize into [STARTER_SIZE_RANGE] — a generic size heuristic
-     * rather than a specific hardcoded model name/version, so it keeps working as families
-     * release new versions.
+     * `Meta-Llama-3.1-8B-Instruct-GGUF` or `9b` in `gemma-2-9b-it`. Used to prefer repos in
+     * [starterParamRange]'s range, likely to quantize into [starterSizeRange] — a generic size
+     * heuristic rather than a specific hardcoded model name/version, so it keeps working as
+     * families release new versions.
      */
     private val PARAM_COUNT_PATTERN = Regex("""(\d+(?:\.\d+)?)[Bb](?![a-zA-Z0-9])""")
 
-    /** Sweet-spot parameter-count range (billions) likely to quantize into [STARTER_SIZE_RANGE] at Q4. */
-    private val STARTER_PARAM_RANGE = 5.5..10.0
+    /**
+     * Approximate Q4_K_M-quantized bytes per billion parameters — used to derive
+     * [starterParamRange] from [starterSizeRange] (consistent with the original hardcoded 3-5 GB
+     * / 5.5-10 B pairing, which implied roughly this same ratio).
+     */
+    private const val BYTES_PER_BILLION_PARAMS_Q4 = 550_000_000L
+
+    /** Sweet-spot parameter-count range (billions) likely to quantize into [sizeRange] at Q4. */
+    private fun starterParamRange(sizeRange: LongRange): ClosedRange<Double> = (sizeRange.first.toDouble() / BYTES_PER_BILLION_PARAMS_Q4)..(sizeRange.last.toDouble() / BYTES_PER_BILLION_PARAMS_Q4)
 
     /** How many size-ranked candidates to resolve via `HEAD` per family, bounding network cost. */
     private const val STARTER_SIZE_CHECK_CANDIDATES = 6
@@ -262,10 +302,10 @@ object HuggingFaceGgufBrowser {
      * `LocalLlmQuickSetupDialog`'s quick-setup recommendations). Unlike [popularModels] (sorted
      * purely by raw download count, which — verified live — often surfaces non-chat/esoteric
      * repos before reaching a recognizable family name), this searches each family name directly,
-     * ranks candidates by a parameter-count heuristic ([PARAM_COUNT_PATTERN]/[STARTER_PARAM_RANGE])
+     * ranks candidates by a parameter-count heuristic ([PARAM_COUNT_PATTERN]/[starterParamRange])
      * to prefer the right-sized variant, then resolves actual file size via
      * [httpHeadContentLength] (Hugging Face's search API doesn't expose it — see
-     * `approxSizeBytes = 0L` above) to confirm/pick a quant inside [STARTER_SIZE_RANGE]. Falls
+     * `approxSizeBytes = 0L` above) to confirm/pick a quant inside [starterSizeRange]. Falls
      * back to the best-ranked match regardless of confirmed size rather than omitting a family
      * entirely, since an imperfect recommendation beats none.
      *
@@ -275,18 +315,24 @@ object HuggingFaceGgufBrowser {
      * `families.size` results back on a bad connection.
      */
     suspend fun starterPicks(families: List<String> = STARTER_FAMILIES): List<LlamaModelEntry> = coroutineScope {
-        families.map { family -> async { runCatching { bestEntryForFamily(family) }.getOrNull() } }
+        val sizeRange = starterSizeRange()
+        val paramRange = starterParamRange(sizeRange)
+        families.map { family -> async { runCatching { bestEntryForFamily(family, sizeRange, paramRange) }.getOrNull() } }
             .awaitAll()
             .filterNotNull()
     }
 
     /**
      * Finds [family]'s best quick-setup candidate: searches for it directly (looser tag filter —
-     * see [STARTER_DENYLISTED_TAGS]), ranks by parameter-count fit, then resolves the top few
-     * candidates' real file size in parallel to prefer one landing in [STARTER_SIZE_RANGE].
-     * Returns `null` only if the search itself fails or returns nothing.
+     * see [STARTER_DENYLISTED_TAGS]), ranks by parameter-count fit against [paramRange], then
+     * resolves the top few candidates' real file size in parallel to prefer one landing in
+     * [sizeRange]. Returns `null` only if the search itself fails or returns nothing.
      */
-    private suspend fun bestEntryForFamily(family: String): LlamaModelEntry? = coroutineScope {
+    private suspend fun bestEntryForFamily(
+        family: String,
+        sizeRange: LongRange,
+        paramRange: ClosedRange<Double>,
+    ): LlamaModelEntry? = coroutineScope {
         val matches = withContext(Dispatchers.IO) {
             parseEntries(fetchRepos(family, STARTER_RAW_LIMIT)) { tag -> tag !in STARTER_DENYLISTED_TAGS }
         }
@@ -300,7 +346,7 @@ object HuggingFaceGgufBrowser {
                 },
                 { entry ->
                     val params = PARAM_COUNT_PATTERN.find(entry.label ?: entry.fileName)?.groupValues?.get(1)?.toDoubleOrNull()
-                    if (params != null && params in STARTER_PARAM_RANGE) 0 else 1
+                    if (params != null && params in paramRange) 0 else 1
                 },
             ),
         )
@@ -316,8 +362,8 @@ object HuggingFaceGgufBrowser {
         // any resolved size over an unresolved one avoids recommending a repo the user can't
         // actually download.
         val resolved = sized.filter { (_, size) -> size != null }
-        val rangeMid = (STARTER_SIZE_RANGE.first + STARTER_SIZE_RANGE.last) / 2
-        val best = resolved.firstOrNull { (_, size) -> size!! in STARTER_SIZE_RANGE }
+        val rangeMid = (sizeRange.first + sizeRange.last) / 2
+        val best = resolved.firstOrNull { (_, size) -> size!! in sizeRange }
             ?: resolved.minByOrNull { (_, size) -> kotlin.math.abs(size!! - rangeMid) }
             ?: (ranked.first() to null)
         val (entry, size) = best

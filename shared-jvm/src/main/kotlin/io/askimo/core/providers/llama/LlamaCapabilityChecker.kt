@@ -5,74 +5,70 @@
 package io.askimo.core.providers.llama
 
 import io.askimo.core.logging.logger
-import io.askimo.core.util.AskimoHome
 import java.lang.management.ManagementFactory
 
-/** One hardware dimension evaluated by [LlamaCapabilityChecker]. */
-enum class CapabilityCheck {
-    RAM,
-    CPU_CORES,
-    DISK_SPACE,
+/**
+ * How well a model's size fits the machine's RAM — advisory only, shown per-model in the UI.
+ * Mirrors LM Studio's compatibility badge and Ollama's "fails late, not at install" behavior:
+ * neither gates installing/enabling the engine on hardware, so Askimo doesn't either.
+ */
+enum class ModelRamFit {
+    /** Comfortably fits alongside the OS and a reasonable context window. */
+    COMFORTABLE,
+
+    /** Fits, but leaves little headroom — expect slower inference and/or heavy swapping. */
+    MAY_BE_SLOW,
+
+    /** Larger than the machine's total RAM is likely able to load at all. */
+    LIKELY_TOO_LARGE,
 }
 
 /**
- * Result of a [LlamaCapabilityChecker.check] call. [isCapable] is `true` only when every
- * dimension meets its minimum; [failedChecks] lists which ones (if any) fell short, so the UI
- * can explain exactly why the local engine is unavailable.
- */
-data class LlamaCapabilityResult(
-    val isCapable: Boolean,
-    val totalRamBytes: Long,
-    val cpuCores: Int,
-    val freeDiskBytes: Long,
-    val failedChecks: List<CapabilityCheck>,
-)
-
-/**
- * Checks whether the current machine is powerful enough to run the built-in `llama-server`
- * local LLM engine. The engine is CPU-only today (no GPU-accelerated build exists yet), so RAM
- * is the dominant constraint, with CPU core count and free disk space (for the binary + at
- * least one quantized model) as secondary gates.
+ * Reads total system RAM and classifies how well a given model size fits it.
  *
- * This is a one-shot, cheap check — call it on demand (e.g. `remember { }` in a composable)
- * rather than observing it continuously.
+ * Advisory data only — never gates installing/enabling `llama-server` (that's hard-blocked only
+ * by [LlamaServerCatalog.detectCurrentPlatform] returning `null`, i.e. unsupported OS/arch).
+ * [classify] feeds the per-model badge in `localLlmModelRow` and [HuggingFaceGgufBrowser]'s
+ * starter-pick sizing — never used as a pass/fail switch for the whole engine.
+ *
+ * Cheap, one-shot read — call on demand (e.g. `remember { }` in a composable).
  */
 object LlamaCapabilityChecker {
     private val log = logger<LlamaCapabilityChecker>()
 
-    /** Minimum total system RAM, in bytes, required to enable the local engine. */
-    const val MIN_RAM_BYTES: Long = 16L * 1024 * 1024 * 1024 // 16 GB
+    /** Multiplier for RAM a loaded model needs beyond its raw file size (KV cache, context, overhead). */
+    private const val RUNTIME_OVERHEAD_MULTIPLIER = 1.2
 
-    /** Minimum CPU core count required to enable the local engine. */
-    const val MIN_CPU_CORES: Int = 4
+    /** Below this fraction of total RAM needed, a model is [ModelRamFit.COMFORTABLE]. */
+    private const val COMFORTABLE_RAM_FRACTION = 0.5
 
-    /** Minimum free disk space, in bytes, required to enable the local engine. */
-    const val MIN_DISK_BYTES: Long = 10L * 1024 * 1024 * 1024 // 10 GB
+    /** Below this fraction of total RAM needed, a model is [ModelRamFit.MAY_BE_SLOW] rather than too large. */
+    private const val MAY_BE_SLOW_RAM_FRACTION = 0.9
 
-    fun check(): LlamaCapabilityResult {
-        val totalRamBytes = readTotalRamBytes()
-        val cpuCores = Runtime.getRuntime().availableProcessors()
-        val freeDiskBytes = readFreeDiskBytes()
+    /** Total physical system RAM, in bytes. `0` if undetermined (see [readTotalRamBytes]). */
+    fun totalRamBytes(): Long = readTotalRamBytes()
 
-        val failedChecks = buildList {
-            if (totalRamBytes < MIN_RAM_BYTES) add(CapabilityCheck.RAM)
-            if (cpuCores < MIN_CPU_CORES) add(CapabilityCheck.CPU_CORES)
-            if (freeDiskBytes < MIN_DISK_BYTES) add(CapabilityCheck.DISK_SPACE)
+    /**
+     * Classifies how comfortably [approxSizeBytes] fits in [totalRamBytes]. Returns `null` when
+     * either is unknown/zero — callers should omit the badge rather than guess.
+     */
+    fun classify(
+        approxSizeBytes: Long,
+        totalRamBytes: Long = totalRamBytes(),
+    ): ModelRamFit? {
+        if (approxSizeBytes <= 0L || totalRamBytes <= 0L) return null
+
+        val neededBytes = (approxSizeBytes * RUNTIME_OVERHEAD_MULTIPLIER).toLong()
+        return when {
+            neededBytes <= totalRamBytes * COMFORTABLE_RAM_FRACTION -> ModelRamFit.COMFORTABLE
+            neededBytes <= totalRamBytes * MAY_BE_SLOW_RAM_FRACTION -> ModelRamFit.MAY_BE_SLOW
+            else -> ModelRamFit.LIKELY_TOO_LARGE
         }
-
-        return LlamaCapabilityResult(
-            isCapable = failedChecks.isEmpty(),
-            totalRamBytes = totalRamBytes,
-            cpuCores = cpuCores,
-            freeDiskBytes = freeDiskBytes,
-            failedChecks = failedChecks,
-        )
     }
 
     /**
-     * Total physical system RAM, via [com.sun.management.OperatingSystemMXBean]. Falls back to
-     * `0` (treated as "fails the check") if the MXBean isn't the expected implementation on
-     * some JVM/packaging combo.
+     * Total physical system RAM via [com.sun.management.OperatingSystemMXBean]. Falls back to
+     * `0` (unknown) if the MXBean isn't that implementation on some JVM/packaging combo.
      */
     private fun readTotalRamBytes(): Long = try {
         val osBean = ManagementFactory.getOperatingSystemMXBean()
@@ -84,14 +80,6 @@ object LlamaCapabilityChecker {
         }
     } catch (e: Exception) {
         log.warn("Failed to read total system RAM", e)
-        0L
-    }
-
-    /** Free disk space at the Askimo home directory (where the binary/models are downloaded). */
-    private fun readFreeDiskBytes(): Long = try {
-        AskimoHome.base().toFile().usableSpace
-    } catch (e: Exception) {
-        log.warn("Failed to read free disk space", e)
         0L
     }
 }
