@@ -78,19 +78,23 @@ tasks.test {
 }
 
 kotlin {
-    // GraalVM required: compileOnly depends on org.graalvm.nativeimage.svm, and the agent
-    // task runs `test` under the GraalVM tracing agent.
-    jvmToolchain { graalVm() }
+    // Plain JDK 25 toolchain for ordinary compile/test tasks — these don't need a GraalVM
+    // distribution specifically. GraalVM (nativeImageCapable) is only required for the native
+    // binary's javaLauncher below and for the agent/metadataCopy workflow (run with -Pagent and
+    // GRAALVM_HOME/JAVA_HOME pointed at a GraalVM install).
+    jvmToolchain(property("jvmVersion").toString().toInt())
     compilerOptions {
         javaParameters.set(true)
         optIn.add("kotlin.time.ExperimentalTime")
     }
 }
 
-// kotlin.jvmToolchain{} above only covers Kotlin compile tasks. metadataCopy resolves its
-// JavaLauncher from java{}/JavaPluginExtension independently, so it's set here too.
+// kotlin.jvmToolchain{} above only covers Kotlin compile tasks; java{} covers compileJava,
+// compileTestJava, test, etc. Kept as a plain (non-GraalVM) toolchain for the same reason.
 java {
-    toolchain { graalVm() }
+    toolchain {
+        languageVersion.set(JavaLanguageVersion.of(property("jvmVersion").toString().toInt()))
+    }
 }
 
 application {
