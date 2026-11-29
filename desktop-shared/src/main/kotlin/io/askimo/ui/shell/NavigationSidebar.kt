@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
@@ -25,7 +27,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -377,196 +381,208 @@ private fun expandedNavigationSidebar(
 
         // Scrollable nav items, with the Sessions header pinned via stickyHeader while the
         // rest of the sidebar (nav items, Pinned section, session rows) scrolls underneath it.
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = Spacing.small),
-        ) {
-            item {
-                // New Chat
-                themedTooltip(text = stringResource("chat.new.tooltip", Platform.modifierKey)) {
-                    sidebarItem(
-                        icon = { Icon(Icons.Default.EditNote, contentDescription = null) },
-                        label = { Text(stringResource("chat.new"), style = AppTextStyles.groupTitle) },
-                        selected = false,
-                        onClick = onNewChat,
-                        modifier = Modifier
-                            .padding(horizontal = Spacing.small)
-                            .pointerHoverIcon(PointerIcon.Hand),
-                    )
-                }
-            }
-
-            item {
-                // Primary nav items (injected by caller — order and visibility controlled externally)
-                Column {
-                    navItems.filter { it.isVisible }.forEach { navItem ->
-                        sidebarNavItemRow(item = navItem)
-                    }
-                }
-            }
-
-            item {
-                // Pinned section (starred projects + starred sessions)
-                pinnedSection(
-                    starredProjects = projectsState.starredProjects,
-                    starredSessions = pinnedState.starredSessions,
-                    currentSessionId = currentSessionId,
-                    currentProjectId = currentProjectId,
-                    inProgressSessionIds = inProgressSessionIds,
-                    bookmarkCountsBySession = sessionsViewModel.bookmarkCountsBySession,
-                    onSelectProject = onSelectProject,
-                    onResumeSession = onResumeSession,
-                    onStarProject = onStarProject,
-                    onStarSession = onStarSession,
-                    onDeleteSession = onDeleteSession,
-                    onRenameSession = onRenameSession,
-                    onExportSession = onExportSession,
-                    onEditProject = onEditProject,
-                    onDeleteProject = onDeleteProject,
-                    labelsBySessionId = sessionsViewModel.labelsBySessionId,
-                    allLabels = sessionsViewModel.allLabels,
-                    onToggleLabel = sessionsViewModel::toggleSessionLabel,
-                    onManageLabels = sessionsViewModel::openManageLabelsDialog,
-                )
-            }
-
-            item {
-                // Visual separator between pinned and sessions zones
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
-                    color = AppColors.codeBlockBorderColor(),
-                )
-            }
-
-            stickyHeader {
-                Column(modifier = Modifier.background(AppColors.sidebarSurfaceColor())) {
-                    // Sessions header (collapsible)
-                    sidebarItem(
-                        icon = {
-                            Icon(
-                                Icons.Default.History,
-                                contentDescription = null,
-                                modifier = Modifier.size((16 * fontScale).dp),
-                                tint = if (isSessionsSelected) MaterialTheme.colorScheme.onPrimaryContainer else AppTextStyles.secondaryContent,
-                            )
-                        },
-                        label = {
-                            val headerColor = if (isSessionsSelected) MaterialTheme.colorScheme.onPrimaryContainer else AppTextStyles.secondaryContent
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    stringResource("chat.sessions").uppercase(),
-                                    style = AppTextStyles.sidebarSectionHeader,
-                                    color = headerColor,
-                                )
-                                Icon(
-                                    imageVector = if (isSessionsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = if (isSessionsExpanded) "Collapse" else "Expand",
-                                    tint = headerColor,
-                                    modifier = Modifier.size((18 * fontScale).dp),
-                                )
-                            }
-                        },
-                        selected = isSessionsSelected,
-                        onClick = onToggleSessions,
-                        badge = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                            ) {
-                                if (!isSessionsExpanded && sessionsViewModel.totalSessionCount > 0) {
-                                    val count = sessionsViewModel.totalSessionCount
-                                    Text(
-                                        text = if (count > 99) "99+" else "$count",
-                                        style = AppTextStyles.hint,
-                                    )
-                                }
-                                if (isSessionsExpanded) {
-                                    themedTooltip(text = stringResource("sidebar.sessions.search.tooltip")) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size((22 * fontScale).dp)
-                                                .clip(CircleShape)
-                                                .clickable {
-                                                    showSessionsSearchField = !showSessionsSearchField
-                                                    if (!showSessionsSearchField) {
-                                                        sessionsViewModel.sidebarSearchQuery = ""
-                                                    }
-                                                }
-                                                .pointerHoverIcon(PointerIcon.Hand),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Search,
-                                                contentDescription = stringResource("sidebar.sessions.search.tooltip"),
-                                                modifier = Modifier.size((16 * fontScale).dp),
-                                                tint = AppTextStyles.secondaryContent,
-                                            )
-                                        }
-                                    }
-                                    sessionsOrganizeMenu(
-                                        sortOption = sessionsViewModel.sortOption,
-                                        onSelectSort = sessionsViewModel::selectSortOption,
-                                        groupOption = sessionsViewModel.groupOption,
-                                        onSelectGroup = sessionsViewModel::selectGroupOption,
-                                        selectionMode = sessionsViewModel.selectionMode,
-                                        onToggleSelectionMode = sessionsViewModel::toggleSelectionMode,
-                                        allLabels = sessionsViewModel.allLabels,
-                                        selectedLabelFilterIds = sessionsViewModel.selectedLabelFilterIds,
-                                        onToggleLabelFilter = sessionsViewModel::toggleLabelFilter,
-                                        onClearLabelFilter = sessionsViewModel::clearLabelFilter,
-                                    )
-                                }
-                            }
-                        },
-                        modifier = Modifier
-                            .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall)
-                            .pointerHoverIcon(PointerIcon.Hand),
-                    )
-
-                    if (isSessionsExpanded) {
-                        if (showSessionsSearchField) {
-                            sessionsSearchField(
-                                query = sessionsViewModel.sidebarSearchQuery,
-                                onQueryChange = { sessionsViewModel.sidebarSearchQuery = it },
-                                onClear = {
-                                    sessionsViewModel.sidebarSearchQuery = ""
-                                    showSessionsSearchField = false
-                                },
-                            )
-                        }
-
-                        if (sessionsViewModel.selectionMode) {
-                            sessionsBulkActionBar(
-                                sessionsViewModel = sessionsViewModel,
-                                availableProjects = projectsState.projects,
-                                onMoveSessionToNewProject = { onMoveSessionToNewProject(it) },
-                                showMoveToProject = showMoveToProject,
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (isSessionsExpanded) {
+        // Wrapped in a Box with an explicit VerticalScrollbar (instead of relying on an
+        // OS-native scroll indicator) so it's always visible, signalling there are more
+        // sessions below the fold even before the user starts scrolling.
+        val sidebarListState = rememberLazyListState()
+        Box(modifier = Modifier.weight(1f)) {
+            LazyColumn(
+                state = sidebarListState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(vertical = Spacing.small),
+            ) {
                 item {
-                    sessionsList(
-                        sessionsViewModel = sessionsViewModel,
+                    // New Chat
+                    themedTooltip(text = stringResource("chat.new.tooltip", Platform.modifierKey)) {
+                        sidebarItem(
+                            icon = { Icon(Icons.Default.EditNote, contentDescription = null) },
+                            label = { Text(stringResource("chat.new"), style = AppTextStyles.groupTitle) },
+                            selected = false,
+                            onClick = onNewChat,
+                            modifier = Modifier
+                                .padding(horizontal = Spacing.small)
+                                .pointerHoverIcon(PointerIcon.Hand),
+                        )
+                    }
+                }
+
+                item {
+                    // Primary nav items (injected by caller — order and visibility controlled externally)
+                    Column {
+                        navItems.filter { it.isVisible }.forEach { navItem ->
+                            sidebarNavItemRow(item = navItem)
+                        }
+                    }
+                }
+
+                item {
+                    // Pinned section (starred projects + starred sessions)
+                    pinnedSection(
+                        starredProjects = projectsState.starredProjects,
+                        starredSessions = pinnedState.starredSessions,
                         currentSessionId = currentSessionId,
+                        currentProjectId = currentProjectId,
                         inProgressSessionIds = inProgressSessionIds,
-                        onNavigateToSessions = onNavigateToSessions,
+                        bookmarkCountsBySession = sessionsViewModel.bookmarkCountsBySession,
+                        onSelectProject = onSelectProject,
                         onResumeSession = onResumeSession,
-                        onDeleteSession = onDeleteSession,
+                        onStarProject = onStarProject,
                         onStarSession = onStarSession,
+                        onDeleteSession = onDeleteSession,
                         onRenameSession = onRenameSession,
                         onExportSession = onExportSession,
-                        onShowSessionSummary = onShowSessionSummary,
-                        availableProjects = projectsState.projects,
-                        onMoveSessionToNewProject = onMoveSessionToNewProject,
-                        showMoveToProject = showMoveToProject,
+                        onEditProject = onEditProject,
+                        onDeleteProject = onDeleteProject,
+                        labelsBySessionId = sessionsViewModel.labelsBySessionId,
+                        allLabels = sessionsViewModel.allLabels,
+                        onToggleLabel = sessionsViewModel::toggleSessionLabel,
+                        onManageLabels = sessionsViewModel::openManageLabelsDialog,
                     )
                 }
+
+                item {
+                    // Visual separator between pinned and sessions zones
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+                        color = AppColors.codeBlockBorderColor(),
+                    )
+                }
+
+                stickyHeader {
+                    Column(modifier = Modifier.background(AppColors.sidebarSurfaceColor())) {
+                        // Sessions header (collapsible)
+                        sidebarItem(
+                            icon = {
+                                Icon(
+                                    Icons.Default.History,
+                                    contentDescription = null,
+                                    modifier = Modifier.size((16 * fontScale).dp),
+                                    tint = if (isSessionsSelected) MaterialTheme.colorScheme.onPrimaryContainer else AppTextStyles.secondaryContent,
+                                )
+                            },
+                            label = {
+                                val headerColor = if (isSessionsSelected) MaterialTheme.colorScheme.onPrimaryContainer else AppTextStyles.secondaryContent
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        stringResource("chat.sessions").uppercase(),
+                                        style = AppTextStyles.sidebarSectionHeader,
+                                        color = headerColor,
+                                    )
+                                    Icon(
+                                        imageVector = if (isSessionsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = if (isSessionsExpanded) "Collapse" else "Expand",
+                                        tint = headerColor,
+                                        modifier = Modifier.size((18 * fontScale).dp),
+                                    )
+                                }
+                            },
+                            selected = isSessionsSelected,
+                            onClick = onToggleSessions,
+                            badge = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                                ) {
+                                    if (!isSessionsExpanded && sessionsViewModel.totalSessionCount > 0) {
+                                        val count = sessionsViewModel.totalSessionCount
+                                        Text(
+                                            text = if (count > 99) "99+" else "$count",
+                                            style = AppTextStyles.hint,
+                                        )
+                                    }
+                                    if (isSessionsExpanded) {
+                                        themedTooltip(text = stringResource("sidebar.sessions.search.tooltip")) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size((22 * fontScale).dp)
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        showSessionsSearchField = !showSessionsSearchField
+                                                        if (!showSessionsSearchField) {
+                                                            sessionsViewModel.sidebarSearchQuery = ""
+                                                        }
+                                                    }
+                                                    .pointerHoverIcon(PointerIcon.Hand),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Search,
+                                                    contentDescription = stringResource("sidebar.sessions.search.tooltip"),
+                                                    modifier = Modifier.size((16 * fontScale).dp),
+                                                    tint = AppTextStyles.secondaryContent,
+                                                )
+                                            }
+                                        }
+                                        sessionsOrganizeMenu(
+                                            sortOption = sessionsViewModel.sortOption,
+                                            onSelectSort = sessionsViewModel::selectSortOption,
+                                            groupOption = sessionsViewModel.groupOption,
+                                            onSelectGroup = sessionsViewModel::selectGroupOption,
+                                            selectionMode = sessionsViewModel.selectionMode,
+                                            onToggleSelectionMode = sessionsViewModel::toggleSelectionMode,
+                                            allLabels = sessionsViewModel.allLabels,
+                                            selectedLabelFilterIds = sessionsViewModel.selectedLabelFilterIds,
+                                            onToggleLabelFilter = sessionsViewModel::toggleLabelFilter,
+                                            onClearLabelFilter = sessionsViewModel::clearLabelFilter,
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall)
+                                .pointerHoverIcon(PointerIcon.Hand),
+                        )
+
+                        if (isSessionsExpanded) {
+                            if (showSessionsSearchField) {
+                                sessionsSearchField(
+                                    query = sessionsViewModel.sidebarSearchQuery,
+                                    onQueryChange = { sessionsViewModel.sidebarSearchQuery = it },
+                                    onClear = {
+                                        sessionsViewModel.sidebarSearchQuery = ""
+                                        showSessionsSearchField = false
+                                    },
+                                )
+                            }
+
+                            if (sessionsViewModel.selectionMode) {
+                                sessionsBulkActionBar(
+                                    sessionsViewModel = sessionsViewModel,
+                                    availableProjects = projectsState.projects,
+                                    onMoveSessionToNewProject = { onMoveSessionToNewProject(it) },
+                                    showMoveToProject = showMoveToProject,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isSessionsExpanded) {
+                    item {
+                        sessionsList(
+                            sessionsViewModel = sessionsViewModel,
+                            currentSessionId = currentSessionId,
+                            inProgressSessionIds = inProgressSessionIds,
+                            onNavigateToSessions = onNavigateToSessions,
+                            onResumeSession = onResumeSession,
+                            onDeleteSession = onDeleteSession,
+                            onStarSession = onStarSession,
+                            onRenameSession = onRenameSession,
+                            onExportSession = onExportSession,
+                            onShowSessionSummary = onShowSessionSummary,
+                            availableProjects = projectsState.projects,
+                            onMoveSessionToNewProject = onMoveSessionToNewProject,
+                            showMoveToProject = showMoveToProject,
+                        )
+                    }
+                }
             }
+            VerticalScrollbar(
+                adapter = rememberScrollbarAdapter(sidebarListState),
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                style = AppComponents.scrollbarStyle(),
+            )
         }
 
         // Bottom: user profile slot

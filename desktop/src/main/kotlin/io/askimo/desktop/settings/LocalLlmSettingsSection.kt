@@ -56,10 +56,8 @@ import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.providers.ModelProvider
 import io.askimo.core.providers.ProviderInstanceService
 import io.askimo.core.providers.ProviderRegistry
-import io.askimo.core.providers.llama.CapabilityCheck
 import io.askimo.core.providers.llama.HuggingFaceGgufBrowser
 import io.askimo.core.providers.llama.LlamaCapabilityChecker
-import io.askimo.core.providers.llama.LlamaCapabilityResult
 import io.askimo.core.providers.llama.LlamaDownloadManager
 import io.askimo.core.providers.llama.LlamaModelCatalog
 import io.askimo.core.providers.llama.LlamaModelDownloader
@@ -68,6 +66,7 @@ import io.askimo.core.providers.llama.LlamaServerCatalog
 import io.askimo.core.providers.llama.LlamaServerDownloader
 import io.askimo.core.providers.llama.LlamaServerPlatform
 import io.askimo.core.providers.llama.LlamaServerProcessManager
+import io.askimo.core.providers.llama.ModelRamFit
 import io.askimo.core.providers.openaicompatible.OpenAiCompatibleSettings
 import io.askimo.core.providers.openaicompatible.OpenAiCompatibleTemplate
 import io.askimo.core.util.AskimoHome
@@ -105,7 +104,9 @@ import java.time.format.DateTimeFormatter
  * All downloads are explicit (user clicks "Download") — never triggered lazily on first use,
  * same rule already applied to the Whisper STT model in [voiceSettingsSection].
  *
- * Enabling the engine itself is hard-gated by [LlamaCapabilityChecker] — see [localLlmBinaryCard].
+ * Enabling the engine itself is only blocked by an unsupported OS/arch — see
+ * [localLlmBinaryCard]. RAM is advisory only, shown per-model in [localLlmModelRow], matching
+ * Ollama/LM Studio (see [LlamaCapabilityChecker]'s class doc).
  */
 @Composable
 fun localLlmSettingsSection() {
@@ -161,7 +162,6 @@ fun localLlmSettingsSection() {
 private fun localLlmBinaryCard() {
     val scope = rememberCoroutineScope()
     val platform: LlamaServerPlatform? = remember { LlamaServerCatalog.detectCurrentPlatform() }
-    val capability = remember { LlamaCapabilityChecker.check() }
 
     val binaryDownloadState by LlamaDownloadManager.binaryDownload.collectAsState()
     val downloading = binaryDownloadState != null && binaryDownloadState?.error == null
@@ -245,7 +245,7 @@ private fun localLlmBinaryCard() {
                 if (platform != null) {
                     Switch(
                         checked = isDownloaded || downloading,
-                        enabled = !downloading && capability.isCapable,
+                        enabled = !downloading,
                         onCheckedChange = { checked ->
                             if (checked) {
                                 LlamaDownloadManager.startBinaryDownload(platform)
@@ -273,17 +273,6 @@ private fun localLlmBinaryCard() {
                     color = AppColors.warningColor(),
                 )
                 return@Column
-            }
-
-            if (!capability.isCapable) {
-                Text(
-                    text = LocalizationManager.getString(
-                        "settings.local_llm.binary.insufficient_hardware",
-                        formatCapabilityFailures(capability),
-                    ),
-                    style = AppTextStyles.caption,
-                    color = AppColors.warningColor(),
-                )
             }
 
             HorizontalDivider()
@@ -824,28 +813,21 @@ internal fun autoFinishLocalLlmProviderSetup(chatEntry: LlamaModelEntry): Boolea
 }
 
 /**
- * Formats the failed [LlamaCapabilityResult.failedChecks] into a short human-readable summary,
- * e.g. `"8 GB RAM (16 GB required), 2 CPU cores (4 required)"` — used in the inline warning shown
- * when [LlamaCapabilityChecker] determines the machine isn't powerful enough to run the engine.
- *
- * `internal` so `Main.kt`'s "Use Built-in Local AI" CTA can show the same message inline when the
- * capability check fails at click time, before the quick-setup dialog would otherwise open.
+ * Localization key for [fit]'s short per-model RAM-fit badge label. Callers should omit the
+ * badge entirely when [LlamaCapabilityChecker.classify] returns `null` (unknown RAM/model size)
+ * rather than guessing — there's nothing to classify in that case.
  */
-internal fun formatCapabilityFailures(result: LlamaCapabilityResult): String {
-    fun gb(bytes: Long) = "%.1f".format(bytes / (1024.0 * 1024.0 * 1024.0))
+private fun ramFitLabelKey(fit: ModelRamFit): String = when (fit) {
+    ModelRamFit.COMFORTABLE -> "settings.local_llm.models.ram_fit.comfortable"
+    ModelRamFit.MAY_BE_SLOW -> "settings.local_llm.models.ram_fit.may_be_slow"
+    ModelRamFit.LIKELY_TOO_LARGE -> "settings.local_llm.models.ram_fit.likely_too_large"
+}
 
-    return result.failedChecks.joinToString(", ") { check ->
-        when (check) {
-            CapabilityCheck.RAM ->
-                "${gb(result.totalRamBytes)} GB RAM (${gb(LlamaCapabilityChecker.MIN_RAM_BYTES)} GB required)"
-
-            CapabilityCheck.CPU_CORES ->
-                "${result.cpuCores} CPU cores (${LlamaCapabilityChecker.MIN_CPU_CORES} required)"
-
-            CapabilityCheck.DISK_SPACE ->
-                "${gb(result.freeDiskBytes)} GB free disk (${gb(LlamaCapabilityChecker.MIN_DISK_BYTES)} GB required)"
-        }
-    }
+/** Text color for [fit]'s badge — neutral for a comfortable fit, warning-toned otherwise. */
+@Composable
+private fun ramFitColor(fit: ModelRamFit) = when (fit) {
+    ModelRamFit.COMFORTABLE -> AppTextStyles.secondaryContent
+    ModelRamFit.MAY_BE_SLOW, ModelRamFit.LIKELY_TOO_LARGE -> AppColors.warningColor()
 }
 
 /** Parses a Hugging Face API ISO-8601 timestamp (e.g. `lastModified`) into a short local date, e.g. `2026-10-12`. */
@@ -875,6 +857,8 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
             if (nowDownloaded != isDownloaded) isDownloaded = nowDownloaded
         }
     }
+
+    val ramFit = remember(entry.approxSizeBytes) { LlamaCapabilityChecker.classify(entry.approxSizeBytes) }
 
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
         Row(
@@ -906,6 +890,17 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
                             text = stringResource("settings.local_llm.models.embedding_badge"),
                             style = AppTextStyles.caption,
                             color = AppTextStyles.secondaryContent,
+                            modifier = Modifier
+                                .background(AppColors.surfaceColor(AppColors.Elevation.RECESSED), shape = MaterialTheme.shapes.small)
+                                .padding(horizontal = Spacing.extraSmall, vertical = 2.dp),
+                        )
+                    }
+                    // Advisory-only RAM-fit badge (LM Studio-style); omitted if size/RAM unknown.
+                    ramFit?.let { fit ->
+                        Text(
+                            text = stringResource(ramFitLabelKey(fit)),
+                            style = AppTextStyles.caption,
+                            color = ramFitColor(fit),
                             modifier = Modifier
                                 .background(AppColors.surfaceColor(AppColors.Elevation.RECESSED), shape = MaterialTheme.shapes.small)
                                 .padding(horizontal = Spacing.extraSmall, vertical = 2.dp),

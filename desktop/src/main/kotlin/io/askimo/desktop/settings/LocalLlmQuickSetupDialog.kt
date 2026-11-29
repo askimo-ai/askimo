@@ -55,13 +55,14 @@ import kotlinx.coroutines.withContext
  *
  * 1. **Binary**: auto-downloads `llama-server`, then starts the reverse proxy.
  * 2. **Model**: shows one starter pick per family (Gemma, Llama, Qwen — see
- *    [HuggingFaceGgufBrowser.starterPicks]), ~3-5 GB each, one-click download; "Browse all
- *    models" opens full Settings for anything else.
+ *    [HuggingFaceGgufBrowser.starterPicks]), sized to fit the detected machine's RAM, one-click
+ *    download; "Browse all models" opens full Settings for anything else.
  * 3. On a (non-embedding) model's download completing, [autoFinishLocalLlmProviderSetup]
  *    creates & activates the "Local LLM (built-in)" provider and shows a success state.
  *
- * Assumes the hardware-capability check (`LlamaCapabilityChecker`) already passed — the caller
- * gates entry to this dialog.
+ * Assumes only that a matching `llama-server` binary exists for this OS/arch — the caller
+ * (`Main.kt`) gates entry to this dialog on that alone. RAM is advisory-only (see
+ * `LlamaCapabilityChecker`'s class doc), surfaced per starter pick rather than blocking entry.
  */
 @Composable
 fun localLlmQuickSetupDialog(onDismiss: () -> Unit, onOpenFullSettings: () -> Unit) {
