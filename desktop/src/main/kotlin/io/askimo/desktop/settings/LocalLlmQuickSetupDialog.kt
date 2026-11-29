@@ -146,7 +146,9 @@ fun localLlmQuickSetupDialog(onDismiss: () -> Unit, onOpenFullSettings: () -> Un
     AppComponents.scaffoldDialog(
         onDismissRequest = onDismiss,
         onCloseRequest = onDismiss,
-        width = 560.dp,
+        // Wide enough for localLlmModelRow's title + embedding/RAM-fit badges to sit on one
+        // line for most entries; the row itself wraps gracefully below this width too.
+        width = 640.dp,
         title = { Text(text = stringResource("settings.local_llm.quick_setup.title"), style = AppTextStyles.pageTitle) },
         actions = {
             Spacer(Modifier.weight(1f))
