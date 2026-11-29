@@ -30,6 +30,7 @@ import io.askimo.core.providers.ModelProvider
 import io.askimo.core.providers.ModelProvider.GEMINI
 import io.askimo.core.providers.ProviderModelUtils.fetchModels
 import io.askimo.core.providers.ReasoningEffort
+import io.askimo.core.providers.runAsBackgroundProbe
 import io.askimo.core.providers.sendStreamingMessageWithCallback
 import io.askimo.core.telemetry.TelemetryChatModelListener
 import io.askimo.core.util.ApiKeyUtils.safeApiKey
@@ -44,6 +45,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.time.Duration
 import java.util.concurrent.Executors
+import kotlin.time.Duration.Companion.seconds
 
 class GeminiModelFactory : ChatModelFactory<GeminiSettings> {
 
@@ -87,8 +89,10 @@ class GeminiModelFactory : ChatModelFactory<GeminiSettings> {
             ModelCapabilitiesCache.setToolSupport(GEMINI, settings.defaultModel, true)
             val modelName = settings.defaultModel
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-                val supportsTools = probeToolSupport(modelName, streamingModel, executionMode)
-                ModelCapabilitiesCache.setToolSupport(GEMINI, modelName, supportsTools)
+                runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
+                    val supportsTools = probeToolSupport(modelName, streamingModel, executionMode)
+                    ModelCapabilitiesCache.setToolSupport(GEMINI, modelName, supportsTools)
+                }
             }
         }
 
@@ -100,8 +104,10 @@ class GeminiModelFactory : ChatModelFactory<GeminiSettings> {
             ModelCapabilitiesCache.setImageSupport(GEMINI, settings.defaultModel, false)
             val modelName = settings.defaultModel
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-                val supportsImage = probeImageCapability(GEMINI, modelName, streamingModel)
-                ModelCapabilitiesCache.setImageSupport(GEMINI, modelName, supportsImage)
+                runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
+                    val supportsImage = probeImageCapability(GEMINI, modelName, streamingModel)
+                    ModelCapabilitiesCache.setImageSupport(GEMINI, modelName, supportsImage)
+                }
             }
         }
 
@@ -110,8 +116,10 @@ class GeminiModelFactory : ChatModelFactory<GeminiSettings> {
         val modelKey = ModelCapabilitiesCache.modelKey(GEMINI, settings.defaultModel)
         if (!ModelCapabilitiesCache.isContextSizeLearned(modelKey)) {
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-                probeContextSize(settings)?.let { size ->
-                    ModelCapabilitiesCache.setContextSize(modelKey, size)
+                runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
+                    probeContextSize(settings)?.let { size ->
+                        ModelCapabilitiesCache.setContextSize(modelKey, size)
+                    }
                 }
             }
         }

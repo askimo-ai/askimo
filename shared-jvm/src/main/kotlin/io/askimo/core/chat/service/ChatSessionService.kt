@@ -48,7 +48,9 @@ import io.askimo.core.logging.logger
 import io.askimo.core.memory.MemoryMessage
 import io.askimo.core.memory.TokenAwareSummarizingMemory
 import io.askimo.core.providers.ChatClient
+import io.askimo.core.providers.HasBaseUrl
 import io.askimo.core.providers.ModelProvider
+import io.askimo.core.providers.runAsBackgroundProbe
 import io.askimo.core.rag.KnowledgeSourcePriorityResolver
 import io.askimo.core.rag.RagUtils
 import io.askimo.core.rag.container.IndexingContainer
@@ -67,6 +69,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.toJavaInstant
 
@@ -533,38 +536,49 @@ class ChatSessionService(
         // The trimmed title is already persisted — this is a best-effort improvement.
         if (session.title.isNotBlank()) {
             eventScope.launch {
-                try {
-                    val prompt = """
-                        Generate a short, concise title (150 words max, no quotes, no punctuation at end)
-                        for a conversation that starts with this user message:
-                        "${session.title}"
-                        Respond with only the title, nothing else.
-                    """.trimIndent()
-                    val utilityChatClient = appContext.createUtilityClient()
+                val generateTitle: suspend () -> Unit = {
+                    try {
+                        val prompt = """
+                            Generate a short, concise title (150 words max, no quotes, no punctuation at end)
+                            for a conversation that starts with this user message:
+                            "${session.title}"
+                            Respond with only the title, nothing else.
+                        """.trimIndent()
+                        val utilityChatClient = appContext.createUtilityClient()
 
-                    // Normalize to a single line and cap length before persisting/broadcasting
-                    // (mirrors TitleGenerator.fallbackTitle) since the model may not honor
-                    // the "short, no punctuation" instruction.
-                    val aiTitle = utilityChatClient.sendMessage(prompt)
-                        .trim()
-                        .replace("\n", " ")
-                        .take(SESSION_TITLE_MAX_LENGTH)
+                        // Normalize to a single line and cap length before persisting/broadcasting
+                        // (mirrors TitleGenerator.fallbackTitle) since the model may not honor
+                        // the "short, no punctuation" instruction.
+                        val aiTitle = utilityChatClient.sendMessage(prompt)
+                            .trim()
+                            .replace("\n", " ")
+                            .take(SESSION_TITLE_MAX_LENGTH)
 
-                    if (aiTitle.isNotBlank()) {
-                        sessionRepository.updateSessionTitle(createdSession.id, aiTitle)
+                        if (aiTitle.isNotBlank()) {
+                            sessionRepository.updateSessionTitle(createdSession.id, aiTitle)
 
-                        EventBus.emit(
-                            SessionTitleUpdatedEvent(
-                                sessionId = createdSession.id,
-                                newTitle = aiTitle,
-                            ),
-                        )
+                            EventBus.emit(
+                                SessionTitleUpdatedEvent(
+                                    sessionId = createdSession.id,
+                                    newTitle = aiTitle,
+                                ),
+                            )
 
-                        log.debug("AI title generated for session {}: {}", createdSession.id, aiTitle)
+                            log.debug("AI title generated for session {}: {}", createdSession.id, aiTitle)
+                        }
+                    } catch (e: Exception) {
+                        log.debug("Failed to generate AI title for session {}: {}", createdSession.id, e.message)
                     }
-                } catch (e: Exception) {
-                    log.debug("Failed to generate AI title for session {}: {}", createdSession.id, e.message)
                 }
+
+                // Defer title generation until the user's real first response lands, then
+                // serialize it against other background requests (capability probes, etc.)
+                // for the same provider endpoint — this keeps the first visible response
+                // from racing or queuing behind background work on any provider, not just
+                // local single-slot servers (see runAsBackgroundProbe).
+                val gateKey = (appContext.getCurrentProviderSettings() as? HasBaseUrl)?.baseUrl
+                    ?: appContext.getActiveProvider().providerKey()
+                runAsBackgroundProbe(createdSession.id, gateKey, AppConfig.models.requestTimeoutInSeconds.seconds, generateTitle)
             }
         }
 
