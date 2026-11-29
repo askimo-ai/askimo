@@ -81,7 +81,21 @@ object NativeLibraryLoader {
                 PlatformTarget(
                     "windows-x86_64",
                     "whisper.dll",
-                    preloadOrder = listOf("ggml-base.dll", "ggml.dll"),
+                    // ggml-base.dll/ggml-cpu-*.dll are built with MSVC and its OpenMP runtime, so
+                    // they need the Visual C++ 2015-2022 x64 redistributable — NOT guaranteed to
+                    // be present on a user's machine (unlike the Universal CRT's
+                    // api-ms-win-crt-*.dll forwarders, which ship with Windows itself). Bundled
+                    // here and preloaded in their own dependency order (vcruntime140 ->
+                    // vcruntime140_1 -> msvcp140; vcomp140 is independent) so the OS loader
+                    // resolves ggml-base.dll's imports without relying on a system-wide install.
+                    preloadOrder = listOf(
+                        "vcruntime140.dll",
+                        "vcruntime140_1.dll",
+                        "msvcp140.dll",
+                        "vcomp140.dll",
+                        "ggml-base.dll",
+                        "ggml.dll",
+                    ),
                 )
             }
 
