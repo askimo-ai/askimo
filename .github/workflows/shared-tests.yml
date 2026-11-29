@@ -16,6 +16,8 @@ jobs:
             name: linux
           - os: windows-latest
             name: windows
+          - os: windows-11-arm
+            name: windows-arm64
           - os: macos-latest
             name: macos
 

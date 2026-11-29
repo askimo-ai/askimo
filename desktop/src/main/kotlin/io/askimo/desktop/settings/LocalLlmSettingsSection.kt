@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -870,20 +871,28 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
                 modifier = Modifier.weight(1f).padding(end = Spacing.large),
                 verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
+                // FlowRow (rather than Row) so the embedding/RAM-fit badges wrap onto their own
+                // line instead of clipping when the title is long and horizontal space is tight
+                // (e.g. the narrower Quick Setup dialog, see localLlmQuickSetupDialog).
+                FlowRow(
+                    verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                ) {
                     val title = entry.label ?: stringResource(entry.labelKey).ifBlank { entry.fileName }
                     Text(
                         text = title,
                         style = AppTextStyles.fieldLabel,
                         color = if (entry.sourceRepoId != null) MaterialTheme.colorScheme.primary else AppTextStyles.primaryContent,
                         textDecoration = if (entry.sourceRepoId != null) TextDecoration.Underline else null,
-                        modifier = entry.sourceRepoId?.let { repoId ->
-                            Modifier
-                                .clickable {
-                                    runCatching { Desktop.getDesktop().browse(URI("https://huggingface.co/$repoId")) }
-                                }
-                                .pointerHoverIcon(PointerIcon.Hand)
-                        } ?: Modifier,
+                        modifier = (
+                            entry.sourceRepoId?.let { repoId ->
+                                Modifier
+                                    .clickable {
+                                        runCatching { Desktop.getDesktop().browse(URI("https://huggingface.co/$repoId")) }
+                                    }
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                            } ?: Modifier
+                            ).align(Alignment.CenterVertically),
                     )
                     if (entry.isEmbedding) {
                         Text(
@@ -891,6 +900,7 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
                             style = AppTextStyles.caption,
                             color = AppTextStyles.secondaryContent,
                             modifier = Modifier
+                                .align(Alignment.CenterVertically)
                                 .background(AppColors.surfaceColor(AppColors.Elevation.RECESSED), shape = MaterialTheme.shapes.small)
                                 .padding(horizontal = Spacing.extraSmall, vertical = 2.dp),
                         )
@@ -902,6 +912,7 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
                             style = AppTextStyles.caption,
                             color = ramFitColor(fit),
                             modifier = Modifier
+                                .align(Alignment.CenterVertically)
                                 .background(AppColors.surfaceColor(AppColors.Elevation.RECESSED), shape = MaterialTheme.shapes.small)
                                 .padding(horizontal = Spacing.extraSmall, vertical = 2.dp),
                         )
