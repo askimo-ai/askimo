@@ -34,6 +34,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -275,6 +276,10 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
         .apiKey(resolveApiKey(settings))
         .modelName(settings.imageModel)
         .httpClientBuilder(createJdkHttpClientBuilder(settings.baseUrl, settings.httpVersion))
+        // Explicit — see CompletionsApiDelegate's doc: langchain4j defaults its own internal
+        // timeout to 15s/60s whenever this isn't set, silently overriding httpClientBuilder's
+        // configured readTimeout.
+        .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds))
         .build()
 
     override fun createUtilityClient(settings: T): ChatClient = AiServices.builder(ChatClient::class.java)
@@ -297,7 +302,9 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
                 .apiKey("not-needed")
                 .baseUrl(baseUrl)
                 .httpClientBuilder(createJdkHttpClientBuilder(baseUrl, settings.httpVersion))
-                .modelName(modelName),
+                .modelName(modelName)
+                // See createImageModel's doc for why this must be explicit.
+                .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds)),
         ).build()
     }
 }

@@ -154,4 +154,31 @@ class ProviderRequestGateTest {
 
         assertTrue(wasExecuted, "Block should run once the session's first chat response arrives")
     }
+
+    @Test
+    fun `runAsBackgroundProbe serializes concurrent calls that share a gate key`() = runBlocking {
+        val gateKey = "gate-${TimeSource.Monotonic.markNow()}"
+        val sessionIds = (1..3).map { "session-$it-${TimeSource.Monotonic.markNow()}" }
+        val concurrentCount = AtomicInteger(0)
+        val maxObservedConcurrency = AtomicInteger(0)
+
+        val jobs = sessionIds.map { sessionId ->
+            async {
+                runAsBackgroundProbe(sessionId, gateKey, 2.seconds) {
+                    val current = concurrentCount.incrementAndGet()
+                    maxObservedConcurrency.updateAndGet { prev -> maxOf(prev, current) }
+                    delay(20.milliseconds)
+                    concurrentCount.decrementAndGet()
+                }
+            }
+        }
+
+        // Resolve all three sessions together so their gate-acquisition attempts genuinely
+        // overlap, exercising runAsBackgroundProbe's own serialization — not just withPermit's.
+        delay(100.milliseconds)
+        sessionIds.forEach { EventBus.emit(ChatCompletedEvent(sessionId = it, failed = false)) }
+        jobs.forEach { it.await() }
+
+        assertEquals(1, maxObservedConcurrency.get(), "Concurrent runAsBackgroundProbe calls sharing a gate key must not run at the same time")
+    }
 }
