@@ -9,9 +9,11 @@ import dev.langchain4j.model.chat.ChatModel
 import dev.langchain4j.model.chat.StreamingChatModel
 import dev.langchain4j.model.openai.OpenAiChatModel
 import dev.langchain4j.model.openai.OpenAiStreamingChatModel
+import io.askimo.core.config.AppConfig
 import io.askimo.core.logging.Logger
 import io.askimo.core.providers.ModelProvider
 import io.askimo.core.telemetry.TelemetryChatModelListener
+import java.time.Duration
 
 /**
  * Builds models using the standard `/v1/chat/completions` endpoint.
@@ -34,6 +36,9 @@ class CompletionsApiDelegate : OpenAiApiDelegate {
         .baseUrl(baseUrl)
         .apiKey(apiKey)
         .modelName(modelName)
+        // Explicit — otherwise langchain4j defaults its own internal timeout to 60s,
+        // silently overriding httpClientBuilder's configured readTimeout.
+        .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds))
         .listeners(listOf(listener))
         .build()
 
@@ -48,6 +53,8 @@ class CompletionsApiDelegate : OpenAiApiDelegate {
         .baseUrl(baseUrl)
         .apiKey(apiKey)
         .modelName(modelName)
+        // See createStreamingModel's comment for why this must be explicit.
+        .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds))
         .listeners(listOf(listener))
         .build()
 
@@ -63,6 +70,8 @@ class CompletionsApiDelegate : OpenAiApiDelegate {
         .baseUrl(baseUrl)
         .apiKey(apiKey)
         .modelName(modelName)
+        // See createStreamingModel's comment for why this must be explicit.
+        .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds))
         .listeners(listOf(listener))
         .build()
 

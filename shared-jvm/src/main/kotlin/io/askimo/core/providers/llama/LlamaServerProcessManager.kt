@@ -548,7 +548,10 @@ object LlamaServerProcessManager {
     private fun forwardRequest(exchange: HttpExchange, targetPort: Int, bodyBytes: ByteArray) {
         val targetUri = URI("http://127.0.0.1:$targetPort${exchange.requestURI.path}${exchange.requestURI.rawQuery?.let { "?$it" } ?: ""}")
         val requestBuilder = HttpRequest.newBuilder(targetUri)
-            .timeout(Duration.ofMinutes(10))
+            // Mirrors the outer, client-facing timeout so raising it actually extends how long a
+            // slow local prefill/generation is allowed to take end-to-end. Previously hardcoded
+            // to 10 minutes, which silently capped every request regardless of this setting.
+            .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds))
 
         exchange.requestHeaders.forEach { (name, values) ->
             if (!name.equals("Host", ignoreCase = true) && !name.equals("Content-Length", ignoreCase = true)) {

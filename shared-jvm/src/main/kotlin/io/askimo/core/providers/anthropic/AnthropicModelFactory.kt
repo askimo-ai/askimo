@@ -27,6 +27,7 @@ import io.askimo.core.providers.ModelCapabilitiesCache
 import io.askimo.core.providers.ModelDTO
 import io.askimo.core.providers.ModelProvider
 import io.askimo.core.providers.ModelProvider.ANTHROPIC
+import io.askimo.core.providers.runAsBackgroundProbe
 import io.askimo.core.providers.sendStreamingMessageWithCallback
 import io.askimo.core.telemetry.TelemetryChatModelListener
 import io.askimo.core.util.ApiKeyUtils.safeApiKey
@@ -44,6 +45,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.time.Duration
 import kotlin.collections.mapNotNull
 import kotlin.collections.orEmpty
+import kotlin.time.Duration.Companion.seconds
 
 class AnthropicModelFactory : ChatModelFactory<AnthropicSettings> {
 
@@ -87,8 +89,10 @@ class AnthropicModelFactory : ChatModelFactory<AnthropicSettings> {
             ModelCapabilitiesCache.setToolSupport(ANTHROPIC, settings.defaultModel, true)
             val modelName = settings.defaultModel
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-                val supportsTools = probeToolSupport(modelName, streamingModel, executionMode)
-                ModelCapabilitiesCache.setToolSupport(ANTHROPIC, modelName, supportsTools)
+                runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
+                    val supportsTools = probeToolSupport(modelName, streamingModel, executionMode)
+                    ModelCapabilitiesCache.setToolSupport(ANTHROPIC, modelName, supportsTools)
+                }
             }
         }
 
@@ -100,8 +104,10 @@ class AnthropicModelFactory : ChatModelFactory<AnthropicSettings> {
             ModelCapabilitiesCache.setImageSupport(ANTHROPIC, settings.defaultModel, false)
             val modelName = settings.defaultModel
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-                val supportsImage = probeImageCapability(ANTHROPIC, modelName, streamingModel)
-                ModelCapabilitiesCache.setImageSupport(ANTHROPIC, modelName, supportsImage)
+                runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
+                    val supportsImage = probeImageCapability(ANTHROPIC, modelName, streamingModel)
+                    ModelCapabilitiesCache.setImageSupport(ANTHROPIC, modelName, supportsImage)
+                }
             }
         }
 
@@ -109,8 +115,10 @@ class AnthropicModelFactory : ChatModelFactory<AnthropicSettings> {
         val modelKey = ModelCapabilitiesCache.modelKey(ANTHROPIC, settings.defaultModel)
         if (!ModelCapabilitiesCache.isContextSizeLearned(modelKey)) {
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-                probeContextSize(settings)?.let { size ->
-                    ModelCapabilitiesCache.setContextSize(modelKey, size)
+                runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
+                    probeContextSize(settings)?.let { size ->
+                        ModelCapabilitiesCache.setContextSize(modelKey, size)
+                    }
                 }
             }
         }

@@ -26,6 +26,7 @@ import io.askimo.core.providers.ModelCapabilitiesCache
 import io.askimo.core.providers.ModelDTO
 import io.askimo.core.providers.ProviderModelUtils
 import io.askimo.core.providers.ProviderSettings
+import io.askimo.core.providers.runAsBackgroundProbe
 import io.askimo.core.telemetry.TelemetryChatModelListener
 import io.askimo.core.util.createJdkHttpClientBuilder
 import io.askimo.core.util.toJdkVersion
@@ -33,6 +34,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Abstract base factory for all OpenAI-compatible API providers.
@@ -183,8 +186,10 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
             val provider = getProvider()
             val modelName = settings.defaultModel
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-                val supportsTools = probeToolSupport(modelName, streamingModel, executionMode)
-                ModelCapabilitiesCache.setToolSupport(provider, modelName, supportsTools)
+                runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
+                    val supportsTools = probeToolSupport(modelName, streamingModel, executionMode)
+                    ModelCapabilitiesCache.setToolSupport(provider, modelName, supportsTools)
+                }
             }
         }
 
@@ -197,8 +202,10 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
             val provider = getProvider()
             val modelName = settings.defaultModel
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-                val supportsImage = probeImageCapability(provider, modelName, streamingModel)
-                ModelCapabilitiesCache.setImageSupport(provider, modelName, supportsImage)
+                runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
+                    val supportsImage = probeImageCapability(provider, modelName, streamingModel)
+                    ModelCapabilitiesCache.setImageSupport(provider, modelName, supportsImage)
+                }
             }
         }
 
@@ -208,8 +215,10 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
         val modelKey = ModelCapabilitiesCache.modelKey(getProvider(), settings.defaultModel)
         if (!ModelCapabilitiesCache.isContextSizeLearned(modelKey)) {
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-                probeContextSize(settings)?.let { size ->
-                    ModelCapabilitiesCache.setContextSize(modelKey, size)
+                runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
+                    probeContextSize(settings)?.let { size ->
+                        ModelCapabilitiesCache.setContextSize(modelKey, size)
+                    }
                 }
             }
         }
@@ -267,6 +276,10 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
         .apiKey(resolveApiKey(settings))
         .modelName(settings.imageModel)
         .httpClientBuilder(createJdkHttpClientBuilder(settings.baseUrl, settings.httpVersion))
+        // Explicit — see CompletionsApiDelegate's doc: langchain4j defaults its own internal
+        // timeout to 15s/60s whenever this isn't set, silently overriding httpClientBuilder's
+        // configured readTimeout.
+        .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds))
         .build()
 
     override fun createUtilityClient(settings: T): ChatClient = AiServices.builder(ChatClient::class.java)
@@ -289,7 +302,9 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
                 .apiKey("not-needed")
                 .baseUrl(baseUrl)
                 .httpClientBuilder(createJdkHttpClientBuilder(baseUrl, settings.httpVersion))
-                .modelName(modelName),
+                .modelName(modelName)
+                // See createImageModel's doc for why this must be explicit.
+                .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds)),
         ).build()
     }
 }
