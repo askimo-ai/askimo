@@ -138,6 +138,8 @@ enum class OpenAiCompatibleTemplate(
         apiKeyRequired = true,
         apiKeyUrl = "https://build.nvidia.com/",
         helpTextKey = "provider.template.nvidia_nim.help",
+        apiMode = OpenAiApiMode.CHAT_COMPLETIONS,
+        httpVersion = HttpVersion.HTTP_1_1,
     ),
 
     OPENROUTER(

@@ -220,14 +220,19 @@ class RemoteServerException(
 }
 
 /**
- * Model not found — the selected model has been deprecated or removed by the provider.
+ * Model not found — the selected model has been deprecated/removed by the provider, or it
+ * isn't reachable through the API surface (chat completions / responses) Askimo used.
  */
 class ModelNotFoundChatException(
     val model: String,
+    val provider: String? = null,
     cause: Throwable? = null,
 ) : UserException("Model not found: $model", cause) {
     override fun getMessageKey() = "error.model_not_found"
-    override fun getMessageArgs() = mapOf("model" to model)
+    override fun getMessageArgs() = mapOf(
+        "model" to model,
+        "provider" to (provider?.let { " ($it)" } ?: ""),
+    )
 }
 
 /**

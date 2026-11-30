@@ -142,6 +142,7 @@ internal fun classifyStreamingError(
     e: Throwable,
     provider: ModelProvider,
     model: String,
+    providerDisplayName: String? = null,
 ): StreamingErrorResult {
     // InsufficientContextException's message contains "context" + "too long", which would
     // otherwise be misclassified as a retryable ContextLengthException by ExceptionMapper —
@@ -165,7 +166,7 @@ internal fun classifyStreamingError(
         )
     }
 
-    val askimoException = ExceptionMapper.map(e, provider)
+    val askimoException = ExceptionMapper.map(e, provider, providerDisplayName)
 
     // Only IMMEDIATE has an actual retry mechanism wired up at this call site (the
     // context-retry loop in `sendStreamingMessageWithCallback`, bounded at 20 attempts).
@@ -269,6 +270,9 @@ fun ChatClient.sendStreamingMessageWithCallback(
         val appContext = AppContext.getInstance()
         val provider = appContext.getActiveProvider()
         val model = appContext.params.model
+        // User-visible instance name (e.g. "NVIDIA NIM", "OpenRouter") — more specific than
+        // the generic ModelProvider.OPENAI_COMPATIBLE label for error messages.
+        val providerDisplayName = appContext.getActiveInstance()?.displayName
 
         var contextRetryCount = 0
         val maxContextRetries = 20 // 20 immediate retries for context errors
@@ -343,7 +347,7 @@ fun ChatClient.sendStreamingMessageWithCallback(
 
                             if (GeneratedImageHelper.hasGeneratedImages(aiMessage)) {
                                 val generatedImages = GeneratedImageHelper.getGeneratedImages(aiMessage)
-                                val nonNullImages = generatedImages.filterNotNull() ?: emptyList()
+                                val nonNullImages = generatedImages.filterNotNull()
                                 // Newer Gemini image models emit a draft/"thought" image part
                                 // immediately before the final rendered image for each requested
                                 // image, so the AiMessage's image list alternates
@@ -482,7 +486,7 @@ fun ChatClient.sendStreamingMessageWithCallback(
                             errorOccurred = true
                             capturedError = e
 
-                            val result = classifyStreamingError(e, provider, model)
+                            val result = classifyStreamingError(e, provider, model, providerDisplayName)
                             // Only apply the retry side effect (and actually retry) if there's
                             // budget left — otherwise mutating the cache / disabling sampling
                             // buys nothing since the outer catch won't loop again anyway, and
