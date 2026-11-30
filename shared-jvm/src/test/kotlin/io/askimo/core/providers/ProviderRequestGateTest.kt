@@ -4,8 +4,6 @@
  */
 package io.askimo.core.providers
 
-import io.askimo.core.event.EventBus
-import io.askimo.core.event.internal.ChatCompletedEvent
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -88,26 +86,41 @@ class ProviderRequestGateTest {
     }
 
     @Test
-    fun `awaitFirstChatResponseOrTimeout resolves as soon as a matching ChatCompletedEvent is posted`() = runBlocking {
+    fun `awaitFirstChatResponseOrTimeout resolves as soon as the session is completed`() = runBlocking {
         val sessionId = "session-${TimeSource.Monotonic.markNow()}"
 
         val waiter = async { awaitFirstChatResponseOrTimeout(sessionId, 5.seconds) }
-        // Give the collector time to subscribe before posting, since EventBus has no replay.
+        // Give the waiter time to register before completing, exercising the
+        // waiter-registers-first ordering.
         delay(100.milliseconds)
-        EventBus.emit(ChatCompletedEvent(sessionId = sessionId, failed = false))
+        ChatCompletionSignal.complete(sessionId)
 
         withTimeout(2.seconds) { waiter.await() }
     }
 
     @Test
-    fun `awaitFirstChatResponseOrTimeout ignores events for other sessions and returns after timeout`() = runBlocking {
+    fun `awaitFirstChatResponseOrTimeout resolves immediately when completed before the waiter starts`() = runBlocking {
+        val sessionId = "session-${TimeSource.Monotonic.markNow()}"
+
+        // Completion happens first — this is the race that EventBus (replay = 0) used to lose.
+        ChatCompletionSignal.complete(sessionId)
+
+        val start = TimeSource.Monotonic.markNow()
+        withTimeout(1.seconds) {
+            awaitFirstChatResponseOrTimeout(sessionId, 5.seconds)
+        }
+        assertTrue(start.elapsedNow() < 1.seconds, "Should resolve immediately, not wait out the timeout")
+    }
+
+    @Test
+    fun `awaitFirstChatResponseOrTimeout ignores other sessions and returns after timeout`() = runBlocking {
         val sessionId = "session-a-${TimeSource.Monotonic.markNow()}"
         val otherSessionId = "session-b-${TimeSource.Monotonic.markNow()}"
         val timeout = 300.milliseconds
 
         val collector = launch {
             delay(50.milliseconds)
-            EventBus.emit(ChatCompletedEvent(sessionId = otherSessionId, failed = false))
+            ChatCompletionSignal.complete(otherSessionId)
         }
 
         val start = TimeSource.Monotonic.markNow()
@@ -117,7 +130,7 @@ class ProviderRequestGateTest {
         val elapsed = start.elapsedNow()
         collector.join()
 
-        assertTrue(elapsed >= timeout, "Should wait out the full timeout since the other session's event must not resolve it early")
+        assertTrue(elapsed >= timeout, "Should wait out the full timeout since the other session's completion must not resolve it early")
     }
 
     @Test
@@ -149,7 +162,7 @@ class ProviderRequestGateTest {
         delay(100.milliseconds)
         assertTrue(!wasExecuted, "Block must not run before the session's first chat response")
 
-        EventBus.emit(ChatCompletedEvent(sessionId = sessionId, failed = false))
+        ChatCompletionSignal.complete(sessionId)
         withTimeout(2.seconds) { worker.await() }
 
         assertTrue(wasExecuted, "Block should run once the session's first chat response arrives")
@@ -176,7 +189,7 @@ class ProviderRequestGateTest {
         // Resolve all three sessions together so their gate-acquisition attempts genuinely
         // overlap, exercising runAsBackgroundProbe's own serialization — not just withPermit's.
         delay(100.milliseconds)
-        sessionIds.forEach { EventBus.emit(ChatCompletedEvent(sessionId = it, failed = false)) }
+        sessionIds.forEach { ChatCompletionSignal.complete(it) }
         jobs.forEach { it.await() }
 
         assertEquals(1, maxObservedConcurrency.get(), "Concurrent runAsBackgroundProbe calls sharing a gate key must not run at the same time")

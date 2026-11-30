@@ -4,10 +4,7 @@
  */
 package io.askimo.core.providers
 
-import io.askimo.core.event.EventBus
-import io.askimo.core.event.internal.ChatCompletedEvent
-import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
@@ -40,17 +37,47 @@ object ProviderRequestGate {
 }
 
 /**
- * Suspends until [sessionId]'s first [ChatCompletedEvent] arrives or [timeout] elapses,
- * whichever is first — deferring background work (probes, title generation) so it runs after
- * the user's real chat request instead of racing it.
+ * Per-session completion signal that wakes up background work (title generation, capability
+ * probes) exactly once a chat response finishes, no matter which side — completer or waiter —
+ * arrives first.
+ *
+ * Unlike [io.askimo.core.event.EventBus] (a `replay = 0` `SharedFlow`), this can't drop a
+ * completion that happens before the waiter starts listening: [ConcurrentHashMap]'s atomic
+ * `computeIfAbsent` means whichever side gets there first creates the shared
+ * [CompletableDeferred], and the other side just finds it.
+ */
+object ChatCompletionSignal {
+    private val signals = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+
+    private fun deferredFor(sessionId: String): CompletableDeferred<Unit> = signals.computeIfAbsent(sessionId) { CompletableDeferred() }
+
+    /** Marks [sessionId]'s chat response as finished, releasing any current or future waiter. */
+    fun complete(sessionId: String) {
+        deferredFor(sessionId).complete(Unit)
+    }
+
+    /**
+     * Suspends until [sessionId]'s response completes or [timeout] elapses, then clears the
+     * entry so it doesn't leak across the session's future turns.
+     */
+    suspend fun awaitOrTimeout(sessionId: String, timeout: Duration) {
+        val deferred = deferredFor(sessionId)
+        withTimeoutOrNull(timeout) { deferred.await() }
+        signals.remove(sessionId, deferred)
+    }
+}
+
+/**
+ * Suspends until [sessionId]'s chat response completes or [timeout] elapses, whichever is
+ * first — deferring background work (probes, title generation) so it runs after the user's
+ * real chat request instead of racing it. See [ChatCompletionSignal] for why this uses a
+ * per-session [CompletableDeferred] rather than [io.askimo.core.event.EventBus].
  *
  * Bounded by [timeout] so the work still eventually proceeds (e.g. populating
  * [ModelCapabilitiesCache]) even if the session is abandoned before any message completes.
  */
 suspend fun awaitFirstChatResponseOrTimeout(sessionId: String, timeout: Duration) {
-    withTimeoutOrNull(timeout) {
-        EventBus.internalEvents.filterIsInstance<ChatCompletedEvent>().first { it.sessionId == sessionId }
-    }
+    ChatCompletionSignal.awaitOrTimeout(sessionId, timeout)
 }
 
 /**

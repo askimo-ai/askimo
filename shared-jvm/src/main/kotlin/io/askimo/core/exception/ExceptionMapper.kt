@@ -41,11 +41,18 @@ object ExceptionMapper {
      * @param provider The active AI provider, if known — named in timeout/rate-limit/remote-
      * server messages (e.g. "Gemini (overloaded)"). Pass `null` if unknown; falls back to
      * generic phrasing.
+     * @param providerDisplayName Optional override for the display name shown to the user,
+     * taking priority over [provider]'s generic type label (see
+     * [ProviderRegistry.resolveDisplayName]). Needed for [ModelProvider.OPENAI_COMPATIBLE]
+     * instances, which would otherwise always report the generic "OpenAI Compatible" label
+     * instead of the specific template/instance the user configured (e.g. "NVIDIA NIM").
+     * Pass the active [io.askimo.core.providers.ProviderInstance.displayName] when available.
      * @return An AskimoException (either user or system error)
      */
     fun map(
         throwable: Throwable,
         provider: ModelProvider? = null,
+        providerDisplayName: String? = null,
     ): AskimoException {
         // Build the complete exception chain
         val exceptionChain = buildExceptionChain(throwable)
@@ -61,8 +68,7 @@ object ExceptionMapper {
 
         // Resolve once: null for an unknown/absent provider so exception classes can apply
         // their own generic fallback text (e.g. "the AI provider").
-        val providerName = provider?.takeIf { it != ModelProvider.UNKNOWN }
-            ?.let { ProviderRegistry.getProviderDisplayName(it) }
+        val providerName = ProviderRegistry.resolveDisplayName(provider, providerDisplayName)
 
         // Try to match by exception type first (checking all in chain)
         exceptionChain.forEach { exception ->
@@ -166,6 +172,7 @@ object ExceptionMapper {
 
         is ModelNotFoundException -> ModelNotFoundChatException(
             model = exception.message?.substringAfterLast(" ") ?: "unknown",
+            provider = providerName,
             cause = exception,
         )
 
@@ -275,6 +282,7 @@ object ExceptionMapper {
                 combinedMessage.contains("does not exist", ignoreCase = true) ->
                 ModelNotFoundChatException(
                     model = extractModelName(combinedMessage),
+                    provider = providerName,
                     cause = rootCause,
                 )
 

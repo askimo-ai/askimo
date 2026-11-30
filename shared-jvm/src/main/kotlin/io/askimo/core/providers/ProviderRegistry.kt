@@ -106,4 +106,14 @@ object ProviderRegistry {
         ModelProvider.ASKIMO_PRO -> "Askimo Pro"
         ModelProvider.UNKNOWN -> "Unknown"
     }
+
+    /**
+     * Resolves a user-facing provider name, preferring [instanceDisplayName] (e.g. "NVIDIA NIM")
+     * over the generic [getProviderDisplayName] label — needed because
+     * [ModelProvider.OPENAI_COMPATIBLE] otherwise always reports "OpenAI Compatible".
+     *
+     * @return The resolved name, or `null` if neither input yields one.
+     */
+    fun resolveDisplayName(provider: ModelProvider?, instanceDisplayName: String? = null): String? = instanceDisplayName?.takeIf { it.isNotBlank() }
+        ?: provider?.takeIf { it != ModelProvider.UNKNOWN }?.let { getProviderDisplayName(it) }
 }

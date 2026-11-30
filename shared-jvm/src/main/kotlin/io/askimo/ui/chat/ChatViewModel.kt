@@ -32,6 +32,7 @@ import io.askimo.core.event.internal.SessionTitleUpdatedEvent
 import io.askimo.core.exception.ExceptionHandler
 import io.askimo.core.logging.logger
 import io.askimo.core.memory.MemoryPressureLevel
+import io.askimo.core.providers.ChatCompletionSignal
 import io.askimo.core.util.TextUtils
 import io.askimo.ui.session.SessionManager
 import kotlinx.coroutines.CoroutineScope
@@ -514,20 +515,36 @@ class ChatViewModel(
             // Monitor completion in a separate job
             subscriptionScope.launch {
                 activeThread.isComplete.collect { isComplete ->
-                    if (currentSessionId.value == sessionId && isComplete) {
+                    if (!isComplete) return@collect
+                    val isActiveSession = currentSessionId.value == sessionId
+
+                    if (isActiveSession) {
                         isLoading = false
-                        EventBus.post(
-                            ChatCompletedEvent(
-                                sessionId = sessionId,
-                                preview = TextUtils.stripMarkdownForPreview(currentResponse),
-                            ),
-                        )
                         isThinking = false
                         stopThinkingTimer()
+                    }
 
-                        // Get the saved message from the StreamingThread — no DB query needed.
-                        // The SessionManager already saved it and stored the result
-                        val savedMessage = activeThread.savedMessage.value
+                    // Must fire regardless of which session is currently displayed — background
+                    // completions (e.g. after navigating away before the response finishes)
+                    // still need to unblock listeners like ChatSessionService's title-generation
+                    // gate (see runAsBackgroundProbe / ChatCompletionSignal). currentResponse only
+                    // reflects the currently viewed session, so compute the preview straight from
+                    // this thread's own timeline instead.
+                    val previewText = activeThread.timeline.value
+                        .filterIsInstance<TurnTimelineEntry.Token>()
+                        .joinToString("") { it.text }
+                    EventBus.post(
+                        ChatCompletedEvent(
+                            sessionId = sessionId,
+                            preview = TextUtils.stripMarkdownForPreview(previewText),
+                        ),
+                    )
+                    ChatCompletionSignal.complete(sessionId)
+
+                    // Get the saved message from the StreamingThread — no DB query needed.
+                    // The SessionManager already saved it and stored the result
+                    val savedMessage = activeThread.savedMessage.value
+                    if (isActiveSession) {
                         if (savedMessage != null) {
                             // Replace temporary message with the saved one (has ID, isFailed, timestamp)
                             messages = if (retryInsertPosition != null) {
@@ -578,15 +595,18 @@ class ChatViewModel(
 
                         // Refresh session title (in case it was auto-generated from first message)
                         refreshSessionTitle()
-
-                        // Remove the thread now that savedMessage has been read (it's kept alive
-                        // past coroutine completion specifically for this).
-                        sessionManager.removeThread(sessionId)
-
-                        // Clean up all collectors (timeline, pendingApproval, isComplete) for this session.
-                        activeSubscriptions[sessionId]?.cancel()
-                        activeSubscriptions.remove(sessionId)
+                    } else if (savedMessage == null) {
+                        log.warn("Saved message not available in StreamingThread for session $sessionId")
                     }
+
+                    // Remove the thread now that savedMessage has been read (it's kept alive
+                    // past coroutine completion specifically for this) — must happen regardless
+                    // of which session is active, or a background thread/subscription leaks.
+                    sessionManager.removeThread(sessionId)
+
+                    // Clean up all collectors (timeline, pendingApproval, isComplete) for this session.
+                    activeSubscriptions[sessionId]?.cancel()
+                    activeSubscriptions.remove(sessionId)
                 }
             }
         }
@@ -721,6 +741,7 @@ class ChatViewModel(
                             errorMessage = "Please wait for the current response to complete before retrying."
                             isLoading = false
                             EventBus.post(ChatCompletedEvent(sessionId = sessionId, failed = true))
+                            ChatCompletionSignal.complete(sessionId)
                             isThinking = false
                             stopThinkingTimer()
                             return@launch
@@ -733,6 +754,7 @@ class ChatViewModel(
                             val renderedError = ExceptionHandler.handle(e, "retrying message")
                             isLoading = false
                             EventBus.post(ChatCompletedEvent(sessionId = sessionId, failed = true))
+                            ChatCompletionSignal.complete(sessionId)
                             isThinking = false
                             stopThinkingTimer()
                             // The rendered error is shown inline as the failed message bubble
@@ -828,6 +850,7 @@ class ChatViewModel(
                     errorMessage = "Please wait for the current response to complete before asking another question."
                     isLoading = false
                     EventBus.post(ChatCompletedEvent(sessionId = sessionId, failed = true))
+                    ChatCompletionSignal.complete(sessionId)
                     isThinking = false
                     stopThinkingTimer()
                     return@launch
@@ -849,6 +872,7 @@ class ChatViewModel(
                 }
                 isLoading = false
                 EventBus.post(ChatCompletedEvent(sessionId = sessionId, failed = true))
+                ChatCompletionSignal.complete(sessionId)
             }
         }
     }
@@ -866,6 +890,7 @@ class ChatViewModel(
         stopThinkingTimer()
         if (sessionId != null) {
             EventBus.post(ChatCompletedEvent(sessionId = sessionId, failed = false))
+            ChatCompletionSignal.complete(sessionId)
         }
 
         // Stop the stream and cancel all subscriptions for the current chat.
