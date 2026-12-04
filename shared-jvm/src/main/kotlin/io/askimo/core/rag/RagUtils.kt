@@ -8,8 +8,10 @@ import dev.langchain4j.community.store.embedding.jvector.JVectorEmbeddingStore
 import dev.langchain4j.data.segment.TextSegment
 import dev.langchain4j.model.embedding.EmbeddingModel
 import dev.langchain4j.rag.content.retriever.ContentRetriever
+import dev.langchain4j.rag.content.retriever.EmbeddingStoreContentRetriever
 import dev.langchain4j.store.embedding.EmbeddingStore
 import io.askimo.core.config.AppConfig
+import io.askimo.core.config.RerankerMode
 import io.askimo.core.logging.logger
 import io.askimo.core.providers.ChatClient
 import io.askimo.core.util.AskimoHome
@@ -44,6 +46,16 @@ object RagUtils {
     fun getProjectJVectorIndexDir(projectId: String): Path = getProjectIndexDir(projectId, true).resolve("jvector")
 
     fun getProjectLuceneIndexDir(projectId: String): Path = getProjectIndexDir(projectId, true).resolve("lucene")
+
+    /** Tier 1's own JVector store lives in a separate directory from Tier 2's chunk store so the
+     *  two (differently-sized) indexes never collide on disk. */
+    fun getProjectDocumentSummaryIndexDir(projectId: String): Path = getProjectIndexDir(projectId, true).resolve("jvector-summaries")
+
+    fun getDocumentSummaryStore(projectId: String, embeddingModel: EmbeddingModel): DocumentSummaryStore = DocumentSummaryStoreFactory.create(
+        projectId,
+        getDimensionForModel(embeddingModel),
+        getProjectDocumentSummaryIndexDir(projectId),
+    )
 
     /**
      * Get embedding dimension for the model by testing it with a sample text.
@@ -115,17 +127,59 @@ object RagUtils {
     }
 
     /**
-     * Persist the current embedding dimension and model identity to index.meta for the given
-     * project. The model identity is optional (omitted when unavailable, e.g. no active
-     * instance) for backward compatibility with the dimension-only mismatch check.
+     * The current chunk/index on-disk format. Bump this whenever a change to chunking,
+     * analyzer tokenization, or any other indexing-time transform makes previously-indexed
+     * vectors/terms no longer comparable to freshly-indexed ones (e.g. structure-aware
+     * chunking, the code-aware Lucene analyzer) — see `rag.md` Cross-Cutting Concern C1.
+     *
+     * Version history:
+     * - 1 (implicit): original char-sliding-window chunking, [StandardAnalyzer].
+     * - 2: structure-aware chunking (Markdown/code-aware splitters) + code-aware Lucene analyzer.
+     * - 3: heuristic contextual chunk-embedding prefix (`rag.md` Section 2), on by default —
+     *   changes every chunk's embedded vector even though stored/cited text is unchanged, so
+     *   despite Tier 1 (document summaries) itself being additive and not requiring a bump,
+     *   this prefix does.
      */
-    fun saveEmbeddingMetadata(projectId: String, dimension: Int, modelId: String?) {
+    const val CURRENT_INDEX_FORMAT_VERSION = 3
+
+    /**
+     * Read the stored index format version from index.meta for the given project. Returns
+     * `1` (the implicit original format) if the file/property does not exist, which is the
+     * case for indexes created before this field was introduced.
+     */
+    fun getStoredIndexFormatVersion(projectId: String): Int {
+        val metaFile = getProjectIndexDir(projectId, createIfNotExists = false)
+            .resolve("index.meta").toFile()
+        if (!metaFile.exists()) return 1
+        return try {
+            val props = Properties()
+            metaFile.inputStream().use { props.load(it) }
+            props.getProperty("indexFormatVersion")?.toIntOrNull() ?: 1
+        } catch (e: Exception) {
+            log.warn("Failed to read indexFormatVersion from index.meta for project {}", projectId, e)
+            1
+        }
+    }
+
+    /**
+     * Persist the current embedding dimension, model identity, and index format version to
+     * index.meta for the given project. The model identity is optional (omitted when
+     * unavailable, e.g. no active instance) for backward compatibility with the
+     * dimension-only mismatch check.
+     */
+    fun saveEmbeddingMetadata(
+        projectId: String,
+        dimension: Int,
+        modelId: String?,
+        indexFormatVersion: Int = CURRENT_INDEX_FORMAT_VERSION,
+    ) {
         val metaFile = getProjectIndexDir(projectId, createIfNotExists = true)
             .resolve("index.meta").toFile()
         try {
             val props = Properties()
             props.setProperty("embeddingDimension", dimension.toString())
             modelId?.let { props.setProperty("embeddingModelId", it) }
+            props.setProperty("indexFormatVersion", indexFormatVersion.toString())
             metaFile.outputStream().use { props.store(it, "Askimo RAG index metadata") }
         } catch (e: Exception) {
             log.warn("Failed to write index.meta for project {}", projectId, e)
@@ -139,6 +193,8 @@ object RagUtils {
         knowledgeSourcePaths: List<String> = emptyList(),
         useWebSearch: Boolean = false,
         priorityResolver: KnowledgeSourcePriorityResolver? = null,
+        embeddingModel: EmbeddingModel? = null,
+        minScoreResolver: KnowledgeSourceMinScoreResolver? = null,
     ): ContentRetriever {
         val ragConfig = AppConfig.rag
 
@@ -150,6 +206,36 @@ object RagUtils {
             null
         }
 
+        // Tier 1 (document summary index) — optional, needs embeddingModel to build its own
+        // small JVector store. Absent for server-managed collections / callers that don't pass
+        // one; HybridContentRetriever treats a null retriever as "feature disabled".
+        val documentSummaryRetriever: ContentRetriever? = if (ragConfig.documentSummaryIndexEnabled && embeddingModel != null) {
+            try {
+                val store = getDocumentSummaryStore(projectId, embeddingModel)
+                EmbeddingStoreContentRetriever.builder()
+                    .embeddingStore(store.asEmbeddingStore())
+                    .embeddingModel(embeddingModel)
+                    .maxResults(ragConfig.documentSummaryTopM)
+                    .build()
+            } catch (e: Exception) {
+                log.warn("Failed to build Tier-1 document summary retriever for project {}: {}", projectId, e.message)
+                null
+            }
+        } else {
+            null
+        }
+
+        val reranker: Reranker = when (ragConfig.reranker) {
+            RerankerMode.NONE -> NoOpReranker()
+            RerankerMode.LLM -> LLMReranker(classifierChatClient)
+        }
+
+        // MMR diversity selection (`rag.md` Section 7) needs an EmbeddingModel to re-embed
+        // candidates on its slow path — absent for callers that don't pass one (e.g.
+        // server-managed collections), in which case HybridContentRetriever degrades to plain
+        // truncation, same as the Tier-1 document-summary retriever above.
+        val mmrSelector = embeddingModel?.let { MaximalMarginalRelevanceSelector(it, ragConfig.mmrLambda) }
+
         return RAGContentProcessor(
             HybridContentRetriever(
                 vectorRetriever = retriever,
@@ -158,6 +244,13 @@ object RagUtils {
                 k = ragConfig.rankFusionConstant,
                 webRetriever = webRetriever,
                 priorityResolver = priorityResolver,
+                documentSummaryRetriever = documentSummaryRetriever,
+                documentSummaryBoostFactor = ragConfig.documentSummaryBoostFactor,
+                injectDocumentSummaries = ragConfig.injectDocumentSummaries,
+                minScoreResolver = minScoreResolver,
+                globalMinScore = ragConfig.vectorSearchMinScore,
+                reranker = reranker,
+                mmrSelector = mmrSelector,
             ),
             classifierChatClient,
             knowledgeSourcePaths,

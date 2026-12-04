@@ -16,6 +16,7 @@ import io.askimo.core.event.user.IndexingStartedEvent
 import io.askimo.core.logging.logger
 import io.askimo.core.rag.container.IndexingContainerType
 import io.askimo.core.rag.filter.FilterChain
+import io.askimo.core.rag.indexing.DocumentSummaryIndexer
 import io.askimo.core.rag.indexing.HybridIndexer
 import io.askimo.core.rag.indexing.ResourceContentProcessor
 import java.nio.file.Path
@@ -40,6 +41,7 @@ class FileChangeHandler(
     private val log = logger<FileChangeHandler>()
     private val resourceContentProcessor = ResourceContentProcessor(appContext)
     private val batchIndexer = HybridIndexer(embeddingStore, embeddingModel, containerId)
+    private val documentSummaryIndexer = DocumentSummaryIndexer(containerId, embeddingModel, appContext)
 
     private val filterChain: FilterChain = FilterChain.DEFAULT
 
@@ -56,6 +58,7 @@ class FileChangeHandler(
             log.debug("Path deleted: {}, removing from index...", filePath.fileName)
             batchIndexer.removeDirectoryFromIndex(filePath)
             batchIndexer.removeFileFromIndex(filePath)
+            documentSummaryIndexer.removeFile(filePath)
             EventBus.emit(
                 FileRemovedFromIndexEvent(
                     containerId = containerId,
@@ -151,6 +154,10 @@ class FileChangeHandler(
     /**
      * Re-index a file. Returns `true` if the file was (re-)indexed successfully or
      * intentionally skipped (e.g. blank/no extractable content), `false` if an error occurred.
+     *
+     * Delegates to [ResourceContentProcessor.createSegmentsForFile] — the same facade the local
+     * coordinators use — instead of duplicating its text-vs-line-aware chunking branch, so the
+     * two paths can never drift out of sync.
      */
     private suspend fun reindexFile(filePath: Path): Boolean {
         if (!filePath.exists()) {
@@ -161,64 +168,23 @@ class FileChangeHandler(
         try {
             batchIndexer.removeFileFromIndex(filePath)
 
-            val text = resourceContentProcessor.extractTextFromFile(filePath) ?: return true
+            val fullText = resourceContentProcessor.extractTextFromFile(filePath)
+            val documentSummary = fullText?.let { documentSummaryIndexer.indexIfEnabled(filePath, it) }
 
-            if (text.isBlank()) {
-                log.debug("Skipping re-index of file with blank content: {}", filePath.fileName)
+            // Reuse the already-extracted text instead of re-extracting (avoids a second
+            // Tika parse per file); falls back to null rather than re-attempting extraction.
+            val segments = fullText?.let { resourceContentProcessor.createSegmentsForFile(filePath, it, documentSummary) }
+            if (segments.isNullOrEmpty()) {
+                log.debug("No valid chunks created for file: {}", filePath.fileName)
                 return true
             }
 
-            // Check if this is a text file where line numbers are meaningful
-            val isTextFile = resourceContentProcessor.isTextFile(filePath)
-
-            if (isTextFile) {
-                // For text files, use line-aware chunking
-                val chunksWithLineNumbers = resourceContentProcessor.chunkTextWithLineNumbers(text)
-
-                if (chunksWithLineNumbers.isEmpty()) {
-                    log.debug("No valid chunks created for file: {}", filePath.fileName)
-                    return true
-                }
-
-                for ((idx, chunkData) in chunksWithLineNumbers.withIndex()) {
-                    val segment = resourceContentProcessor.createTextSegmentWithMetadata(
-                        chunk = chunkData.text,
-                        filePath = filePath,
-                        chunkIndex = idx,
-                        totalChunks = chunksWithLineNumbers.size,
-                        startLine = chunkData.startLine,
-                        endLine = chunkData.endLine,
-                    )
-
-                    batchIndexer.addSegmentToBatch(segment, filePath)
-                }
-
-                batchIndexer.flushRemainingSegments()
-
-                log.debug("Re-indexed {} ({} chunks, lines tracked)", filePath.fileName, chunksWithLineNumbers.size)
-            } else {
-                val chunks = resourceContentProcessor.chunkText(text)
-
-                if (chunks.isEmpty()) {
-                    log.debug("No valid chunks created for file: {}", filePath.fileName)
-                    return true
-                }
-
-                for ((idx, chunk) in chunks.withIndex()) {
-                    val segment = resourceContentProcessor.createTextSegmentWithMetadata(
-                        chunk = chunk,
-                        filePath = filePath,
-                        chunkIndex = idx,
-                        totalChunks = chunks.size,
-                    )
-
-                    batchIndexer.addSegmentToBatch(segment, filePath)
-                }
-
-                batchIndexer.flushRemainingSegments()
-
-                log.debug("Re-indexed {} ({} chunks)", filePath.fileName, chunks.size)
+            for (segment in segments) {
+                batchIndexer.addSegmentToBatch(segment.clean, filePath, segment.embedInput)
             }
+            batchIndexer.flushRemainingSegments()
+
+            log.debug("Re-indexed {} ({} chunks)", filePath.fileName, segments.size)
             return true
         } catch (e: Exception) {
             log.error("Failed to re-index file {}", filePath.fileName, e)

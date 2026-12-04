@@ -10,8 +10,8 @@ import dev.langchain4j.rag.content.Content
 import dev.langchain4j.rag.content.retriever.ContentRetriever
 import dev.langchain4j.rag.query.Query
 import io.askimo.core.logging.logger
-import org.apache.lucene.analysis.standard.StandardAnalyzer
 import org.apache.lucene.index.DirectoryReader
+import org.apache.lucene.queryparser.classic.MultiFieldQueryParser
 import org.apache.lucene.queryparser.classic.QueryParser
 import org.apache.lucene.search.IndexSearcher
 import org.apache.lucene.store.Directory
@@ -35,7 +35,7 @@ class LuceneKeywordRetriever(
 ) : ContentRetriever {
 
     private val log = logger<LuceneKeywordRetriever>()
-    private val analyzer = StandardAnalyzer()
+    private val analyzer = CodeAwareAnalyzer()
     private val directory: Directory
 
     private val indexPath: Path
@@ -61,7 +61,11 @@ class LuceneKeywordRetriever(
         return try {
             DirectoryReader.open(directory).use { reader ->
                 val searcher = IndexSearcher(reader)
-                val queryParser = QueryParser(LuceneIndexer.FIELD_CONTENT, analyzer)
+                // Boost file_name matches over body matches — a query
+                // term found in the file name is a stronger relevance signal than one buried
+                // in the content.
+                val boosts = linkedMapOf(LuceneIndexer.FIELD_CONTENT to 1.0f, LuceneIndexer.FIELD_FILE_NAME to 2.5f)
+                val queryParser = MultiFieldQueryParser(boosts.keys.toTypedArray(), analyzer, boosts)
 
                 val normalizedQuery = QueryParser.escape(query.text())
                 val luceneQuery = queryParser.parse(normalizedQuery)

@@ -25,6 +25,7 @@ import io.askimo.core.db.sqldelight.Agent_run_history
 import io.askimo.core.db.sqldelight.Chat_directives
 import io.askimo.core.db.sqldelight.Chat_messages
 import io.askimo.core.db.sqldelight.Chat_sessions
+import io.askimo.core.db.sqldelight.Document_summaries
 import io.askimo.core.db.sqldelight.File_attachments
 import io.askimo.core.db.sqldelight.File_segments
 import io.askimo.core.db.sqldelight.Index_file_state
@@ -97,6 +98,9 @@ class DatabaseManager private constructor(
             created_atAdapter = InstantColumnAdapter,
         ),
         file_segmentsAdapter = File_segments.Adapter(
+            created_atAdapter = InstantColumnAdapter,
+        ),
+        document_summariesAdapter = Document_summaries.Adapter(
             created_atAdapter = InstantColumnAdapter,
         ),
         index_file_stateAdapter = Index_file_state.Adapter(

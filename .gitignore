@@ -34,3 +34,4 @@ certificate*.txt
 .java-version
 .agents
 AGENTS.md
+rag.md

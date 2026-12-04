@@ -111,13 +111,13 @@ data class IndexingConfig(
     val supportedExtensions: Set<String> = setOf(
         "java", "kt", "kts", "py", "js", "ts", "jsx", "tsx", "go", "rs", "c", "cpp", "h", "hpp",
         "cs", "rb", "php", "swift", "scala", "groovy", "sh", "bash", "yaml", "yml", "json", "xml",
-        "md", "txt", "gradle", "properties", "toml", "pdf",
+        "md", "txt", "gradle", "properties", "toml", "pdf", "docx", "xlsx", "pptx",
     ),
     @field:JsonDeserialize(using = CommaSeparatedSetDeserializer::class)
     val binaryExtensions: Set<String> = setOf(
         "png", "jpg", "jpeg", "gif", "svg", "ico", "webp", "bmp", "mp4", "avi", "mov", "mkv",
         "mp3", "wav", "ogg", "flac", "zip", "tar", "gz", "7z", "rar", "exe", "dll", "so", "dylib",
-        "bin", "db", "sqlite", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "ttf", "otf", "woff",
+        "bin", "db", "sqlite", "doc", "xls", "ppt", "ttf", "otf", "woff",
         "woff2", "class", "jar", "pyc", "icns",
     ),
     @field:JsonDeserialize(using = CommaSeparatedSetDeserializer::class)
@@ -204,6 +204,8 @@ data class IndexingConfig(
     val commonExcludes: Set<String> = setOf(
         ".git/", ".svn/", ".hg/", ".idea/", ".vscode/", ".DS_Store",
         "*.log", "*.tmp", "*.temp", "*.swp", "*.bak", ".history/",
+        ".venv/", "__pycache__/", ".pytest_cache/", ".mypy_cache/",
+        ".ruff_cache/", ".tox/", ".nox/", ".nyc_output/", ".terraform/",
     ),
 )
 
@@ -403,7 +405,37 @@ data class RagConfig(
     val useAbsolutePathInCitations: Boolean = true,
     /** How to format source citations in RAG responses (MINIMAL, COMPACT, DETAILED) */
     val citationStyle: MetadataAwareContentInjector.CitationStyle = MetadataAwareContentInjector.CitationStyle.COMPACT,
+    /** Tier 1 (Document Summary Index) on by default — cheap, one LLM call per document. */
+    val documentSummaryIndexEnabled: Boolean = true,
+    /** Multiplicative chunk-priority boost for chunks whose document matches a Tier-1 candidate. */
+    val documentSummaryBoostFactor: Double = 1.3,
+    /** How many candidate documents Tier 1's own retrieval step returns. */
+    val documentSummaryTopM: Int = 6,
+    /** Also show the top Tier-1 summaries as extra context, not just use them to boost chunks. */
+    val injectDocumentSummaries: Boolean = true,
+    /** LLM-summary contextual chunk-prefix toggle (consumes the Tier-1 DocumentSummarizer). Off by
+     *  default — adds indexing-time latency/cost; the free heuristic prefix is always on. */
+    val contextualChunkSummaries: Boolean = false,
+    /** Ask the RAG intent classifier for PARAPHRASE/DOC_STYLE query rewrites alongside the
+     *  RAG/SEARCH/SKIP routing decision, then search with all variants. No extra LLM call —
+     *  reuses the existing classification response. */
+    val queryExpansionEnabled: Boolean = true,
+    /** Max number of extra query variants (beyond the original) used per RAG-routed query. */
+    val queryExpansionVariants: Int = 2,
+    /** Optional reranking stage applied after RRF fusion. Off by default — [RerankerMode.LLM]
+     *  adds one more LLM round-trip per RAG-routed query. */
+    val reranker: RerankerMode = RerankerMode.NONE,
+    /** MMR-based diversity selection as the final retrieval step, reducing redundant near-duplicate
+     *  chunks in the result set. On by default — free in the common case (fast path skips
+     *  re-embedding when every candidate is already from a distinct file), only pays an extra
+     *  small batch-embedding call on the mixed-file-origin slow path. */
+    val diversitySelectionEnabled: Boolean = true,
+    /** MMR relevance-vs-diversity tradeoff in `[0, 1]`: 1.0 = pure relevance, 0.0 = pure diversity. */
+    val mmrLambda: Double = 0.7,
 )
+
+/** Reranking strategy applied to RRF-fused candidates. */
+enum class RerankerMode { NONE, LLM }
 
 /**
  * Minimum allowed value (in seconds) for [ModelsConfig.requestTimeoutInSeconds].
@@ -1178,10 +1210,10 @@ object AppConfig {
         indexing:
           max_file_bytes: 5000000
           concurrent_indexing_threads: 3
-          supported_extensions: java,kt,kts,py,js,ts,jsx,tsx,go,rs,c,cpp,h,hpp,cs,rb,php,swift,scala,groovy,sh,bash,yaml,yml,json,xml,md,txt,gradle,properties,toml,pdf
-          binary_extensions: png,jpg,jpeg,gif,svg,ico,webp,bmp,mp4,avi,mov,mkv,mp3,wav,ogg,flac,zip,tar,gz,7z,rar,exe,dll,so,dylib,bin,db,sqlite,doc,docx,xls,xlsx,ppt,pptx,ttf,otf,woff,woff2,class,jar,pyc,icns
+          supported_extensions: java,kt,kts,py,js,ts,jsx,tsx,go,rs,c,cpp,h,hpp,cs,rb,php,swift,scala,groovy,sh,bash,yaml,yml,json,xml,md,txt,gradle,properties,toml,pdf,docx,xlsx,pptx
+          binary_extensions: png,jpg,jpeg,gif,svg,ico,webp,bmp,mp4,avi,mov,mkv,mp3,wav,ogg,flac,zip,tar,gz,7z,rar,exe,dll,so,dylib,bin,db,sqlite,doc,xls,ppt,ttf,otf,woff,woff2,class,jar,pyc,icns
           exclude_file_names: .DS_Store,Thumbs.db,desktop.ini,package-lock.json,yarn.lock,pnpm-lock.yaml,poetry.lock,Gemfile.lock,.project,.classpath,.factorypath
-          common_excludes: .git/,.svn/,.hg/,.idea/,.vscode/,.DS_Store,*.log,*.tmp,*.temp,*.swp,*.bak,.history/
+          common_excludes: .git/,.svn/,.hg/,.idea/,.vscode/,.DS_Store,*.log,*.tmp,*.temp,*.swp,*.bak,.history/,.venv/,__pycache__/,.pytest_cache/,.mypy_cache/,.ruff_cache/,.tox/,.nox/,.nyc_output/,.terraform/
           filters:
             gitignore: true
             dockerignore: false
@@ -1829,6 +1861,22 @@ object AppConfig {
             config.copy(citationStyle = newStyle)
         }
 
+        "queryExpansionEnabled" -> config.copy(queryExpansionEnabled = value as Boolean)
+
+        "queryExpansionVariants" -> config.copy(queryExpansionVariants = value as Int)
+
+        "reranker" -> {
+            val newMode = when (value) {
+                is RerankerMode -> value
+                else -> runCatching { RerankerMode.valueOf(value.toString()) }.getOrElse { config.reranker }
+            }
+            config.copy(reranker = newMode)
+        }
+
+        "diversitySelectionEnabled" -> config.copy(diversitySelectionEnabled = value as Boolean)
+
+        "mmrLambda" -> config.copy(mmrLambda = (value as Number).toDouble())
+
         else -> config
     }
 
@@ -1955,6 +2003,7 @@ object AppConfig {
         "supportedExtensions" -> config.copy(supportedExtensions = value as Set<String>)
         "excludeFileNames" -> config.copy(excludeFileNames = value as Set<String>)
         "binaryExtensions" -> config.copy(binaryExtensions = value as Set<String>)
+        "commonExcludes" -> config.copy(commonExcludes = value as Set<String>)
         else -> config
     }
 

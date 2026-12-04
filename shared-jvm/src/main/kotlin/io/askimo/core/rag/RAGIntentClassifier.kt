@@ -8,6 +8,7 @@ import dev.langchain4j.data.message.AiMessage
 import dev.langchain4j.data.message.ChatMessage
 import dev.langchain4j.data.message.SystemMessage
 import dev.langchain4j.data.message.UserMessage
+import io.askimo.core.config.AppConfig
 import io.askimo.core.logging.logger
 import io.askimo.core.providers.ChatClient
 import kotlinx.coroutines.withTimeout
@@ -21,6 +22,24 @@ import kotlin.time.Duration.Companion.milliseconds
  * - [SKIP]   – no retrieval needed; answer directly
  */
 enum class RAGIntent { RAG, SEARCH, SKIP }
+
+/**
+ * Result of [RAGIntentClassifier.classify]: the routing decision plus, when [intent] is
+ * [RAGIntent.RAG] and query expansion is enabled (`rag.md` Section 5), up to two additional
+ * query rewrites extracted from the same classification response (no extra LLM call):
+ *
+ * @property paraphrase Same question, reworded with different vocabulary (synonym/terminology
+ *   mismatch, e.g. "retry logic" ↔ "backoff policy").
+ * @property docStyle Declarative, heading/summary-style rewrite of the query's topic — the way
+ *   a document heading or the Section 1b document summary would describe it, dropping question
+ *   framing (HyDE/Query2Doc-style). Both are `null` when absent, disabled, or the model didn't
+ *   produce one (tolerated, not an error).
+ */
+data class RagClassification(
+    val intent: RAGIntent,
+    val paraphrase: String? = null,
+    val docStyle: String? = null,
+)
 
 /**
  * Determines how to retrieve project context for the user's message.
@@ -38,31 +57,67 @@ class RAGIntentClassifier(
     }
 
     /**
-     * Classifies the retrieval intent for [userMessage].
+     * Classifies the retrieval intent for [userMessage], and — when query expansion is enabled
+     * (`AppConfig.rag.queryExpansionEnabled`) and the intent is [RAGIntent.RAG] — extracts the
+     * additional PARAPHRASE/DOC_STYLE query rewrites from the same response (`rag.md` Section 5).
      *
      * @param userMessage            The current user message.
      * @param conversationHistory    Recent conversation context.
      * @param knowledgeSourcePaths   Searchable root paths from the active project (used to inform SEARCH routing).
-     * @return [RAGIntent] routing decision.
+     * @return [RagClassification] routing decision plus optional query rewrites.
      */
     suspend fun classify(
         userMessage: String,
         conversationHistory: List<ChatMessage>,
         knowledgeSourcePaths: List<String> = emptyList(),
-    ): RAGIntent = try {
+    ): RagClassification = try {
         val prompt = buildPrompt(userMessage, conversationHistory, knowledgeSourcePaths)
 
         val response = withTimeout(CLASSIFICATION_TIMEOUT_MS.milliseconds) {
             classifierChatClient.sendMessage(prompt)
         }
 
-        val intent = parseIntent(response)
+        val result = parseClassification(response)
 
-        log.debug("RAG Classification: $intent (response: $response)")
-        intent
+        log.debug("RAG Classification: ${result.intent} (response: $response)")
+        result
     } catch (e: Exception) {
         log.warn("Intent classification failed: ${e.message}. Defaulting to RAG", e)
-        RAGIntent.RAG
+        RagClassification(RAGIntent.RAG)
+    }
+
+    /**
+     * Parses the classifier's full response into a [RagClassification]: the intent (tolerating
+     * both the new `INTENT: <word>` labeled line and the legacy bare-word format — see
+     * [parseIntent]), plus `PARAPHRASE:`/`DOC_STYLE:` labeled lines when present. Never throws —
+     * any missing/malformed piece simply resolves to `null` (or [RAGIntent.RAG] for the intent).
+     */
+    private fun parseClassification(response: String): RagClassification {
+        val lines = response.lines()
+        val intentLine = lines.firstOrNull { it.trim().uppercase().startsWith("INTENT:") }
+        val intent = if (intentLine != null) {
+            parseIntent(intentLine.substringAfter(":"))
+        } else {
+            parseIntent(response)
+        }
+
+        // Rewrites are only meaningful for RAG-routed queries — a model occasionally echoing
+        // them alongside SEARCH/SKIP (it shouldn't, per the prompt) is ignored rather than
+        // surfaced, since nothing downstream consumes them for those intents anyway.
+        if (intent != RAGIntent.RAG) return RagClassification(intent)
+
+        return RagClassification(
+            intent = intent,
+            paraphrase = extractLabeledLine(lines, "PARAPHRASE"),
+            docStyle = extractLabeledLine(lines, "DOC_STYLE"),
+        )
+    }
+
+    /** Finds the first line starting with `"$label:"` (case-insensitive) and returns its
+     *  trimmed value, or `null` if absent/blank. */
+    private fun extractLabeledLine(lines: List<String>, label: String): String? {
+        val line = lines.firstOrNull { it.trim().uppercase().startsWith("$label:") } ?: return null
+        return line.substringAfter(":").trim().takeIf { it.isNotBlank() }
     }
 
     /**
@@ -135,6 +190,25 @@ class RAGIntentClassifier(
                 knowledgeSourcePaths.joinToString("\n") { "- $it" } + "\n"
         }
 
+        val responseInstructions = if (AppConfig.rag.queryExpansionEnabled) {
+            """
+            Respond in this format:
+            INTENT: <RAG, SEARCH, or SKIP>
+            If classifying as RAG, also provide:
+            PARAPHRASE: <same question, reworded with different terminology>
+            DOC_STYLE: <rewrite as a short declarative phrase, the way a document heading or
+                       summary would describe this topic — no question words, no "I"/"you">
+
+            Example:
+            Message: "How do I handle my account payments?"
+            INTENT: RAG
+            PARAPHRASE: What is the process for managing payments on my account?
+            DOC_STYLE: Payment processing steps for account holders
+            """.trimIndent()
+        } else {
+            "Respond with exactly one word: RAG, SEARCH, or SKIP"
+        }
+
         return """
             You are a retrieval router. Classify how to retrieve context for the user's message.
 
@@ -151,7 +225,8 @@ class RAGIntentClassifier(
             SKIP when:
             - Casual chat, greetings, thanks ("ok", "got it", "thanks")
             - Pure math or logic ("calculate", "sort", "convert")
-            - General programming knowledge not specific to this project ("what is a HashMap?")
+            - Universally known concepts any engineer/user would know regardless of project
+              ("what is a HashMap?", "what is a design pattern?", "explain what a coroutine is")
             - Modifying, summarizing, or reformatting the AI's previous response
             - The answer was clearly given in the last 2 AI turns above
             - Creative writing, jokes, unrelated tasks
@@ -169,6 +244,9 @@ class RAGIntentClassifier(
             - "What configuration does X use?"
             - "Explain [concept in the project]"
             - Any question where the answer requires understanding context, not just finding text
+            - The message uses a specific named term, feature, or product (e.g. "sales ready
+              product") that is NOT universal/dictionary knowledge — treat unfamiliar jargon as
+              likely project-specific even when no project/context name is mentioned explicitly
 
             Examples:
             Message: "How does the payment service handle retries?" → RAG
@@ -181,8 +259,9 @@ class RAGIntentClassifier(
             Message: "What does OrderService.process() do?" → RAG
             Message: "Which files use @Transactional?" → SEARCH
             Message: "Explain what a coroutine is" → SKIP
+            Message: "Explain me what is the sales ready product" → RAG
 
-            Respond with exactly one word: RAG, SEARCH, or SKIP
+            $responseInstructions
         """.trimIndent()
     }
 

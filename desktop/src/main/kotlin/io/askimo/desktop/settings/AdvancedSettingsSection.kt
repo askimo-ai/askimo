@@ -391,6 +391,16 @@ private fun ragConfigurationSection() {
                 },
             )
 
+            // Common Excludes
+            AppComponents.settingsStringSetField(
+                label = stringResource("settings.rag.indexing.common.excludes"),
+                hint = stringResource("settings.rag.indexing.common.excludes.hint"),
+                value = AppConfig.indexing.commonExcludes,
+                onValueChange = { newValue ->
+                    AppConfig.updateField("indexing.commonExcludes", newValue)
+                },
+            )
+
             // Embedding Batch Size
             AppComponents.settingsLongField(
                 label = stringResource("settings.rag.indexing.embedding.batch.size"),

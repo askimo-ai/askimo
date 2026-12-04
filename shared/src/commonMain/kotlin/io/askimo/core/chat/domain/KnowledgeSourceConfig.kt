@@ -31,6 +31,15 @@ sealed class KnowledgeSourceConfig {
      * leaves ranking unchanged, so JSON stored before this field existed decodes as-is.
      */
     abstract val priority: KnowledgeSourcePriority
+
+    /**
+     * Per-source override for the vector-search relevance cutoff (see
+     * `HybridContentRetriever`/`KnowledgeSourceMinScoreResolver`). `null` (the default) means
+     * "use `RagConfig.vectorSearchMinScore`" — the global default — so JSON stored before this
+     * field existed decodes as-is. Only applies to the vector-search leg; keyword/BM25 and web
+     * results have no comparable 0-1 score and are unaffected.
+     */
+    abstract val minScoreOverride: Double?
 }
 
 /**
@@ -70,6 +79,13 @@ fun KnowledgeSourceConfig.withPriority(priority: KnowledgeSourcePriority): Knowl
     is UrlKnowledgeSourceConfig -> copy(priority = priority)
 }
 
+/** Returns a copy of this source with [minScoreOverride] replaced, keeping its concrete type. */
+fun KnowledgeSourceConfig.withMinScoreOverride(minScoreOverride: Double?): KnowledgeSourceConfig = when (this) {
+    is LocalFoldersKnowledgeSourceConfig -> copy(minScoreOverride = minScoreOverride)
+    is LocalFilesKnowledgeSourceConfig -> copy(minScoreOverride = minScoreOverride)
+    is UrlKnowledgeSourceConfig -> copy(minScoreOverride = minScoreOverride)
+}
+
 /**
  * Configuration for local folder knowledge sources.
  * Folders are watched for changes, unless [watchForChanges] is disabled.
@@ -90,6 +106,7 @@ data class LocalFoldersKnowledgeSourceConfig(
     val watchForChanges: Boolean = true,
     override val config: Map<String, String> = emptyMap(),
     override val priority: KnowledgeSourcePriority = KnowledgeSourcePriority.NORMAL,
+    override val minScoreOverride: Double? = null,
 ) : KnowledgeSourceConfig()
 
 /**
@@ -106,6 +123,7 @@ data class LocalFilesKnowledgeSourceConfig(
     override val resourceIdentifier: String,
     override val config: Map<String, String> = emptyMap(),
     override val priority: KnowledgeSourcePriority = KnowledgeSourcePriority.NORMAL,
+    override val minScoreOverride: Double? = null,
 ) : KnowledgeSourceConfig()
 
 /**
@@ -125,6 +143,7 @@ data class UrlKnowledgeSourceConfig(
     override val resourceIdentifier: String,
     override val config: Map<String, String> = emptyMap(),
     override val priority: KnowledgeSourcePriority = KnowledgeSourcePriority.NORMAL,
+    override val minScoreOverride: Double? = null,
 ) : KnowledgeSourceConfig()
 
 /**

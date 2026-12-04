@@ -138,6 +138,7 @@ tika-parser-microsoft = { module = "org.apache.tika:tika-parser-microsoft-module
 lucene-core = { module = "org.apache.lucene:lucene-core", version.ref = "lucene" }
 lucene-queryparser = { module = "org.apache.lucene:lucene-queryparser", version.ref = "lucene" }
 lucene-backward-codecs = { module = "org.apache.lucene:lucene-backward-codecs", version.ref = "lucene" }
+lucene-analysis-common = { module = "org.apache.lucene:lucene-analysis-common", version.ref = "lucene" }
 
 # SQLDelight
 sqldelight-runtime = { module = "app.cash.sqldelight:runtime", version.ref = "sqldelight" }
@@ -179,7 +180,8 @@ langchain4j = [
 lucene = [
     "lucene-core",
     "lucene-queryparser",
-    "lucene-backward-codecs"
+    "lucene-backward-codecs",
+    "lucene-analysis-common"
 ]
 
 jackson = [

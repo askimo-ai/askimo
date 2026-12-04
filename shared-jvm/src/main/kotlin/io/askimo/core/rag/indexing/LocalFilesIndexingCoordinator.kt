@@ -144,7 +144,12 @@ class LocalFilesIndexingCoordinator(
                 return true
             }
 
-            val segments = resourceContentProcessor.createSegmentsForFile(filePath)
+            val fullText = resourceContentProcessor.extractTextFromFile(filePath)
+            val documentSummary = fullText?.let { documentSummaryIndexer.indexIfEnabled(filePath, it) }
+
+            // Reuse the already-extracted text instead of re-extracting (avoids a second
+            // Tika parse per file); falls back to null rather than re-attempting extraction.
+            val segments = fullText?.let { resourceContentProcessor.createSegmentsForFile(filePath, it, documentSummary) }
 
             if (segments == null) {
                 log.debug("Skipping file with no extractable content: {}", filePath.fileName)
@@ -164,7 +169,7 @@ class LocalFilesIndexingCoordinator(
 
             log.debug("Start indexing {} ({} chunks)", filePath.fileName, segments.size)
             for ((index, segment) in segments.withIndex()) {
-                if (!hybridIndexer.addSegmentToBatch(segment, filePath)) {
+                if (!hybridIndexer.addSegmentToBatch(segment.clean, filePath, segment.embedInput)) {
                     return false
                 }
                 val processedChunks = index + 1

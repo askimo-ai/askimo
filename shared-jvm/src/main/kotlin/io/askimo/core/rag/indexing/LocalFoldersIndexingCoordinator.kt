@@ -119,7 +119,10 @@ class LocalFoldersIndexingCoordinator(
                     val deletedPaths = stateManager.getStoredPaths() - currentPathSet
                     if (deletedPaths.isNotEmpty()) {
                         log.info("Detected ${deletedPaths.size} deleted files, removing from index...")
-                        deletedPaths.forEach { hybridIndexer.removeFileFromIndex(Path.of(it)) }
+                        deletedPaths.forEach {
+                            hybridIndexer.removeFileFromIndex(Path.of(it))
+                            documentSummaryIndexer.removeFile(Path.of(it))
+                        }
                         stateManager.removeFilePaths(deletedPaths)
                     }
                 }
@@ -192,7 +195,13 @@ class LocalFoldersIndexingCoordinator(
                 hybridIndexer.removeFileFromIndex(filePath)
             }
 
-            val segments = resourceContentProcessor.createSegmentsForFile(filePath)
+            val fullText = resourceContentProcessor.extractTextFromFile(filePath)
+            val documentSummary = fullText?.let { documentSummaryIndexer.indexIfEnabled(filePath, it) }
+
+            // Reuse the already-extracted text instead of re-extracting (avoids a second
+            // Tika parse per file); falls back to the path-only overload if extraction failed,
+            // which will also return null rather than re-attempting extraction.
+            val segments = fullText?.let { resourceContentProcessor.createSegmentsForFile(filePath, it, documentSummary) }
 
             if (segments == null) {
                 log.warn("Skipping file with no extractable content: {}", filePath.pathString)
@@ -213,7 +222,7 @@ class LocalFoldersIndexingCoordinator(
             onFileChunksReady(filePath, segments.size)
 
             for ((index, segment) in segments.withIndex()) {
-                if (!hybridIndexer.addSegmentToBatch(segment, filePath)) {
+                if (!hybridIndexer.addSegmentToBatch(segment.clean, filePath, segment.embedInput)) {
                     cancelled = true
                     return
                 }

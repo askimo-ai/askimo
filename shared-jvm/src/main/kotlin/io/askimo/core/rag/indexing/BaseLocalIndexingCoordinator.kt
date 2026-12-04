@@ -43,6 +43,7 @@ abstract class BaseLocalIndexingCoordinator<T : KnowledgeSourceConfig>(
     protected val resourceContentProcessor = ResourceContentProcessor(appContext)
     protected val stateManager = IndexStateManager(containerId, stateManagerScope, resourceId)
     protected val hybridIndexer = HybridIndexer(embeddingStore, embeddingModel, containerId)
+    protected val documentSummaryIndexer = DocumentSummaryIndexer(containerId, embeddingModel, appContext)
 
     private val _progress = MutableStateFlow(IndexProgress())
     override val progress: StateFlow<IndexProgress> = _progress
@@ -213,6 +214,7 @@ abstract class BaseLocalIndexingCoordinator<T : KnowledgeSourceConfig>(
         try {
             for (absoluteFilePath in deletedFiles) {
                 hybridIndexer.removeFileFromIndex(Path.of(absoluteFilePath))
+                documentSummaryIndexer.removeFile(Path.of(absoluteFilePath))
                 log.debug("Removed deleted file from index: $absoluteFilePath")
             }
         } catch (e: Exception) {
@@ -230,6 +232,7 @@ abstract class BaseLocalIndexingCoordinator<T : KnowledgeSourceConfig>(
     override fun clearAll() {
         try {
             hybridIndexer.removeDirectoryFromIndex(Path.of(stateManager.resourceId))
+            documentSummaryIndexer.removeDirectory(Path.of(stateManager.resourceId))
         } catch (e: Exception) {
             log.error("Failed to clear hybrid index for resource ${stateManager.resourceId} in project $containerId", e)
         }
