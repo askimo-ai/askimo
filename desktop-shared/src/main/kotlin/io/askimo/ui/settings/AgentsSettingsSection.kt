@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.askimo.core.AppConstants.DOMAIN
 import io.askimo.core.agent.ExternalAgentLoader
+import io.askimo.core.agent.PopularSkillRepos
 import io.askimo.core.agent.SkillExporter
 import io.askimo.core.agent.SkillImporter
 import io.askimo.core.agent.domain.SkillDefinition
@@ -151,6 +152,7 @@ fun agentsSettingsSection() {
     var showAddFolderDialog by remember { mutableStateOf(false) }
     var addItemParentPath by remember { mutableStateOf("") }
     var showExportDialog by remember { mutableStateOf(false) }
+    var prefillGitHubRepoUrl by remember { mutableStateOf("") }
 
     Row(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -167,6 +169,14 @@ fun agentsSettingsSection() {
                     refresh()
                 },
                 hasSkills = tree.isNotEmpty(),
+                onImportPopularRepo = { repoUrl ->
+                    prefillGitHubRepoUrl = repoUrl
+                    showImportGitHubDialog = true
+                },
+                onNavigateHome = {
+                    selectedSkill = null
+                    selectedLeaf = null
+                },
             )
         }
 
@@ -364,11 +374,16 @@ fun agentsSettingsSection() {
                 onDismiss = {
                     importSuccessMessage = null
                     showImportGitHubDialog = false
+                    prefillGitHubRepoUrl = ""
                 },
             )
         } else {
             importFromGitHubDialog(
-                onDismiss = { showImportGitHubDialog = false },
+                initialRepoUrl = prefillGitHubRepoUrl,
+                onDismiss = {
+                    showImportGitHubDialog = false
+                    prefillGitHubRepoUrl = ""
+                },
                 onImported = { message ->
                     importSuccessMessage = message
                     refresh()
@@ -417,6 +432,8 @@ private fun skillsMainContent(
     onSaveSkill: (relativePath: String, content: String) -> Unit,
     onSaveFile: (absolutePath: Path, content: String) -> Unit,
     hasSkills: Boolean,
+    onImportPopularRepo: (String) -> Unit = {},
+    onNavigateHome: () -> Unit = {},
 ) {
     val scrollState = rememberScrollState()
 
@@ -493,6 +510,32 @@ private fun skillsMainContent(
 
                 HorizontalDivider()
 
+                if (selectedSkill != null || selectedLeaf != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                    ) {
+                        Text(
+                            text = stringResource("settings.agents.breadcrumb.home"),
+                            style = AppTextStyles.caption,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable(onClick = onNavigateHome)
+                                .pointerHoverIcon(PointerIcon.Hand),
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = AppTextStyles.secondaryContent,
+                        )
+                        Text(
+                            text = selectedSkill?.name ?: selectedLeaf?.name ?: "",
+                            style = AppTextStyles.caption,
+                        )
+                    }
+                }
+
                 if (selectedSkill == null && selectedLeaf == null) {
                     if (!hasSkills) {
                         // Directory info card — only shown on empty state
@@ -534,9 +577,9 @@ private fun skillsMainContent(
                                 }
                             }
                         }
-                        skillsMainEmptyState()
+                        skillsMainEmptyState(onImportPopularRepo = onImportPopularRepo)
                     } else {
-                        skillsMainSelectPrompt()
+                        skillsMainSelectPrompt(onImportPopularRepo = onImportPopularRepo)
                     }
                 } else if (selectedSkill != null) {
                     skillEditorContent(
@@ -561,7 +604,7 @@ private fun skillsMainContent(
 }
 
 @Composable
-private fun skillsMainSelectPrompt() {
+private fun skillsMainSelectPrompt(onImportPopularRepo: (String) -> Unit = {}) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -582,12 +625,15 @@ private fun skillsMainSelectPrompt() {
                 text = stringResource("settings.agents.select.prompt"),
                 style = AppTextStyles.bodySecondary,
             )
+
+            Spacer(Modifier.height(Spacing.large))
+            popularSkillReposList(onImportPopularRepo = onImportPopularRepo)
         }
     }
 }
 
 @Composable
-private fun skillsMainEmptyState() {
+private fun skillsMainEmptyState(onImportPopularRepo: (String) -> Unit = {}) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -612,6 +658,62 @@ private fun skillsMainEmptyState() {
                 text = stringResource("settings.agents.empty.hint"),
                 style = AppTextStyles.caption,
             )
+
+            Spacer(Modifier.height(Spacing.large))
+            popularSkillReposList(onImportPopularRepo = onImportPopularRepo)
+        }
+    }
+}
+
+/**
+ * Shared list of built-in [PopularSkillRepos] suggestions shown in both
+ * [skillsMainEmptyState] (no skills imported yet) and [skillsMainSelectPrompt]
+ * (skills already exist, but none selected) so the shortcut stays visible either way.
+ */
+@Composable
+private fun popularSkillReposList(onImportPopularRepo: (String) -> Unit) {
+    Text(
+        text = stringResource("settings.agents.import.github.popular"),
+        style = AppTextStyles.fieldLabel,
+    )
+    Column(
+        modifier = Modifier.widthIn(max = 480.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.small),
+    ) {
+        PopularSkillRepos.all.forEach { repo ->
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = AppColors.surfaceColor(AppColors.Elevation.RAISED),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Spacing.medium, vertical = Spacing.small),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.micro),
+                    ) {
+                        Text(
+                            text = repo.name,
+                            style = AppTextStyles.itemTitle,
+                        )
+                        Text(
+                            text = stringResource(repo.descriptionKey),
+                            style = AppTextStyles.caption,
+                        )
+                    }
+                    secondaryButton(
+                        onClick = { onImportPopularRepo(repo.url) },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    ) {
+                        Text(stringResource("settings.agents.import.github.button"))
+                    }
+                }
+            }
         }
     }
 }
@@ -1674,10 +1776,11 @@ private fun newSkillInFolderDialog(
 private fun importFromGitHubDialog(
     onDismiss: () -> Unit,
     onImported: (message: String) -> Unit,
+    initialRepoUrl: String = "",
 ) {
     val scope = rememberCoroutineScope()
     val importSuccessTemplate = stringResource("settings.agents.import.success.message")
-    var repoUrl by remember { mutableStateOf("") }
+    var repoUrl by remember { mutableStateOf(initialRepoUrl) }
     var isImporting by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -1690,6 +1793,7 @@ private fun importFromGitHubDialog(
                     text = stringResource("settings.agents.import.github.description"),
                     style = AppTextStyles.caption,
                 )
+
                 appOutlinedTextField(
                     value = repoUrl,
                     onValueChange = {
