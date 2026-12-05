@@ -981,8 +981,10 @@ class RagIndexer(
      * avoiding duplicate initialization. Shares duplicate-prevention logic with
      * handleReIndexRequest to prevent race conditions.
      *
-     * Also detects embedding dimension mismatches (model changed since last index) and
-     * silently cleans up stale index data before re-indexing with the new model.
+     * Also detects embedding dimension/model-identity mismatches (model changed since last
+     * index) AND index format version mismatches (chunking/analyzer changed since last index,
+     * see [RagUtils.CURRENT_INDEX_FORMAT_VERSION]), and silently cleans up stale index data
+     * before re-indexing from scratch in either case.
      */
     private suspend fun handleIndexingRequest(event: IndexingRequestedEvent) {
         try {
@@ -997,7 +999,7 @@ class RagIndexer(
                 model
             }
 
-            // ── Dimension / model-identity mismatch check ──────────────────────
+            // ── Dimension / model-identity / index-format mismatch check ───────
             // If the container was previously indexed with a different embedding model,
             // wipe stale index data and re-index from scratch with the current model.
             // Two signals are checked: dimension (catches any model with a different output
@@ -1010,19 +1012,27 @@ class RagIndexer(
             val currentModelId = appContext.activeEmbeddingModelIdentity()
             val storedDimension = RagUtils.getStoredEmbeddingDimension(containerId)
             val storedModelId = RagUtils.getStoredEmbeddingModelId(containerId)
+            val storedIndexFormatVersion = RagUtils.getStoredIndexFormatVersion(containerId)
 
             val dimensionMismatch = storedDimension != null && storedDimension != currentDimension
             val modelIdMismatch = storedModelId != null && currentModelId != null && storedModelId != currentModelId
+            // Chunking/analyzer changes (e.g. structure-aware chunking, code-aware Lucene
+            // analyzer — see rag.md Cross-Cutting Concern C1) make old vectors/terms no longer
+            // comparable to new ones even though the embedding model itself hasn't changed.
+            val indexFormatVersionMismatch = storedIndexFormatVersion < RagUtils.CURRENT_INDEX_FORMAT_VERSION
 
-            if (storedDimension != null && (dimensionMismatch || modelIdMismatch)) {
+            if (storedDimension != null && (dimensionMismatch || modelIdMismatch || indexFormatVersionMismatch)) {
                 log.warn(
-                    "Embedding model changed for container {} (dimension stored={}, current={}; " +
-                        "model stored={}, current={}). Clearing stale index data and re-indexing.",
+                    "Stale index detected for container {} (dimension stored={}, current={}; " +
+                        "model stored={}, current={}; index format stored={}, current={}). " +
+                        "Clearing stale index data and re-indexing.",
                     containerId,
                     storedDimension,
                     currentDimension,
                     storedModelId,
                     currentModelId,
+                    storedIndexFormatVersion,
+                    RagUtils.CURRENT_INDEX_FORMAT_VERSION,
                 )
                 // Close existing coordinators and wipe everything (Lucene, JVector, DB)
                 coordinators.remove(containerKey)?.forEach {

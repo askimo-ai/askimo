@@ -8,6 +8,7 @@ import dev.langchain4j.data.message.SystemMessage
 import dev.langchain4j.rag.content.Content
 import dev.langchain4j.rag.content.retriever.ContentRetriever
 import dev.langchain4j.rag.query.Query
+import io.askimo.core.config.AppConfig
 import io.askimo.core.logging.logger
 import io.askimo.core.providers.ChatClient
 import io.askimo.core.util.ProcessBuilderExt
@@ -51,16 +52,16 @@ class RAGContentProcessor(
         )
 
         val classificationStartTime = System.currentTimeMillis()
-        val intent = runBlocking {
+        val classification = runBlocking {
             classifier.classify(userMessage, conversationHistory, knowledgeSourcePaths)
         }
         val classificationDuration = System.currentTimeMillis() - classificationStartTime
-        log.debug("RAG classification took ${classificationDuration}ms, intent=$intent")
+        log.debug("RAG classification took ${classificationDuration}ms, intent=${classification.intent}")
 
-        return when (intent) {
+        return when (classification.intent) {
             RAGIntent.RAG -> {
                 log.info("RAG triggered — semantic retrieval")
-                delegate.retrieve(query)
+                retrieveForRag(query, classification)
             }
 
             RAGIntent.SEARCH -> {
@@ -73,6 +74,27 @@ class RAGContentProcessor(
                 emptyList()
             }
         }
+    }
+
+    /**
+     * Retrieves for a [RAGIntent.RAG]-routed query, expanding into multiple query variants
+     * when [classification] carries a paraphrase and/or doc-style rewrite —
+     * reusing the one classification LLM call rather than issuing a second one. Falls back to a
+     * single-query [ContentRetriever.retrieve] when there are no variants, expansion is disabled,
+     * or [delegate] isn't a [HybridContentRetriever] (e.g. a stub in tests).
+     */
+    private fun retrieveForRag(query: Query, classification: RagClassification): List<Content> {
+        if (!AppConfig.rag.queryExpansionEnabled) return delegate.retrieve(query)
+
+        val variants = listOfNotNull(classification.paraphrase, classification.docStyle)
+            .take(AppConfig.rag.queryExpansionVariants)
+        if (variants.isEmpty()) return delegate.retrieve(query)
+
+        val hybrid = delegate as? HybridContentRetriever ?: return delegate.retrieve(query)
+        val metadata = query.metadata()
+        val allQueries = listOf(query) + variants.map { if (metadata != null) Query.from(it, metadata) else Query.from(it) }
+        log.debug("Query expansion: ${variants.size} variant(s) added to the original query")
+        return hybrid.retrieveMulti(allQueries)
     }
 
     /**

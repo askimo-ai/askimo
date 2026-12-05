@@ -106,6 +106,17 @@ class MetadataAwareContentInjector(
         val startLine = meta.getInteger("start_line")
         val endLine = meta.getInteger("end_line")
 
+        // Tier-1 document summaries (see DocumentSummaryStore) are whole-document overviews,
+        // not line-addressable chunks — cite them distinctly so users don't mistake them for a
+        // normal excerpt.
+        if (sourceType == "document_summary") {
+            return if (filePath != null && useAbsolutePaths) {
+                "Document overview: [`$fileName`](file://$filePath)"
+            } else {
+                "Document overview: `$fileName`"
+            }
+        }
+
         return when (citationStyle) {
             CitationStyle.MINIMAL -> {
                 // Just filename or path

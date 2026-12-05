@@ -51,6 +51,7 @@ import io.askimo.core.providers.ChatClient
 import io.askimo.core.providers.HasBaseUrl
 import io.askimo.core.providers.ModelProvider
 import io.askimo.core.providers.runAsBackgroundProbe
+import io.askimo.core.rag.KnowledgeSourceMinScoreResolver
 import io.askimo.core.rag.KnowledgeSourcePriorityResolver
 import io.askimo.core.rag.RagUtils
 import io.askimo.core.rag.container.IndexingContainer
@@ -400,6 +401,15 @@ class ChatSessionService(
 
             val ragConfig = AppConfig.rag
 
+            // The stock vector retriever must use the loosest configured cutoff (global default
+            // or any per-source override, whichever is lower), not the strict global default —
+            // otherwise a source configured to be more lenient than the global default would have
+            // its results dropped here before HybridContentRetriever ever sees them. The real
+            // per-source (or global) cutoff is enforced downstream in HybridContentRetriever via
+            // KnowledgeSourceMinScoreResolver.
+            val configuredOverrides = currentKnowledgeSources(container).mapNotNull { it.minScoreOverride }
+            val vectorRetrieverFloorMinScore = (configuredOverrides + ragConfig.vectorSearchMinScore).min()
+
             val vectorRetriever = RagUtils.enrichContentRetrieverWithLucene(
                 classifierChatClient,
                 container.id,
@@ -407,11 +417,13 @@ class ChatSessionService(
                     .embeddingStore(embeddingStore)
                     .embeddingModel(embeddingModel)
                     .maxResults(ragConfig.vectorSearchMaxResults)
-                    .minScore(ragConfig.vectorSearchMinScore)
+                    .minScore(vectorRetrieverFloorMinScore)
                     .build(),
                 container.knowledgeSources.map { it.resourceIdentifier },
                 useWebSearch = useWebSearch,
                 priorityResolver = KnowledgeSourcePriorityResolver { currentKnowledgeSources(container) },
+                embeddingModel = embeddingModel,
+                minScoreResolver = KnowledgeSourceMinScoreResolver { currentKnowledgeSources(container) },
             )
 
             return vectorRetriever

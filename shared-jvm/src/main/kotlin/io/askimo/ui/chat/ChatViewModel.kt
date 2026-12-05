@@ -1261,7 +1261,11 @@ class ChatViewModel(
 
                 // Combine messages
                 val contextMessages = if (targetMessage != null) {
-                    beforeMessages + listOf(targetMessage) + afterMessages
+                    buildList {
+                        addAll(beforeMessages)
+                        addAll(listOf(targetMessage))
+                        addAll(afterMessages)
+                    }
                 } else {
                     beforeMessages + afterMessages
                 }

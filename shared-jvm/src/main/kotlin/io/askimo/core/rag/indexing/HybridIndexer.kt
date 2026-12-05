@@ -58,8 +58,16 @@ class HybridIndexer(
 
     private val batchMutex = Mutex()
 
-    private val segmentBatch = mutableListOf<Pair<TextSegment, Path>>() // segment + its file path
+    private val segmentBatch = mutableListOf<BatchEntry>()
     private val pendingMappings = mutableListOf<Triple<Path, String, Int>>() // (filePath, segmentId, chunkIndex)
+
+    /**
+     * One queued segment: [clean] is what's stored/cited (embedding store + Lucene), [embedInput]
+     * is what actually gets embedded — identical unless contextual chunk prefixing (`rag.md`
+     * Section 2) is active, in which case [embedInput] carries a heuristic/summary prefix that
+     * must never leak into stored or cited text.
+     */
+    private data class BatchEntry(val clean: TextSegment, val embedInput: TextSegment, val filePath: Path)
 
     // Counter for periodic JVector saves, incremented on every successful batch flush.
     // Saves every SAVE_EVERY_N_BATCHES flushes (~2500 segments) to balance I/O vs crash safety.
@@ -73,10 +81,15 @@ class HybridIndexer(
      * Add a segment to the batch. If full, snapshots and clears it under the lock, then
      * flushes **outside** the lock so the expensive `embedAll` call never holds
      * [batchMutex], preventing other coroutines from blocking indefinitely.
+     *
+     * @param embedInput What gets embedded for [segment] — defaults to [segment] itself.
+     *   Pass a differently-prefixed [TextSegment] (same metadata, different text) to apply
+     *   contextual chunk prefixing without changing what's stored/cited.
      */
     suspend fun addSegmentToBatch(
         segment: TextSegment,
         filePath: Path,
+        embedInput: TextSegment = segment,
     ): Boolean {
         log.trace(
             "Adding segment to batch [{}/{}] file={}, chunk={}, project={}",
@@ -87,8 +100,8 @@ class HybridIndexer(
             containerId,
         )
 
-        val snapshot: List<Pair<TextSegment, Path>>? = batchMutex.withLock {
-            segmentBatch.add(segment to filePath)
+        val snapshot: List<BatchEntry>? = batchMutex.withLock {
+            segmentBatch.add(BatchEntry(segment, embedInput, filePath))
             if (segmentBatch.size >= AppConfig.indexing.embeddingBatchSize) {
                 val snap = segmentBatch.toList()
                 segmentBatch.clear()
@@ -138,16 +151,17 @@ class HybridIndexer(
     /**
      * Flush a snapshotted batch. Must NOT be called while holding [batchMutex].
      */
-    private suspend fun flushSnapshot(snapshot: List<Pair<TextSegment, Path>>): Boolean {
-        val segments = snapshot.map { it.first }
-        val filePaths = snapshot.map { it.second }
+    private suspend fun flushSnapshot(snapshot: List<BatchEntry>): Boolean {
+        val segments = snapshot.map { it.clean }
+        val embedInputs = snapshot.map { it.embedInput }
+        val filePaths = snapshot.map { it.filePath }
 
         return try {
             withContext(Dispatchers.IO) {
                 log.debug("embedAll: calling embeddingModel for {} segments, project {}", segments.size, containerId)
                 val startMs = System.currentTimeMillis()
                 val response = withTimeout(60.seconds) {
-                    embeddingModel.embedAll(segments)
+                    embeddingModel.embedAll(embedInputs)
                 }
                 val durationMs = System.currentTimeMillis() - startMs
                 log.debug("embedAll: completed for {} segments, project {}", segments.size, containerId)
@@ -167,6 +181,8 @@ class HybridIndexer(
                 val embeddings = response.content()
                 val segmentIds = segments.map { generateSegmentId(it) }
 
+                // Store the CLEAN segments (never the prefixed embedInput text) so citations
+                // and any future re-read of the vector store surface real document content.
                 embeddingStore.addAll(embeddings, segments)
                 flushCount++
                 if (flushCount % SAVE_EVERY_N_BATCHES == 0) {

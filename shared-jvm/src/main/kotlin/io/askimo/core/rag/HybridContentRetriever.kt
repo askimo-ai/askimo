@@ -5,9 +5,12 @@
 package io.askimo.core.rag
 
 import dev.langchain4j.rag.content.Content
+import dev.langchain4j.rag.content.ContentMetadata
 import dev.langchain4j.rag.content.retriever.ContentRetriever
 import dev.langchain4j.rag.query.Query
+import io.askimo.core.config.AppConfig
 import io.askimo.core.logging.logger
+import kotlinx.coroutines.runBlocking
 
 /**
  * Hybrid content retriever that combines multiple retrieval strategies.
@@ -35,6 +38,31 @@ import io.askimo.core.logging.logger
  * @param k RRF constant for rank fusion (configured via AppConfig.rag.rankFusionConstant)
  * @param webRetriever Optional live web search retriever (null = disabled)
  * @param priorityResolver Resolves each result's source priority (null = all default)
+ * @param documentSummaryRetriever Optional Tier-1 document-summary retriever. When present, its
+ *   hits are used two ways: (1) chunks whose `file_path` matches a
+ *   returned summary get [documentSummaryBoostFactor] folded into their fused score — a boost,
+ *   never a filter, so documents outside the Tier-1 top-M can still surface via a direct chunk
+ *   match; (2) if [injectDocumentSummaries] is true, the top summaries are also appended to the
+ *   final result list as extra `Content` (tagged `source_type = "document_summary"`).
+ * @param documentSummaryBoostFactor Multiplier applied to a chunk's priority when its document
+ *   is a Tier-1 candidate (1.0 = no boost).
+ * @param injectDocumentSummaries Whether to also surface raw Tier-1 summaries as extra context.
+ * @param minScoreResolver Resolves each result's per-source min-score override, or `null` for a
+ *   source with none, in which case [globalMinScore] applies. Only
+ *   ever filters the vector-search leg — [relevanceScoreOf] returns `null` for keyword/web
+ *   results (no comparable 0-1 score), so they're never score-filtered, only priority-ranked.
+ * @param globalMinScore Default relevance cutoff used when [minScoreResolver] is null or
+ *   resolves to null for a given result (mirrors `RagConfig.vectorSearchMinScore`). Note the
+ *   vector-leg retriever passed in as [vectorRetriever] must NOT already apply the strictest
+ *   per-source cutoff itself — it should use the *loosest* configured threshold (or none) so
+ *   a source configured to be more lenient than the global default still reaches this filter.
+ * @param reranker Reorders the fused/prioritized candidate list by actual relevance to the
+ *   query text before the final `.take(maxResults)` truncation. Defaults
+ *   to [NoOpReranker] (pass-through) — reranking is opt-in via `AppConfig.rag.reranker`.
+ * @param mmrSelector MMR-based diversity selector, applied as the very
+ *   last step, after reranking. `null` disables diversity selection entirely (e.g. no
+ *   `EmbeddingModel` available, mirroring how [documentSummaryRetriever] degrades), in which
+ *   case the reranked list is simply truncated to [maxResults].
  */
 class HybridContentRetriever(
     private val vectorRetriever: ContentRetriever,
@@ -43,38 +71,100 @@ class HybridContentRetriever(
     private val k: Int,
     private val webRetriever: ContentRetriever? = null,
     private val priorityResolver: KnowledgeSourcePriorityResolver? = null,
+    private val documentSummaryRetriever: ContentRetriever? = null,
+    private val documentSummaryBoostFactor: Double = 1.0,
+    private val injectDocumentSummaries: Boolean = false,
+    private val minScoreResolver: KnowledgeSourceMinScoreResolver? = null,
+    private val globalMinScore: Double? = null,
+    private val reranker: Reranker = NoOpReranker(),
+    private val mmrSelector: MaximalMarginalRelevanceSelector? = null,
 ) : ContentRetriever {
 
     private val log = logger<HybridContentRetriever>()
 
-    override fun retrieve(query: Query): List<Content> {
-        log.debug("Hybrid retrieval for query: ${query.text()}")
+    companion object {
+        /** Cap on raw Tier-1 summaries appended as extra context — these are whole-document
+         *  overviews, so even 1-2 add meaningful prompt bulk. */
+        private const val MAX_INJECTED_SUMMARIES = 2
 
-        // Retrieve from both sources
-        val vectorResults = try {
-            vectorRetriever.retrieve(query)
-        } catch (e: Exception) {
-            log.warn("Vector retrieval failed: ${e.message}", e)
-            emptyList()
+        /**
+         * Reads the relevance score `EmbeddingStoreContentRetriever` attaches natively to every
+         * `Content` it returns. Returns `null` for keyword/BM25 and
+         * web results, which carry no [ContentMetadata.SCORE] entry — a BM25 score isn't on a
+         * comparable 0-1 scale with cosine similarity, so it's never compared against a
+         * min-score threshold.
+         */
+        fun relevanceScoreOf(content: Content): Double? = content.metadata()[ContentMetadata.SCORE] as? Double
+    }
+
+    /** Runs [retriever] against [query], logging and swallowing any failure as an empty result
+     *  (keeps one failed leg/variant from sinking the whole fused retrieval). */
+    private fun safeRetrieve(retriever: ContentRetriever, query: Query, label: String): List<Content> = try {
+        retriever.retrieve(query)
+    } catch (e: Exception) {
+        log.warn("$label retrieval failed: ${e.message}")
+        emptyList()
+    }
+
+    /** Top Tier-1 candidates for a query, or empty if the feature is disabled/fails. Reused for
+     *  both the chunk-priority boost and (optionally) raw-summary injection below. */
+    private fun documentSummaryResults(query: Query): List<Content> = documentSummaryRetriever?.let {
+        safeRetrieve(it, query, "Document summary")
+    } ?: emptyList()
+
+    /**
+     * Applies the per-source (or global) min-score cutoff to [results] — a no-op unless a
+     * [ContentMetadata.SCORE] is present (keyword/web results, with no comparable 0-1 score,
+     * always pass through unfiltered).
+     */
+    private fun applyMinScore(results: List<Content>, resolveMinScore: ((Content) -> Double?)?): List<Content> {
+        if (resolveMinScore == null && globalMinScore == null) return results
+        return results.filter { content ->
+            val score = relevanceScoreOf(content) ?: return@filter true
+            val threshold = resolveMinScore?.invoke(content) ?: globalMinScore ?: return@filter true
+            score >= threshold
         }
+    }
 
-        val keywordResults = try {
-            keywordRetriever.retrieve(query)
-        } catch (e: Exception) {
-            log.warn("Keyword retrieval failed: ${e.message}")
-            emptyList<Content>()
-        }
+    override fun retrieve(query: Query): List<Content> = retrieveMulti(listOf(query))
 
-        val webResults = webRetriever?.let {
-            try {
-                it.retrieve(query)
-            } catch (e: Exception) {
-                log.warn("Web retrieval failed: ${e.message}")
-                emptyList()
-            }
-        } ?: emptyList()
+    /**
+     * Fuses results for one or more query [queries] (query rewriting &
+     * expansion). [queries] is `[originalQuery]` for a plain [retrieve] call, or
+     * `[originalQuery] + variants` when [RAGContentProcessor] expands the query via the intent
+     * classifier's PARAPHRASE/DOC_STYLE rewrites.
+     *
+     * - Keyword (BM25/Lucene) and web legs are only ever queried with `queries.first()` (the
+     *   original query) — expansions mainly help semantic/vector recall, and re-running
+     *   BM25/web search per variant multiplies cost for comparatively little gain. A DOC_STYLE
+     *   rewrite in particular would be a poor BM25 query, since it deliberately drops the user's
+     *   literal wording.
+     * - The vector leg and the Tier-1 document-summary leg are queried once per variant; results
+     *   are concatenated before fusion/dedup — duplicate segments across variants are naturally
+     *   merged by [reciprocalRankFusion]'s key-based dedup on segment text.
+     */
+    fun retrieveMulti(queries: List<Query>): List<Content> {
+        require(queries.isNotEmpty()) { "retrieveMulti requires at least one query" }
+        val primary = queries.first()
+        log.debug("Hybrid retrieval for query: ${primary.text()}" + if (queries.size > 1) " (+${queries.size - 1} expansion variant(s))" else "")
 
-        log.debug("Vector retrieval: ${vectorResults.size} results")
+        val rawVectorResults = queries.flatMap { safeRetrieve(vectorRetriever, it, "Vector") }
+            // Multiple query variants can easily surface the same chunk — dedup by segment text
+            // before anything downstream. For 2+ sources this is otherwise handled naturally by
+            // reciprocalRankFusion's key-based dedup, but the "only one source has results"
+            // shortcuts below return a single leg's results as-is, so a single-leg (vector-only)
+            // result list must already be duplicate-free, which a single (unexpanded) query
+            // always was but multiple variants of the same query are not.
+            .distinctBy { it.textSegment().text() }
+        val keywordResults = safeRetrieve(keywordRetriever, primary, "Keyword")
+        val webResults = webRetriever?.let { safeRetrieve(it, primary, "Web") } ?: emptyList()
+
+        // Per-source (or global) min-score cutoff — applied here rather than upstream in
+        // vectorRetriever itself so a source configured more leniently than the global default
+        // still gets a chance to pass (see HybridContentRetriever's class doc).
+        val vectorResults = applyMinScore(rawVectorResults, minScoreResolver?.snapshot())
+
+        log.debug("Vector retrieval: ${vectorResults.size} results (${rawVectorResults.size} before min-score filter)")
         log.debug("Keyword retrieval: ${keywordResults.size} results")
         log.debug("Web retrieval: ${webResults.size} results")
 
@@ -84,34 +174,77 @@ class HybridContentRetriever(
             return emptyList()
         }
 
-        val priorityOf: (Content) -> Double = priorityResolver?.snapshot() ?: { 1.0 }
+        // Tier-1 summaries are also queried once per variant, then deduped by segment text —
+        // multiple variants can easily surface the same document's summary.
+        val summaryResults = queries.flatMap { documentSummaryResults(it) }
+            .distinctBy { it.textSegment().text() }
+        val boostedFilePaths = summaryResults.mapNotNullTo(mutableSetOf()) { it.textSegment().metadata().getString("file_path") }
 
-        // If only one source has results, return it directly
-        if (vectorResults.isEmpty() && keywordResults.isEmpty()) {
-            log.debug("Using only web results (local retrievers returned nothing)")
-            return prioritize(webResults, priorityOf).take(maxResults)
+        val basePriorityOf: (Content) -> Double = priorityResolver?.snapshot() ?: { 1.0 }
+        val priorityOf: (Content) -> Double = if (boostedFilePaths.isEmpty()) {
+            basePriorityOf
+        } else {
+            { content ->
+                val boost = if (content.textSegment().metadata().getString("file_path") in boostedFilePaths) documentSummaryBoostFactor else 1.0
+                basePriorityOf(content) * boost
+            }
         }
 
-        if (vectorResults.isEmpty() && webResults.isEmpty()) {
-            log.debug("Using only keyword results (vector/web retrieval failed)")
-            return prioritize(keywordResults, priorityOf).take(maxResults)
+        val ranked = when {
+            // If only one source has results, return it directly
+            vectorResults.isEmpty() && keywordResults.isEmpty() -> {
+                log.debug("Using only web results (local retrievers returned nothing)")
+                prioritize(webResults, priorityOf)
+            }
+
+            vectorResults.isEmpty() && webResults.isEmpty() -> {
+                log.debug("Using only keyword results (vector/web retrieval failed)")
+                prioritize(keywordResults, priorityOf)
+            }
+
+            keywordResults.isEmpty() && webResults.isEmpty() -> {
+                log.debug("Using only vector results (keyword/web retrieval failed)")
+                prioritize(vectorResults, priorityOf)
+            }
+
+            else -> {
+                // Merge using Reciprocal Rank Fusion across all available sources
+                val merged = reciprocalRankFusion(vectorResults, keywordResults, webResults, priorityOf)
+                log.debug(
+                    "Hybrid retrieval merged ${vectorResults.size} vector + ${keywordResults.size} keyword" +
+                        (if (webResults.isNotEmpty()) " + ${webResults.size} web" else "") +
+                        " → ${merged.size} results",
+                )
+                merged
+            }
         }
 
-        if (keywordResults.isEmpty() && webResults.isEmpty()) {
-            log.debug("Using only vector results (keyword/web retrieval failed)")
-            return prioritize(vectorResults, priorityOf).take(maxResults)
+        // Reranking runs last, before truncation, so it sees the full fused
+        // candidate set rather than just the top `maxResults` — a no-op with the default
+        // NoOpReranker. Blocking wait is required: ContentRetriever.retrieve is synchronous.
+        val rerankedResults = runBlocking { reranker.rerank(primary.text(), ranked) }
+
+        // MMR diversity selection runs after reranking, as the very last
+        // step — trims the reranked list down to `maxResults` while preferring a diverse set of
+        // chunks over near-duplicates from the same file. `mmrSelector == null` (no embedding
+        // model available) or the feature flag being off both degrade to plain truncation.
+        val chunkResults = if (mmrSelector != null && AppConfig.rag.diversitySelectionEnabled) {
+            mmrSelector.select(primary.text(), rerankedResults, maxResults)
+        } else {
+            rerankedResults.take(maxResults)
         }
 
-        // Merge using Reciprocal Rank Fusion across all available sources
-        val merged = reciprocalRankFusion(vectorResults, keywordResults, webResults, priorityOf)
+        if (!injectDocumentSummaries || summaryResults.isEmpty()) return chunkResults
 
-        log.debug(
-            "Hybrid retrieval merged ${vectorResults.size} vector + ${keywordResults.size} keyword" +
-                (if (webResults.isNotEmpty()) " + ${webResults.size} web" else "") +
-                " → ${merged.size} results",
-        )
+        // Append the top couple of raw Tier-1 summaries as extra context, deduplicated against
+        // anything already surfaced as a chunk (e.g. a very short file whose single chunk IS
+        // effectively its summary).
+        val existingTexts = chunkResults.mapTo(mutableSetOf()) { it.textSegment().text() }
+        val extraSummaries = summaryResults
+            .filter { it.textSegment().text() !in existingTexts }
+            .take(MAX_INJECTED_SUMMARIES)
 
-        return merged.take(maxResults)
+        return if (extraSummaries.isEmpty()) chunkResults else chunkResults + extraSummaries
     }
 
     /**

@@ -152,6 +152,37 @@ class HybridIndexerTest {
             assertTrue(result)
             verify(embeddingModel, never()).embedAll(any())
         }
+
+        @Test
+        fun `embeds the prefixed text but stores and indexes the clean text`() = runBlocking<Unit> {
+            val f = file("contextual.kt")
+            val clean = segment(f, text = "fun createUser() { ... }")
+            val embedInput = TextSegment.from("File: contextual.kt — Function/Class: createUser\n\nfun createUser() { ... }", clean.metadata())
+
+            indexer.addSegmentToBatch(clean, f, embedInput)
+            indexer.flushRemainingSegments()
+
+            val embedCaptor = org.mockito.kotlin.argumentCaptor<List<TextSegment>>()
+            verify(embeddingModel).embedAll(embedCaptor.capture())
+            assertEquals(listOf(embedInput.text()), embedCaptor.firstValue.map { it.text() })
+
+            val storeCaptor = org.mockito.kotlin.argumentCaptor<List<TextSegment>>()
+            verify(embeddingStore).addAll(any(), storeCaptor.capture())
+            assertEquals(listOf(clean.text()), storeCaptor.firstValue.map { it.text() })
+        }
+
+        @Test
+        fun `addSegmentToBatch without an explicit embedInput embeds and stores the same text`() = runBlocking<Unit> {
+            val f = file("plain.txt")
+            val plain = segment(f, text = "plain content")
+
+            indexer.addSegmentToBatch(plain, f)
+            indexer.flushRemainingSegments()
+
+            val embedCaptor = org.mockito.kotlin.argumentCaptor<List<TextSegment>>()
+            verify(embeddingModel).embedAll(embedCaptor.capture())
+            assertEquals(listOf("plain content"), embedCaptor.firstValue.map { it.text() })
+        }
     }
 
     @Nested
