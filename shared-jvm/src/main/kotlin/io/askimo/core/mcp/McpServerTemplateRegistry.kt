@@ -49,6 +49,29 @@ object McpServerTemplateRegistry {
         ),
 
         McpServerDefinition(
+            id = "template-floo",
+            name = "Floo",
+            description = "Build and run production web apps with your agent via the Floo remote MCP server: hosting, Postgres, auth, scheduled jobs and storage. No local tools required.",
+            transportType = TransportType.HTTP,
+            httpConfig = HttpConfig(
+                urlTemplate = "https://api.getfloo.com/mcp",
+                headersTemplate = mapOf("Authorization" to "Bearer {{flooKey}}"),
+            ),
+            parameters = listOf(
+                Parameter(
+                    key = "flooKey",
+                    label = "Floo API Key",
+                    type = ParameterType.SECRET,
+                    description = "Your Floo API key (FLOO_KEY). See https://getfloo.com/docs/guides/mcp for how to connect.",
+                    placeholder = "Your Floo API key",
+                    location = ParameterLocation.HTTP_HEADER,
+                ),
+            ),
+            tags = listOf("popular", "dev-tools"),
+            author = "Floo",
+        ),
+
+        McpServerDefinition(
             id = "template-github-enterprise",
             name = "GitHub Enterprise",
             description = "Access GitHub Enterprise Cloud (ghe.com) repositories and resources via the remote MCP server.",
