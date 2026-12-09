@@ -11,6 +11,8 @@ import kotlinx.serialization.builtins.ListSerializer
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /**
  * Thread-safe in-memory queue for [AnalyticsEventPayload]s.
@@ -66,14 +68,14 @@ internal class AnalyticsQueue {
         runCatching {
             Files.createDirectories(queuePath.parent)
             val json = appJson.encodeToString(ListSerializer(AnalyticsEventPayload.serializer()), events.toList())
-            Files.writeString(queuePath, json, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)
+            queuePath.writeText(json, Charsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)
         }.onFailure { log.debug("Analytics: queue persist failed: ${it.message}") }
     }
 
     private fun loadFromDisk() {
         runCatching {
             if (!Files.exists(queuePath)) return
-            val json = Files.readString(queuePath)
+            val json = queuePath.readText()
             val loaded = appJson.decodeFromString(ListSerializer(AnalyticsEventPayload.serializer()), json)
             events.addAll(loaded.takeLast(MAX_EVENTS))
             log.debug("Analytics: loaded ${events.size} queued events from disk")

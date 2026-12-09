@@ -26,12 +26,13 @@ import io.askimo.core.mcp.config.McpInstancesConfig
 import io.askimo.core.mcp.config.McpServersConfig
 import io.askimo.core.util.AskimoHome
 import io.askimo.core.util.suspendRunCatching
-import java.nio.file.Files
 import java.time.LocalDateTime
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 private val log = logger<McpInstanceService>()
 
@@ -71,7 +72,7 @@ private fun loadToolConfigs(): Map<String, ToolConfigData> {
     val path = AskimoHome.base().resolve("global-mcp-tools-config.yml")
     if (!path.exists()) return emptyMap()
     return try {
-        val wrapper = toolConfigMapper.readValue(Files.readString(path), GlobalToolsConfigWrapper::class.java)
+        val wrapper = toolConfigMapper.readValue(path.readText(), GlobalToolsConfigWrapper::class.java)
         wrapper.tools.associateBy { "${it.instanceId}:${it.toolName}" }
     } catch (e: Exception) {
         log.warn("Failed to load global MCP tool configs: {}", e.message)
@@ -85,7 +86,7 @@ private fun saveGlobalToolConfigs(configs: Map<String, ToolConfigData>) {
         path.parent.createDirectories()
         val yaml = toolConfigMapper.writerWithDefaultPrettyPrinter()
             .writeValueAsString(GlobalToolsConfigWrapper(configs.values.toList()))
-        Files.writeString(path, yaml)
+        path.writeText(yaml)
     } catch (e: Exception) {
         log.warn("Failed to save global MCP tool configs: {}", e.message)
     }

@@ -17,8 +17,8 @@ import io.askimo.core.db.DatabaseManager
 import io.askimo.core.db.sqldelight.Chat_directives
 import io.askimo.core.logging.logger
 import io.askimo.core.util.walkResourceDirectory
-import java.nio.file.Files
 import java.util.UUID
+import kotlin.io.path.readText
 import kotlin.time.Clock
 
 /** Simple DTO for deserializing the bundled directive YAML files. */
@@ -227,7 +227,7 @@ class ChatDirectiveRepository internal constructor(
         var seeded = 0
         walkResourceDirectory(resourceUrl, "/directives/", "yml") { path ->
             runCatching {
-                val yaml = Files.readString(path)
+                val yaml = path.readText()
                 val dto = directiveYamlMapper.readValue(yaml, DirectiveYaml::class.java)
                 if (dto.name.isBlank() || dto.content.isBlank()) return@runCatching
                 val stableId = UUID.nameUUIDFromBytes(

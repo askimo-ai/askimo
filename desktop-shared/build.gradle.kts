@@ -75,27 +75,28 @@ tasks.test {
 // stay fast and don't need these extra JVM args. See OrderedEventQueueLincheckTest's KDoc and
 // UnsafeLaunchCanaryLincheckTest for why this exists; the testing strategy itself now lives in
 // askimo-app/agents/rules/testing.md.
-val lincheckTest by tasks.registering(Test::class) {
-    description = "Runs Lincheck-based concurrency tests (see OrderedEventQueueLincheckTest)."
-    group = "verification"
-    testClassesDirs = tasks.test.get().testClassesDirs
-    classpath = tasks.test.get().classpath
-    useJUnitPlatform {
-        includeTags("lincheck")
+val lincheckTest =
+    tasks.register<Test>("lincheckTest") {
+        description = "Runs Lincheck-based concurrency tests (see OrderedEventQueueLincheckTest)."
+        group = "verification"
+        testClassesDirs = tasks.test.get().testClassesDirs
+        classpath = tasks.test.get().classpath
+        useJUnitPlatform {
+            includeTags("lincheck")
+        }
+        jvmArgs(
+            "--add-opens",
+            "java.base/java.lang=ALL-UNNAMED",
+            "--add-opens",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            // JEP 519 compact object headers are off by default, but a known Lincheck issue
+            // (JetBrains/lincheck#915) crashes its Unsafe-based instrumentation if they're ever
+            // turned on for this JVM — disable explicitly as a defensive guard.
+            "-XX:-UseCompactObjectHeaders",
+        )
     }
-    jvmArgs(
-        "--add-opens",
-        "java.base/java.lang=ALL-UNNAMED",
-        "--add-opens",
-        "java.base/jdk.internal.misc=ALL-UNNAMED",
-        "--add-exports",
-        "java.base/jdk.internal.util=ALL-UNNAMED",
-        // JEP 519 compact object headers are off by default, but a known Lincheck issue
-        // (JetBrains/lincheck#915) crashes its Unsafe-based instrumentation if they're ever
-        // turned on for this JVM — disable explicitly as a defensive guard.
-        "-XX:-UseCompactObjectHeaders",
-    )
-}
 
 tasks.check {
     dependsOn(lincheckTest)

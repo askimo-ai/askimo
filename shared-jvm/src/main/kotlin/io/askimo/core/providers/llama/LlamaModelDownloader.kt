@@ -17,6 +17,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.time.Duration
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /**
  * Downloads a [LlamaModelEntry]'s `.gguf` file to [io.askimo.core.util.AskimoHome.llamaModelsDir],
@@ -59,7 +61,7 @@ object LlamaModelDownloader {
     private fun saveMetadata(entry: LlamaModelEntry) {
         runCatching {
             Files.createDirectories(AskimoHome.llamaModelsDir())
-            Files.writeString(metadataPath(entry.fileName), metadataJson.encodeToString(entry))
+            metadataPath(entry.fileName).writeText(metadataJson.encodeToString(entry))
         }.onFailure { e -> log.warn("Failed to save metadata for {}: {}", entry.fileName, e.message) }
     }
 
@@ -67,7 +69,7 @@ object LlamaModelDownloader {
     private fun loadMetadata(fileName: String): LlamaModelEntry? = runCatching {
         val path = metadataPath(fileName)
         if (!Files.exists(path)) return@runCatching null
-        metadataJson.decodeFromString<LlamaModelEntry>(Files.readString(path))
+        metadataJson.decodeFromString<LlamaModelEntry>(path.readText())
     }.getOrNull()
 
     private fun deleteMetadata(fileName: String) {

@@ -23,6 +23,8 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /**
  * Tracks learned model capabilities with file-based persistence.
@@ -440,7 +442,7 @@ object ModelCapabilitiesCache {
     private fun loadFromFile() {
         try {
             if (cacheFile.exists()) {
-                val json = Files.readString(cacheFile)
+                val json = cacheFile.readText()
                 val cacheData = JsonUtils.json.decodeFromString<CacheData>(json)
                 // All entries read from disk are considered "learned" — mark them as such
                 // so the UI can show a real utilisation percentage instead of "?".
@@ -459,7 +461,7 @@ object ModelCapabilitiesCache {
             cacheFile.parent?.let { Files.createDirectories(it) }
             val data = CacheData(capabilities = cache.toMap())
             val json = prettyJson.encodeToString(data)
-            Files.writeString(cacheFile, json)
+            cacheFile.writeText(json)
             log.debug("Saved ${cache.size} model capabilities to $cacheFile")
         } catch (e: Exception) {
             log.warn("Failed to save model capabilities cache to $cacheFile", e)

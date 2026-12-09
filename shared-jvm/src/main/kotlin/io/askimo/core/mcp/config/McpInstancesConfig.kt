@@ -10,10 +10,11 @@ import io.askimo.core.mcp.McpInstance
 import io.askimo.core.mcp.McpInstanceData
 import io.askimo.core.security.SecureKeyManager
 import io.askimo.core.util.AskimoHome
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 private object GlobalMcpInstancesConfigObject
 private val log = logger<GlobalMcpInstancesConfigObject>()
@@ -34,7 +35,7 @@ object McpInstancesConfig {
         if (!path.exists()) return emptyList()
 
         return try {
-            val content = Files.readString(path)
+            val content = path.readText()
             val wrapper = mcpObjectMapper.readValue(content, InstancesWrapper::class.java)
             wrapper.instances.map { it.toDomain() }
         } catch (e: Exception) {
@@ -56,7 +57,7 @@ object McpInstancesConfig {
 
             val wrapper = InstancesWrapper(data)
             val yaml = mcpObjectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(wrapper)
-            Files.writeString(path, yaml)
+            path.writeText(yaml)
             log.debug("Saved ${instances.size} global MCP instances")
         } catch (e: Exception) {
             displayError("Failed to save global MCP instances", e)
@@ -82,7 +83,7 @@ object McpInstancesConfig {
         // Clean up secrets for this instance first
         if (path.exists()) {
             try {
-                val content = Files.readString(path)
+                val content = path.readText()
                 val wrapper = mcpObjectMapper.readValue(content, InstancesWrapper::class.java)
                 wrapper.instances
                     .find { it.id == instanceId }

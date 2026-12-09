@@ -17,6 +17,8 @@ import java.util.regex.Pattern
 import kotlin.io.normalize
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 import kotlin.io.use
 import kotlin.io.walk
 import kotlin.math.min
@@ -914,7 +916,7 @@ object LocalFsTools {
     ): String = try {
         val p = resolveAndGuard(path, requireExists = false)
         p.parent?.let { Files.createDirectories(it) }
-        Files.writeString(p, content)
+        p.writeText(content)
         ToolResponseBuilder.successWithData(
             output = "Successfully wrote file: ${p.toAbsolutePath()}",
             data =
@@ -946,7 +948,7 @@ object LocalFsTools {
                     metadata = mapOf("path" to path, "type" to "not_a_file"),
                 )
             }
-            val content = Files.readString(p)
+            val content = p.readText()
             ToolResponseBuilder.successWithData(
                 output = "Successfully read file: ${p.toAbsolutePath()}",
                 data =
