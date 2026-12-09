@@ -44,6 +44,12 @@ dependencies {
 
     api(libs.bundles.langchain4j)
 
+    // Plain OkHttp — safe to load on every JVM target including Android (unlike java.net.http,
+    // which doesn't exist there). Used only for small, standalone HTTP calls that aren't part
+    // of the model-call HttpClientPlatform abstraction (e.g. TelemetryChatModelListener's
+    // usage-sync POST).
+    implementation(libs.okhttp)
+
     // Compose Runtime (NOT `compose.desktop.currentOs`/Material/Foundation — those pull in AWT
     // and desktop-only rendering). `ChatViewModel`/`SessionManager` use `mutableStateOf` for
     // observable view-model state and nothing else from Compose. `org.jetbrains.compose.runtime:

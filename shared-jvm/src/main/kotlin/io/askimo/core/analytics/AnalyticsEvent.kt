@@ -10,6 +10,8 @@ import kotlinx.serialization.Serializable
 import java.nio.file.Files
 import java.util.Locale
 import java.util.UUID
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /**
  * Wire payload sent to the Askimo ingest endpoint.
@@ -73,13 +75,13 @@ internal object AnalyticsDeviceInfo {
         val path = runCatching { AskimoHome.base().resolve(INSTALL_ID_FILE) }.getOrNull()
             ?: return@lazy "unknown"
         if (Files.exists(path)) {
-            val existing = runCatching { Files.readString(path).trim() }.getOrNull()
+            val existing = runCatching { path.readText().trim() }.getOrNull()
             if (!existing.isNullOrBlank()) return@lazy existing
         }
         val id = UUID.randomUUID().toString()
         runCatching {
             Files.createDirectories(path.parent)
-            Files.writeString(path, id)
+            path.writeText(id)
         }
         id
     }

@@ -15,6 +15,8 @@ import java.nio.file.Path
 import kotlin.io.path.extension
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.nameWithoutExtension
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /**
  * Loads [PlanDef] objects from YAML files.
@@ -125,7 +127,7 @@ class PlanDefRepository {
         val dir = plansDir()
         Files.createDirectories(dir)
         val file = dir.resolve("${plan.id}.yml")
-        Files.writeString(file, yaml)
+        file.writeText(yaml)
         log.debug("Saved user plan '{}' to {}", plan.id, file)
         return plan
     }
@@ -136,7 +138,7 @@ class PlanDefRepository {
      */
     fun loadYaml(id: String): String? {
         val file = plansDir().resolve("$id.yml")
-        return if (Files.isRegularFile(file)) Files.readString(file) else null
+        return if (Files.isRegularFile(file)) file.readText() else null
     }
 
     /**
@@ -179,7 +181,7 @@ class PlanDefRepository {
         val dir = teamPlansDir()
         Files.createDirectories(dir)
         val file = dir.resolve("${plan.id}.yml")
-        Files.writeString(file, yaml)
+        file.writeText(yaml)
         log.debug("Saved TEAM plan '{}' to {}", plan.id, file)
         return plan.copy(scope = PlanScope.TEAM)
     }
@@ -203,7 +205,7 @@ class PlanDefRepository {
 
     private fun loadTeamYaml(id: String): String? {
         val file = teamPlansDir().resolve("$id.yml")
-        return if (Files.isRegularFile(file)) Files.readString(file) else null
+        return if (Files.isRegularFile(file)) file.readText() else null
     }
 
     private fun loadBuiltIns(): List<PlanDef> {
@@ -213,7 +215,7 @@ class PlanDefRepository {
         val rawYamls = mutableMapOf<String, String>()
 
         fun loadPlanFile(path: Path) = runCatching {
-            val yaml = Files.readString(path)
+            val yaml = path.readText()
             val plan = PlanYamlParser.parse(yaml)
             loaded += plan.copy(builtIn = true)
             rawYamls[plan.id] = yaml
@@ -248,7 +250,7 @@ class PlanDefRepository {
             .sorted()
             .forEach { path ->
                 runCatching {
-                    val yaml = Files.readString(path)
+                    val yaml = path.readText()
                     val plan = PlanYamlParser.parse(yaml)
                     loaded += plan.copy(scope = scope)
                     log.debug("Loaded {} plan '{}' from {}", label, plan.id, path.nameWithoutExtension)

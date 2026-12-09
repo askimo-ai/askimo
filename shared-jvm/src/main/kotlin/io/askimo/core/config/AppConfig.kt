@@ -40,6 +40,8 @@ import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 private val log = currentFileLogger()
 
@@ -1315,7 +1317,7 @@ object AppConfig {
     private fun loadOnce(): AppConfigData {
         val path = resolveOrCreateConfigPath()
         val result = if (path != null && path.isRegularFile()) {
-            val raw = Files.readString(path)
+            val raw = path.readText()
             try {
                 val overrideTree = mapper.readTree(raw)
                 val migratedProviders = migrateLegacyProviders(overrideTree)
@@ -1448,7 +1450,7 @@ object AppConfig {
             val currentTree = mapper.valueToTree<JsonNode>(sanitizedData)
             val defaultTree = mapper.valueToTree<JsonNode>(AppConfigData())
             val sparseTree = sparseDiff(currentTree, defaultTree) ?: mapper.createObjectNode()
-            Files.writeString(configPath, mapper.writerWithDefaultPrettyPrinter().writeValueAsString(sparseTree))
+            configPath.writeText(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(sparseTree))
         } catch (e: Exception) {
             log.error("Failed to persist config to $configPath", e)
         }
@@ -1531,7 +1533,7 @@ object AppConfig {
                     "# DO NOT EDIT: this file is NEVER read back by the app. To override a value,\n" +
                     "# edit askimo.yml instead.\n\n"
             val body = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(sanitizedData)
-            Files.writeString(snapshotPath, header + body)
+            snapshotPath.writeText(header + body)
         } catch (e: Exception) {
             log.debug("Failed to write effective config snapshot: ${e.message}")
         }
@@ -1604,7 +1606,7 @@ object AppConfig {
             } else {
                 Files.createFile(target)
             }
-            Files.writeString(target, DEFAULT_YAML)
+            target.writeText(DEFAULT_YAML)
             log.info("📝 Created default config at $target")
         } catch (e: Exception) {
             log.error("Failed to create default config at $target ", e)

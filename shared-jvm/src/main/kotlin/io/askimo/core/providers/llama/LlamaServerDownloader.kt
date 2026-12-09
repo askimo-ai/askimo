@@ -21,6 +21,8 @@ import java.security.MessageDigest
 import java.time.Duration
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /**
  * Downloads and extracts the platform-matching `llama-server` release asset (see
@@ -71,12 +73,12 @@ object LlamaServerDownloader {
     fun installedVersion(platform: LlamaServerPlatform): String? {
         val marker = platformDir(platform).resolve(VERSION_MARKER_FILE_NAME)
         if (!Files.exists(marker)) return null
-        return runCatching { Files.readString(marker).trim() }.getOrNull()?.ifBlank { null }
+        return runCatching { marker.readText().trim() }.getOrNull()?.ifBlank { null }
     }
 
     private fun writeVersionMarker(platform: LlamaServerPlatform) {
         val marker = platformDir(platform).resolve(VERSION_MARKER_FILE_NAME)
-        runCatching { Files.writeString(marker, LlamaServerCatalog.releaseTag()) }
+        runCatching { marker.writeText(LlamaServerCatalog.releaseTag()) }
     }
 
     /** Directory the current platform's `llama-server` + shared libs are extracted to. */

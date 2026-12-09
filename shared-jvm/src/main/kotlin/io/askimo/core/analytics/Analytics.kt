@@ -11,6 +11,8 @@ import io.askimo.core.util.AskimoHome
 import io.askimo.core.util.httpPost
 import java.net.http.HttpClient
 import java.nio.file.Files
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /**
  * Business analytics singleton — tracks anonymous feature usage for Askimo.t.
@@ -119,7 +121,7 @@ object Analytics {
         val flagPath = AskimoHome.base().resolve(INSTALL_PING_FILE)
         val currentVersion = VersionInfo.version
         // Re-send if the flag file is absent OR contains a different (older) version
-        if (Files.exists(flagPath) && runCatching { Files.readString(flagPath).trim() }.getOrNull() == currentVersion) return
+        if (Files.exists(flagPath) && runCatching { flagPath.readText().trim() }.getOrNull() == currentVersion) return
         val endpoint = AppConfig.analytics.endpoint
         val payload = buildInstallPingPayload()
         Thread({
@@ -135,7 +137,7 @@ object Analytics {
                     runCatching {
                         Files.createDirectories(flagPath.parent)
                         // Write the current version so upgrades trigger a new ping
-                        Files.writeString(flagPath, currentVersion)
+                        flagPath.writeText(currentVersion)
                     }
                     log.debug("Install ping sent for version $currentVersion (HTTP $status)")
                 } else {

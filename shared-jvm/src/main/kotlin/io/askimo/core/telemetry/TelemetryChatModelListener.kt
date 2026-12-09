@@ -29,12 +29,16 @@ import io.askimo.core.exception.UnsupportedSamplingException
 import io.askimo.core.logging.logger
 import io.askimo.core.util.MachineId
 import io.askimo.core.util.redactErrorText
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.time.Duration
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 /**
  * Configuration for syncing token usage back to the Askimo Team server.
@@ -230,30 +234,38 @@ class TelemetryChatModelListener(
 
         val json = """{"correlationId":"$correlationId","promptTokens":$promptTokens,"completionTokens":$completionTokens,"totalTokens":$totalTokens,"durationMs":$durationMs}"""
 
-        val httpRequest = HttpRequest.newBuilder()
-            .uri(URI.create(config.syncUrl))
-            .timeout(Duration.ofSeconds(10))
+        val httpRequest = Request.Builder()
+            .url(config.syncUrl)
             .header("Content-Type", "application/json")
             .header("Authorization", "Bearer $token")
-            .POST(HttpRequest.BodyPublishers.ofString(json))
+            .post(json.toRequestBody("application/json".toMediaType()))
             .build()
 
-        // Fire-and-forget on a daemon virtual thread (or fallback platform thread)
-        Thread.ofVirtual().start {
-            runCatching {
-                syncHttpClient.send(httpRequest, HttpResponse.BodyHandlers.discarding())
+        // Fire-and-forget via OkHttp's async enqueue() -- runs on OkHttp's dispatcher
+        // thread pool, so no manual thread management is needed.
+        syncHttpClient.newCall(httpRequest).enqueue(object : Callback {
+            override fun onResponse(call: Call, response: Response) {
+                response.close()
                 log.debug("Usage synced: correlationId={} tokens={}", correlationId, totalTokens)
-            }.onFailure { e ->
+            }
+
+            override fun onFailure(call: Call, e: IOException) {
                 log.warn("Usage sync failed for correlationId={}: {}", correlationId, e.message)
             }
-        }
+        })
     }
 
     companion object {
-        /** Shared HTTP client for all sync calls — keeps connection pool alive across requests. */
-        private val syncHttpClient: HttpClient = HttpClient.newBuilder()
-            .version(HttpClient.Version.HTTP_1_1)
-            .connectTimeout(Duration.ofSeconds(10))
+        /**
+         * Shared HTTP client for all sync calls -- keeps connection pool alive across requests.
+         * Plain OkHttp (not java.net.http): the latter doesn't exist on Android, and merely
+         * loading this class (e.g. via AskimoProModelFactory.createTelemetryListener, called on
+         * every new chat session) would crash with NoClassDefFoundError if this companion's
+         * eager init touched java.net.http.HttpClient.
+         */
+        private val syncHttpClient: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
             .build()
 
         private const val ATTR_START_TIME = "askimo.startTime"

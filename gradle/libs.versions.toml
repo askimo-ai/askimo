@@ -40,6 +40,7 @@ filekit = "0.17.1"
 materialKolor = "5.0.1"
 mp3spi = "1.9.5.4"
 jna = "5.19.1"
+okhttp = "5.5.1"
 
 [libraries]
 # JLine
@@ -79,6 +80,11 @@ coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version
 # Compose Material
 compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "compose-material3" }
 compose-material-icons-extended = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "compose-material-icons" }
+
+# OkHttp — used instead of java.net.http (unavailable on Android) for the small, platform-
+# agnostic fire-and-forget HTTP calls in shared-jvm (e.g. TelemetryChatModelListener's usage
+# sync). Model-call HTTP traffic goes through the separate HttpClientPlatform abstraction.
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 
 # Jackson
 jackson-module-kotlin = { module = "com.fasterxml.jackson.module:jackson-module-kotlin", version.ref = "jackson" }

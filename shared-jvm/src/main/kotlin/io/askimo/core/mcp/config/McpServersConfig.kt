@@ -13,10 +13,11 @@ import io.askimo.core.mcp.TemplateResolver
 import io.askimo.core.mcp.TransportType
 import io.askimo.core.mcp.ValidationResult
 import io.askimo.core.util.AskimoHome
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 private object McpServersConfigObject
 private val log = logger<McpServersConfigObject>()
@@ -204,7 +205,7 @@ object McpServersConfig {
 
             return if (path.exists()) {
                 try {
-                    val content = Files.readString(path)
+                    val content = path.readText()
                     val wrapper: McpServersWrapper = mcpObjectMapper.readValue(content)
                     cached = wrapper.servers
                     log.debug("Loaded {} MCP server definitions from {}", wrapper.servers.size, path)
@@ -229,7 +230,7 @@ object McpServersConfig {
             path.parent?.createDirectories()
             val wrapper = McpServersWrapper(definitions)
             val yaml = mcpObjectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(wrapper)
-            Files.writeString(path, yaml)
+            path.writeText(yaml)
             log.debug("Persisted {} MCP server definitions to {}", definitions.size, path)
         } catch (e: Exception) {
             displayError("Failed to persist MCP servers config", e)
