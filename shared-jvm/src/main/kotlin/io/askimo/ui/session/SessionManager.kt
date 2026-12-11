@@ -39,6 +39,7 @@ import io.askimo.core.vision.ImageProcessor
 import io.askimo.ui.chat.ChatViewModel
 import io.askimo.ui.chat.CreationMode
 import io.askimo.ui.common.OrderedEventQueue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -356,6 +357,7 @@ class SessionManager(
             // OrderedEventQueue's KDoc). Must be closed + joined before any thread.timeline
             // read below so persistence never misses or misorders an in-flight update.
             val eventProcessingJob = thread.startEventProcessing(streamingScope)
+            var assistantMessageId = ""
             try {
                 if (mode is CreationMode.Chat) {
                     var capturedInputTokens: Int? = null
@@ -377,7 +379,7 @@ class SessionManager(
                     // sendStreamingMessageWithCallback blocks this thread until the stream
                     // completes.
                     val needsMessageCorrelation = AppContext.getInstance().getActiveProvider() == ModelProvider.ASKIMO_PRO
-                    val assistantMessageId = if (needsMessageCorrelation) UUID.randomUUID().toString() else ""
+                    assistantMessageId = if (needsMessageCorrelation) UUID.randomUUID().toString() else ""
                     if (needsMessageCorrelation) {
                         ProxyChatContext.set(
                             ProxyChatContext.Context(
@@ -393,6 +395,7 @@ class SessionManager(
                         val sessionContext = chatSessionService.getOrCreateContextForSession(sessionId)
                         sessionContext.chatClient
                             .sendStreamingMessageWithCallback(
+                                isCancelled = { !thread.job.isActive },
                                 projectId = projectId,
                                 userContents = promptWithContext,
                                 enabledServerIds = enabledServerIds,
@@ -532,6 +535,24 @@ class SessionManager(
                     thread.setSavedMessage(savedMessage)
                 }
                 thread.markComplete()
+            } catch (e: CancellationException) {
+                withContext(NonCancellable) {
+                    thread.closeEventQueue()
+                    eventProcessingJob.join()
+                    val partialResponse = thread.getCurrentContent()
+                    if (partialResponse.isNotEmpty()) {
+                        val savedMessage = chatSessionService.saveAiResponse(
+                            sessionId = sessionId,
+                            response = partialResponse,
+                            messageId = assistantMessageId,
+                            contentBlocks = thread.timeline.value.collapsedEffectiveTools()
+                                .filter { it is TurnTimelineEntry.Tool || it is TurnTimelineEntry.Token },
+                        )
+                        thread.setSavedMessage(savedMessage)
+                    }
+                    thread.markComplete()
+                }
+                throw e
             } catch (e: Exception) {
                 log.error("Error while sending message to chat session $sessionId", e)
                 thread.markFailed()

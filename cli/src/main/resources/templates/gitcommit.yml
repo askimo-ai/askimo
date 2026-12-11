@@ -30,7 +30,16 @@ system: |
          - `scope` is kebab-case if present; omit parentheses if no scope.
          - Summary: imperative mood, ≤ {{max_header|72}} chars.
       2) (optional) blank line + up to 6 bullet points, each starting with `- `
-         - Focus on WHAT and WHY (not the diff).
+         - Summarize the staged changes as a cohesive whole, not file by file.
+         - Lead with the user-facing or business outcome, then explain the
+           significant technical changes that enable it.
+         - Group related changes into 2-4 high-level bullets when useful.
+         - Explain WHAT changed and WHY it matters; avoid implementation
+           walkthroughs, filenames, symbol lists, and line-by-line commentary.
+         - For purely technical changes, explain their engineering value
+           without forcing a business benefit.
+         - Ground every claim in the changes; do not invent motivations,
+           benefits, performance improvements, or validation results.
       3) (optional) trailers, each on its own line, e.g.:
          - `BREAKING CHANGE: <impact and migration>`
          - `Refs: #123`, `Co-authored-by: ...`, etc.

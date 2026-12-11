@@ -6,7 +6,13 @@ package io.askimo.core.providers
 
 import dev.langchain4j.data.message.Content
 import dev.langchain4j.model.chat.response.ChatResponse
+import dev.langchain4j.model.chat.response.PartialResponse
+import dev.langchain4j.model.chat.response.PartialResponseContext
 import dev.langchain4j.model.chat.response.PartialThinking
+import dev.langchain4j.model.chat.response.PartialThinkingContext
+import dev.langchain4j.model.chat.response.PartialToolCall
+import dev.langchain4j.model.chat.response.PartialToolCallContext
+import dev.langchain4j.model.chat.response.StreamingHandle
 import dev.langchain4j.service.TokenStream
 import dev.langchain4j.service.tool.BeforeToolExecution
 import dev.langchain4j.service.tool.ToolExecution
@@ -18,9 +24,13 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.function.BiConsumer
 import java.util.function.Consumer
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -40,6 +50,31 @@ import kotlin.test.assertTrue
  * exactly how many times [ChatClient.sendMessageStreaming] is invoked.
  */
 class ChatClientExtensionsRetryTest {
+    @Test
+    fun `user stop exits a partial stream without retrying or rendering an error`() {
+        val stopped = AtomicBoolean(false)
+        val attempts = AtomicInteger()
+        val tokens = mutableListOf<String>()
+        val client = object : ChatClient {
+            override fun sendMessageStreaming(userContents: List<Content>): TokenStream {
+                attempts.incrementAndGet()
+                return FakeTokenStream {
+                    partialResponseHandler?.accept("partial answer")
+                    stopped.set(true)
+                }
+            }
+            override fun sendMessage(prompt: String): String = error("not used")
+        }
+        assertFailsWith<CancellationException> {
+            client.sendStreamingMessageWithCallback(
+                userContents = emptyList(),
+                onToken = { tokens.add(it) },
+                isCancelled = { stopped.get() },
+            )
+        }
+        assertEquals(1, attempts.get())
+        assertEquals(listOf("partial answer"), tokens)
+    }
 
     @TempDir
     lateinit var tempDir: Path
@@ -69,6 +104,19 @@ class ChatClientExtensionsRetryTest {
             this.partialResponseHandler = partialResponseHandler
             return this
         }
+        override fun onPartialResponseWithContext(handler: BiConsumer<PartialResponse, PartialResponseContext>): TokenStream {
+            val handle = object : StreamingHandle {
+                private var cancelled = false
+                override fun cancel() {
+                    cancelled = true
+                }
+                override fun isCancelled() = cancelled
+            }
+            partialResponseHandler = Consumer { handler.accept(PartialResponse(it), PartialResponseContext(handle)) }
+            return this
+        }
+        override fun onPartialThinkingWithContext(handler: BiConsumer<PartialThinking, PartialThinkingContext>) = this
+        override fun onPartialToolCallWithContext(handler: BiConsumer<PartialToolCall, PartialToolCallContext>) = this
         override fun onPartialThinking(partialThinkingHandler: Consumer<PartialThinking>) = this
         override fun onRetrieved(contentHandler: Consumer<List<dev.langchain4j.rag.content.Content>>) = this
         override fun beforeToolExecution(beforeToolExecutionHandler: Consumer<BeforeToolExecution>): TokenStream = this

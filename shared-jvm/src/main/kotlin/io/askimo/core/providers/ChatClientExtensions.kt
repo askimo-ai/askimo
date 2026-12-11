@@ -50,6 +50,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -257,6 +258,8 @@ fun ChatClient.sendStreamingMessageWithCallback(
      */
     chatMemory: ChatMemory? = null,
     onToolFinishedAwaitable: ((id: String, toolName: String, arguments: String?, result: String?, hasFailed: Boolean) -> CompletableFuture<Unit>?)? = null,
+    /** Checked during the blocking wait and callbacks so Stop cancels the HTTP stream. */
+    isCancelled: () -> Boolean = { false },
 ): String {
     val log = logger<ChatClient>()
 
@@ -285,6 +288,8 @@ fun ChatClient.sendStreamingMessageWithCallback(
 
                 // Execute the streaming request with retry logic for transient errors
                 return RetryUtils.retry(RetryPresets.STREAMING_ERRORS) {
+                    val cancellation = StreamingCancellation(isCancelled)
+                    cancellation.check()
                     val sb = StringBuilder()
                     val done = CountDownLatch(1)
                     var errorOccurred = false
@@ -309,14 +314,17 @@ fun ChatClient.sendStreamingMessageWithCallback(
                     val pendingToolRequests = mutableMapOf<String, ToolExecutionRequest>()
 
                     sendMessageStreaming(userContents)
-                        .onPartialResponse { chunk ->
+                        .onPartialResponseWithContext { partial, context ->
+                            if (!cancellation.register(context.streamingHandle())) return@onPartialResponseWithContext
+                            val chunk = partial.text()
                             sb.append(chunk)
                             try {
                                 onToken(chunk)
                             } catch (e: Exception) {
                                 log.warn("onToken callback threw", e)
                             }
-                        }.onPartialThinking { thinking ->
+                        }.onPartialThinkingWithContext { thinking, context ->
+                            if (!cancellation.register(context.streamingHandle())) return@onPartialThinkingWithContext
                             val text = thinking.text()
                             if (!text.isNullOrEmpty()) {
                                 try {
@@ -325,6 +333,9 @@ fun ChatClient.sendStreamingMessageWithCallback(
                                     log.warn("onThinkingToken callback threw", e)
                                 }
                             }
+                        }
+                        .onPartialToolCallWithContext { _, context ->
+                            cancellation.register(context.streamingHandle())
                         }
                         .onCompleteResponse { response ->
                             val aiMessage = response.aiMessage()
@@ -483,6 +494,10 @@ fun ChatClient.sendStreamingMessageWithCallback(
                             }
                         }
                         .onError { e ->
+                            if (isCancelled()) {
+                                done.countDown()
+                                return@onError
+                            }
                             errorOccurred = true
                             capturedError = e
 
@@ -540,7 +555,7 @@ fun ChatClient.sendStreamingMessageWithCallback(
                             }
                         }.start()
 
-                    done.await()
+                    cancellation.await(done)
 
                     val result = sb.toString()
 
@@ -565,6 +580,7 @@ fun ChatClient.sendStreamingMessageWithCallback(
                             try {
                                 onFollowUpSuggestion(followUpSuggestion)
                             } catch (e: Exception) {
+                                if (e is CancellationException) throw e
                                 log.warn("onFollowUpSuggestion callback threw", e)
                             }
                         }

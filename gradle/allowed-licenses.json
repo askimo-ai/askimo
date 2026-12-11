@@ -62,7 +62,6 @@
   }, {
     "moduleLicense": "CDDL-1.0"
   }, {
-    "moduleName": "com.github.albfernandez:juniversalchardet",
     "moduleLicense": "Mozilla Public License Version 1.1"
   } ],
   "dependenciesWithoutAllowedLicenses": [ ]
