@@ -879,7 +879,7 @@ class ChatViewModel(
 
     /**
      * Cancel the current AI response.
-     * Stops the stream and discards all buffered chunks (does not save to database).
+     * Stops the transport stream. SessionManager saves the partial answer after draining its queue.
      */
     override fun cancelResponse() {
         currentJob?.cancel()

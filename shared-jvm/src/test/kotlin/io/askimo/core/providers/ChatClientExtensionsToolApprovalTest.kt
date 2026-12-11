@@ -13,7 +13,12 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage
 import dev.langchain4j.invocation.InvocationContext
 import dev.langchain4j.memory.ChatMemory
 import dev.langchain4j.model.chat.response.ChatResponse
+import dev.langchain4j.model.chat.response.PartialResponse
+import dev.langchain4j.model.chat.response.PartialResponseContext
 import dev.langchain4j.model.chat.response.PartialThinking
+import dev.langchain4j.model.chat.response.PartialThinkingContext
+import dev.langchain4j.model.chat.response.PartialToolCall
+import dev.langchain4j.model.chat.response.PartialToolCallContext
 import dev.langchain4j.service.TokenStream
 import dev.langchain4j.service.tool.BeforeToolExecution
 import dev.langchain4j.service.tool.ToolExecution
@@ -34,6 +39,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.function.BiConsumer
 import java.util.function.Consumer
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -90,6 +96,9 @@ class ChatClientExtensionsToolApprovalTest {
 
         override fun onPartialResponse(partialResponseHandler: Consumer<String>) = this
         override fun onPartialThinking(partialThinkingHandler: Consumer<PartialThinking>) = this
+        override fun onPartialResponseWithContext(handler: BiConsumer<PartialResponse, PartialResponseContext>) = this
+        override fun onPartialThinkingWithContext(handler: BiConsumer<PartialThinking, PartialThinkingContext>) = this
+        override fun onPartialToolCallWithContext(handler: BiConsumer<PartialToolCall, PartialToolCallContext>) = this
         override fun onRetrieved(contentHandler: Consumer<List<dev.langchain4j.rag.content.Content>>) = this
         override fun beforeToolExecution(beforeToolExecutionHandler: Consumer<BeforeToolExecution>): TokenStream {
             this.beforeToolExecutionHandler = beforeToolExecutionHandler

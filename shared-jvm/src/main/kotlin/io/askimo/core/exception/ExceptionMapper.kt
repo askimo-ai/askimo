@@ -19,6 +19,7 @@ import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.nio.channels.UnresolvedAddressException
+import dev.langchain4j.exception.AuthenticationException as LcAuthenticationException
 
 /**
  * Maps generic exceptions to Askimo-specific exceptions with user-friendly messages.
@@ -108,16 +109,23 @@ object ExceptionMapper {
      * detail). Used by callers needing the exact text that drove classification (e.g.
      * analytics/telemetry), rather than `throwable.message` directly.
      *
+     * Guaranteed to never return a blank string — see the fallback below.
+     *
      * @param throwable The exception to inspect
-     * @return The deepest non-blank message in the chain, or the root cause's class name if
-     * every exception in the chain has a null/blank message.
+     * @return The deepest non-blank message in the chain, or — if no exception anywhere in the
+     * chain carries a usable message — every exception's `toString()` joined together.
      */
     fun rootCauseMessage(throwable: Throwable): String {
         val chain = buildExceptionChain(throwable)
         chain.asReversed().forEach { ex ->
             if (!ex.message.isNullOrBlank()) return ex.message!!
         }
-        return chain.last()::class.simpleName ?: "unknown"
+        // No message anywhere (e.g. langchain4j's AuthenticationException/HttpException, which
+        // carry detail outside getMessage()). Fall back to each exception's toString() — the
+        // same header printStackTrace() prints per frame — joined across the chain. Never
+        // blank, and still shows which SDK call path failed (e.g. "AuthenticationException ->
+        // HttpException").
+        return chain.joinToString(" -> ") { it.toString() }
     }
 
     /**
@@ -175,6 +183,13 @@ object ExceptionMapper {
             provider = providerName,
             cause = exception,
         )
+
+        // langchain4j's own typed auth error (confirmed in production/local logs — thrown with
+        // a blank message by design; the real HTTP detail lives outside getMessage()). Without
+        // this branch it fell through matchByMessage with an empty combinedMessage (every
+        // message in the chain blank) straight into the generic SystemException/"system_error"
+        // bucket, instead of the correct "auth_error" classification.
+        is LcAuthenticationException -> AuthenticationException(cause = exception)
 
         // InternalServerException (HTTP 5xx) — sub-classify by message content:
         //   • local-server crash patterns (Ollama/LMStudio/etc.) → LocalServerException (non-retryable)

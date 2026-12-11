@@ -59,6 +59,14 @@ spotless {
 //                                               license not in gradle/allowed-licenses.json
 //   ./gradlew collectThirdPartyNotices        — merge all reports into
 //                                               THIRD-PARTY-NOTICES.txt at the repo root
+//
+// Use -PrefreshLicenseReport to force POM re-scans.
+// Disable report caching because jk1's cache key omits POM contents; fail on missing
+// license metadata unless the module has an explicit allow-list rule.
+
+val refreshLicenseReport = providers.gradleProperty("refreshLicenseReport")
+    .map { it.isBlank() || it.toBoolean() }
+    .getOrElse(false)
 
 subprojects {
     plugins.apply("com.github.jk1.dependency-license-report")
@@ -72,6 +80,58 @@ subprojects {
         // vs "The Apache Software License, Version 2.0") so the allow-list stays small.
         filters = arrayOf(com.github.jk1.license.filter.LicenseBundleNormalizer())
         allowedLicensesFile = rootProject.file("gradle/allowed-licenses.json")
+    }
+
+    tasks.named("generateLicenseReport") {
+        outputs.doNotCacheIf("jk1's cache key ignores POM contents, so a failed POM lookup would be replayed") { true }
+        if (refreshLicenseReport) outputs.upToDateWhen { false }
+
+        val checkPreparationTaskPath = "${project.path}:checkLicensePreparation"
+        val checkReportFile = project.layout.buildDirectory
+            .file("reports/dependency-license/project-licenses-for-check-license-task.json")
+        val allowedLicensesFile = rootProject.file("gradle/allowed-licenses.json")
+
+        doLast {
+            // The check report is generated only when checkLicense is requested.
+            if (!project.gradle.taskGraph.hasTask(checkPreparationTaskPath)) return@doLast
+            val reportFile = checkReportFile.get().asFile
+            if (!reportFile.exists()) return@doLast
+
+            val json = groovy.json.JsonSlurper()
+
+            // An explicit module rule indicates human review and permits missing metadata.
+            @Suppress("UNCHECKED_CAST")
+            val reviewedModuleRules = ((json.parse(allowedLicensesFile) as Map<String, Any?>)["allowedLicenses"] as? List<Map<String, Any?>>)
+                .orEmpty()
+                .mapNotNull { it["moduleName"] as? String }
+            fun isReviewed(moduleName: String) = reviewedModuleRules.any { rule ->
+                moduleName == rule || runCatching { Regex(rule).matches(moduleName) }.getOrDefault(false)
+            }
+
+            @Suppress("UNCHECKED_CAST")
+            val missing = ((json.parse(reportFile) as Map<String, Any?>)["dependencies"] as? List<Map<String, Any?>>)
+                .orEmpty()
+                .filter { (it["moduleLicenses"] as? List<*>).isNullOrEmpty() }
+                .mapNotNull { dep ->
+                    val name = dep["moduleName"] as? String ?: return@mapNotNull null
+                    if (isReviewed(name)) null else "$name:${dep["moduleVersion"]}"
+                }
+                .sorted()
+
+            if (missing.isNotEmpty()) {
+                throw GradleException(
+                    buildString {
+                        appendLine("No license metadata could be read for these dependencies of ${project.path}:")
+                        missing.forEach { appendLine("  - $it") }
+                        appendLine()
+                        appendLine("This usually means the dependency's POM lookup failed (jk1 logs that only at INFO), not that")
+                        appendLine("the dependency has no license. Re-run the build to re-scan, or add -PrefreshLicenseReport to")
+                        appendLine("force every subproject to re-scan. If a dependency genuinely publishes no license metadata,")
+                        appendLine("verify its license manually and add a rule naming it to gradle/allowed-licenses.json.")
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -743,4 +803,3 @@ tasks.register("updateCoverageBaseline") {
         println("Updated ${coverageBaselineFile.path}")
     }
 }
-
