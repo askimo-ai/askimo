@@ -113,7 +113,6 @@ import androidx.compose.ui.window.PopupProperties
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.util.NumberFormatUtil
 import io.askimo.ui.common.i18n.stringResource
-import io.askimo.ui.common.ui.clickableCard
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -1353,11 +1352,9 @@ object AppComponents {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
             Text(text = label, style = labelStyle)
             Box(modifier = Modifier.widthIn(min = 160.dp, max = 240.dp)) {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickableCard { dropdownExpanded = true },
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                clickableCard(
+                    onClick = { dropdownExpanded = true },
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(Spacing.medium),

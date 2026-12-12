@@ -24,6 +24,7 @@ import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.logger
 import io.askimo.ui.common.export.ExportFormat
 import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.service.MarkdownExportService
 import io.askimo.ui.shell.PinnedSidebarState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -925,12 +926,18 @@ class SessionsViewModel(
      */
     private suspend fun performExport(fullPath: String) {
         try {
+            val sessionId = exportSessionId!!
+            val format = exportFormat
             val result = withContext(Dispatchers.IO) {
                 val exporterService = ChatSessionExporterService()
-                when (exportFormat) {
-                    ExportFormat.MARKDOWN -> exporterService.exportToMarkdown(exportSessionId!!, fullPath)
-                    ExportFormat.JSON -> exporterService.exportToJson(exportSessionId!!, fullPath)
-                    ExportFormat.HTML -> exporterService.exportToHtml(exportSessionId!!, fullPath)
+                when (format) {
+                    ExportFormat.MARKDOWN -> exporterService.exportToMarkdown(sessionId, fullPath)
+
+                    ExportFormat.JSON -> exporterService.exportToJson(sessionId, fullPath)
+
+                    ExportFormat.PDF, ExportFormat.WORD -> exporterService.buildMarkdown(sessionId).mapCatching { markdown ->
+                        MarkdownExportService.export(markdown, format, File(fullPath))
+                    }
                 }
             }
 
