@@ -81,8 +81,6 @@ dependencies {
 
     implementation(libs.jsoup)
 
-    implementation(libs.bundles.commonmark)
-
     implementation(libs.jna)
     implementation(libs.jna.platform)
 

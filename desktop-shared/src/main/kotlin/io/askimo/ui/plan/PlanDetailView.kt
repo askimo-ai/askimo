@@ -79,6 +79,7 @@ import io.askimo.core.plan.domain.PlanScope
 import io.askimo.core.util.TimeUtil
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
+import io.askimo.ui.common.export.ExportFormat
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.preferences.ApplicationPreferences
 import io.askimo.ui.common.theme.AppColors
@@ -90,7 +91,6 @@ import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.common.ui.markdownText
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.common.ui.util.FileDialogUtils
-import io.askimo.ui.plan.PlanExportService.ExportFormat
 import io.askimo.ui.plan.PlanExportService.ExportMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1190,39 +1190,19 @@ private fun resultPanel(
                                 expanded = exportMenuExpanded,
                                 onDismissRequest = { exportMenuExpanded = false },
                             ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource("plans.export.result.pdf")) },
-                                    onClick = {
-                                        exportMenuExpanded = false
-                                        coroutineScope.launch { triggerExport(viewModel, planName, ExportMode.RESULT_ONLY, ExportFormat.PDF) }
-                                    },
-                                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource("plans.export.result.word")) },
-                                    onClick = {
-                                        exportMenuExpanded = false
-                                        coroutineScope.launch { triggerExport(viewModel, planName, ExportMode.RESULT_ONLY, ExportFormat.WORD) }
-                                    },
-                                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                )
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = { Text(stringResource("plans.export.fullrun.pdf")) },
-                                    onClick = {
-                                        exportMenuExpanded = false
-                                        coroutineScope.launch { triggerExport(viewModel, planName, ExportMode.FULL_RUN, ExportFormat.PDF) }
-                                    },
-                                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource("plans.export.fullrun.word")) },
-                                    onClick = {
-                                        exportMenuExpanded = false
-                                        coroutineScope.launch { triggerExport(viewModel, planName, ExportMode.FULL_RUN, ExportFormat.WORD) }
-                                    },
-                                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                )
+                                ExportMode.entries.forEachIndexed { index, mode ->
+                                    if (index > 0) HorizontalDivider()
+                                    ExportFormat.documentFormats.forEach { format ->
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(planExportLabelKeys.getValue(mode).getValue(format))) },
+                                            onClick = {
+                                                exportMenuExpanded = false
+                                                coroutineScope.launch { triggerExport(viewModel, planName, mode, format) }
+                                            },
+                                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1251,20 +1231,28 @@ private fun resultPanel(
     }
 }
 
+private val planExportLabelKeys: Map<ExportMode, Map<ExportFormat, String>> = mapOf(
+    ExportMode.RESULT_ONLY to mapOf(
+        ExportFormat.PDF to "plans.export.result.pdf",
+        ExportFormat.WORD to "plans.export.result.word",
+        ExportFormat.MARKDOWN to "plans.export.result.markdown",
+    ),
+    ExportMode.FULL_RUN to mapOf(
+        ExportFormat.PDF to "plans.export.fullrun.pdf",
+        ExportFormat.WORD to "plans.export.fullrun.word",
+        ExportFormat.MARKDOWN to "plans.export.fullrun.markdown",
+    ),
+)
+
 private suspend fun triggerExport(
     viewModel: PlansViewModel,
     planName: String,
     mode: ExportMode,
     format: ExportFormat,
 ) {
-    val extension = when (format) {
-        ExportFormat.PDF -> "pdf"
-        ExportFormat.WORD -> "docx"
-    }
-
     val targetFile = FileDialogUtils.pickSavePath(
         suggestedName = planName.replace(" ", "_"),
-        extension = extension,
+        extension = format.extension,
         title = "Export Plan",
     ) ?: return
     viewModel.exportPlan(targetFile, mode, format) { _ -> }

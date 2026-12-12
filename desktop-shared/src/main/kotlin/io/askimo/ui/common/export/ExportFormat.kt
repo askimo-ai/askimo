@@ -7,7 +7,10 @@ package io.askimo.ui.common.export
 import io.askimo.core.i18n.LocalizationManager
 
 /**
- * Export format options with localization support.
+ * Export formats supported across the app, with localization support.
+ *
+ * Conversation content (messages, plans, sessions) is exported as [documentFormats];
+ * sessions additionally support [JSON] (see [sessionFormats]).
  */
 enum class ExportFormat(
     val extension: String,
@@ -15,6 +18,28 @@ enum class ExportFormat(
     private val descriptionKey: String,
     private val benefitKeys: List<String>,
 ) {
+    PDF(
+        extension = "pdf",
+        nameKey = "export.format.pdf.name",
+        descriptionKey = "export.format.pdf.description",
+        benefitKeys = listOf(
+            "export.format.pdf.benefit.1",
+            "export.format.pdf.benefit.2",
+            "export.format.pdf.benefit.3",
+            "export.format.pdf.benefit.4",
+        ),
+    ),
+    WORD(
+        extension = "docx",
+        nameKey = "export.format.word.name",
+        descriptionKey = "export.format.word.description",
+        benefitKeys = listOf(
+            "export.format.word.benefit.1",
+            "export.format.word.benefit.2",
+            "export.format.word.benefit.3",
+            "export.format.word.benefit.4",
+        ),
+    ),
     MARKDOWN(
         extension = "md",
         nameKey = "export.format.markdown.name",
@@ -37,17 +62,6 @@ enum class ExportFormat(
             "export.format.json.benefit.4",
         ),
     ),
-    HTML(
-        extension = "html",
-        nameKey = "export.format.html.name",
-        descriptionKey = "export.format.html.description",
-        benefitKeys = listOf(
-            "export.format.html.benefit.1",
-            "export.format.html.benefit.2",
-            "export.format.html.benefit.3",
-            "export.format.html.benefit.4",
-        ),
-    ),
     ;
 
     /**
@@ -64,4 +78,12 @@ enum class ExportFormat(
      * Get the localized benefits list for this format.
      */
     fun getBenefits(): List<String> = benefitKeys.map { LocalizationManager.getString(it) }
+
+    companion object {
+        /** Formats that render markdown conversation content (messages, plans, sessions). */
+        val documentFormats: List<ExportFormat> = listOf(PDF, WORD, MARKDOWN)
+
+        /** Formats offered when exporting a whole session. */
+        val sessionFormats: List<ExportFormat> = documentFormats + JSON
+    }
 }

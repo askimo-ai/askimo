@@ -84,6 +84,7 @@ import io.askimo.core.logging.currentFileLogger
 import io.askimo.core.util.JsonUtils.json
 import io.askimo.tools.chart.MermaidChartData
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.math.LatexMathSymbols
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
@@ -1486,80 +1487,7 @@ private fun parseLatexMath(latex: String): AnnotatedString = buildAnnotatedStrin
         "_($content)"
     }
 
-    // Replace Greek letters and special mathematical symbols
-    val symbols = mapOf(
-        "\\theta" to "θ",
-        "\\pi" to "π",
-        "\\alpha" to "α",
-        "\\beta" to "β",
-        "\\gamma" to "γ",
-        "\\delta" to "δ",
-        "\\epsilon" to "ε",
-        "\\zeta" to "ζ",
-        "\\eta" to "η",
-        "\\lambda" to "λ",
-        "\\mu" to "μ",
-        "\\nu" to "ν",
-        "\\xi" to "ξ",
-        "\\rho" to "ρ",
-        "\\sigma" to "σ",
-        "\\tau" to "τ",
-        "\\phi" to "φ",
-        "\\chi" to "χ",
-        "\\psi" to "ψ",
-        "\\omega" to "ω",
-        "\\Theta" to "Θ",
-        "\\Pi" to "Π",
-        "\\Sigma" to "Σ",
-        "\\Phi" to "Φ",
-        "\\Psi" to "Ψ",
-        "\\Omega" to "Ω",
-        "\\Delta" to "Δ",
-        "\\Gamma" to "Γ",
-        "\\Lambda" to "Λ",
-        "\\infty" to "∞",
-        "\\sum" to "∑",
-        "\\prod" to "∏",
-        "\\int" to "∫",
-        "\\sqrt" to "√",
-        "\\cdot" to "⋅",
-        "\\times" to "×",
-        "\\div" to "÷",
-        "\\pm" to "±",
-        "\\mp" to "∓",
-        "\\neq" to "≠",
-        "\\leq" to "≤",
-        "\\geq" to "≥",
-        "\\approx" to "≈",
-        "\\equiv" to "≡",
-        "\\in" to "∈",
-        "\\notin" to "∉",
-        "\\subset" to "⊂",
-        "\\supset" to "⊃",
-        "\\cup" to "∪",
-        "\\cap" to "∩",
-        "\\forall" to "∀",
-        "\\exists" to "∃",
-        "\\nabla" to "∇",
-        "\\partial" to "∂",
-        "\\propto" to "∝",
-        "\\rightarrow" to "→",
-        "\\leftarrow" to "←",
-        "\\leftrightarrow" to "↔",
-        "\\Rightarrow" to "⇒",
-        "\\Leftarrow" to "⇐",
-        "\\Leftrightarrow" to "⇔",
-        "\\cos" to "cos",
-        "\\sin" to "sin",
-        "\\tan" to "tan",
-        "\\log" to "log",
-        "\\ln" to "ln",
-        "\\exp" to "exp",
-    )
-
-    symbols.forEach { (latex, unicode) ->
-        text = text.replace(latex, unicode)
-    }
+    text = LatexMathSymbols.decode(text)
 
     // Parse and apply styles for superscripts and subscripts
     var i = 0
