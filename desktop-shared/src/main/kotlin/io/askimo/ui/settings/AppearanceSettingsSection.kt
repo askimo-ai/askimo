@@ -87,6 +87,7 @@ import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.BackgroundImage
+import io.askimo.ui.common.theme.DefaultThemeSeed
 import io.askimo.ui.common.theme.FontSize
 import io.askimo.ui.common.theme.LayoutDensity
 import io.askimo.ui.common.theme.LineSpacing
@@ -156,11 +157,13 @@ private val paletteStyleOptions = listOf(
 )
 
 private val accentPresets = listOf(
+    AccentPreset(label = "White", hex = "#FFFFFF", color = Color(0xFFFFFFFF)),
     AccentPreset(label = "Blue", hex = "#0284C7", color = Color(0xFF0284C7)),
     AccentPreset(label = "Emerald", hex = "#10B981", color = Color(0xFF10B981)),
     AccentPreset(label = "Violet", hex = "#8B5CF6", color = Color(0xFF8B5CF6)),
     AccentPreset(label = "Rose", hex = "#E11D48", color = Color(0xFFE11D48)),
     AccentPreset(label = "Amber", hex = "#F59E0B", color = Color(0xFFF59E0B)),
+    AccentPreset(label = "Gray", hex = "#707070", color = Color(0xFF707070)),
     // Legacy curated theme primaries (kept as quick accent presets)
     AccentPreset(label = "Sepia", hex = "#6B4226", color = Color(0xFF6B4226)),
     AccentPreset(label = "Ocean", hex = "#0284C7", color = Color(0xFF0284C7)),
@@ -484,7 +487,8 @@ private fun accentColorSection() {
                 accentPresets.forEach { preset ->
                     accentPresetTile(
                         preset = preset,
-                        selected = normalizedInput == preset.hex,
+                        selected = normalizedInput == preset.hex ||
+                            (savedAccentHex == null && accentInput.isBlank() && preset.color == DefaultThemeSeed),
                         onClick = {
                             accentInput = preset.hex
                             ThemePreferences.setAccentColorHex(preset.hex)
@@ -504,10 +508,18 @@ private fun accentColorSection() {
                 MaterialTheme.colorScheme
             }
 
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(Spacing.small),
             ) {
+                accentColorSwatch(
+                    AppColors.Background.navigation(previewScheme),
+                    stringResource("settings.appearance.accent.swatch.navigation"),
+                )
+                accentColorSwatch(
+                    previewScheme.background,
+                    stringResource("settings.appearance.accent.swatch.background"),
+                )
                 accentColorSwatch(previewScheme.primary, stringResource("settings.appearance.accent.swatch.primary"))
                 accentColorSwatch(previewScheme.primaryContainer, stringResource("settings.appearance.accent.swatch.primary.container"))
                 accentColorSwatch(previewScheme.onPrimaryContainer, stringResource("settings.appearance.accent.swatch.on.primary.container"))
@@ -562,7 +574,7 @@ private fun accentPresetTile(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer
+    val selectedTextColor = AppColors.Selection.content()
     Card(
         modifier = Modifier
             .width(92.dp)
@@ -673,7 +685,7 @@ private fun themeOption(
                         text = title,
                         style = AppTextStyles.sectionTitle,
                         color = if (selected) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
+                            AppColors.Selection.content()
                         } else {
                             AppTextStyles.secondaryContent
                         },
@@ -682,7 +694,7 @@ private fun themeOption(
                         text = description,
                         style = AppTextStyles.body,
                         color = if (selected) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
+                            AppColors.Selection.content()
                         } else {
                             AppTextStyles.secondaryContent
                         },
@@ -693,7 +705,7 @@ private fun themeOption(
                 Icon(
                     Icons.Default.Check,
                     contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    tint = AppColors.Selection.content(),
                 )
             }
         }

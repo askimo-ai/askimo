@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -104,6 +105,7 @@ import io.askimo.core.util.TimeUtil
 import io.askimo.core.util.formatFileSize
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
+import io.askimo.ui.common.export.ExportFormat
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
@@ -117,7 +119,7 @@ import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.common.ui.util.FileDialogUtils
 import io.askimo.ui.common.ui.util.highlightSearchText
 import io.askimo.ui.common.ui.util.markdownToPlainText
-import io.askimo.ui.service.MessageExportService
+import io.askimo.ui.service.MarkdownExportService
 import io.askimo.ui.voice.AudioPlaybackException
 import io.askimo.ui.voice.AudioPlayer
 import io.askimo.ui.voice.VoiceAudioFormat
@@ -1042,43 +1044,58 @@ private fun aiMessageBubble(
                         }
                     }
 
-                    // Export to PDF button
-                    val exportPdfDialogTitle = stringResource("message.ai.export.pdf.dialog.title")
-                    themedTooltip(text = stringResource("message.ai.export.pdf")) {
-                        IconButton(
-                            onClick = {
-                                coroutineScope.launch {
-                                    isExporting = true
-                                    withContext(Dispatchers.IO) {
-                                        val file = FileDialogUtils.pickSavePath(
-                                            suggestedName = "ai-response",
-                                            extension = "pdf",
-                                            title = exportPdfDialogTitle,
-                                        )
-                                        if (file != null) {
-                                            MessageExportService.export(
-                                                content = message.content,
-                                                targetFile = file,
-                                                format = MessageExportService.ExportFormat.PDF,
-                                            )
-                                        }
-                                    }
-                                    isExporting = false
-                                }
-                            },
-                            enabled = !isExporting,
-                            modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
+                    // Export menu (PDF / Word / Markdown)
+                    var showExportMenu by remember { mutableStateOf(false) }
+                    val exportMenuItems = ExportFormat.documentFormats.map { it to it.getDisplayName() }
+                    Box {
+                        themedTooltip(text = stringResource("message.ai.export")) {
+                            IconButton(
+                                onClick = { showExportMenu = true },
+                                enabled = !isExporting,
+                                modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = stringResource("message.ai.export"),
+                                    modifier = Modifier.size(16.dp),
+                                    tint = if (isExporting) {
+                                        AppColors.tertiaryIconColor()
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                        }
+                        AppComponents.dropdownMenu(
+                            expanded = showExportMenu,
+                            onDismissRequest = { showExportMenu = false },
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Download,
-                                contentDescription = stringResource("message.ai.export.pdf"),
-                                modifier = Modifier.size(16.dp),
-                                tint = if (isExporting) {
-                                    AppColors.tertiaryIconColor()
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
+                            exportMenuItems.forEach { (format, label) ->
+                                DropdownMenuItem(
+                                    text = { Text(label) },
+                                    onClick = {
+                                        showExportMenu = false
+                                        coroutineScope.launch {
+                                            isExporting = true
+                                            try {
+                                                withContext(Dispatchers.IO) {
+                                                    val file = FileDialogUtils.pickSavePath(
+                                                        suggestedName = "ai-response",
+                                                        extension = format.extension,
+                                                        title = LocalizationManager.getString("message.ai.export.dialog.title", label),
+                                                    )
+                                                    if (file != null) {
+                                                        MarkdownExportService.export(message.content, format, file)
+                                                    }
+                                                }
+                                            } finally {
+                                                isExporting = false
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                                )
+                            }
                         }
                     }
 

@@ -123,8 +123,9 @@ You shouldn't have to choose between the best AI model, your privacy, and gettin
 - **Local RAG** - Index local folders, files, and web URLs. Hybrid BM25 + vector retrieval with an AI classifier that skips retrieval when the query doesn't need it. Your data never leaves your machine.
 
 **Workflows & Extensibility**
-- **Plans (agentic workflows)** - Chain multi-step AI pipelines from a form UI. Each step builds on the previous; progress shown live. Export as PDF or Word. Define your own plans in YAML or generate them by describing your workflow in plain English.
+- **Plans (agentic workflows)** - Chain multi-step AI pipelines from a form UI. Each step builds on the previous; progress shown live. Export as PDF, Word, or Markdown. Define your own plans in YAML or generate them by describing your workflow in plain English.
 - **Script runner** - Execute Python, Bash, and JavaScript from chat. Python runs in an auto-managed virtualenv with automatic dependency installation.
+- **Unified export** - Save AI responses, plan results, and whole chat sessions as PDF, Word, or Markdown (sessions also as JSON). LaTeX math symbols and tables are preserved.
 - **MCP tool integration** - Connect MCP-compatible servers via stdio or HTTP
 
 **AI Agents (CLI)**
