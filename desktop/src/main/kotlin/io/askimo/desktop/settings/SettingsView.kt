@@ -181,7 +181,7 @@ fun settingsViewWithSidebar(
                     modifier = Modifier
                         .width(calculatedWidth)
                         .fillMaxHeight()
-                        .background(AppColors.sidebarSurfaceColor()),
+                        .background(if (backgroundActive) Transparent else MaterialTheme.colorScheme.background),
                 ) {
                     Column(
                         modifier = Modifier
@@ -365,7 +365,7 @@ private fun settingsSidebarItem(
             .clickable(onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand),
         color = if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer
+            AppColors.Selection.background()
         } else {
             Transparent
         },
@@ -380,7 +380,7 @@ private fun settingsSidebarItem(
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = if (isSelected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
+                    AppColors.Selection.content()
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
@@ -389,7 +389,7 @@ private fun settingsSidebarItem(
                 text = title,
                 style = AppTextStyles.body,
                 color = if (isSelected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
+                    AppColors.Selection.content()
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },

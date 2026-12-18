@@ -9,6 +9,7 @@ import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.IconButtonColors
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,8 @@ import androidx.compose.ui.unit.dp
  *
  * | UI element                                             | Function(s) |
  * |----------------------------------------------------------|-------------|
+ * | Main/sidebar background                                   | [Background] |
+ * | Selected item background and content                      | [Selection] |
  * | Sidebar background                                        | [sidebarSurfaceColor] |
  * | Sidebar header row (logo/title bar)                       | [sidebarHeaderColor] + [sidebarHeaderContentColor] |
  * | Card/panel sitting on the sidebar tint (side panels, directive/agent cards) | [sidebarCardColors] |
@@ -69,6 +72,95 @@ import androidx.compose.ui.unit.dp
  * | Text/badge tint derived from a card's own contentColor (pass the card's `contentColor`) | [cardBadgeContainerColor] / [cardSecondaryContentColor] / [cardMonospaceDetailColor] |
  */
 object AppColors {
+
+    /** Contrast measurements and foreground-color selection shared by color roles. */
+    object Contrast {
+        fun ratio(background: Color, foreground: Color): Float {
+            val backgroundLuminance = background.luminance()
+            val foregroundLuminance = foreground.luminance()
+            val lighter = maxOf(backgroundLuminance, foregroundLuminance)
+            val darker = minOf(backgroundLuminance, foregroundLuminance)
+            return (lighter + 0.05f) / (darker + 0.05f)
+        }
+
+        fun contentColor(
+            background: Color,
+            candidates: List<Color>,
+            minimumRatio: Float = 4.5f,
+        ): Color = candidates.firstOrNull { ratio(background, it) >= minimumRatio }
+            ?: listOf(Color.Black, Color.White).maxBy { ratio(background, it) }
+    }
+
+    /** Main content, navigation, and white-preset backgrounds. */
+    object Background {
+        fun applyTo(scheme: ColorScheme, seedColor: Color, isDark: Boolean): ColorScheme = if (!isDark && seedColor == Color.White) {
+            scheme.copy(
+                background = Color.White,
+                surface = Color.White,
+            )
+        } else {
+            scheme
+        }
+
+        fun navigation(scheme: ColorScheme, headerStrength: Boolean = false): Color {
+            val surfaceColor = scheme.surface
+            val primaryColor = scheme.primary
+            val isLight = surfaceColor.luminance() > 0.5f
+            val tintAmount = when {
+                surfaceColor == Color.White -> 0f
+                headerStrength && isLight -> 0.12f
+                headerStrength -> 0.16f
+                isLight -> 0.08f
+                else -> 0.12f
+            }
+            return Color(
+                red = surfaceColor.red + (primaryColor.red - surfaceColor.red) * tintAmount,
+                green = surfaceColor.green + (primaryColor.green - surfaceColor.green) * tintAmount,
+                blue = surfaceColor.blue + (primaryColor.blue - surfaceColor.blue) * tintAmount,
+                alpha = surfaceColor.alpha,
+            )
+        }
+    }
+
+    /** Shared colors for selected rows, navigation items, and option cards. */
+    object Selection {
+        const val MINIMUM_CONTENT_CONTRAST = 7f
+        private val lightLuminanceRange = 0.55f..0.79f
+        private val darkLuminanceRange = 0.025f..0.09f
+
+        fun applyTo(scheme: ColorScheme, isDark: Boolean): ColorScheme {
+            val luminanceRange = if (isDark) darkLuminanceRange else lightLuminanceRange
+            val containerColor = scheme.primaryContainer.withLuminance(
+                scheme.primaryContainer.luminance().coerceIn(luminanceRange.start, luminanceRange.endInclusive),
+            )
+            val contentColor = Contrast.contentColor(
+                background = containerColor,
+                candidates = listOf(scheme.onPrimaryContainer, scheme.onSurface, scheme.inverseOnSurface),
+                minimumRatio = MINIMUM_CONTENT_CONTRAST,
+            )
+            return scheme.copy(
+                primaryContainer = containerColor,
+                onPrimaryContainer = contentColor,
+            )
+        }
+
+        @Composable
+        fun background(): Color = MaterialTheme.colorScheme.primaryContainer
+
+        @Composable
+        fun content(): Color = Contrast.contentColor(
+            background = background(),
+            candidates = listOf(
+                MaterialTheme.colorScheme.onPrimaryContainer,
+                MaterialTheme.colorScheme.onSurface,
+                MaterialTheme.colorScheme.inverseOnSurface,
+            ),
+            minimumRatio = MINIMUM_CONTENT_CONTRAST,
+        )
+
+        @Composable
+        fun secondaryContent(): Color = secondaryContentColorFor(Elevation.ACCENT)
+    }
 
     // ── Elevation Scale ────────────────────────────────────────────────────────
     // The single source of truth for every "surface sitting above its background"
@@ -130,32 +222,21 @@ object AppColors {
     }
 
     /**
-     * Picks the [candidates] entry with the strongest luminance contrast against [background] —
-     * measures rather than assumes, for cases where a theoretical color-scheme role (e.g.
-     * `onPrimaryContainer`) may not hold up for a dynamically generated palette.
-     */
-    private fun contrastSafeColor(background: Color, candidates: List<Color>): Color {
-        val backgroundLuminance = background.luminance()
-        return candidates.maxByOrNull { kotlin.math.abs(it.luminance() - backgroundLuminance) } ?: candidates.first()
-    }
-
-    /**
      * Matching content (text/icon) [Color] for [tier] — always paired with [surfaceColor].
      *
-     * [Elevation.SELECTED]/[Elevation.ACCENT] use [contrastSafeColor] rather than a fixed
-     * `onPrimaryContainer`, since the palette is generated dynamically (see
-     * [generateAppColorScheme]) and [Elevation.SELECTED]'s background is only a 30%-alpha tint —
-     * `onPrimaryContainer` isn't guaranteed to read against that for every generated palette.
+     * [Elevation.SELECTED]/[Elevation.ACCENT] use [Contrast.contentColor] because
+     * [Elevation.SELECTED]'s background is a 30%-alpha tint and generated palettes can vary.
      */
     @Composable
     fun contentColorFor(tier: Elevation): Color = when (tier) {
-        Elevation.SELECTED, Elevation.ACCENT -> contrastSafeColor(
-            compositedSurfaceColor(tier),
-            listOf(
+        Elevation.SELECTED, Elevation.ACCENT -> Contrast.contentColor(
+            background = compositedSurfaceColor(tier),
+            candidates = listOf(
                 MaterialTheme.colorScheme.onPrimaryContainer,
                 MaterialTheme.colorScheme.onSurface,
                 MaterialTheme.colorScheme.inverseOnSurface,
             ),
+            minimumRatio = if (tier == Elevation.ACCENT) Selection.MINIMUM_CONTENT_CONTRAST else 4.5f,
         )
 
         else -> MaterialTheme.colorScheme.onSurface
@@ -166,7 +247,11 @@ object AppColors {
      * hierarchy even on a colored [Elevation.SELECTED]/[Elevation.ACCENT] container.
      */
     @Composable
-    fun secondaryContentColorFor(tier: Elevation): Color = contentColorFor(tier).copy(alpha = 0.82f)
+    fun secondaryContentColorFor(tier: Elevation): Color = if (tier == Elevation.SELECTED) {
+        contentColorFor(tier)
+    } else {
+        contentColorFor(tier).copy(alpha = 0.82f)
+    }
 
     /** [CardColors] for [tier] — for any `Card` that isn't `AppComponents.clickableCard`. */
     @Composable
@@ -243,10 +328,10 @@ object AppColors {
 
     @Composable
     fun navigationDrawerItemColors(): NavigationDrawerItemColors = NavigationDrawerItemDefaults.colors(
-        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        selectedBadgeColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        selectedContainerColor = Selection.background(),
+        selectedIconColor = Selection.content(),
+        selectedTextColor = Selection.content(),
+        selectedBadgeColor = Selection.content(),
         unselectedContainerColor = Color.Transparent,
         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -255,9 +340,9 @@ object AppColors {
 
     @Composable
     fun navigationRailItemColors(): NavigationRailItemColors = NavigationRailItemDefaults.colors(
-        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        selectedIconColor = Selection.content(),
         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+        indicatorColor = Selection.background(),
     )
 
     // ── Buttons & Icons ───────────────────────────────────────────────────────
@@ -431,21 +516,7 @@ object AppColors {
 
     @Composable
     private fun sidebarTint(headerStrength: Boolean): Color {
-        val surfaceColor = MaterialTheme.colorScheme.surface
-        val primaryColor = MaterialTheme.colorScheme.primary
-        val isLight = surfaceColor.luminance() > 0.5
-        val tintAmount = when {
-            headerStrength && isLight -> 0.12f
-            headerStrength -> 0.16f
-            isLight -> 0.08f
-            else -> 0.12f
-        }
-        val base = Color(
-            red = surfaceColor.red + (primaryColor.red - surfaceColor.red) * tintAmount,
-            green = surfaceColor.green + (primaryColor.green - surfaceColor.green) * tintAmount,
-            blue = surfaceColor.blue + (primaryColor.blue - surfaceColor.blue) * tintAmount,
-            alpha = surfaceColor.alpha,
-        )
+        val base = Background.navigation(MaterialTheme.colorScheme, headerStrength)
         // When a background image is active, let it show through the sidebar
         return if (LocalBackgroundActive.current) base.copy(alpha = 0.82f) else base
     }
@@ -477,16 +548,10 @@ object AppColors {
      * e.g. the logo, app title, and collapse/expand icon in the sidebar header row.
      */
     @Composable
-    fun sidebarHeaderContentColor(): Color {
-        val backgroundLuminance = sidebarHeaderColor().luminance()
-        val onSurface = MaterialTheme.colorScheme.onSurface
-        val inverseOnSurface = MaterialTheme.colorScheme.inverseOnSurface
-        return if (backgroundLuminance > 0.5) {
-            if (onSurface.luminance() < inverseOnSurface.luminance()) onSurface else inverseOnSurface
-        } else {
-            if (onSurface.luminance() > inverseOnSurface.luminance()) onSurface else inverseOnSurface
-        }
-    }
+    fun sidebarHeaderContentColor(): Color = Contrast.contentColor(
+        background = sidebarHeaderColor(),
+        candidates = listOf(MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.inverseOnSurface),
+    )
 
     // ── Chat / Content Shading ────────────────────────────────────────────────
 
@@ -613,3 +678,32 @@ object AppColors {
      */
     fun cardMutedIconColor(contentColor: Color): Color = contentColor.copy(alpha = 0.5f)
 }
+
+private fun Color.withLuminance(target: Float): Color {
+    val current = luminance()
+    if (current == target) return this
+
+    val endpoint = if (target > current) Color.White else Color.Black
+    var low = 0f
+    var high = 1f
+    repeat(24) {
+        val fraction = (low + high) / 2f
+        val candidate = mixWith(endpoint, fraction)
+        val candidateLuminance = candidate.luminance()
+        if ((target > current && candidateLuminance < target) ||
+            (target < current && candidateLuminance > target)
+        ) {
+            low = fraction
+        } else {
+            high = fraction
+        }
+    }
+    return mixWith(endpoint, (low + high) / 2f)
+}
+
+private fun Color.mixWith(other: Color, fraction: Float): Color = Color(
+    red = red + (other.red - red) * fraction,
+    green = green + (other.green - green) * fraction,
+    blue = blue + (other.blue - blue) * fraction,
+    alpha = alpha + (other.alpha - alpha) * fraction,
+)

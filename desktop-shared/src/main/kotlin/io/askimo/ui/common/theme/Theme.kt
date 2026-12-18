@@ -22,18 +22,22 @@ enum class ThemePaletteStyle(val materialStyle: PaletteStyle) {
     }
 }
 
-val DefaultThemeSeed = Color(0xFF707070) // Modern Gray
-val DefaultThemePaletteStyle = ThemePaletteStyle.SOFT
+val DefaultThemeSeed = Color(0xFFFFFFFF) // Pure white
+val DefaultThemePaletteStyle = ThemePaletteStyle.LITERAL
 
 fun generateAppColorScheme(
     seedColor: Color = DefaultThemeSeed,
     isDark: Boolean,
     paletteStyle: ThemePaletteStyle = DefaultThemePaletteStyle,
-): ColorScheme = dynamicColorScheme(
-    seedColor = seedColor,
-    isDark = isDark,
-    style = paletteStyle.materialStyle,
-)
+): ColorScheme {
+    val generated = dynamicColorScheme(
+        seedColor = seedColor,
+        isDark = isDark,
+        style = paletteStyle.materialStyle,
+    )
+    val withPresetBackground = AppColors.Background.applyTo(generated, seedColor, isDark)
+    return AppColors.Selection.applyTo(withPresetBackground, isDark)
+}
 
 fun parseAccentColor(value: String?): Color? {
     if (value.isNullOrBlank()) return null
