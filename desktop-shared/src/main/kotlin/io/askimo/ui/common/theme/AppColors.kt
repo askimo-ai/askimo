@@ -139,6 +139,12 @@ object AppColors {
         return candidates.maxByOrNull { kotlin.math.abs(it.luminance() - backgroundLuminance) } ?: candidates.first()
     }
 
+    private fun contrastRatio(first: Color, second: Color): Float {
+        val lighter = maxOf(first.luminance(), second.luminance())
+        val darker = minOf(first.luminance(), second.luminance())
+        return (lighter + 0.05f) / (darker + 0.05f)
+    }
+
     /**
      * Matching content (text/icon) [Color] for [tier] — always paired with [surfaceColor].
      *
@@ -292,6 +298,93 @@ object AppColors {
 
         /** Custom / user-added integration. */
         CUSTOM,
+    }
+
+    enum class FileTypeTone {
+        JAVA,
+        KOTLIN,
+        TYPESCRIPT,
+        JAVASCRIPT,
+        PYTHON,
+        GO,
+        RUST,
+        C_FAMILY,
+        C_SHARP,
+        PHP,
+        RUBY,
+        SWIFT,
+        DART,
+        SCALA,
+        WEB_FRAMEWORK,
+        HTML,
+        XML,
+        SVG,
+        CSS,
+        JSON,
+        YAML,
+        TOML,
+        SQL,
+        SCRIPT,
+        MARKDOWN,
+        TEXT,
+        CONFIG,
+        DOCKER,
+        NODE,
+        LOCK,
+        GIT,
+        ENV,
+        BUILD,
+    }
+
+    /**
+     * Solid, theme-aware file type color. These colors intentionally don't come from the
+     * user's accent palette so file badges remain distinct in neutral themes.
+     */
+    @Composable
+    fun fileTypeBadgeColor(tone: FileTypeTone): Color {
+        val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+        return when (tone) {
+            FileTypeTone.JAVA -> if (isDark) Color(0xFFFFB74D) else Color(0xFFA85D00)
+            FileTypeTone.KOTLIN -> if (isDark) Color(0xFFB39DFF) else Color(0xFF6435B8)
+            FileTypeTone.TYPESCRIPT -> if (isDark) Color(0xFF75B7FF) else Color(0xFF145DA0)
+            FileTypeTone.JAVASCRIPT -> if (isDark) Color(0xFFF5D547) else Color(0xFF8A6A00)
+            FileTypeTone.PYTHON -> if (isDark) Color(0xFF7CB9F2) else Color(0xFF1E5B8F)
+            FileTypeTone.GO -> if (isDark) Color(0xFF75D9E8) else Color(0xFF00788A)
+            FileTypeTone.RUST -> if (isDark) Color(0xFFFF8A65) else Color(0xFFA63820)
+            FileTypeTone.C_FAMILY -> if (isDark) Color(0xFF8BC1FF) else Color(0xFF00599C)
+            FileTypeTone.C_SHARP -> if (isDark) Color(0xFFBFA7FF) else Color(0xFF5A3D91)
+            FileTypeTone.PHP -> if (isDark) Color(0xFFC6A7FF) else Color(0xFF654399)
+            FileTypeTone.RUBY -> if (isDark) Color(0xFFFF9AAF) else Color(0xFFA51D38)
+            FileTypeTone.SWIFT -> if (isDark) Color(0xFFFFB36B) else Color(0xFFA84C00)
+            FileTypeTone.DART -> if (isDark) Color(0xFF77D4FF) else Color(0xFF006B91)
+            FileTypeTone.SCALA -> if (isDark) Color(0xFFFF9999) else Color(0xFF9C2424)
+            FileTypeTone.WEB_FRAMEWORK -> if (isDark) Color(0xFF73E0C1) else Color(0xFF00796B)
+            FileTypeTone.HTML -> if (isDark) Color(0xFFFF9470) else Color(0xFFB6411F)
+            FileTypeTone.XML -> if (isDark) Color(0xFFD4ADFF) else Color(0xFF6E4592)
+            FileTypeTone.SVG -> if (isDark) Color(0xFFFFD266) else Color(0xFF985E00)
+            FileTypeTone.CSS -> if (isDark) Color(0xFF9AA9FF) else Color(0xFF3043A1)
+            FileTypeTone.JSON -> if (isDark) Color(0xFF8FE19E) else Color(0xFF2D6A3F)
+            FileTypeTone.YAML -> if (isDark) Color(0xFFF4D36D) else Color(0xFF7C5D00)
+            FileTypeTone.TOML -> if (isDark) Color(0xFFEDB466) else Color(0xFF7A4E00)
+            FileTypeTone.SQL -> if (isDark) Color(0xFF91B9FF) else Color(0xFF285A9E)
+            FileTypeTone.SCRIPT -> if (isDark) Color(0xFFFFAE6B) else Color(0xFFA8490C)
+            FileTypeTone.MARKDOWN -> if (isDark) Color(0xFFB0C7D6) else Color(0xFF556B7A)
+            FileTypeTone.TEXT -> if (isDark) Color(0xFFB6C0C9) else Color(0xFF59636B)
+            FileTypeTone.CONFIG -> if (isDark) Color(0xFF80CBC4) else Color(0xFF00695C)
+            FileTypeTone.DOCKER -> if (isDark) Color(0xFF78CCF2) else Color(0xFF0B6C9E)
+            FileTypeTone.NODE -> if (isDark) Color(0xFF93D889) else Color(0xFF2E7D32)
+            FileTypeTone.LOCK -> if (isDark) Color(0xFFE0CC73) else Color(0xFF6B5A1A)
+            FileTypeTone.GIT -> if (isDark) Color(0xFFF5A0BC) else Color(0xFFA04A69)
+            FileTypeTone.ENV -> if (isDark) Color(0xFFF0D561) else Color(0xFF786000)
+            FileTypeTone.BUILD -> if (isDark) Color(0xFFB0BEC5) else Color(0xFF455A64)
+        }
+    }
+
+    /** High-contrast foreground color paired with [fileTypeBadgeColor]. */
+    @Composable
+    fun fileTypeBadgeContentColor(tone: FileTypeTone): Color {
+        val background = fileTypeBadgeColor(tone)
+        return listOf(Color.White, Color(0xFF111111)).maxBy { contrastRatio(background, it) }
     }
 
     /**

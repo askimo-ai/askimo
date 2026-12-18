@@ -1121,11 +1121,9 @@ private fun workspaceNodeRow(
                     }
 
                     is WorkspaceFileNode -> {
-                        Icon(
-                            Icons.AutoMirrored.Filled.InsertDriveFile,
-                            contentDescription = null,
-                            tint = workspaceFileIconTint(node.file.name),
-                            modifier = Modifier.size(14.dp),
+                        workspaceFileIcon(
+                            name = node.file.name,
+                            size = 14.dp,
                         )
                     }
                 }
@@ -1507,21 +1505,6 @@ private class WorkspaceWatcher(root: File) {
     fun close() {
         runCatching { watchService.close() }
     }
-}
-
-@Composable
-private fun workspaceFileIconTint(name: String) = when {
-    name.endsWith(".sh") || name.endsWith(".bash") -> AppColors.warningColor()
-
-    name.endsWith(".md") -> AppColors.secondaryIconColor()
-
-    name.endsWith(".kt") || name.endsWith(".java") || name.endsWith(".py") ||
-        name.endsWith(".js") || name.endsWith(".ts") -> AppColors.secondaryIconColor()
-
-    name.endsWith(".json") || name.endsWith(".xml") || name.endsWith(".yaml") || name.endsWith(".yml") ->
-        AppColors.secondaryIconColor()
-
-    else -> AppColors.tertiaryIconColor()
 }
 
 private fun Long.toWorkspaceHumanSize(): String = when {

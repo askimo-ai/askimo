@@ -209,11 +209,9 @@ internal fun agentWorkspaceEditor(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                                 ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.InsertDriveFile,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = tabFileIconTint(file.name),
+                                    workspaceFileIcon(
+                                        name = file.name,
+                                        size = 14.dp,
                                     )
                                     Text(
                                         text = title,
@@ -363,11 +361,4 @@ internal fun agentWorkspaceEditor(
             }
         }
     }
-}
-
-@Composable
-private fun tabFileIconTint(name: String) = when (File(name).extension.lowercase()) {
-    "sh", "bash" -> AppColors.warningColor()
-    "md", "kt", "java", "py", "js", "ts", "json", "xml", "yaml", "yml" -> AppColors.secondaryIconColor()
-    else -> AppColors.tertiaryIconColor()
 }
