@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,6 +62,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -68,16 +72,25 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import io.askimo.core.agent.AgentApprovalEffect
 import io.askimo.core.agent.AgentReadiness
+import io.askimo.core.agent.AgentSlashEntry
+import io.askimo.core.agent.AgentSlashSource
 import io.askimo.core.agent.domain.AgentRunRecord
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.chat.dto.grouped
 import io.askimo.core.config.AppConfig
 import io.askimo.core.user.repository.UserProfileRepository
+import io.askimo.ui.common.components.primaryButton
+import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.keymap.onImeAwarePreviewKeyEvent
@@ -90,6 +103,7 @@ import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.common.theme.clickableRounded
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.service.AvatarService
+import io.askimo.ui.util.Platform
 import io.askimo.ui.voice.VoiceRecordingState
 import io.askimo.ui.voice.rememberVoiceRecordingController
 import io.askimo.ui.voice.voiceModelRequiredDialog
@@ -98,6 +112,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.core.context.GlobalContext
+import java.io.File
 
 @Composable
 private fun agentReadinessDotColor(state: AgentReadiness?): Color = when (state) {
@@ -122,6 +137,9 @@ internal fun agenticRunArea(
     runHistory: List<AgentRunRecord> = emptyList(),
     onSelectHistoryRecord: (AgentRunRecord) -> Unit = {},
     onDeleteHistoryRecord: (AgentRunRecord) -> Unit = {},
+    onNavigateToSkillsSettings: () -> Unit = {},
+    onAgentSkillCountChanged: (Int) -> Unit = {},
+    homeHeader: (@Composable () -> Unit)? = null,
 ) {
     // Get or create ViewModel from global manager (persists across navigation)
     val viewModel = remember(workspace.id) {
@@ -130,10 +148,48 @@ internal fun agenticRunArea(
             skills = skills,
         )
     }
+    LaunchedEffect(viewModel, skills, viewModel.selectedAgentId) {
+        viewModel.updateSkills(skills)
+        viewModel.refreshSlashEntries()
+    }
+    LaunchedEffect(viewModel.slashEntries) {
+        onAgentSkillCountChanged(
+            viewModel.slashEntries.count {
+                it.source in setOf(
+                    AgentSlashSource.AGENT_PROJECT,
+                    AgentSlashSource.AGENT_PERSONAL,
+                    AgentSlashSource.AGENT_PLUGIN,
+                    AgentSlashSource.AGENT_BUILTIN,
+                )
+            },
+        )
+    }
 
     // ── Local, pure-UI state (not part of AgentRunViewModel) ────────────────
     var inputText by remember { mutableStateOf(TextFieldValue("")) }
     var agentDropdownExpanded by remember { mutableStateOf(false) }
+    var dismissedSlashToken by remember { mutableStateOf<String?>(null) }
+    var slashPickerSelectedIndex by remember { mutableStateOf(0) }
+    val slashToken = remember(inputText) { findAgentSlashToken(inputText) }
+    val slashTokenKey = slashToken?.let { "${it.start}:${it.query}" }
+    val filteredSlashEntries = remember(viewModel.slashEntries, slashToken?.query) {
+        slashToken?.let { filterAgentSlashEntries(viewModel.slashEntries, it.query) }.orEmpty()
+    }
+    val slashPickerExpanded = slashToken != null && slashTokenKey != dismissedSlashToken
+
+    LaunchedEffect(slashToken?.start, slashToken?.query, viewModel.selectedAgentId) {
+        if (slashToken != null) viewModel.refreshSlashEntries()
+    }
+    LaunchedEffect(slashToken?.start, slashToken?.query, filteredSlashEntries) {
+        slashPickerSelectedIndex = 0
+    }
+
+    fun insertSlashEntry(entry: AgentSlashEntry) {
+        val token = slashToken ?: return
+        if (!entry.invocable) return
+        inputText = replaceAgentSlashToken(inputText, token, entry)
+        dismissedSlashToken = null
+    }
 
     val avatarService = remember { GlobalContext.get().get<AvatarService>() }
     val userProfileRepository = remember { GlobalContext.get().get<UserProfileRepository>() }
@@ -211,6 +267,31 @@ internal fun agenticRunArea(
         if (voiceInputEnabled) voiceRecordingController.toggle()
     }
     cancelVoiceRecordingOnSend = { voiceRecordingController.cancelAll() }
+
+    fun handleAgentInputShortcut(keyEvent: androidx.compose.ui.input.key.KeyEvent): Boolean = when (KeyMapManager.handleKeyEvent(keyEvent)) {
+        KeyMapManager.AppShortcut.NEW_LINE -> {
+            val cursor = inputText.selection.start
+            val newText = inputText.text.substring(0, cursor) + "\n" + inputText.text.substring(cursor)
+            inputText = TextFieldValue(text = newText, selection = TextRange(cursor + 1))
+            true
+        }
+
+        KeyMapManager.AppShortcut.SEND_MESSAGE -> {
+            if (inputText.text.isNotBlank() && viewModel.selectedAgentReady && !viewModel.isRunning) sendMessage()
+            true
+        }
+
+        KeyMapManager.AppShortcut.TOGGLE_VOICE_RECORDING -> {
+            if (voiceInputEnabled && !viewModel.isRunning) {
+                toggleVoiceRecording()
+                true
+            } else {
+                false
+            }
+        }
+
+        else -> false
+    }
 
     // Live captions, Siri/Alexa-style — writes the growing transcript straight into the input
     // field as it arrives, instead of only after the recording stops. Only ever fires for a
@@ -430,6 +511,7 @@ internal fun agenticRunArea(
                         // first message is sent, or after returning here via the back
                         // button. Replaces the old side-panel "History" tab so past runs
                         // are the first thing visible, not hidden behind a tab click.
+                        homeHeader?.invoke()
                         Text(
                             text = stringResource("agents.view.tab.history"),
                             style = AppTextStyles.fieldLabel,
@@ -450,6 +532,72 @@ internal fun agenticRunArea(
                 modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = Spacing.micro),
                 style = AppComponents.scrollbarStyle(),
             )
+        }
+
+        viewModel.pendingAgentApprovals.firstOrNull()?.let { request ->
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Card(
+                    modifier = Modifier
+                        .widthIn(max = ThemePreferences.CONTENT_MAX_WIDTH)
+                        .fillMaxWidth()
+                        .padding(horizontal = Spacing.large, vertical = Spacing.extraSmall),
+                    colors = AppColors.cardColors(AppColors.Elevation.ACCENT),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(Spacing.medium),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                        ) {
+                            Text(
+                                text = stringResource("chat.tool.approval.prompt", request.toolName),
+                                style = AppTextStyles.caption,
+                            )
+                            request.detail?.takeIf { it.isNotBlank() }?.let { detail ->
+                                Text(
+                                    text = detail.take(600),
+                                    style = AppTextStyles.caption,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
+                            request.actions
+                                .sortedBy { action ->
+                                    when (action.effect) {
+                                        AgentApprovalEffect.DENY -> 0
+                                        AgentApprovalEffect.ALLOW -> 1
+                                        AgentApprovalEffect.OTHER -> 2
+                                    }
+                                }
+                                .forEach { action ->
+                                    val onClick = {
+                                        viewModel.resolveAgentApproval(request.requestId, action.id)
+                                    }
+                                    if (action.effect == AgentApprovalEffect.ALLOW) {
+                                        primaryButton(onClick = onClick) {
+                                            Text(stringResource(action.labelKey))
+                                        }
+                                    } else {
+                                        secondaryButton(onClick = onClick) {
+                                            Text(stringResource(action.labelKey))
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
         }
 
         // ── Persistent chat input — pinned to the bottom ────────────────────────
@@ -473,50 +621,93 @@ internal fun agenticRunArea(
                         .border(if (agentInputFocused) 2.dp else 1.dp, agentInputBorderColor, RoundedCornerShape(4.dp))
                         .clip(RoundedCornerShape(4.dp)),
                 ) {
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = { Text(stringResource("agents.agentic.goal.placeholder")) },
-                        enabled = !viewModel.isRunning,
-                        modifier = Modifier.fillMaxWidth()
-                            .onImeAwarePreviewKeyEvent(inputText.composition) { keyEvent ->
-                                when (KeyMapManager.handleKeyEvent(keyEvent)) {
-                                    KeyMapManager.AppShortcut.NEW_LINE -> {
-                                        val cursor = inputText.selection.start
-                                        val newText = inputText.text.substring(0, cursor) + "\n" + inputText.text.substring(cursor)
-                                        inputText = TextFieldValue(text = newText, selection = TextRange(cursor + 1))
-                                        true
-                                    }
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            placeholder = { Text(stringResource("agents.agentic.goal.placeholder")) },
+                            enabled = !viewModel.isRunning,
+                            modifier = Modifier.fillMaxWidth()
+                                .onImeAwarePreviewKeyEvent(inputText.composition) { keyEvent ->
+                                    if (slashPickerExpanded) {
+                                        when (keyEvent.key) {
+                                            Key.DirectionDown -> {
+                                                if (filteredSlashEntries.isNotEmpty()) {
+                                                    slashPickerSelectedIndex = (slashPickerSelectedIndex + 1).coerceAtMost(filteredSlashEntries.lastIndex)
+                                                }
+                                                true
+                                            }
 
-                                    KeyMapManager.AppShortcut.SEND_MESSAGE -> {
-                                        if (inputText.text.isNotBlank() && viewModel.selectedAgentReady && !viewModel.isRunning) {
-                                            sendMessage()
+                                            Key.DirectionUp -> {
+                                                if (filteredSlashEntries.isNotEmpty()) {
+                                                    slashPickerSelectedIndex = (slashPickerSelectedIndex - 1).coerceAtLeast(0)
+                                                }
+                                                true
+                                            }
+
+                                            Key.Enter, Key.Tab -> {
+                                                filteredSlashEntries.getOrNull(slashPickerSelectedIndex)?.let(::insertSlashEntry)
+                                                true
+                                            }
+
+                                            Key.Escape -> {
+                                                dismissedSlashToken = slashTokenKey
+                                                true
+                                            }
+
+                                            else -> handleAgentInputShortcut(keyEvent)
                                         }
-                                        true
+                                    } else {
+                                        handleAgentInputShortcut(keyEvent)
                                     }
+                                },
+                            minLines = 4,
+                            maxLines = 10,
+                            interactionSource = agentInputInteractionSource,
+                            // Border is provided by the outer container above; keep this one
+                            // transparent (same pattern as chatInputField).
+                            colors = AppColors.outlinedTextFieldColors(
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                            ),
+                        )
 
-                                    KeyMapManager.AppShortcut.TOGGLE_VOICE_RECORDING -> {
-                                        if (voiceInputEnabled && !viewModel.isRunning) {
-                                            toggleVoiceRecording()
-                                            true
-                                        } else {
-                                            false
+                        if (slashPickerExpanded) {
+                            AppComponents.anchoredPopup(
+                                positionProvider = remember {
+                                    object : PopupPositionProvider {
+                                        override fun calculatePosition(
+                                            anchorBounds: IntRect,
+                                            windowSize: IntSize,
+                                            layoutDirection: LayoutDirection,
+                                            popupContentSize: IntSize,
+                                        ): IntOffset {
+                                            val x = anchorBounds.left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+                                            val above = anchorBounds.top - popupContentSize.height
+                                            val y = if (above >= 0) above else anchorBounds.bottom
+                                            return IntOffset(x, y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
                                         }
                                     }
-
-                                    else -> false
-                                }
-                            },
-                        minLines = 4,
-                        maxLines = 10,
-                        interactionSource = agentInputInteractionSource,
-                        // Border is provided by the outer container above; keep this one
-                        // transparent (same pattern as chatInputField).
-                        colors = AppColors.outlinedTextFieldColors(
-                            focusedBorderColor = Color.Transparent,
-                            unfocusedBorderColor = Color.Transparent,
-                        ),
-                    )
+                                },
+                                onDismissRequest = { dismissedSlashToken = slashTokenKey },
+                                properties = PopupProperties(focusable = false),
+                                modifier = Modifier.widthIn(max = 560.dp),
+                            ) {
+                                agentSlashPickerContent(
+                                    entries = filteredSlashEntries,
+                                    selectedIndex = slashPickerSelectedIndex,
+                                    isLoading = viewModel.isLoadingSlashEntries,
+                                    discoveryError = viewModel.slashDiscoveryError,
+                                    showCopilotManagementHint = viewModel.selectedAgentRaw?.id == "copilot",
+                                    onSelect = { index, entry ->
+                                        slashPickerSelectedIndex = index
+                                        insertSlashEntry(entry)
+                                    },
+                                    onManageAskimoSkills = onNavigateToSkillsSettings,
+                                )
+                            }
+                        }
+                    }
 
                     // ── Agent picker + Send — a separate controls bar below the text, not
                     // an overlay on top of it (see the comment above) ──
@@ -675,11 +866,13 @@ internal fun agenticRunArea(
 @Composable
 internal fun skillsContextPill(
     skills: List<SkillDefinition>,
+    agentSkillCount: Int = 0,
     onNavigateToSkillsSettings: () -> Unit,
+    maxVisibleSkills: Int = 4,
 ) {
     var skillsListExpanded by remember { mutableStateOf(false) }
 
-    if (skills.isNotEmpty()) {
+    if (skills.isNotEmpty() || agentSkillCount > 0) {
         var pillHeightPx by remember { mutableStateOf(0) }
         Box {
             Surface(
@@ -703,12 +896,21 @@ internal fun skillsContextPill(
                         modifier = Modifier.size(14.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        text = stringResource("agents.agentic.skills.available", skills.size),
-                        style = AppTextStyles.hint,
-                        modifier = Modifier.weight(1f),
-                    )
-                    val maxVisible = 4
+                    Column(modifier = Modifier.weight(1f)) {
+                        if (skills.isNotEmpty()) {
+                            Text(
+                                text = stringResource("agents.agentic.skills.available", skills.size),
+                                style = AppTextStyles.hint,
+                            )
+                        }
+                        if (agentSkillCount > 0) {
+                            Text(
+                                text = stringResource("agents.agentic.agent.skills.available", agentSkillCount),
+                                style = AppTextStyles.hint,
+                            )
+                        }
+                    }
+                    val maxVisible = maxVisibleSkills.coerceAtLeast(0)
                     skills.take(maxVisible).forEach { skill ->
                         Surface(
                             color = AppColors.surfaceColor(AppColors.Elevation.RECESSED),
@@ -755,6 +957,15 @@ internal fun skillsContextPill(
                             shadowElevation = AppColors.popupElevation,
                         ) {
                             Column {
+                                if (agentSkillCount > 0) {
+                                    Text(
+                                        text = stringResource("agents.agentic.agent.skills.available", agentSkillCount),
+                                        style = AppTextStyles.hint,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
+                                    )
+                                    HorizontalDivider(color = AppColors.codeBlockBorderColor())
+                                }
                                 Box(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
                                     LazyColumn(
                                         state = skillsListState,
@@ -867,6 +1078,207 @@ internal fun skillsContextPill(
             }
         }
     }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.agentSlashPickerContent(
+    entries: List<AgentSlashEntry>,
+    selectedIndex: Int,
+    isLoading: Boolean,
+    discoveryError: String?,
+    showCopilotManagementHint: Boolean,
+    onSelect: (Int, AgentSlashEntry) -> Unit,
+    onManageAskimoSkills: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .widthIn(max = 560.dp)
+            .padding(vertical = Spacing.extraSmall),
+    ) {
+        Text(
+            text = stringResource("agents.slash.title"),
+            style = AppTextStyles.caption,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.extraSmall),
+        )
+        HorizontalDivider(color = AppColors.codeBlockBorderColor())
+        if (isLoading) {
+            Text(
+                text = stringResource("agents.slash.loading"),
+                style = AppTextStyles.hint,
+                modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
+            )
+        }
+        if (discoveryError != null) {
+            Text(
+                text = stringResource("agents.slash.discovery.failed", discoveryError),
+                style = AppTextStyles.hint,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        if (entries.isEmpty()) {
+            Text(
+                text = stringResource("agents.slash.empty"),
+                style = AppTextStyles.hint,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
+            )
+        } else {
+            val listState = rememberLazyListState()
+            Box(modifier = Modifier.heightIn(max = 320.dp)) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = Spacing.extraSmall),
+                ) {
+                    itemsIndexed(
+                        items = entries,
+                        key = { _, entry -> "${entry.source.name}-${entry.name}" },
+                    ) { index, entry ->
+                        val source = entry.source
+                        val selected = index == selectedIndex
+                        val enabled = entry.invocable
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f) else Color.Transparent,
+                                )
+                                .clickable(
+                                    enabled = enabled,
+                                    onClick = { onSelect(index, entry) },
+                                )
+                                .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+                                .padding(horizontal = Spacing.medium, vertical = Spacing.small),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                        ) {
+                            Icon(
+                                Icons.Default.Extension,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp).padding(top = Spacing.micro),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.5f),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "/${entry.name}",
+                                        style = AppTextStyles.body,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.55f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    slashSourceBadge(source)
+                                }
+                                if (entry.description.isNotBlank()) {
+                                    Text(
+                                        text = entry.description,
+                                        style = AppTextStyles.hint,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.6f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (entry.inputHint.isNotBlank()) {
+                                    Text(
+                                        text = stringResource("agents.slash.input.hint", entry.inputHint),
+                                        style = AppTextStyles.hint,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                entry.location?.let { location ->
+                                    Text(
+                                        text = location,
+                                        style = AppTextStyles.hint,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .clickable { Platform.openInFileManager(File(location)) }
+                                            .pointerHoverIcon(PointerIcon.Hand),
+                                    )
+                                }
+                                if (source == AgentSlashSource.AGENT_BUILTIN) {
+                                    Text(
+                                        text = stringResource("agents.slash.builtin.auto"),
+                                        style = AppTextStyles.hint,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                VerticalScrollbar(
+                    adapter = rememberScrollbarAdapter(listState),
+                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = Spacing.micro),
+                    style = AppComponents.scrollbarStyle(),
+                )
+            }
+        }
+
+        HorizontalDivider(color = AppColors.codeBlockBorderColor())
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onManageAskimoSkills)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .padding(horizontal = Spacing.medium, vertical = Spacing.small),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource("agents.slash.manage.askimo"),
+                style = AppTextStyles.hint,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            if (showCopilotManagementHint) {
+                Text(
+                    text = stringResource("agents.slash.manage.copilot"),
+                    style = AppTextStyles.hint,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun slashSourceBadge(source: AgentSlashSource) {
+    Surface(
+        shape = MaterialTheme.shapes.extraSmall,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Text(
+            text = stringResource(source.labelKey()),
+            style = AppTextStyles.hint,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = Spacing.extraSmall, vertical = Spacing.micro),
+        )
+    }
+}
+
+private fun AgentSlashSource.labelKey(): String = when (this) {
+    AgentSlashSource.ASKIMO -> "agents.slash.source.askimo"
+    AgentSlashSource.AGENT_PROJECT -> "agents.slash.source.project"
+    AgentSlashSource.AGENT_PERSONAL -> "agents.slash.source.personal"
+    AgentSlashSource.AGENT_PLUGIN -> "agents.slash.source.plugin"
+    AgentSlashSource.AGENT_BUILTIN -> "agents.slash.source.builtin"
+    AgentSlashSource.COMMAND -> "agents.slash.source.command"
 }
 
 // ── System prompt builder ──────────────────────────────────────────────────

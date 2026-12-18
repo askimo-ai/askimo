@@ -71,6 +71,12 @@ object ApplicationPreferences {
     private const val SKILLS_SIDE_PANEL_WIDTH_KEY = "ui.skills_side_panel_width"
     private const val DEFAULT_SKILLS_SIDE_PANEL_WIDTH = 300
     private const val SKILLS_SIDE_PANEL_EXPANDED_KEY = "ui.skills_side_panel_expanded"
+    private const val AGENT_WORKSPACE_PANEL_WIDTH_KEY = "ui.agent_workspace_panel_width"
+    private const val DEFAULT_AGENT_WORKSPACE_PANEL_WIDTH = 280
+    private const val AGENT_WORKSPACE_PANEL_EXPANDED_KEY = "ui.agent_workspace_panel_expanded"
+    private const val DEFAULT_AGENT_WORKSPACE_PANEL_EXPANDED = true
+    private const val AGENT_CHAT_PANEL_WIDTH_KEY = "ui.agent_chat_panel_width"
+    private const val DEFAULT_AGENT_CHAT_PANEL_WIDTH = 440
     private const val SHOW_PLANS_IN_SIDEBAR_KEY = "ui.show_plans_in_sidebar"
     private const val SHOW_SKILLS_IN_SIDEBAR_KEY = "ui.show_skills_in_sidebar"
     private const val SHOW_PROJECTS_IN_SIDEBAR_KEY = "ui.show_projects_in_sidebar"
@@ -101,6 +107,18 @@ object ApplicationPreferences {
 
     fun getSkillsSidePanelExpanded(): Boolean = safeGetBoolean(SKILLS_SIDE_PANEL_EXPANDED_KEY, true)
     fun setSkillsSidePanelExpanded(expanded: Boolean) = safePutBoolean(SKILLS_SIDE_PANEL_EXPANDED_KEY, expanded)
+
+    fun getAgentWorkspacePanelWidth(): Int = safeGetInt(AGENT_WORKSPACE_PANEL_WIDTH_KEY, DEFAULT_AGENT_WORKSPACE_PANEL_WIDTH).coerceIn(180, 480)
+
+    fun setAgentWorkspacePanelWidth(width: Int) = safePutInt(AGENT_WORKSPACE_PANEL_WIDTH_KEY, width.coerceIn(180, 480))
+
+    fun getAgentWorkspacePanelExpanded(): Boolean = safeGetBoolean(AGENT_WORKSPACE_PANEL_EXPANDED_KEY, DEFAULT_AGENT_WORKSPACE_PANEL_EXPANDED)
+
+    fun setAgentWorkspacePanelExpanded(expanded: Boolean) = safePutBoolean(AGENT_WORKSPACE_PANEL_EXPANDED_KEY, expanded)
+
+    fun getAgentChatPanelWidth(): Int = safeGetInt(AGENT_CHAT_PANEL_WIDTH_KEY, DEFAULT_AGENT_CHAT_PANEL_WIDTH).coerceIn(320, 640)
+
+    fun setAgentChatPanelWidth(width: Int) = safePutInt(AGENT_CHAT_PANEL_WIDTH_KEY, width.coerceIn(320, 640))
 
     private const val SELECTED_AGENT_KEY = "ui.selected_agent"
 

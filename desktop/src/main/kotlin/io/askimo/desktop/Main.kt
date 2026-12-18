@@ -408,6 +408,11 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
 
     var currentView by remember { mutableStateOf(View.DISCOVER) }
     var previousView by remember { mutableStateOf(View.CHAT) }
+    var viewBeforeAgents by remember { mutableStateOf(View.CHAT) }
+    val navigateToAgents = {
+        if (currentView != View.AGENTS) viewBeforeAgents = currentView
+        currentView = View.AGENTS
+    }
     var settingsSection by remember { mutableStateOf(SettingsSection.APPEARANCE) }
     var isSidebarExpanded by remember { mutableStateOf(true) }
     var isProjectsExpanded by remember { mutableStateOf(true) }
@@ -1128,112 +1133,112 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                 .weight(1f),
                                         ) {
                                             Row(modifier = Modifier.fillMaxSize()) {
-                                                BoxWithConstraints {
-                                                    // Calculate actual sidebar width from fraction
-                                                    // Min 200dp, max 35% of screen width, default ~20%
-                                                    val minSidebarWidth = 200.dp
-                                                    val maxSidebarWidthFraction = 0.35f
-                                                    // Guard: max must never be less than min (happens when
-                                                    // the window is resized smaller than ~571dp wide)
-                                                    val maxSidebarWidth = maxOf(maxWidth * maxSidebarWidthFraction, minSidebarWidth)
-                                                    val calculatedWidth = (maxWidth * sidebarWidthFraction).coerceIn(
-                                                        minSidebarWidth,
-                                                        maxSidebarWidth,
-                                                    )
+                                                if (currentView != View.AGENTS) {
+                                                    BoxWithConstraints {
+                                                        // Calculate actual sidebar width from fraction
+                                                        // Min 200dp, max 35% of screen width, default ~20%
+                                                        val minSidebarWidth = 200.dp
+                                                        val maxSidebarWidthFraction = 0.35f
+                                                        // Guard: max must never be less than min (happens when
+                                                        // the window is resized smaller than ~571dp wide)
+                                                        val maxSidebarWidth = maxOf(maxWidth * maxSidebarWidthFraction, minSidebarWidth)
+                                                        val calculatedWidth = (maxWidth * sidebarWidthFraction).coerceIn(
+                                                            minSidebarWidth,
+                                                            maxSidebarWidth,
+                                                        )
 
-                                                    val effectiveSidebarExpanded = isSidebarExpanded
+                                                        val effectiveSidebarExpanded = isSidebarExpanded
 
-                                                    navigationSidebar(
-                                                        isExpanded = effectiveSidebarExpanded,
-                                                        width = calculatedWidth,
-                                                        currentView = currentView,
-                                                        isProjectsExpanded = isProjectsExpanded,
-                                                        isSessionsExpanded = isSessionsExpanded,
-                                                        projectsViewModel = projectsViewModel,
-                                                        sessionsViewModel = sessionsViewModel,
-                                                        currentSessionId = if (currentView == View.CHAT) activeSessionId else null,
-                                                        currentProjectId = if (currentView == View.PROJECT_DETAIL) selectedProjectId else null,
-                                                        userProfile = userProfile,
-                                                        showPlansInSidebar = showPlansInSidebar,
-                                                        showSkillsInSidebar = showSkillsInSidebar,
-                                                        showProjectsInSidebar = showProjectsInSidebar,
-                                                        showResourceCollectionsInSidebar = showResourceCollectionsInSidebar,
-                                                        onToggleExpand = { isSidebarExpanded = !isSidebarExpanded },
-                                                        onNewChat = {
-                                                            chatViewModel?.clearChat()
-                                                            currentView = View.CHAT
-                                                        },
-                                                        onToggleProjects = { currentView = View.PROJECTS },
-                                                        onNewProject = {
-                                                            showNewProjectDialog = true
-                                                        },
-                                                        onSelectProject = { projectId ->
-                                                            selectedProjectId = projectId
-                                                            currentView = View.PROJECT_DETAIL
-                                                        },
-                                                        onToggleSessions = { isSessionsExpanded = !isSessionsExpanded },
-                                                        onNavigateToSessions = { currentView = View.SESSIONS },
-                                                        onResumeSession = handleResumeSession,
-                                                        onDeleteSession = { sessionId ->
-                                                            sessionsViewModel.deleteSessionWithCleanup(sessionId)
-                                                        },
-                                                        onStarSession = { sessionId, isStarred ->
-                                                            sessionsViewModel.updateSessionStarred(sessionId, isStarred)
-                                                        },
-                                                        onStarProject = { projectId, isStarred ->
-                                                            projectsViewModel.starProject(projectId, isStarred)
-                                                        },
-                                                        onRenameSession = { sessionId, _ ->
-                                                            sessionsViewModel.showRenameDialog(sessionId)
-                                                        },
-                                                        onExportSession = { sessionId ->
-                                                            sessionsViewModel.exportSession(sessionId)
-                                                        },
-                                                        onShowSessionSummary = { sessionId ->
-                                                            sessionMemorySessionId = sessionId
-                                                            showSessionMemoryDialog = true
-                                                        },
-                                                        onMoveSessionToNewProject = {
-                                                            showNewProjectDialog = true
-                                                        },
-                                                        onEditProject = { projectId ->
-                                                            editingProjectId = projectId
-                                                            showEditProjectDialog = true
-                                                        },
-                                                        onDeleteProject = { projectId ->
-                                                            projectsViewModel.deleteProject(projectId)
-                                                            if (selectedProjectId == projectId) {
-                                                                currentView = View.SESSIONS
-                                                            }
-                                                        },
-                                                        onEditUserProfile = {
-                                                            showUserProfileDialog = true
-                                                        },
-                                                        onNavigateToSettings = {
-                                                            previousView = currentView
-                                                            currentView = View.SETTINGS
-                                                        },
-                                                        onNavigateToAbout = {
-                                                            showAboutDialog = true
-                                                        },
-                                                        onNavigateToPlans = {
-                                                            currentView = View.PLANS
-                                                            Analytics.track(AnalyticsEvent.PLAN_VIEW_OPENED)
-                                                        },
-                                                        onNavigateToSkills = {
-                                                            currentView = View.AGENTS
-                                                        },
-                                                        onNavigateToDiscover = {
-                                                            currentView = View.DISCOVER
-                                                        },
-                                                        onNavigateToResourceCollections = {
-                                                            currentView = View.RESOURCE_COLLECTIONS
-                                                        },
-                                                    )
-                                                } // End BoxWithConstraints
+                                                        navigationSidebar(
+                                                            isExpanded = effectiveSidebarExpanded,
+                                                            width = calculatedWidth,
+                                                            currentView = currentView,
+                                                            isProjectsExpanded = isProjectsExpanded,
+                                                            isSessionsExpanded = isSessionsExpanded,
+                                                            projectsViewModel = projectsViewModel,
+                                                            sessionsViewModel = sessionsViewModel,
+                                                            currentSessionId = if (currentView == View.CHAT) activeSessionId else null,
+                                                            currentProjectId = if (currentView == View.PROJECT_DETAIL) selectedProjectId else null,
+                                                            userProfile = userProfile,
+                                                            showPlansInSidebar = showPlansInSidebar,
+                                                            showSkillsInSidebar = showSkillsInSidebar,
+                                                            showProjectsInSidebar = showProjectsInSidebar,
+                                                            showResourceCollectionsInSidebar = showResourceCollectionsInSidebar,
+                                                            onToggleExpand = { isSidebarExpanded = !isSidebarExpanded },
+                                                            onNewChat = {
+                                                                chatViewModel?.clearChat()
+                                                                currentView = View.CHAT
+                                                            },
+                                                            onToggleProjects = { currentView = View.PROJECTS },
+                                                            onNewProject = {
+                                                                showNewProjectDialog = true
+                                                            },
+                                                            onSelectProject = { projectId ->
+                                                                selectedProjectId = projectId
+                                                                currentView = View.PROJECT_DETAIL
+                                                            },
+                                                            onToggleSessions = { isSessionsExpanded = !isSessionsExpanded },
+                                                            onNavigateToSessions = { currentView = View.SESSIONS },
+                                                            onResumeSession = handleResumeSession,
+                                                            onDeleteSession = { sessionId ->
+                                                                sessionsViewModel.deleteSessionWithCleanup(sessionId)
+                                                            },
+                                                            onStarSession = { sessionId, isStarred ->
+                                                                sessionsViewModel.updateSessionStarred(sessionId, isStarred)
+                                                            },
+                                                            onStarProject = { projectId, isStarred ->
+                                                                projectsViewModel.starProject(projectId, isStarred)
+                                                            },
+                                                            onRenameSession = { sessionId, _ ->
+                                                                sessionsViewModel.showRenameDialog(sessionId)
+                                                            },
+                                                            onExportSession = { sessionId ->
+                                                                sessionsViewModel.exportSession(sessionId)
+                                                            },
+                                                            onShowSessionSummary = { sessionId ->
+                                                                sessionMemorySessionId = sessionId
+                                                                showSessionMemoryDialog = true
+                                                            },
+                                                            onMoveSessionToNewProject = {
+                                                                showNewProjectDialog = true
+                                                            },
+                                                            onEditProject = { projectId ->
+                                                                editingProjectId = projectId
+                                                                showEditProjectDialog = true
+                                                            },
+                                                            onDeleteProject = { projectId ->
+                                                                projectsViewModel.deleteProject(projectId)
+                                                                if (selectedProjectId == projectId) {
+                                                                    currentView = View.SESSIONS
+                                                                }
+                                                            },
+                                                            onEditUserProfile = {
+                                                                showUserProfileDialog = true
+                                                            },
+                                                            onNavigateToSettings = {
+                                                                previousView = currentView
+                                                                currentView = View.SETTINGS
+                                                            },
+                                                            onNavigateToAbout = {
+                                                                showAboutDialog = true
+                                                            },
+                                                            onNavigateToPlans = {
+                                                                currentView = View.PLANS
+                                                                Analytics.track(AnalyticsEvent.PLAN_VIEW_OPENED)
+                                                            },
+                                                            onNavigateToSkills = { navigateToAgents() },
+                                                            onNavigateToDiscover = {
+                                                                currentView = View.DISCOVER
+                                                            },
+                                                            onNavigateToResourceCollections = {
+                                                                currentView = View.RESOURCE_COLLECTIONS
+                                                            },
+                                                        )
+                                                    } // End BoxWithConstraints
+                                                }
 
                                                 // Draggable divider
-                                                if (isSidebarExpanded) {
+                                                if (currentView != View.AGENTS && isSidebarExpanded) {
                                                     // Need to recalculate containerWidth for the divider
                                                     BoxWithConstraints {
                                                         val containerWidth = maxWidth
@@ -1316,9 +1321,8 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                             currentView = View.PLANS
                                                             Analytics.track(AnalyticsEvent.PLAN_VIEW_OPENED)
                                                         },
-                                                        onNavigateToSkills = {
-                                                            currentView = View.AGENTS
-                                                        },
+                                                        onNavigateToSkills = { navigateToAgents() },
+                                                        onNavigateBackFromAgents = { currentView = viewBeforeAgents },
                                                         onNavigateToSkillsSettings = {
                                                             settingsSection = SettingsSection.AGENTS
                                                             previousView = currentView
@@ -2264,6 +2268,7 @@ fun mainContent(
     onNavigateToProjects: () -> Unit = {},
     onNavigateToPlans: () -> Unit = {},
     onNavigateToSkills: () -> Unit = {},
+    onNavigateBackFromAgents: () -> Unit = {},
     onNavigateToSkillsSettings: () -> Unit = {},
     onNavigateToPlanDetail: () -> Unit = {},
     onNavigateToPlanEditor: () -> Unit = {},
@@ -2491,6 +2496,7 @@ fun mainContent(
 
             View.AGENTS -> agentsView(
                 onNavigateToSkillsSettings = onNavigateToSkillsSettings,
+                onBack = onNavigateBackFromAgents,
             )
 
             View.BOOKMARKS -> {

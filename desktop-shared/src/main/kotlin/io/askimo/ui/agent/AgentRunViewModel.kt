@@ -7,8 +7,12 @@ package io.askimo.ui.agent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.askimo.core.agent.AgentApprovalEffect
+import io.askimo.core.agent.AgentApprovalRequest
 import io.askimo.core.agent.AgentCancelledException
 import io.askimo.core.agent.AgentReadiness
+import io.askimo.core.agent.AgentSlashEntry
+import io.askimo.core.agent.AgentSlashSource
 import io.askimo.core.agent.AgentUsage
 import io.askimo.core.agent.ExternalAgent
 import io.askimo.core.agent.ExternalAgentLoader
@@ -16,6 +20,7 @@ import io.askimo.core.agent.domain.AgentRunRecord
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.agent.dto.AgentTurnMessageDTO
+import io.askimo.core.agent.normalizeAgentSlashName
 import io.askimo.core.agent.repository.AgentRunHistoryRepository
 import io.askimo.core.chat.TitleGenerator
 import io.askimo.core.chat.domain.SESSION_TITLE_MAX_LENGTH
@@ -26,6 +31,7 @@ import io.askimo.core.chat.dto.TurnTimelineGroup
 import io.askimo.core.chat.dto.appendDeduped
 import io.askimo.core.chat.dto.collapsedEffectiveTools
 import io.askimo.core.chat.dto.grouped
+import io.askimo.core.config.AppConfig
 import io.askimo.core.context.AppContext
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.event.EventBus
@@ -46,6 +52,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -83,6 +90,29 @@ private fun List<AgentTurnMessageDTO>.finalizeStreamingAiMessage(
     return toMutableList().also { it[idx] = updated }
 }
 
+internal fun mergeAskimoSlashEntries(
+    entries: List<AgentSlashEntry>,
+    skills: List<SkillDefinition>,
+    nativeDiscovery: Boolean,
+): List<AgentSlashEntry> {
+    if (!nativeDiscovery) return entries
+    val skillsByName = skills.flatMap { skill ->
+        listOf(skill.name, skill.slug).map { normalizeAgentSlashName(it) to skill }
+    }.toMap()
+    return entries.map { entry ->
+        val skill = skillsByName[normalizeAgentSlashName(entry.name)]
+        if (skill != null && entry.invocable) {
+            entry.copy(
+                description = skill.description.ifBlank { entry.description },
+                source = AgentSlashSource.ASKIMO,
+                location = skill.absolutePath.parent?.toString(),
+            )
+        } else {
+            entry
+        }
+    }
+}
+
 /**
  * ViewModel backing `agenticRunArea` — owns agent selection, the live conversation
  * transcript/timeline, and conversation-title generation/persistence for a single
@@ -95,12 +125,32 @@ private fun List<AgentTurnMessageDTO>.finalizeStreamingAiMessage(
  */
 internal class AgentRunViewModel(
     private val workspace: Workspace,
-    private val skills: List<SkillDefinition>,
+    skills: List<SkillDefinition>,
     private val historyRepo: AgentRunHistoryRepository = DatabaseManager.getInstance().getAgentRunHistoryRepository(),
     private val onRunCompleted: () -> Unit = {},
 ) {
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val workDir: File = File(workspace.path)
+
+    @Volatile
+    private var skills: List<SkillDefinition> = skills
+
+    var slashEntries by mutableStateOf<List<AgentSlashEntry>>(emptyList())
+        private set
+
+    var isLoadingSlashEntries by mutableStateOf(false)
+        private set
+
+    var slashDiscoveryError by mutableStateOf<String?>(null)
+        private set
+
+    private var slashEntriesAgentId: String? = null
+    private var slashEntriesSkillsSignature: String? = null
+    private var slashEntriesRequestedSignature: String? = null
+    private var slashEntriesUpdatedAtMillis = 0L
+    private var slashDiscoveryAttemptedAtMillis = 0L
+    private var slashDiscoveryJob: Job? = null
+    private val slashDiscoveryGeneration = java.util.concurrent.atomic.AtomicLong()
 
     // ── Agent selection ──────────────────────────────────────────────────────
     val allAgents: List<ExternalAgent> = ExternalAgentLoader.all()
@@ -138,6 +188,7 @@ internal class AgentRunViewModel(
             agentStateMap = withContext(Dispatchers.IO) {
                 allAgents.associate { agent -> agent.id to agent.readiness }
             }
+            refreshSlashEntries(force = true)
         }
     }
 
@@ -147,7 +198,100 @@ internal class AgentRunViewModel(
         ApplicationPreferences.setSelectedAgentId(agentId)
         // A resume/session id is only meaningful to the CLI that produced it.
         activeAgentSessionId = null
+        slashEntries = emptyList()
+        slashEntriesAgentId = null
         refreshAgentStates()
+    }
+
+    fun updateSkills(updatedSkills: List<SkillDefinition>) {
+        if (skills == updatedSkills) return
+        skills = updatedSkills.toList()
+        slashEntriesSkillsSignature = null
+        refreshSlashEntries(force = true)
+    }
+
+    fun refreshSlashEntries(force: Boolean = false) {
+        val agent = selectedAgent
+        if (agent == null) {
+            slashDiscoveryGeneration.incrementAndGet()
+            slashDiscoveryJob?.cancel()
+            slashEntries = emptyList()
+            isLoadingSlashEntries = false
+            slashDiscoveryError = null
+            slashEntriesAgentId = null
+            return
+        }
+        val currentSkills = skills
+        val signature = currentSkills.joinToString("|") {
+            "${it.relativePath}:${it.name}:${it.description}:${it.absolutePath}:${it.content.hashCode()}"
+        }
+        if (slashEntriesAgentId != null && slashEntriesAgentId != agent.id) {
+            slashEntries = emptyList()
+            slashEntriesSkillsSignature = null
+        }
+        if (agentStateMap[agent.id] != AgentReadiness.READY) {
+            slashDiscoveryGeneration.incrementAndGet()
+            slashDiscoveryJob?.cancel()
+            slashEntries = emptyList()
+            slashEntriesAgentId = agent.id
+            slashEntriesSkillsSignature = signature
+            slashEntriesUpdatedAtMillis = System.currentTimeMillis()
+            slashDiscoveryError = null
+            isLoadingSlashEntries = false
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (!force &&
+            slashEntriesAgentId == agent.id &&
+            slashEntriesSkillsSignature == signature &&
+            now - slashEntriesUpdatedAtMillis < SLASH_ENTRIES_CACHE_MS
+        ) {
+            return
+        }
+        if (!force && slashDiscoveryError != null && now - slashDiscoveryAttemptedAtMillis < SLASH_DISCOVERY_RETRY_MS) return
+        if (!force && isLoadingSlashEntries && slashEntriesAgentId == agent.id && slashEntriesRequestedSignature == signature) return
+
+        val generation = slashDiscoveryGeneration.incrementAndGet()
+        slashDiscoveryJob?.cancel()
+        slashEntriesAgentId = agent.id
+        slashEntriesRequestedSignature = signature
+        slashDiscoveryAttemptedAtMillis = now
+        isLoadingSlashEntries = true
+        slashDiscoveryError = null
+        slashDiscoveryJob = scope.launch {
+            val materialized = mutableListOf<AutoCloseable>()
+            try {
+                if (agent.supportsNativeSkillDiscovery) {
+                    currentSkills.forEach { skill -> materialized += agent.materializeSkill(skill, workDir) }
+                }
+                val result = withContext(Dispatchers.IO) {
+                    agent.discoverSlashEntries(workDir, currentSkills)
+                }
+                result.fold(
+                    onSuccess = { entries ->
+                        if (generation == slashDiscoveryGeneration.get()) {
+                            slashEntries = mergeAskimoSlashEntries(entries, currentSkills, agent.supportsNativeSkillDiscovery)
+                            slashEntriesSkillsSignature = signature
+                            slashEntriesUpdatedAtMillis = System.currentTimeMillis()
+                            slashDiscoveryError = null
+                        }
+                    },
+                    onFailure = { error ->
+                        log.warn("Could not discover slash entries for agent {}: {}", agent.id, error.message, error)
+                        if (generation == slashDiscoveryGeneration.get()) slashDiscoveryError = error.message
+                    },
+                )
+            } catch (error: Exception) {
+                log.warn("Could not discover slash entries for agent {}: {}", agent.id, error.message, error)
+                if (generation == slashDiscoveryGeneration.get()) slashDiscoveryError = error.message
+            } finally {
+                materialized.asReversed().forEach { handle ->
+                    runCatching { handle.close() }
+                        .onFailure { error -> log.warn("Could not clean up temporary agent skill: {}", error.message, error) }
+                }
+                if (generation == slashDiscoveryGeneration.get()) isLoadingSlashEntries = false
+            }
+        }
     }
 
     /**
@@ -178,6 +322,10 @@ internal class AgentRunViewModel(
 
     /** True until the first token/tool-call/thinking chunk arrives — drives the "Thinking…" row. */
     var isWaitingForFirstEvent by mutableStateOf(false)
+        private set
+
+    /** Ordered permission requests awaiting a decision in the agent run UI. */
+    var pendingAgentApprovals by mutableStateOf<List<AgentApprovalRequest>>(emptyList())
         private set
 
     var elapsedSeconds by mutableStateOf(0)
@@ -222,6 +370,9 @@ internal class AgentRunViewModel(
      * `mutex.withLock` guard around its equivalent timeline mutations.
      */
     private val timelineMutex = Mutex()
+    private val approvalMutex = Mutex()
+    private val approvalTurnByRequestId = ConcurrentHashMap<String, Long>()
+    private val approvalTimeoutJobs = ConcurrentHashMap<String, Job>()
 
     /**
      * Monotonically-increasing id of the turn currently allowed to mutate [timeline].
@@ -332,6 +483,70 @@ internal class AgentRunViewModel(
      * its normal completion path (tagged `isCancelled = true`). The timeout below is only a
      * last-resort fallback in case that path is somehow never reached.
      */
+    private fun enqueueAgentApproval(turnId: Long, request: AgentApprovalRequest) {
+        scope.launch {
+            approvalMutex.withLock {
+                if (!isRunning || turnId != currentTurnId.get()) {
+                    denyAgentApproval(request)
+                    return@withLock
+                }
+                if (approvalTurnByRequestId.containsKey(request.requestId)) {
+                    log.warn("Ignoring duplicate agent approval request {}", request.requestId)
+                    denyAgentApproval(request)
+                    return@withLock
+                }
+
+                approvalTurnByRequestId[request.requestId] = turnId
+                pendingAgentApprovals = pendingAgentApprovals + request
+                approvalTimeoutJobs[request.requestId] = scope.launch {
+                    delay(AppConfig.models.toolApprovalTimeoutMs.milliseconds)
+                    log.warn("Agent approval request {} timed out", request.requestId)
+                    resolveAgentApproval(request.requestId, denyActionId(request))
+                }
+            }
+        }
+    }
+
+    fun resolveAgentApproval(requestId: String, actionId: String) {
+        scope.launch {
+            approvalMutex.withLock {
+                val request = pendingAgentApprovals.firstOrNull { it.requestId == requestId } ?: return@withLock
+                val resolved = try {
+                    request.resolve(actionId)
+                } catch (e: Exception) {
+                    log.error("Failed to resolve agent approval request {}: {}", requestId, e.message, e)
+                    request.isResolved
+                }
+                if (resolved) removeAgentApproval(request)
+            }
+        }
+    }
+
+    private suspend fun resolvePendingAgentApprovals(turnId: Long) {
+        approvalMutex.withLock {
+            pendingAgentApprovals
+                .filter { approvalTurnByRequestId[it.requestId] == turnId }
+                .forEach { request ->
+                    denyAgentApproval(request)
+                    removeAgentApproval(request)
+                }
+        }
+    }
+
+    private fun denyAgentApproval(request: AgentApprovalRequest) {
+        val deny = request.actions.firstOrNull { it.effect == AgentApprovalEffect.DENY } ?: return
+        runCatching { request.resolve(deny.id) }
+            .onFailure { log.warn("Failed to deny agent approval request {}: {}", request.requestId, it.message) }
+    }
+
+    private fun denyActionId(request: AgentApprovalRequest): String = request.actions.first { it.effect == AgentApprovalEffect.DENY }.id
+
+    private fun removeAgentApproval(request: AgentApprovalRequest) {
+        pendingAgentApprovals = pendingAgentApprovals.filterNot { it.requestId == request.requestId }
+        approvalTurnByRequestId.remove(request.requestId)
+        approvalTimeoutJobs.remove(request.requestId)?.cancel()
+    }
+
     fun cancelRun() {
         if (!isRunning) return
         val agent = runningAgent ?: return
@@ -339,8 +554,11 @@ internal class AgentRunViewModel(
         // Captured so the delayed fallback below can verify it's still acting on *this* turn
         // once it fires — see the guard inside scope.launch.
         val turnId = currentTurnId.get()
-        scope.launch(Dispatchers.IO) {
-            agent.cancel()
+        scope.launch {
+            resolvePendingAgentApprovals(turnId)
+            withContext(Dispatchers.IO) {
+                agent.cancel()
+            }
         }
         cancelTimeoutJob?.cancel()
         cancelTimeoutJob = scope.launch {
@@ -350,6 +568,7 @@ internal class AgentRunViewModel(
             // fallback from cancelling/finalizing that newer turn instead.
             if (isRunning && turnId == currentTurnId.get()) {
                 log.warn("Agent run did not finalize within 8s of cancel(); forcing job cancellation")
+                resolvePendingAgentApprovals(turnId)
                 currentRunJob?.cancel()
                 // Invalidate this turn so any callback coroutine still in flight (not a child
                 // of currentRunJob — each is its own top-level `scope.launch`, so cancelling
@@ -517,11 +736,12 @@ internal class AgentRunViewModel(
      */
     private fun executeAgentic(agent: ExternalAgent, input: String, isNewConversation: Boolean) {
         val resumeSessionId = if (isNewConversation) null else activeAgentSessionId
+        val turnSkills = skills
         // Built per-agent (not once for all agents): for agents with native skill discovery
         // (e.g. Claude Code) this collapses to a one-line instruction, since materializeSkill
         // below already makes every skill discoverable via the agent's own Skill tool, right
         // alongside its own pre-installed skills — no catalog/content duplication needed.
-        val systemPrompt = buildAgenticSystemPrompt(skills, agentHasNativeSkillDiscovery = agent.supportsNativeSkillDiscovery)
+        val systemPrompt = buildAgenticSystemPrompt(turnSkills, agentHasNativeSkillDiscovery = agent.supportsNativeSkillDiscovery)
         isRunning = true
         isWaitingForFirstEvent = true
         currentTurnResponse = ""
@@ -576,7 +796,7 @@ internal class AgentRunViewModel(
                 // built-in Skill tool can find and invoke them — not just rely on the full skill
                 // text injected into systemPrompt below, which the agent can only read as
                 // background instructions, not "run" as a discrete skill.
-                val materialized = skills.map { skill -> agent.materializeSkill(skill, workDir) }
+                val materialized = turnSkills.map { skill -> agent.materializeSkill(skill, workDir) }
                 try {
                     agent.runTracked(
                         systemPrompt = systemPrompt,
@@ -625,6 +845,9 @@ internal class AgentRunViewModel(
                                 appendTimelineEntry(turnId, TurnTimelineEntry.Thinking(chunk))
                             }
                         },
+                        onApprovalRequest = { request ->
+                            enqueueAgentApproval(turnId, request)
+                        },
                     )
                 } finally {
                     // Cleanup runs regardless of whether the turn completed, failed, or was
@@ -640,6 +863,7 @@ internal class AgentRunViewModel(
             // A cancellation is a deliberate user action, not a failure — never surface it via
             // the same error path a genuine failure would take.
             val errorText = exception?.message?.takeIf { !isCancelled }
+            resolvePendingAgentApprovals(turnId)
             isRunning = false
             isWaitingForFirstEvent = false
             // Close and await full drain before the final snapshot below — run() returning
@@ -786,6 +1010,11 @@ internal class AgentRunViewModel(
      * Callers must invoke this on disposal, e.g. `DisposableEffect(viewModel) { onDispose { viewModel.close() } }`.
      */
     fun close() {
+        pendingAgentApprovals.forEach(::denyAgentApproval)
+        pendingAgentApprovals = emptyList()
+        approvalTurnByRequestId.clear()
+        approvalTimeoutJobs.values.forEach { it.cancel() }
+        approvalTimeoutJobs.clear()
         // Kill any orphaned OS process, same as cancelRun(). Runs on a plain thread (not
         // scope.launch, since scope.cancel() below would race with/abandon it) because this is
         // invoked synchronously from onDispose on the UI thread, and cancel() can block a few
@@ -794,5 +1023,10 @@ internal class AgentRunViewModel(
             Thread({ agent.cancel() }, "agent-run-close-cancel").apply { isDaemon = true }.start()
         }
         scope.cancel()
+    }
+
+    private companion object {
+        const val SLASH_ENTRIES_CACHE_MS = 60_000L
+        const val SLASH_DISCOVERY_RETRY_MS = 5_000L
     }
 }

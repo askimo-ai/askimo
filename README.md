@@ -62,7 +62,7 @@ You shouldn't have to choose between the best AI model, your privacy, and gettin
 - **One app, every model.** Stop juggling browser tabs. Chat with OpenAI, Claude, Gemini, Grok, a local Ollama model, or any OpenAI-compatible API (OpenRouter, Groq, DeepSeek, self-hosted vLLM, and more), switch in seconds, no copy-pasting.
 - **Built as a native desktop app.** Not a web wrapper. Starts fast, runs lean, and stays responsive even after hours of use and thousands of messages in a single conversation.
 - **Long conversations that actually work.** No crashes, no tab reloads, no lost context. Askimo handles deep, extended sessions the way a real desktop app should.
-- **More than just chat.** Delegate real work to autonomous agent CLIs (Claude Code, Codex, Antigravity), chain multi-step AI Plans from a form UI, and connect MCP tools, all from the same app.
+- **More than just chat.** Delegate real work to autonomous agent CLIs (Claude Code, Codex, Antigravity, GitHub Copilot CLI), chain multi-step AI Plans from a form UI, and connect MCP tools, all from the same app.
 - **Skills, managed once, used everywhere.** Define a skill independently of any single agent, then run it with whichever agent CLI fits the job. No per-agent duplication or lock-in.
 - **Talk to it, not just type.** Dictate messages and have responses read back to you. Fully local/offline speech-to-text and text-to-speech options included.
 
@@ -129,7 +129,7 @@ You shouldn't have to choose between the best AI model, your privacy, and gettin
 - **MCP tool integration** - Connect MCP-compatible servers via stdio or HTTP
 
 **AI Agents (CLI)**
-- **Run autonomous coding agents** - Delegate a goal to Claude Code, OpenAI Codex, or Google Antigravity directly from Askimo, with live streamed tool calls, thinking, and status
+- **Run autonomous coding agents** - Delegate a goal to Claude Code, OpenAI Codex, Google Antigravity, or GitHub Copilot CLI directly from Askimo, with live streamed tool calls, thinking, and status
 - **Reusable skills** - Define a skill once and materialize it into any supported agent's native skill-discovery folder, so it's just as invocable there as in Askimo's own chat
 
 **Voice**

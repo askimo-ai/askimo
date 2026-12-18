@@ -48,8 +48,9 @@ enum class AgentReadiness {
 /**
  * Represents an external CLI agent capable of running a skill non-interactively.
  *
- * Implementations compose the OS command, pipe the combined prompt (system + user)
- * via stdin, and stream stdout back to the caller line by line.
+ * Implementations pass the system/user prompt through their native runtime and stream
+ * response events back to the caller. Most use a per-turn process with stdin/stdout;
+ * protocol-based agents may manage a bidirectional transport instead.
  *
  * The skill document is agent-agnostic — the agent is chosen at run time.
  */
@@ -70,6 +71,15 @@ interface ExternalAgent {
      * Defaults to an empty list — agents that support no special commands omit this.
      */
     val commands: List<AgentCommand> get() = emptyList()
+
+    /**
+     * Discovers slash-picker entries for this agent in [workDir].
+     *
+     * [askimoSkills] are supplied so native agents can correlate their own discovery results
+     * with Askimo-managed skills. The default adapts statically declared [commands].
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun discoverSlashEntries(workDir: File, askimoSkills: List<SkillDefinition> = emptyList()): Result<List<AgentSlashEntry>> = Result.success(commands.flatMap { it.flatten() }.map(AgentCommand::toSlashEntry))
 
     /**
      * Whether Askimo can collect an API key from the user and inject it into the agent process.
@@ -203,7 +213,7 @@ interface ExternalAgent {
     /**
      * Runs the skill non-interactively.
      *
-     * The agent receives the combined prompt via **stdin**:
+     * The agent receives the combined prompt through its native runtime:
      * ```
      * <systemPrompt>
      *
@@ -242,6 +252,10 @@ interface ExternalAgent {
      *                        lifecycle/informational events (e.g. session init, run summary).
      *                        Defaults to no-op. Never called for actual tool invocations — see
      *                        [onToolCall] for those.
+     * @param onApprovalRequest Called when this agent needs a user decision before a tool action.
+     *                        Providers map their available choices into the provider-neutral
+     *                        [AgentApprovalRequest] model. Agents that do not request approval
+     *                        ignore this callback.
      * @return The complete stdout output, or a [Result.failure] on error.
      */
     fun run(
@@ -253,6 +267,7 @@ interface ExternalAgent {
         onToolCall: (toolName: String, detail: String?) -> Unit = { _, _ -> },
         onStatus: (String) -> Unit = {},
         onThinking: (String) -> Unit = {},
+        onApprovalRequest: ((AgentApprovalRequest) -> Unit)? = null,
     ): Result<String>
 
     /**
@@ -268,9 +283,20 @@ interface ExternalAgent {
         onToolCall: (toolName: String, detail: String?) -> Unit = { _, _ -> },
         onStatus: (String) -> Unit = {},
         onThinking: (String) -> Unit = {},
+        onApprovalRequest: ((AgentApprovalRequest) -> Unit)? = null,
     ): Result<String> {
         val startMs = System.currentTimeMillis()
-        val result = run(systemPrompt, userInput, workDir, resumeSessionId, onToken, onToolCall, onStatus, onThinking)
+        val result = run(
+            systemPrompt = systemPrompt,
+            userInput = userInput,
+            workDir = workDir,
+            resumeSessionId = resumeSessionId,
+            onToken = onToken,
+            onToolCall = onToolCall,
+            onStatus = onStatus,
+            onThinking = onThinking,
+            onApprovalRequest = onApprovalRequest,
+        )
         val durationMs = System.currentTimeMillis() - startMs
         Analytics.track(
             AnalyticsEvent.SKILL_AGENT_RUN,

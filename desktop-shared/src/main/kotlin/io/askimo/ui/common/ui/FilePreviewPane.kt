@@ -31,6 +31,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -95,21 +97,24 @@ private sealed interface FilePreviewState {
  *
  * @param path        Absolute path of the file to preview.
  * @param displayName Name shown in the header (usually the file's simple name).
- * @param onClose     Called when the user dismisses the viewer.
+ * @param onClose     Called when the user dismisses the viewer; null hides the close button.
  * @param modifier    Optional modifier applied to the outer column.
+ * @param refreshKey  Reloads the content when changed, without clearing a loaded preview first.
+ * @param readOnlyTextArea Shows text content in a read-only multiline field instead of a code viewer.
  */
 @Composable
 fun filePreviewPane(
     path: String,
     displayName: String,
-    onClose: () -> Unit,
+    onClose: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    refreshKey: Any? = null,
+    readOnlyTextArea: Boolean = false,
 ) {
     var viewerState by remember(path) { mutableStateOf<FilePreviewState>(FilePreviewState.Loading) }
 
-    // Load file content off the main thread whenever the selected path changes
-    LaunchedEffect(path) {
-        viewerState = FilePreviewState.Loading
+    LaunchedEffect(path, refreshKey) {
+        if (viewerState !is FilePreviewState.Content) viewerState = FilePreviewState.Loading
         viewerState = withContext(Dispatchers.IO) { loadFilePreviewContent(path) }
     }
 
@@ -118,7 +123,7 @@ fun filePreviewPane(
             .fillMaxWidth()
             .background(AppColors.surfaceColor(AppColors.Elevation.RECESSED)),
     ) {
-        HorizontalDivider()
+        if (!readOnlyTextArea) HorizontalDivider()
 
         // ── Header bar ──────────────────────────────────────────────────────
         Row(
@@ -164,18 +169,20 @@ fun filePreviewPane(
 
             // Action buttons
             Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
-                // Open in OS default editor — always available
-                themedTooltip(text = stringResource("file.viewer.open.external")) {
-                    IconButton(
-                        onClick = { openFilePreviewExternally(path) },
-                        modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = stringResource("file.viewer.open.external"),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(15.dp),
-                        )
+                // In the text-area mode, non-content states already show a larger external-open action.
+                if (!readOnlyTextArea || viewerState is FilePreviewState.Content) {
+                    themedTooltip(text = stringResource("file.viewer.open.external")) {
+                        IconButton(
+                            onClick = { openFilePreviewExternally(path) },
+                            modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = stringResource("file.viewer.open.external"),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
                     }
                 }
                 if (viewerState is FilePreviewState.Content) {
@@ -193,17 +200,19 @@ fun filePreviewPane(
                         }
                     }
                 }
-                themedTooltip(text = stringResource("file.viewer.close")) {
-                    IconButton(
-                        onClick = onClose,
-                        modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = stringResource("file.viewer.close"),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(15.dp),
-                        )
+                if (onClose != null) {
+                    themedTooltip(text = stringResource("file.viewer.close")) {
+                        IconButton(
+                            onClick = onClose,
+                            modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource("file.viewer.close"),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -226,42 +235,61 @@ fun filePreviewPane(
             }
 
             is FilePreviewState.Content -> {
-                val language = File(path).extension.lowercase().takeIf { it.isNotEmpty() }
-                val vScrollState = rememberScrollState()
-                val hScrollState = rememberScrollState()
-                // Outer Box: stacks scrollable content + fixed scrollbar overlays
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(vScrollState)
-                            .padding(end = Spacing.small, bottom = Spacing.small), // room for scrollbars
-                    ) {
-                        codeViewerBlock(
-                            code = state.text,
-                            language = language,
-                            hScrollState = hScrollState,
-                            modifier = Modifier.fillMaxWidth(),
+                if (readOnlyTextArea) {
+                    OutlinedTextField(
+                        value = state.text,
+                        onValueChange = {},
+                        readOnly = true,
+                        modifier = Modifier.fillMaxSize().padding(Spacing.small),
+                        textStyle = AppTextStyles.body.copy(fontFamily = FontFamily.Monospace),
+                        maxLines = Int.MAX_VALUE,
+                        colors = AppColors.outlinedTextFieldColors(
+                            focusedBorderColor = AppColors.codeBlockBorderColor(),
+                            unfocusedBorderColor = AppColors.codeBlockBorderColor(),
+                            focusedTextColor = AppColors.codeBlockContentColor(),
+                            unfocusedTextColor = AppColors.codeBlockContentColor(),
+                            cursorColor = MaterialTheme.colorScheme.primary,
+                            containerColor = AppColors.codeBlockBackground(),
+                        ),
+                    )
+                } else {
+                    val language = File(path).extension.lowercase().takeIf { it.isNotEmpty() }
+                    val vScrollState = rememberScrollState()
+                    val hScrollState = rememberScrollState()
+                    // Outer Box: stacks scrollable content + fixed scrollbar overlays
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(vScrollState)
+                                .padding(end = Spacing.small, bottom = Spacing.small), // room for scrollbars
+                        ) {
+                            codeViewerBlock(
+                                code = state.text,
+                                language = language,
+                                hScrollState = hScrollState,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        // Vertical scrollbar — always visible on the right
+                        VerticalScrollbar(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .fillMaxHeight()
+                                .padding(bottom = Spacing.small),
+                            adapter = rememberScrollbarAdapter(vScrollState),
+                            style = AppComponents.scrollbarStyle(),
+                        )
+                        // Horizontal scrollbar — always visible at the bottom, never scrolls away
+                        HorizontalScrollbar(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .padding(end = Spacing.small), // room for vertical scrollbar
+                            adapter = rememberScrollbarAdapter(hScrollState),
+                            style = AppComponents.scrollbarStyle(),
                         )
                     }
-                    // Vertical scrollbar — always visible on the right
-                    VerticalScrollbar(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .fillMaxHeight()
-                            .padding(bottom = Spacing.small),
-                        adapter = rememberScrollbarAdapter(vScrollState),
-                        style = AppComponents.scrollbarStyle(),
-                    )
-                    // Horizontal scrollbar — always visible at the bottom, never scrolls away
-                    HorizontalScrollbar(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .padding(end = Spacing.small), // room for vertical scrollbar
-                        adapter = rememberScrollbarAdapter(hScrollState),
-                        style = AppComponents.scrollbarStyle(),
-                    )
                 }
             }
 
@@ -386,6 +414,8 @@ private fun loadFilePreviewContent(path: String): FilePreviewState {
         if (ext in FILE_PREVIEW_BINARY_EXTENSIONS) return FilePreviewState.Binary
 
         val sizeBytes = file.length()
+        val prefix = file.inputStream().use { input -> input.readNBytes(8 * 1024) }
+        if (prefix.any { it == 0.toByte() }) return FilePreviewState.Binary
         if (sizeBytes > FILE_PREVIEW_MAX_BYTES) return FilePreviewState.TooLarge(sizeBytes / 1024)
 
         val text = file.readText(Charsets.UTF_8)

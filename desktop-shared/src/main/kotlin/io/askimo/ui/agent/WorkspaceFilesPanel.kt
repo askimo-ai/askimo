@@ -143,12 +143,17 @@ private const val RECENT_WORKSPACES_COLLAPSED_LIMIT = 6
  * @param workDir          Root directory to display.
  * @param refreshKey       Increment to force a full reload (e.g. after a new run).
  * @param onWorkDirChanged If provided, shows a folder-picker button in the header.
+ * @param onOpenFile       If provided, opens clicked files in the caller's editor pane.
  */
 @Composable
 internal fun workspaceFilesPanel(
     workDir: File,
     refreshKey: Int = 0,
     onWorkDirChanged: ((File) -> Unit)? = null,
+    onOpenFile: ((File) -> Unit)? = null,
+    openFilePath: String? = null,
+    onFileRenamed: ((File, File) -> Unit)? = null,
+    onFileDeleted: ((File) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var rootChildren by remember(workDir, refreshKey) { mutableStateOf<List<WorkspaceNode>>(emptyList()) }
@@ -257,8 +262,10 @@ internal fun workspaceFilesPanel(
         val trimmed = renameText.trim()
         if (trimmed.isNotBlank() && trimmed != node.displayName) {
             val dest = File(node.file.parentFile, trimmed)
-            node.file.renameTo(dest)
-            if (selectedFile?.absolutePath == node.file.absolutePath) selectedFile = dest
+            if (node.file.renameTo(dest)) {
+                if (selectedFile?.absolutePath == node.file.absolutePath) selectedFile = dest
+                onFileRenamed?.invoke(node.file, dest)
+            }
         }
         renamingPath = null
         refresh()
@@ -275,7 +282,8 @@ internal fun workspaceFilesPanel(
             ) {
                 selectedFile = null
             }
-            node.file.deleteRecursively()
+            val deleted = node.file.deleteRecursively()
+            if (deleted) onFileDeleted?.invoke(node.file)
             selectedPaths.remove(node.file.absolutePath)
         }
         refresh()
@@ -477,7 +485,11 @@ internal fun workspaceFilesPanel(
 
     Column(modifier = Modifier.fillMaxSize()) {
         // ── Top panel: File tree ───────────────────────────────────────────
-        Column(modifier = Modifier.weight(if (selectedFile != null) 0.4f else 1f).fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .weight(if (selectedFile != null && onOpenFile == null) 0.4f else 1f)
+                .fillMaxWidth(),
+        ) {
             // Header row
             if (selectedCount > 1) {
                 // ── Multi-selection action bar ───────────────────────────
@@ -814,7 +826,11 @@ internal fun workspaceFilesPanel(
                                     node = item.node,
                                     depth = item.depth,
                                     isExpanded = expandedPaths[path] ?: false,
-                                    isSelected = selectedFile?.absolutePath == path && item.node is WorkspaceFileNode,
+                                    isSelected = (
+                                        openFilePath?.let { File(it).absoluteFile.normalize().path }
+                                            ?: selectedFile?.absolutePath
+                                        ) == File(path).absoluteFile.normalize().path &&
+                                        item.node is WorkspaceFileNode,
                                     isMultiSelected = selectedPaths[path] == true,
                                     selectedCount = selectedCount,
                                     isRenaming = renamingPath == path,
@@ -829,7 +845,13 @@ internal fun workspaceFilesPanel(
                                             selectedPaths = selectedPaths,
                                             lastSelectedPath = lastSelectedPath,
                                             onLastSelectedPathChange = { lastSelectedPath = it },
-                                            onSelectSingleFile = { selectedFile = it },
+                                            onSelectSingleFile = { file ->
+                                                if (file != null && onOpenFile != null) {
+                                                    onOpenFile(file)
+                                                } else {
+                                                    selectedFile = file
+                                                }
+                                            },
                                         )
                                     },
                                     onStartRename = ::startRename,
@@ -869,7 +891,7 @@ internal fun workspaceFilesPanel(
         }
 
         // ── Bottom panel: File viewer ──────────────────────────────────────
-        if (selectedFile != null) {
+        if (selectedFile != null && onOpenFile == null) {
             Box(modifier = Modifier.weight(0.6f).fillMaxWidth()) {
                 filePreviewPane(
                     path = selectedFile!!.absolutePath,
@@ -1099,11 +1121,9 @@ private fun workspaceNodeRow(
                     }
 
                     is WorkspaceFileNode -> {
-                        Icon(
-                            Icons.AutoMirrored.Filled.InsertDriveFile,
-                            contentDescription = null,
-                            tint = workspaceFileIconTint(node.file.name),
-                            modifier = Modifier.size(14.dp),
+                        workspaceFileIcon(
+                            name = node.file.name,
+                            size = 14.dp,
                         )
                     }
                 }
@@ -1485,21 +1505,6 @@ private class WorkspaceWatcher(root: File) {
     fun close() {
         runCatching { watchService.close() }
     }
-}
-
-@Composable
-private fun workspaceFileIconTint(name: String) = when {
-    name.endsWith(".sh") || name.endsWith(".bash") -> AppColors.warningColor()
-
-    name.endsWith(".md") -> AppColors.secondaryIconColor()
-
-    name.endsWith(".kt") || name.endsWith(".java") || name.endsWith(".py") ||
-        name.endsWith(".js") || name.endsWith(".ts") -> AppColors.secondaryIconColor()
-
-    name.endsWith(".json") || name.endsWith(".xml") || name.endsWith(".yaml") || name.endsWith(".yml") ->
-        AppColors.secondaryIconColor()
-
-    else -> AppColors.tertiaryIconColor()
 }
 
 private fun Long.toWorkspaceHumanSize(): String = when {

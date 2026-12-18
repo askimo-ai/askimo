@@ -1,0 +1,55 @@
+/* SPDX-License-Identifier: AGPLv3
+ *
+ * Copyright (c) 2026 Askimo
+ */
+package io.askimo.ui.agent
+
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import io.askimo.core.agent.AgentSlashEntry
+import java.util.Locale
+
+internal data class AgentSlashToken(
+    val start: Int,
+    val end: Int,
+    val query: String,
+)
+
+internal fun findAgentSlashToken(value: TextFieldValue): AgentSlashToken? {
+    if (!value.selection.collapsed) return null
+    val cursor = value.selection.start
+    if (cursor !in 0..value.text.length) return null
+    val start = value.text.substring(0, cursor).indexOfLast(Char::isWhitespace).let { it + 1 }
+    if (start >= cursor || value.text[start] != '/') return null
+    val end = value.text.indexOfFirstFrom(start + 1) { it.isWhitespace() }.let { if (it < 0) value.text.length else it }
+    val query = value.text.substring(start + 1, cursor)
+    if (query.any(Char::isWhitespace)) return null
+    return AgentSlashToken(start, end, query)
+}
+
+internal fun filterAgentSlashEntries(entries: List<AgentSlashEntry>, query: String): List<AgentSlashEntry> {
+    val normalizedQuery = query.lowercase(Locale.ROOT)
+    return entries
+        .filter { entry ->
+            normalizedQuery.isBlank() ||
+                entry.name.lowercase(Locale.ROOT).contains(normalizedQuery) ||
+                entry.description.lowercase(Locale.ROOT).contains(normalizedQuery)
+        }
+        .sortedWith(compareBy<AgentSlashEntry>({ it.source.ordinal }, { it.name.lowercase(Locale.ROOT) }))
+}
+
+internal fun replaceAgentSlashToken(value: TextFieldValue, token: AgentSlashToken, entry: AgentSlashEntry): TextFieldValue {
+    val insertion = "/${entry.name}"
+    val trailingSpace = if (token.end < value.text.length && value.text[token.end].isWhitespace()) "" else " "
+    val replacement = insertion + trailingSpace
+    val text = value.text.replaceRange(token.start, token.end, replacement)
+    val cursor = token.start + replacement.length
+    return TextFieldValue(text = text, selection = TextRange(cursor))
+}
+
+private inline fun String.indexOfFirstFrom(startIndex: Int, predicate: (Char) -> Boolean): Int {
+    for (index in startIndex until length) {
+        if (predicate(this[index])) return index
+    }
+    return -1
+}
