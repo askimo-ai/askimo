@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -121,7 +120,7 @@ fun navigationSidebar(
                                 Icon(
                                     Icons.Default.Add,
                                     contentDescription = stringResource("project.new.dialog.title"),
-                                    tint = if (isProjectsSelected) MaterialTheme.colorScheme.onPrimaryContainer else AppTextStyles.secondaryContent,
+                                    tint = if (isProjectsSelected) AppColors.Selection.content() else AppTextStyles.secondaryContent,
                                     modifier = Modifier.size((18 * bfs).dp),
                                 )
                             }
@@ -227,7 +226,7 @@ private fun communityUserProfileSection(
                     modifier = Modifier
                         .size((40 * fontScale).dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer, shape = CircleShape),
+                        .background(AppColors.Selection.background(), shape = CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     sidebarUserAvatar(profile = profile, avatarImage = avatarImage)
@@ -276,7 +275,7 @@ private fun communityUserProfileSection(
                             modifier = Modifier
                                 .size((32 * fontScale).dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer, shape = CircleShape),
+                                .background(AppColors.Selection.background(), shape = CircleShape),
                             contentAlignment = Alignment.Center,
                         ) {
                             sidebarUserAvatar(

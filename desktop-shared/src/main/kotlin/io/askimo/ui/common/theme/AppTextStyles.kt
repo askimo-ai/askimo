@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.sp
  * `color = ...` override needed.
  *
  * The "secondary/muted" tokens ([bodySecondary], [caption], [hint],
- * [sectionDescription], [sidebarSectionHeader], [codeSecondary],
+ * [sectionDescription], [codeSecondary],
  * [codeBlockPlaceholder], [emptyStateEmoji]) are the one place color still shows
  * up — as a partial-opacity tint of the *ambient* content color, so "more muted
  * than the primary text around it" holds true in any container.
@@ -184,16 +184,15 @@ object AppTextStyles {
      * Sidebar section header — labels a collapsible group of navigation items in a
      * drawer/sidebar (e.g. "PINNED", "CONVERSATIONS").
      *
-     * Deliberately smaller and more muted than the items it groups. Pair with an uppercase
-     * label string for the classic "small-caps section label" look.
+     * Set apart from the items it groups by size, weight, and an uppercase label — not by a
+     * dimmed color, since small text on the tinted sidebar needs full-strength contrast.
      *
-     * Typography: `labelSmall` · Weight: `SemiBold` · Color: ambient @ 70 %
+     * Typography: `labelSmall` · Weight: `SemiBold` · Color: ambient
      */
     val sidebarSectionHeader: TextStyle
         @Composable get() = MaterialTheme.typography.labelSmall.copy(
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.5.sp,
-            color = secondaryContent,
         )
 
     /**

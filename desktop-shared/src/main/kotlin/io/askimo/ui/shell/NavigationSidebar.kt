@@ -458,21 +458,17 @@ private fun expandedNavigationSidebar(
                                     Icons.Default.History,
                                     contentDescription = null,
                                     modifier = Modifier.size((16 * fontScale).dp),
-                                    tint = if (isSessionsSelected) MaterialTheme.colorScheme.onPrimaryContainer else AppTextStyles.secondaryContent,
                                 )
                             },
                             label = {
-                                val headerColor = if (isSessionsSelected) MaterialTheme.colorScheme.onPrimaryContainer else AppTextStyles.secondaryContent
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         stringResource("chat.sessions").uppercase(),
                                         style = AppTextStyles.sidebarSectionHeader,
-                                        color = headerColor,
                                     )
                                     Icon(
                                         imageVector = if (isSessionsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                         contentDescription = if (isSessionsExpanded) "Collapse" else "Expand",
-                                        tint = headerColor,
                                         modifier = Modifier.size((18 * fontScale).dp),
                                     )
                                 }
@@ -727,7 +723,7 @@ private fun sidebarNavItemRow(item: SidebarNavItem) {
                 Text(
                     stringResource(item.labelRes),
                     style = AppTextStyles.groupTitle,
-                    color = if (item.isSelected) MaterialTheme.colorScheme.onPrimaryContainer else AppTextStyles.primaryContent,
+                    color = if (item.isSelected) AppColors.Selection.content() else AppTextStyles.primaryContent,
                 )
             },
             selected = item.isSelected,
@@ -748,8 +744,8 @@ private fun sidebarItem(
     badge: (@Composable () -> Unit)? = null,
     shape: Shape = AppComponents.navigationItemShape,
 ) {
-    val containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-    val contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val containerColor = if (selected) AppColors.Selection.background() else Color.Transparent
+    val contentColor = if (selected) AppColors.Selection.content() else MaterialTheme.colorScheme.onSurfaceVariant
 
     CompositionLocalProvider(LocalContentColor provides contentColor) {
         Box(
@@ -953,7 +949,6 @@ private fun pinnedSection(
                     Icons.Default.Star,
                     contentDescription = null,
                     modifier = Modifier.size((16 * fontScale).dp),
-                    tint = AppTextStyles.secondaryContent,
                 )
             },
             label = {
@@ -965,7 +960,6 @@ private fun pinnedSection(
                     Icon(
                         imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = null,
-                        tint = AppTextStyles.secondaryContent,
                         modifier = Modifier.size((18 * fontScale).dp),
                     )
                 }
@@ -1948,7 +1942,7 @@ private fun navigationItemLabelWithMenu(
     labels: List<Label> = emptyList(),
 ) {
     val fontScale = LocalFontScale.current
-    val textColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+    val textColor = if (isSelected) AppColors.Selection.content() else MaterialTheme.colorScheme.onSurface
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1984,12 +1978,12 @@ private fun navigationItemLabelWithMenu(
                     Icon(
                         Icons.Default.MoreVert,
                         contentDescription = "More options",
-                        tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else AppTextStyles.secondaryContent,
+                        tint = if (isSelected) AppColors.Selection.content() else AppTextStyles.secondaryContent,
                         modifier = Modifier.size((18 * fontScale).dp),
                     )
                 }
             } else if (bookmarkCount > 0) {
-                val bookmarkColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else AppColors.countBadgeAccentColor()
+                val bookmarkColor = if (isSelected) AppColors.Selection.content() else AppColors.countBadgeAccentColor()
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.micro),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2035,7 +2029,7 @@ fun sidebarUserAvatar(
         Text(
             text = initials,
             style = textStyle,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            color = AppColors.Selection.content(),
         )
     }
 }

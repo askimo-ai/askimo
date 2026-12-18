@@ -5,6 +5,7 @@
 package io.askimo.ui.common.preferences
 
 import io.askimo.core.util.AskimoHome
+import io.askimo.ui.common.theme.ThemePreferences
 import java.nio.file.Files
 import java.util.Properties
 import kotlin.io.path.inputStream
@@ -44,6 +45,24 @@ class PreferencesStorageTest {
             assertEquals("42", load(accountFile).getProperty("sync.last_seq"))
             assertEquals("false", load(deviceFile).getProperty("perf.hardware_acceleration_enabled"))
             assertFalse(AccountPreferences.device().getHardwareAccelerationEnabled())
+        }
+    }
+
+    @Test
+    fun `theme preferences use Askimo home property file`() {
+        val root = Files.createTempDirectory("askimo-theme-prefs")
+
+        AskimoHome.withTestBase(root).use {
+            ThemePreferences.saveWindowState(width = 1280, height = 800, x = 20, y = 30, isMaximized = false)
+
+            val file = AskimoHome.base().resolve("prefs/theme.properties")
+            assertTrue(Files.isRegularFile(file))
+            assertEquals("1280", load(file).getProperty("window_width"))
+            assertEquals(1280, ThemePreferences.getWindowWidth())
+            assertEquals(800, ThemePreferences.getWindowHeight())
+            assertEquals(20, ThemePreferences.getWindowX())
+            assertEquals(30, ThemePreferences.getWindowY())
+            assertFalse(ThemePreferences.isWindowMaximized())
         }
     }
 
