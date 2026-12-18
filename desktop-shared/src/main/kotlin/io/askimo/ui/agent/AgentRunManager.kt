@@ -61,6 +61,7 @@ object AgentRunManager {
         skills: List<SkillDefinition>,
     ): AgentRunViewModel {
         agentRunViewModels[workspace.id]?.let {
+            it.updateSkills(skills)
             activeWorkspaceId = workspace.id
             return it
         }

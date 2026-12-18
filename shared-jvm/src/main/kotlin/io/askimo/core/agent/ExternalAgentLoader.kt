@@ -23,6 +23,7 @@ object ExternalAgentLoader {
         ClaudeAgent(),
         AntigravityAgent(),
         CodexAgent(),
+        CopilotAgent(),
     )
 
     /**

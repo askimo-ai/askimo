@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 6. Handle completion and errors
  *
  * Subclasses override [buildCommand], [writeStdin], and [parseStdoutLine] to customize behavior.
+ * Agents using a different bidirectional transport may override [run] and [cancel] instead.
  * This ensures all agents follow consistent patterns for:
  * - Error logging and handling
  * - Process IO management
@@ -92,13 +93,13 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      *                        default no-op override does exactly that.
      * @return List of command arguments to pass to ProcessBuilder.
      */
-    protected abstract fun buildCommand(
+    protected open fun buildCommand(
         agentPath: String,
         systemPrompt: String,
         userInput: String,
         effectiveWorkDir: File,
         resumeSessionId: String?,
-    ): List<String>
+    ): List<String> = error("$name must override buildCommand() or run()")
 
     /**
      * Allows subclasses to customize process settings before start
@@ -146,14 +147,16 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      * @param onThinking Callback to emit thinking messages (e.g. "thinking...").
      * @param output    StringBuilder accumulating all processed output (append final result).
      */
-    protected abstract fun parseStdoutLine(
+    protected open fun parseStdoutLine(
         line: String,
         onToken: (String) -> Unit,
         onToolCall: (toolName: String, detail: String?) -> Unit,
         onStatus: (String) -> Unit,
         onThinking: (String) -> Unit,
         output: StringBuilder,
-    )
+    ) {
+        error("$name must override parseStdoutLine() or run()")
+    }
 
     /**
      * Called for each stderr line.
@@ -408,7 +411,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      * after that assignment and terminates the process itself if this method ran too early to
      * see it. No-op (beyond recording intent) if nothing is currently tracked.
      */
-    override fun cancel() {
+    open override fun cancel() {
         cancelRequested.set(true)
         val process = currentProcess ?: return
         if (!process.isAlive) return
@@ -416,7 +419,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
         terminateProcess(process)
     }
 
-    override fun run(
+    open override fun run(
         systemPrompt: String,
         userInput: String,
         workDir: File?,
@@ -425,6 +428,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
         onToolCall: (toolName: String, detail: String?) -> Unit,
         onStatus: (String) -> Unit,
         onThinking: (String) -> Unit,
+        onApprovalRequest: ((AgentApprovalRequest) -> Unit)?,
     ): Result<String> = runCatching {
         val agentPath = resolveAgentPath() ?: error("$name binary not found on PATH")
         val effectiveWorkDir = workDir ?: File(System.getProperty("user.home"))
