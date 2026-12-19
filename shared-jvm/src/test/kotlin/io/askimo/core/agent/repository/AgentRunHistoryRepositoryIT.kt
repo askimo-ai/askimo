@@ -4,6 +4,7 @@
  */
 package io.askimo.core.agent.repository
 
+import io.askimo.core.agent.domain.AgentAttachment
 import io.askimo.core.agent.domain.AgentRunRecord
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.util.AskimoHome
@@ -182,6 +183,44 @@ class AgentRunHistoryRepositoryIT {
         assertEquals(20, saved.outputTokens)
         assertEquals(30, saved.totalTokens)
         assertEquals(1234L, saved.durationMs)
+    }
+
+    @Test
+    fun `should round-trip attachments in order`() {
+        val attachments = listOf(
+            AgentAttachment("src/Main.kt", 2048),
+            AgentAttachment("README.md", 12),
+        )
+        val record = newRecord().copy(attachments = attachments)
+
+        historyRepository.save(record)
+
+        val saved = historyRepository.findByWorkspaceId(testWorkspaceId).first { it.id == record.id }
+        assertEquals(attachments, saved.attachments)
+    }
+
+    @Test
+    fun `should return empty attachments for records saved without any`() {
+        val record = newRecord()
+
+        historyRepository.save(record)
+
+        val saved = historyRepository.findByWorkspaceId(testWorkspaceId).first { it.id == record.id }
+        assertTrue(saved.attachments.isEmpty())
+    }
+
+    @Test
+    fun `should tolerate corrupt attachments json as empty`() {
+        val record = newRecord()
+        historyRepository.save(record)
+        databaseManager.driver.execute(
+            null,
+            "UPDATE agent_run_history SET attachments_json = 'not json' WHERE id = '${record.id}'",
+            0,
+        )
+
+        val saved = historyRepository.findByWorkspaceId(testWorkspaceId).first { it.id == record.id }
+        assertTrue(saved.attachments.isEmpty())
     }
 
     @Test

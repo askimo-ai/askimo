@@ -50,6 +50,8 @@ import kotlin.time.Instant
  *                    interleaving (e.g. text → tool → text) instead of bucketing tools above
  *                    text. Deliberately excludes [TurnTimelineEntry.Thinking]/[TurnTimelineEntry.Status] —
  *                    reasoning/lifecycle text stays session-only, never persisted.
+ * @param attachments Workspace files attached to this turn (by reference). [userInput] holds
+ *                    only the text the user typed; the attachment block is composed at send time.
  * @param inputTokens  Best-effort input token count reported by the agent, if any.
  * @param outputTokens Best-effort output token count reported by the agent, if any.
  * @param totalTokens  Best-effort total token count reported by the agent, if any.
@@ -70,6 +72,7 @@ data class AgentRunRecord(
     val agentSessionId: String? = null,
     val activityLog: List<String>,
     val contentBlocks: List<TurnTimelineEntry> = emptyList(),
+    val attachments: List<AgentAttachment> = emptyList(),
     val inputTokens: Int? = null,
     val outputTokens: Int? = null,
     val totalTokens: Int? = null,

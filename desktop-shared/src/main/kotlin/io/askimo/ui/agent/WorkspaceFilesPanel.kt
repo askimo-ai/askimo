@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -59,11 +60,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -87,8 +90,10 @@ import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.logging.currentFileLogger
 import io.askimo.ui.common.components.dangerButton
+import io.askimo.ui.common.components.fileTypeIcon
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppComponents.dropdownMenu
@@ -146,6 +151,8 @@ private const val RECENT_WORKSPACES_COLLAPSED_LIMIT = 6
  * @param onWorkDirChanged If provided, shows a folder-picker button in the header.
  * @param onOpenFile       If provided, opens clicked files in the caller's editor pane.
  * @param onQuickOpenFile  If provided, shows a quick-open button in the header.
+ * @param revealOpenFileRequestKey Incremented to reveal the active editor file in the tree.
+ * @param onRevealOpenFile Requests revealing the active editor file.
  */
 @Composable
 internal fun workspaceFilesPanel(
@@ -155,6 +162,8 @@ internal fun workspaceFilesPanel(
     onOpenFile: ((File) -> Unit)? = null,
     onQuickOpenFile: (() -> Unit)? = null,
     openFilePath: String? = null,
+    revealOpenFileRequestKey: Int = 0,
+    onRevealOpenFile: (() -> Unit)? = null,
     onFileRenamed: ((File, File) -> Unit)? = null,
     onFileDeleted: ((File) -> Unit)? = null,
 ) {
@@ -322,6 +331,49 @@ internal fun workspaceFilesPanel(
     }
 
     val listState = rememberLazyListState()
+    var lastRevealedRequestKey by remember(workDir) { mutableIntStateOf(0) }
+    val normalizedWorkDirPath = remember(workDir) { workDir.toPath().toAbsolutePath().normalize() }
+    val normalizedOpenFilePath = remember(openFilePath) {
+        openFilePath?.let { File(it).toPath().toAbsolutePath().normalize() }
+    }
+    val canRevealOpenFile = normalizedOpenFilePath != null &&
+        normalizedOpenFilePath != normalizedWorkDirPath &&
+        normalizedOpenFilePath.startsWith(normalizedWorkDirPath) &&
+        normalizedOpenFilePath.toFile().isFile
+
+    LaunchedEffect(revealOpenFileRequestKey, openFilePath, rootChildren, isLoading) {
+        if (revealOpenFileRequestKey == 0 || revealOpenFileRequestKey == lastRevealedRequestKey || isLoading) {
+            return@LaunchedEffect
+        }
+        val targetPath = normalizedOpenFilePath ?: return@LaunchedEffect
+        if (!canRevealOpenFile) return@LaunchedEffect
+
+        val parentPaths = mutableListOf<File>()
+        var parent = targetPath.parent?.toFile()
+        while (parent != null && parent.toPath().toAbsolutePath().normalize() != normalizedWorkDirPath) {
+            parentPaths += parent
+            parent = parent.parentFile
+        }
+        if (parent?.toPath()?.toAbsolutePath()?.normalize() != normalizedWorkDirPath) {
+            return@LaunchedEffect
+        }
+
+        parentPaths.asReversed().forEach { directory ->
+            expandedPaths[directory.absolutePath] = true
+            workspaceWatcher.register(directory.toPath())
+        }
+        withFrameNanos { }
+
+        val renderItems = buildWorkspaceRenderList(rootChildren, depth = 0, expandedPaths = expandedPaths)
+        val targetIndex = renderItems.indexOfFirst { item ->
+            item.node is WorkspaceFileNode &&
+                item.node.file.toPath().toAbsolutePath().normalize() == targetPath
+        }
+        if (targetIndex >= 0) {
+            lastRevealedRequestKey = revealOpenFileRequestKey
+            listState.animateScrollToItem(targetIndex)
+        }
+    }
 
     // ── Delete confirmation dialog ────────────────────────────────────────────
     deleteConfirmNodes?.takeIf { it.isNotEmpty() }?.let { nodes ->
@@ -742,6 +794,26 @@ internal fun workspaceFilesPanel(
                         }
                     }
 
+                    if (onRevealOpenFile != null) {
+                        val revealTooltip = stringResource("agents.view.workspace.reveal.open.file")
+                        themedTooltip(
+                            text = "$revealTooltip · ${KeyMapManager.AppShortcut.REVEAL_OPEN_AGENT_FILE.getDisplayString()}",
+                        ) {
+                            IconButton(
+                                onClick = onRevealOpenFile,
+                                enabled = canRevealOpenFile,
+                                modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
+                            ) {
+                                Icon(
+                                    Icons.Default.MyLocation,
+                                    contentDescription = revealTooltip,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
                     // ── + New button ───────────────────────────────────────────
                     Box {
                         themedTooltip(text = stringResource("agents.view.workspace.new")) {
@@ -1055,187 +1127,239 @@ private fun workspaceNodeRow(
         if (isRenaming) renameFocusRequester.requestFocus()
     }
 
-    themedTooltip(text = if (isRenaming) "" else node.file.absolutePath) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        if (isSelected || isMultiSelected) {
-                            AppColors.surfaceColor(AppColors.Elevation.SELECTED)
-                        } else {
-                            Color.Transparent
-                        },
-                        RoundedCornerShape(4.dp),
-                    )
-                    .then(
-                        if (!isRenaming) {
-                            // Plain click: expand/select a single item, clearing multi-selection.
-                            Modifier.onClick(
-                                matcher = PointerMatcher.mouse(PointerButton.Primary),
-                                keyboardModifiers = { !isCtrlPressed && !isMetaPressed && !isShiftPressed },
-                                onClick = {
-                                    if (node is WorkspaceFolderNode) onToggleExpand(node.file.absolutePath)
-                                    onSelectFile(node, WorkspaceClickKind.SINGLE)
-                                },
-                            )
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .then(
-                        if (!isRenaming) {
-                            // Cmd/Ctrl+Click: toggle this item in/out of the multi-selection.
-                            Modifier.onClick(
-                                matcher = PointerMatcher.mouse(PointerButton.Primary),
-                                keyboardModifiers = { isCtrlPressed || isMetaPressed },
-                                onClick = { onSelectFile(node, WorkspaceClickKind.TOGGLE) },
-                            )
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .then(
-                        if (!isRenaming) {
-                            // Shift+Click: select the range between the last-selected item and this one.
-                            Modifier.onClick(
-                                matcher = PointerMatcher.mouse(PointerButton.Primary),
-                                keyboardModifiers = { isShiftPressed },
-                                onClick = { onSelectFile(node, WorkspaceClickKind.RANGE) },
-                            )
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .then(
-                        if (!isRenaming) {
-                            Modifier.onClick(
-                                matcher = PointerMatcher.mouse(PointerButton.Secondary),
-                                onClick = { showContextMenu = true },
-                            )
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .padding(start = (depth * 14 + 8).dp, top = Spacing.micro, bottom = Spacing.micro, end = Spacing.small)
-                    .pointerHoverIcon(PointerIcon.Hand),
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    if (isSelected || isMultiSelected) {
+                        AppColors.surfaceColor(AppColors.Elevation.SELECTED)
+                    } else {
+                        Color.Transparent
+                    },
+                    RoundedCornerShape(4.dp),
+                )
+                .then(
+                    if (!isRenaming) {
+                        // Plain click: expand/select a single item, clearing multi-selection.
+                        Modifier.onClick(
+                            matcher = PointerMatcher.mouse(PointerButton.Primary),
+                            keyboardModifiers = { !isCtrlPressed && !isMetaPressed && !isShiftPressed },
+                            onClick = {
+                                if (node is WorkspaceFolderNode) onToggleExpand(node.file.absolutePath)
+                                onSelectFile(node, WorkspaceClickKind.SINGLE)
+                            },
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .then(
+                    if (!isRenaming) {
+                        // Cmd/Ctrl+Click: toggle this item in/out of the multi-selection.
+                        Modifier.onClick(
+                            matcher = PointerMatcher.mouse(PointerButton.Primary),
+                            keyboardModifiers = { isCtrlPressed || isMetaPressed },
+                            onClick = { onSelectFile(node, WorkspaceClickKind.TOGGLE) },
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .then(
+                    if (!isRenaming) {
+                        // Shift+Click: select the range between the last-selected item and this one.
+                        Modifier.onClick(
+                            matcher = PointerMatcher.mouse(PointerButton.Primary),
+                            keyboardModifiers = { isShiftPressed },
+                            onClick = { onSelectFile(node, WorkspaceClickKind.RANGE) },
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .then(
+                    if (!isRenaming) {
+                        Modifier.onClick(
+                            matcher = PointerMatcher.mouse(PointerButton.Secondary),
+                            onClick = { showContextMenu = true },
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(start = (depth * 14 + 8).dp, top = Spacing.micro, bottom = Spacing.micro, end = Spacing.small)
+                .pointerHoverIcon(PointerIcon.Hand),
 
-                horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                when (node) {
-                    is WorkspaceFolderNode -> {
-                        Icon(
-                            if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = AppColors.secondaryIconColor(),
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Icon(
-                            if (isExpanded) Icons.Default.FolderOpen else Icons.Default.Folder,
-                            contentDescription = null,
-                            tint = AppColors.secondaryIconColor(),
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-
-                    is WorkspaceFileNode -> {
-                        Spacer(Modifier.size(14.dp))
-                        workspaceFileIcon(
-                            name = node.file.name,
-                            size = 14.dp,
-                        )
-                    }
+            horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            when (node) {
+                is WorkspaceFolderNode -> {
+                    Icon(
+                        if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = AppColors.secondaryIconColor(),
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Icon(
+                        if (isExpanded) Icons.Default.FolderOpen else Icons.Default.Folder,
+                        contentDescription = null,
+                        tint = AppColors.secondaryIconColor(),
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
 
-                if (isRenaming) {
-                    // ── Inline rename field ────────────────────────────────
-                    BasicTextField(
-                        value = renameText,
-                        onValueChange = onRenameTextChange,
-                        singleLine = true,
-                        textStyle = AppTextStyles.caption.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = if (node is WorkspaceFolderNode) FontWeight.SemiBold else FontWeight.Normal,
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier
-                            .weight(1f)
-                            .background(
-                                AppColors.surfaceColor(AppColors.Elevation.EMPHASIS),
-                                RoundedCornerShape(3.dp),
-                            )
-                            .padding(horizontal = Spacing.extraSmall, vertical = Spacing.micro)
-                            .focusRequester(renameFocusRequester)
-                            .onKeyEvent { event ->
-                                when (event.key) {
-                                    Key.Enter -> {
-                                        onConfirmRename(node)
-                                        true
-                                    }
-
-                                    Key.Escape -> {
-                                        onCancelRename()
-                                        true
-                                    }
-
-                                    else -> false
-                                }
-                            },
+                is WorkspaceFileNode -> {
+                    Spacer(Modifier.size(14.dp))
+                    fileTypeIcon(
+                        fileName = node.file.name,
+                        size = 14.dp,
                     )
-                    // Confirm / cancel micro-buttons
-                    IconButton(
-                        onClick = { onConfirmRename(node) },
-                        modifier = Modifier.size(20.dp).pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            Icons.Default.DriveFileRenameOutline,
-                            contentDescription = stringResource("action.rename"),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(13.dp),
-                        )
-                    }
-                    IconButton(
-                        onClick = onCancelRename,
-                        modifier = Modifier.size(20.dp).pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = stringResource("action.cancel"),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(12.dp),
-                        )
-                    }
-                } else {
-                    Text(
-                        text = node.displayName,
-                        style = AppTextStyles.caption,
-                        fontWeight = if (node is WorkspaceFolderNode) FontWeight.SemiBold else FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (node is WorkspaceFileNode) {
-                        Text(
-                            text = node.file.length().toWorkspaceHumanSize(),
-                            style = AppTextStyles.hint,
-                            color = AppColors.tertiaryIconColor(),
-                        )
-                    }
                 }
             }
 
-            // ── Context menu ───────────────────────────────────────────────
-            dropdownMenu(
-                expanded = showContextMenu && !isRenaming,
-                onDismissRequest = { showContextMenu = false },
-                offset = DpOffset(x = 0.dp, y = 0.dp),
-            ) {
-                if (isMultiSelected && selectedCount > 1) {
-                    // ── Bulk action menu for the active multi-selection ─────
+            if (isRenaming) {
+                // ── Inline rename field ────────────────────────────────
+                BasicTextField(
+                    value = renameText,
+                    onValueChange = onRenameTextChange,
+                    singleLine = true,
+                    textStyle = AppTextStyles.caption.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = if (node is WorkspaceFolderNode) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(
+                            AppColors.surfaceColor(AppColors.Elevation.EMPHASIS),
+                            RoundedCornerShape(3.dp),
+                        )
+                        .padding(horizontal = Spacing.extraSmall, vertical = Spacing.micro)
+                        .focusRequester(renameFocusRequester)
+                        .onKeyEvent { event ->
+                            when (event.key) {
+                                Key.Enter -> {
+                                    onConfirmRename(node)
+                                    true
+                                }
+
+                                Key.Escape -> {
+                                    onCancelRename()
+                                    true
+                                }
+
+                                else -> false
+                            }
+                        },
+                )
+                // Confirm / cancel micro-buttons
+                IconButton(
+                    onClick = { onConfirmRename(node) },
+                    modifier = Modifier.size(20.dp).pointerHoverIcon(PointerIcon.Hand),
+                ) {
+                    Icon(
+                        Icons.Default.DriveFileRenameOutline,
+                        contentDescription = stringResource("action.rename"),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onCancelRename,
+                    modifier = Modifier.size(20.dp).pointerHoverIcon(PointerIcon.Hand),
+                ) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = stringResource("action.cancel"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+            } else {
+                Text(
+                    text = node.displayName,
+                    style = AppTextStyles.caption,
+                    fontWeight = if (node is WorkspaceFolderNode) FontWeight.SemiBold else FontWeight.Normal,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        // ── Context menu ───────────────────────────────────────────────
+        dropdownMenu(
+            expanded = showContextMenu && !isRenaming,
+            onDismissRequest = { showContextMenu = false },
+            offset = DpOffset(x = 0.dp, y = 0.dp),
+        ) {
+            if (isMultiSelected && selectedCount > 1) {
+                // ── Bulk action menu for the active multi-selection ─────
+                DropdownMenuItem(
+                    text = { Text(stringResource("agents.view.workspace.delete.selected", selectedCount.toString()), color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
+                    onClick = {
+                        onRequestDelete(node)
+                        showContextMenu = false
+                    },
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                )
+                return@dropdownMenu
+            }
+            when (node) {
+                is WorkspaceFolderNode -> {
                     DropdownMenuItem(
-                        text = { Text(stringResource("agents.view.workspace.delete.selected", selectedCount.toString()), color = MaterialTheme.colorScheme.error) },
+                        text = { Text(stringResource("agents.view.workspace.new.file.here")) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            onNewFileHere(node.file)
+                            showContextMenu = false
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource("agents.view.workspace.new.subfolder")) },
+                        leadingIcon = { Icon(Icons.Default.CreateNewFolder, null, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            onNewSubfolderHere(node.file)
+                            showContextMenu = false
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(stringResource("action.rename")) },
+                        leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            onStartRename(node)
+                            showContextMenu = false
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource("agents.view.workdir.open")) },
+                        leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            runCatching { Desktop.getDesktop().open(node.file) }
+                            showContextMenu = false
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource("agents.view.workspace.copy.path")) },
+                        leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            workspaceCopyToClipboard(node.file.absolutePath)
+                            showContextMenu = false
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
                         leadingIcon = { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
                         onClick = {
                             onRequestDelete(node)
@@ -1243,126 +1367,65 @@ private fun workspaceNodeRow(
                         },
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                     )
-                    return@dropdownMenu
                 }
-                when (node) {
-                    is WorkspaceFolderNode -> {
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workspace.new.file.here")) },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                onNewFileHere(node.file)
-                                showContextMenu = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workspace.new.subfolder")) },
-                            leadingIcon = { Icon(Icons.Default.CreateNewFolder, null, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                onNewSubfolderHere(node.file)
-                                showContextMenu = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text(stringResource("action.rename")) },
-                            leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                onStartRename(node)
-                                showContextMenu = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workdir.open")) },
-                            leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                runCatching { Desktop.getDesktop().open(node.file) }
-                                showContextMenu = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workspace.copy.path")) },
-                            leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                workspaceCopyToClipboard(node.file.absolutePath)
-                                showContextMenu = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
-                            onClick = {
-                                onRequestDelete(node)
-                                showContextMenu = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        )
-                    }
 
-                    is WorkspaceFileNode -> {
-                        DropdownMenuItem(
-                            text = { Text(stringResource("action.rename")) },
-                            leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                onStartRename(node)
-                                showContextMenu = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workspace.duplicate")) },
-                            leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                onDuplicate(node)
-                                showContextMenu = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workspace.open.file")) },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                runCatching { Desktop.getDesktop().open(node.file) }
-                                showContextMenu = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workspace.open.folder")) },
-                            leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                runCatching { Desktop.getDesktop().open(node.file.parentFile) }
-                                showContextMenu = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workspace.copy.path")) },
-                            leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                workspaceCopyToClipboard(node.file.absolutePath)
-                                showContextMenu = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
-                            onClick = {
-                                onRequestDelete(node)
-                                showContextMenu = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        )
-                    }
+                is WorkspaceFileNode -> {
+                    DropdownMenuItem(
+                        text = { Text(stringResource("action.rename")) },
+                        leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            onStartRename(node)
+                            showContextMenu = false
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource("agents.view.workspace.duplicate")) },
+                        leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            onDuplicate(node)
+                            showContextMenu = false
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(stringResource("agents.view.workspace.open.file")) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            runCatching { Desktop.getDesktop().open(node.file) }
+                            showContextMenu = false
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource("agents.view.workspace.open.folder")) },
+                        leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            runCatching { Desktop.getDesktop().open(node.file.parentFile) }
+                            showContextMenu = false
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource("agents.view.workspace.copy.path")) },
+                        leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            workspaceCopyToClipboard(node.file.absolutePath)
+                            showContextMenu = false
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
+                        onClick = {
+                            onRequestDelete(node)
+                            showContextMenu = false
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    )
                 }
             }
         }
@@ -1525,12 +1588,6 @@ private class WorkspaceWatcher(root: File) {
     fun close() {
         runCatching { watchService.close() }
     }
-}
-
-private fun Long.toWorkspaceHumanSize(): String = when {
-    this < 1_024 -> "${this}B"
-    this < 1_048_576 -> "${"%.1f".format(this / 1_024.0)}KB"
-    else -> "${"%.1f".format(this / 1_048_576.0)}MB"
 }
 
 private fun workspaceCopyToClipboard(text: String) {

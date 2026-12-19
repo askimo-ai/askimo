@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.unit.dp
 import io.askimo.core.agent.dto.AgentTurnMessageDTO
 import io.askimo.core.chat.dto.ChatMessageDTO
+import io.askimo.core.chat.dto.FileAttachmentDTO
 import io.askimo.core.chat.dto.TurnTimelineGroup
 import io.askimo.ui.chat.fileLinkClickHandler
 import io.askimo.ui.chat.messageBubble
@@ -35,6 +36,7 @@ import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import kotlin.time.Clock
 
 /**
  * Slim transcript renderer for agentic runs, built on the same shared [messageBubble]/
@@ -79,6 +81,7 @@ fun agentMessageList(
             }
             messageBubble(
                 message = message,
+                showAttachmentSize = false,
                 userAvatarPainter = userAvatarPainter,
                 aiAvatarPainter = aiAvatarPainter,
                 addTopPadding = index == 0,
@@ -142,9 +145,10 @@ fun agentMessageList(
 
 /**
  * Adapts an [AgentTurnMessageDTO] to a [ChatMessageDTO] purely for reuse of the shared
- * `messageBubble`/`turnTimelineView` rendering — every chat-only field (attachments, edit/
- * bookmark/fork/outdated-branch state, persisted content blocks) is left at its default since
- * agent turns never populate them; only the fields both types share are copied across.
+ * `messageBubble`/`turnTimelineView` rendering — every chat-only field (edit/bookmark/fork/
+ * outdated-branch state, persisted content blocks) is left at its default since agent turns never
+ * populate them; only the fields both types share are copied across. Workspace file attachments
+ * are shown with the shared attachment chip, so they are mapped to [FileAttachmentDTO].
  */
 private fun AgentTurnMessageDTO.toRenderableMessage(): ChatMessageDTO = ChatMessageDTO(
     id = id,
@@ -157,4 +161,13 @@ private fun AgentTurnMessageDTO.toRenderableMessage(): ChatMessageDTO = ChatMess
     outputTokens = outputTokens,
     totalTokens = totalTokens,
     durationMs = durationMs,
+    attachments = attachments.map { attachment ->
+        FileAttachmentDTO(
+            id = "${id ?: "pending"}:${attachment.relativePath}",
+            fileName = attachment.relativePath,
+            mimeType = attachment.relativePath.substringAfterLast('.', ""),
+            size = attachment.sizeBytes,
+            createdAt = timestamp ?: Clock.System.now(),
+        )
+    },
 )

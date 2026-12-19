@@ -4,6 +4,7 @@
  */
 package io.askimo.core.agent.repository
 
+import io.askimo.core.agent.domain.AgentAttachment
 import io.askimo.core.agent.domain.AgentRunRecord
 import io.askimo.core.chat.dto.TurnTimelineEntry
 import io.askimo.core.chat.dto.truncatedForStorage
@@ -30,6 +31,7 @@ private fun Agent_run_history.toAgentRunRecord(json: Json, log: Logger): AgentRu
     agentSessionId = agent_session_id,
     activityLog = decodeLog(activity_log),
     contentBlocks = decodeContentBlocks(content_json, json, log),
+    attachments = decodeAttachments(attachments_json, json, log),
     inputTokens = input_tokens?.toInt(),
     outputTokens = output_tokens?.toInt(),
     totalTokens = total_tokens?.toInt(),
@@ -48,6 +50,13 @@ private fun decodeContentBlocks(raw: String?, json: Json, log: Logger): List<Tur
     if (raw.isNullOrBlank()) return emptyList()
     return runCatching { json.decodeFromString<List<TurnTimelineEntry>>(raw) }
         .onFailure { e -> log.warn("Failed to decode content_json: {}", e.message) }
+        .getOrDefault(emptyList())
+}
+
+private fun decodeAttachments(raw: String?, json: Json, log: Logger): List<AgentAttachment> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching { json.decodeFromString<List<AgentAttachment>>(raw) }
+        .onFailure { e -> log.warn("Failed to decode attachments_json: {}", e.message) }
         .getOrDefault(emptyList())
 }
 
@@ -87,6 +96,7 @@ class AgentRunHistoryRepository internal constructor(
             } else {
                 json.encodeToString(record.contentBlocks.truncatedForStorage())
             },
+            attachmentsJson = if (record.attachments.isEmpty()) null else json.encodeToString(record.attachments),
             inputTokens = record.inputTokens?.toLong(),
             outputTokens = record.outputTokens?.toLong(),
             totalTokens = record.totalTokens?.toLong(),

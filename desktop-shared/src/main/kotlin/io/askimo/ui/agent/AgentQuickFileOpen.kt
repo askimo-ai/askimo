@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -69,6 +70,7 @@ internal data class QuickOpenFileResult(
     val score: Int,
 )
 
+/** Quick Open: picking a file opens it in the editor and closes the dialog (the caller decides). */
 @Composable
 internal fun agentQuickFileOpenDialog(
     workDir: File,
@@ -76,6 +78,33 @@ internal fun agentQuickFileOpenDialog(
     onDismiss: () -> Unit,
     onOpenFile: (File) -> Unit,
     modifier: Modifier = Modifier,
+) {
+    agentFilePickerDialog(
+        workDir = workDir,
+        recentPaths = recentPaths,
+        title = "${stringResource("agents.quick.open.title")} · ${KeyMapManager.AppShortcut.OPEN_AGENT_FILE.getDisplayString()}",
+        onDismiss = onDismiss,
+        onPickFile = onOpenFile,
+        modifier = modifier,
+    )
+}
+
+/**
+ * Fuzzy workspace file finder shared by Quick Open and file attachment.
+ *
+ * With [checkedPaths] == null every pick is a one-shot action. With a non-null set the dialog is a
+ * multi-select: rows whose normalized absolute path is in [checkedPaths] show a check mark, and
+ * [onPickFile] toggles a file while the dialog stays open.
+ */
+@Composable
+internal fun agentFilePickerDialog(
+    workDir: File,
+    recentPaths: List<String>,
+    title: String,
+    onDismiss: () -> Unit,
+    onPickFile: (File) -> Unit,
+    modifier: Modifier = Modifier,
+    checkedPaths: Set<String>? = null,
 ) {
     var query by remember(workDir) { mutableStateOf("") }
     var files by remember(workDir) { mutableStateOf<List<File>>(emptyList()) }
@@ -114,8 +143,8 @@ internal fun agentQuickFileOpenDialog(
         if (results.isNotEmpty()) listState.animateScrollToItem(selectedIndex.coerceIn(0, results.lastIndex))
     }
 
-    fun openSelected() {
-        results.getOrNull(selectedIndex)?.let { onOpenFile(it.file) }
+    fun pickSelected() {
+        results.getOrNull(selectedIndex)?.let { onPickFile(it.file) }
     }
 
     AppComponents.scaffoldDialogLazyColumn(
@@ -126,7 +155,7 @@ internal fun agentQuickFileOpenDialog(
         listState = listState,
         title = {
             Text(
-                text = "${stringResource("agents.quick.open.title")} · ${KeyMapManager.AppShortcut.OPEN_AGENT_FILE.getDisplayString()}",
+                text = title,
                 style = AppTextStyles.sectionTitle,
             )
         },
@@ -157,7 +186,7 @@ internal fun agentQuickFileOpenDialog(
                             }
 
                             Key.Enter -> {
-                                openSelected()
+                                pickSelected()
                                 true
                             }
 
@@ -183,8 +212,9 @@ internal fun agentQuickFileOpenDialog(
                     val result = results[index]
                     val isSelected = index == selectedIndex
                     val folder = result.relativePath.substringBeforeLast('/', "")
+                    val isChecked = checkedPaths != null && result.file.path in checkedPaths
                     clickableCard(
-                        onClick = { onOpenFile(result.file) },
+                        onClick = { onPickFile(result.file) },
                         colors = if (isSelected) {
                             CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
                         } else {
@@ -203,7 +233,7 @@ internal fun agentQuickFileOpenDialog(
                                 modifier = Modifier.size(16.dp),
                                 tint = AppTextStyles.secondaryContent,
                             )
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = highlightFuzzyMatches(result.file.name, query),
                                     style = AppTextStyles.body,
@@ -217,6 +247,14 @@ internal fun agentQuickFileOpenDialog(
                                         maxLines = 1,
                                     )
                                 }
+                            }
+                            if (isChecked) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
                             }
                         }
                     }

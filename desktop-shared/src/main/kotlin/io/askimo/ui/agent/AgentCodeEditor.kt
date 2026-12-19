@@ -4,17 +4,20 @@
  */
 package io.askimo.ui.agent
 
+import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -177,8 +180,10 @@ private fun editableDocument(
     val searchFocusRequester = remember { FocusRequester() }
     var isSearchFieldFocused by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
+    val horizontalScrollState = rememberScrollState()
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    val editorHorizontalStartPaddingPx = with(density) { Spacing.small.toPx() }
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
 
     LaunchedEffect(path, editorValue.text, editorValue.selection.start) {
@@ -351,6 +356,28 @@ private fun editableDocument(
         val visualLine = layout.getLineForOffset(match.start)
         val scrollTarget = (with(density) { EDITOR_VERTICAL_PADDING.toPx() } + layout.getLineTop(visualLine)).toInt()
         scrollState.animateScrollTo(scrollTarget.coerceAtLeast(0))
+    }
+
+    LaunchedEffect(
+        editorValue.selection,
+        textLayout,
+        horizontalScrollState.maxValue,
+        horizontalScrollState.viewportSize,
+    ) {
+        val layout = textLayout ?: return@LaunchedEffect
+        val cursorRect = layout.getCursorRect(editorValue.selection.end)
+        val cursorStart = cursorRect.left + editorHorizontalStartPaddingPx
+        val cursorEnd = cursorRect.right + editorHorizontalStartPaddingPx
+        val viewportWidth = horizontalScrollState.viewportSize.toFloat()
+        if (viewportWidth <= 0f) return@LaunchedEffect
+
+        val currentScroll = horizontalScrollState.value.toFloat()
+        val targetScroll = when {
+            cursorStart < currentScroll -> cursorStart
+            cursorEnd > currentScroll + viewportWidth -> cursorEnd - viewportWidth
+            else -> return@LaunchedEffect
+        }
+        horizontalScrollState.animateScrollTo(targetScroll.toInt().coerceAtLeast(0))
     }
 
     Column(
@@ -552,115 +579,144 @@ private fun editableDocument(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(Spacing.small),
+                .padding(start = Spacing.small, top = Spacing.small, bottom = Spacing.small),
         ) {
-            val editorViewportHeight = maxHeight
-            Box(modifier = Modifier.fillMaxSize()) {
-                BasicTextField(
-                    value = editorValue,
-                    onValueChange = { value ->
-                        if (value.text != editorValue.text) {
-                            val now = System.currentTimeMillis()
-                            if (now - lastEditTime > editorConfig.undoGroupingMillis.toLong()) {
-                                undoHistory = undoHistory.appendSnapshot(
-                                    editorValue.text,
-                                    editorConfig.undoHistoryLimit,
-                                    editorConfig.undoHistoryMaxChars,
-                                )
-                            }
-                            lastEditTime = now
-                            redoHistory = emptyList()
-                            currentSearchMatchIndex = 0
-                        }
-                        editorValue = value
-                        session.updateText(value.text)
-                    },
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .focusRequester(editorFocusRequester)
-                        .heightIn(min = editorViewportHeight)
-                        .drawBehind {
-                            val gutterPx = gutterWidth.toPx()
-                            drawLine(
-                                color = dividerColor,
-                                start = Offset(gutterPx, 0f),
-                                end = Offset(gutterPx, size.height),
-                                strokeWidth = 1.dp.toPx(),
-                            )
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .width(gutterWidth)
+                                .fillMaxHeight()
+                                .drawBehind {
+                                    val gutterPx = size.width
+                                    drawLine(
+                                        color = dividerColor,
+                                        start = Offset(gutterPx, 0f),
+                                        end = Offset(gutterPx, size.height),
+                                        strokeWidth = 1.dp.toPx(),
+                                    )
 
-                            val layout = textLayout ?: return@drawBehind
-                            val visibleTop = (scrollState.value - EDITOR_VERTICAL_PADDING.toPx())
-                                .coerceIn(0f, layout.size.height.toFloat())
-                            val visibleBottom = (scrollState.value + size.height - EDITOR_VERTICAL_PADDING.toPx())
-                                .coerceIn(0f, layout.size.height.toFloat())
-                            val firstVisibleLine = layout.getLineForVerticalPosition(visibleTop)
-                            val lastVisibleLine = layout.getLineForVerticalPosition(visibleBottom)
-                            val activeLine = logicalLineAt(lineStarts, editorValue.selection.start)
-                            val labelRight = gutterPx - gutterRightPaddingPx
+                                    val layout = textLayout ?: return@drawBehind
+                                    val visibleTop = (scrollState.value - EDITOR_VERTICAL_PADDING.toPx())
+                                        .coerceIn(0f, layout.size.height.toFloat())
+                                    val visibleBottom = (scrollState.value + size.height - EDITOR_VERTICAL_PADDING.toPx())
+                                        .coerceIn(0f, layout.size.height.toFloat())
+                                    val firstVisibleLine = layout.getLineForVerticalPosition(visibleTop)
+                                    val lastVisibleLine = layout.getLineForVerticalPosition(visibleBottom)
+                                    val activeLine = logicalLineAt(lineStarts, editorValue.selection.start)
+                                    val labelRight = gutterPx - gutterRightPaddingPx
 
-                            for (visualLine in firstVisibleLine..lastVisibleLine) {
-                                val logicalLine = lineStarts.binarySearch(layout.getLineStart(visualLine))
-                                if (logicalLine < 0) continue
+                                    for (visualLine in firstVisibleLine..lastVisibleLine) {
+                                        val logicalLine = lineStarts.binarySearch(layout.getLineStart(visualLine))
+                                        if (logicalLine < 0) continue
 
-                                val labelLayout = textMeasurer.measure(
-                                    text = "${logicalLine + 1}",
-                                    style = lineNumberStyle,
-                                )
-                                val labelColor =
-                                    if (logicalLine == activeLine) activeLineNumberColor else lineNumberColor
-                                translate(
-                                    left = labelRight - labelLayout.size.width,
-                                    top = EDITOR_VERTICAL_PADDING.toPx() + layout.getLineTop(visualLine) -
-                                        scrollState.value,
-                                ) {
-                                    labelLayout.multiParagraph.paint(drawContext.canvas, labelColor)
-                                }
-                            }
-                        }
-                        .verticalScroll(scrollState)
-                        .padding(
-                            start = gutterWidth + Spacing.small,
-                            end = Spacing.medium,
-                            top = EDITOR_VERTICAL_PADDING,
-                            bottom = EDITOR_VERTICAL_PADDING,
+                                        val labelLayout = textMeasurer.measure(
+                                            text = "${logicalLine + 1}",
+                                            style = lineNumberStyle,
+                                        )
+                                        val labelColor =
+                                            if (logicalLine == activeLine) activeLineNumberColor else lineNumberColor
+                                        translate(
+                                            left = labelRight - labelLayout.size.width,
+                                            top = EDITOR_VERTICAL_PADDING.toPx() + layout.getLineTop(visualLine) -
+                                                scrollState.value,
+                                        ) {
+                                            labelLayout.multiParagraph.paint(drawContext.canvas, labelColor)
+                                        }
+                                    }
+                                },
                         )
-                        .onPreviewKeyEvent { event ->
-                            val hasShortcutModifier = event.isCtrlPressed || event.isMetaPressed
-                            if (event.type != KeyEventType.KeyDown || !hasShortcutModifier) {
-                                false
-                            } else {
-                                when {
-                                    event.key == Key.Z && event.isShiftPressed -> {
-                                        redo()
-                                        true
-                                    }
 
-                                    event.key == Key.Z -> {
-                                        undo()
-                                        true
+                        BasicTextField(
+                            value = editorValue,
+                            onValueChange = { value ->
+                                if (value.text != editorValue.text) {
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastEditTime > editorConfig.undoGroupingMillis.toLong()) {
+                                        undoHistory = undoHistory.appendSnapshot(
+                                            editorValue.text,
+                                            editorConfig.undoHistoryLimit,
+                                            editorConfig.undoHistoryMaxChars,
+                                        )
                                     }
-
-                                    event.key == Key.Y -> {
-                                        redo()
-                                        true
-                                    }
-
-                                    else -> false
+                                    lastEditTime = now
+                                    redoHistory = emptyList()
+                                    currentSearchMatchIndex = 0
                                 }
-                            }
-                        },
-                    textStyle = editorTextStyle,
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    visualTransformation = visualTransformation,
-                    maxLines = Int.MAX_VALUE,
-                    onTextLayout = { textLayout = it },
-                )
+                                editorValue = value
+                                session.updateText(value.text)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .verticalScroll(scrollState)
+                                .horizontalScroll(horizontalScrollState)
+                                .padding(
+                                    start = Spacing.small,
+                                    end = Spacing.medium,
+                                    top = EDITOR_VERTICAL_PADDING,
+                                    bottom = EDITOR_VERTICAL_PADDING,
+                                )
+                                .focusRequester(editorFocusRequester)
+                                .onPreviewKeyEvent { event ->
+                                    val hasShortcutModifier = event.isCtrlPressed || event.isMetaPressed
+                                    if (event.type != KeyEventType.KeyDown || !hasShortcutModifier) {
+                                        false
+                                    } else {
+                                        when {
+                                            event.key == Key.Z && event.isShiftPressed -> {
+                                                redo()
+                                                true
+                                            }
 
-                VerticalScrollbar(
-                    adapter = rememberScrollbarAdapter(scrollState),
-                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp),
-                    style = AppComponents.scrollbarStyle(),
-                )
+                                            event.key == Key.Z -> {
+                                                undo()
+                                                true
+                                            }
+
+                                            event.key == Key.Y -> {
+                                                redo()
+                                                true
+                                            }
+
+                                            else -> false
+                                        }
+                                    }
+                                },
+                            textStyle = editorTextStyle,
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            visualTransformation = visualTransformation,
+                            maxLines = Int.MAX_VALUE,
+                            onTextLayout = { textLayout = it },
+                        )
+                        VerticalScrollbar(
+                            adapter = rememberScrollbarAdapter(scrollState),
+                            modifier = Modifier.fillMaxHeight().width(6.dp),
+                            style = AppComponents.scrollbarStyle(),
+                        )
+                    }
+                }
+
+                if (horizontalScrollState.maxValue > 0) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp),
+                    ) {
+                        Spacer(modifier = Modifier.width(gutterWidth))
+                        HorizontalScrollbar(
+                            adapter = rememberScrollbarAdapter(horizontalScrollState),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            style = AppComponents.scrollbarStyle(),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                }
             }
         }
     }

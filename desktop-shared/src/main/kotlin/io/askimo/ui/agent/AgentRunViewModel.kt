@@ -7,8 +7,10 @@ package io.askimo.ui.agent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.TextFieldValue
 import io.askimo.core.agent.AgentApprovalEffect
 import io.askimo.core.agent.AgentApprovalRequest
+import io.askimo.core.agent.AgentAttachmentPrompt
 import io.askimo.core.agent.AgentCancelledException
 import io.askimo.core.agent.AgentReadiness
 import io.askimo.core.agent.AgentSlashEntry
@@ -16,6 +18,7 @@ import io.askimo.core.agent.AgentSlashSource
 import io.askimo.core.agent.AgentUsage
 import io.askimo.core.agent.ExternalAgent
 import io.askimo.core.agent.ExternalAgentLoader
+import io.askimo.core.agent.domain.AgentAttachment
 import io.askimo.core.agent.domain.AgentRunRecord
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.Workspace
@@ -88,6 +91,16 @@ private fun List<AgentTurnMessageDTO>.finalizeStreamingAiMessage(
         durationMs = usage?.durationMs,
     )
     return toMutableList().also { it[idx] = updated }
+}
+
+/**
+ * Drops attachments whose file was deleted or renamed since it was attached, so the agent is
+ * never pointed at a path that no longer exists.
+ */
+internal fun resolveSendableAttachments(workDir: File, attachments: List<AgentAttachment>): List<AgentAttachment> = attachments.filter { attachment ->
+    File(workDir, attachment.relativePath).isFile.also { exists ->
+        if (!exists) log.warn("Skipping attachment {}: file no longer exists", attachment.relativePath)
+    }
 }
 
 internal fun mergeAskimoSlashEntries(
@@ -308,6 +321,15 @@ internal class AgentRunViewModel(
     // ── Conversation state ───────────────────────────────────────────────────
     var messages by mutableStateOf(listOf<AgentTurnMessageDTO>())
         private set
+
+    var draftInput by mutableStateOf(TextFieldValue(""))
+    private var lastHandledNewConversationRequestKey = 0
+
+    fun shouldHandleNewConversationRequest(requestKey: Int): Boolean {
+        if (requestKey <= lastHandledNewConversationRequestKey) return false
+        lastHandledNewConversationRequestKey = requestKey
+        return true
+    }
 
     var isRunning by mutableStateOf(false)
         private set
@@ -611,6 +633,7 @@ internal class AgentRunViewModel(
                             conversationId = forcedConversationId,
                             title = conversationTitle ?: TitleGenerator.fallbackTitle(forcedResponse),
                             userInput = messages.lastOrNull { it.isUser }?.content.orEmpty(),
+                            attachments = messages.lastOrNull { it.isUser }?.attachments.orEmpty(),
                             response = forcedResponse,
                             error = null,
                             isCancelled = true,
@@ -654,12 +677,13 @@ internal class AgentRunViewModel(
 
     /**
      * Sends [text] as the next turn of the current conversation (or starts a new one if
-     * the transcript is currently empty), using [agent].
+     * the transcript is currently empty), using [agent]. [attachments] are workspace files
+     * passed to the agent by reference — see [AgentAttachmentPrompt].
      */
-    fun sendMessage(agent: ExternalAgent, text: String) {
+    fun sendMessage(agent: ExternalAgent, text: String, attachments: List<AgentAttachment> = emptyList()) {
         if (text.isBlank() || isRunning) return
         val isNewConversation = messages.isEmpty()
-        executeAgentic(agent, text, isNewConversation)
+        executeAgentic(agent, text, isNewConversation, resolveSendableAttachments(workDir, attachments))
     }
 
     /** Resets the transcript so the next [sendMessage] starts a brand-new agent conversation. */
@@ -690,6 +714,7 @@ internal class AgentRunViewModel(
                     content = r.userInput,
                     isUser = true,
                     timestamp = r.createdAt,
+                    attachments = r.attachments,
                 ),
                 AgentTurnMessageDTO(
                     id = "${r.id}-ai",
@@ -734,8 +759,14 @@ internal class AgentRunViewModel(
      * replay prior [messages] back to the agent as text; the agent's own CLI session
      * owns that context.
      */
-    private fun executeAgentic(agent: ExternalAgent, input: String, isNewConversation: Boolean) {
+    private fun executeAgentic(
+        agent: ExternalAgent,
+        input: String,
+        isNewConversation: Boolean,
+        attachments: List<AgentAttachment>,
+    ) {
         val resumeSessionId = if (isNewConversation) null else activeAgentSessionId
+        val agentInput = AgentAttachmentPrompt.compose(input, attachments)
         val turnSkills = skills
         // Built per-agent (not once for all agents): for agents with native skill discovery
         // (e.g. Claude Code) this collapses to a one-line instruction, since materializeSkill
@@ -764,6 +795,7 @@ internal class AgentRunViewModel(
             content = input,
             isUser = true,
             timestamp = Clock.System.now(),
+            attachments = attachments,
         )
         messages = messages + userMessage
         // Lock the agent picker the moment this conversation has a turn in it — switching
@@ -791,6 +823,14 @@ internal class AgentRunViewModel(
             // it) — see AgentRunViewModelTurnIsolationTest. This local is this turn's alone.
             val turnResponseBuilder = StringBuilder()
             val result = withContext(Dispatchers.IO) {
+                // Attached files are read by the agent from disk, so push any unsaved editor
+                // edits for them out first.
+                attachments.forEach { attachment ->
+                    val path = File(workDir, attachment.relativePath).path
+                    if (AgentWorkspaceDocumentSessions.saveIfDirty(path) == AgentWorkspaceSaveResult.FAILED) {
+                        log.warn("Could not save attached file {} before sending it to the agent", attachment.relativePath)
+                    }
+                }
                 // Materialize every skill in the catalog into the agent's own native
                 // skill-discovery location (e.g. Claude Code's `.claude/skills/<name>/`) so its
                 // built-in Skill tool can find and invoke them — not just rely on the full skill
@@ -800,8 +840,7 @@ internal class AgentRunViewModel(
                 try {
                     agent.runTracked(
                         systemPrompt = systemPrompt,
-                        userInput = input,
-                        workDir = workDir,
+                        userInput = agentInput,
                         resumeSessionId = resumeSessionId,
                         onToken = { token ->
                             // turnResponseBuilder is local to this turn's own closure — always
@@ -940,6 +979,7 @@ internal class AgentRunViewModel(
                 agentSessionId = activeAgentSessionId,
                 activityLog = finalTimeline.collapsedEffectiveTools().filterIsInstance<TurnTimelineEntry.Tool>().map { it.toolCall.toolName },
                 contentBlocks = finalTimeline.collapsedEffectiveTools().filter { it is TurnTimelineEntry.Tool || it is TurnTimelineEntry.Token },
+                attachments = attachments,
                 inputTokens = usage?.inputTokens,
                 outputTokens = usage?.outputTokens,
                 totalTokens = usage?.totalTokens,
