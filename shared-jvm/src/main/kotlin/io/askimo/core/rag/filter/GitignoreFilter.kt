@@ -281,6 +281,7 @@ class GitignoreParser(private val rootPath: Path) {
 
         var ignored = false
         var matchedPattern: GitignorePattern? = null
+        var dirOnlyMatchedFile = false
 
         // Apply patterns in order (later patterns override earlier ones)
         for (pattern in patterns) {
@@ -310,6 +311,8 @@ class GitignoreParser(private val rootPath: Path) {
             if (matches) {
                 // Directory-only patterns only match directories
                 if (pattern.isDirectoryOnly && !isDirectory) {
+                    // The match may come from an ancestor directory; checked via hasIgnoredAncestor below
+                    dirOnlyMatchedFile = true
                     continue
                 }
 
@@ -322,14 +325,11 @@ class GitignoreParser(private val rootPath: Path) {
             }
         }
 
-        // Per gitignore spec, a negated pattern cannot re-include a file if one
-        // of its parent directories is itself ignored.
-        if (!ignored && matchedPattern?.isNegation == true && hasIgnoredAncestor(path)) {
+        // Per gitignore spec, a file inside an ignored directory is ignored, and a
+        // negated pattern cannot re-include it.
+        if (!ignored && (matchedPattern?.isNegation == true || dirOnlyMatchedFile) && hasIgnoredAncestor(path)) {
             ignored = true
-            log.trace(
-                "Negation pattern '${matchedPattern.pattern}' overridden for $absoluteRelativePath " +
-                    "because a parent directory is ignored",
-            )
+            log.trace("Path $absoluteRelativePath ignored because a parent directory is ignored")
         }
 
         if (ignored && matchedPattern != null) {
