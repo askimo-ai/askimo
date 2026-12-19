@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: AGPLv3
+ *
+ * Copyright (c) 2026 Askimo
+ */
+package io.askimo.ui.agent
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import java.io.File
+
+internal object StandardDocumentEditor : AgentDocumentEditor {
+    override val modes = listOf(AgentDocumentEditorMode.EDIT)
+    override val defaultMode = AgentDocumentEditorMode.EDIT
+
+    override fun supports(file: File): Boolean = true
+
+    @Composable
+    override fun content(
+        context: AgentDocumentEditorContext,
+        modifier: Modifier,
+    ) {
+        agentCodeEditor(
+            path = context.path,
+            displayName = context.displayName,
+            session = context.session,
+            openSearchRequestId = context.searchRequestId,
+            onSearchRequestHandled = context.onSearchRequestHandled,
+            onCursorChange = context.onCursorChange,
+            modifier = modifier,
+        )
+    }
+}

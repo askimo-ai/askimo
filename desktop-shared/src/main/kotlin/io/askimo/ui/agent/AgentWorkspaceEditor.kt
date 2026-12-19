@@ -5,9 +5,9 @@
 package io.askimo.ui.agent
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.PointerMatcher
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -16,31 +16,43 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.onClick
-import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,14 +60,23 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.keymap.KeyMapManager
+import io.askimo.ui.common.keymap.KeyMapManager.AppShortcut
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
@@ -74,19 +95,38 @@ internal fun agentWorkspaceEditor(
     onCloseOthers: (String) -> Unit,
     onCloseToRight: (String) -> Unit,
     onCloseAll: () -> Unit,
+    onCursorChange: (AgentEditorCursor?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val stateHolder = rememberSaveableStateHolder()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var contextMenuPath by remember { mutableStateOf<String?>(null) }
+    var isOpenTabsMenuExpanded by remember { mutableStateOf(false) }
+    var openTabsFilter by remember { mutableStateOf("") }
     val activePath = tabs.activePath
+    val activeEditor = activePath?.let { remember(it) { AgentDocumentEditorRegistry.forFile(File(it)) } }
+    var editorModes by remember { mutableStateOf<Map<String, AgentDocumentEditorMode>>(emptyMap()) }
+    var searchRequestId by remember(activePath) { mutableStateOf(0) }
+    val activeEditorMode = activePath?.let { path ->
+        activeEditor?.let { editorModes[path] ?: it.defaultMode }
+    }
+    LaunchedEffect(activePath, activeEditorMode) {
+        if (activeEditorMode != AgentDocumentEditorMode.EDIT) onCursorChange(null)
+    }
+    var knownTabPaths by remember { mutableStateOf(tabs.paths.toSet()) }
+
+    LaunchedEffect(tabs.paths) {
+        val currentPaths = tabs.paths.toSet()
+        (knownTabPaths - currentPaths).forEach(stateHolder::removeState)
+        editorModes = editorModes.filterKeys { it in currentPaths }
+        knownTabPaths = currentPaths
+    }
 
     fun selectTab(path: String) {
         scope.launch {
-            val currentPath = activePath
-            if (currentPath != null && currentPath != path) {
-                val saveResult = AgentWorkspaceDocumentSessions.get(currentPath).saveNow()
+            if (activePath != null && activePath != path) {
+                val saveResult = AgentWorkspaceDocumentSessions.get(activePath).saveNow()
                 if (saveResult != AgentWorkspaceSaveResult.SAVED) return@launch
             }
             onSelectTab(path)
@@ -136,7 +176,30 @@ internal fun agentWorkspaceEditor(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(AppColors.sidebarSurfaceColor())
+            .onPreviewKeyEvent { event ->
+                if (
+                    event.type == KeyEventType.KeyDown &&
+                    KeyMapManager.handleKeyEvent(event) == AppShortcut.TOGGLE_MARKDOWN_PREVIEW
+                ) {
+                    val path = activePath
+                    val editor = activeEditor
+                    val currentMode = activeEditorMode
+                    val nextMode = editor?.modes?.firstOrNull { it != currentMode }
+                    if (path != null && nextMode != null) {
+                        editorModes = editorModes + (path to nextMode)
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            },
+    ) {
         if (tabs.paths.isNotEmpty()) {
             LaunchedEffect(activePath, tabs.paths) {
                 val activeIndex = tabs.paths.indexOf(activePath)
@@ -144,9 +207,7 @@ internal fun agentWorkspaceEditor(
             }
 
             val hasOverflow by remember(listState) {
-                derivedStateOf {
-                    listState.layoutInfo.totalItemsCount > listState.layoutInfo.visibleItemsInfo.size
-                }
+                derivedStateOf { listState.canScrollBackward || listState.canScrollForward }
             }
 
             Column(
@@ -154,15 +215,18 @@ internal fun agentWorkspaceEditor(
                     .fillMaxWidth()
                     .background(AppColors.surfaceColor(AppColors.Elevation.RAISED)),
             ) {
-                Box(modifier = Modifier.fillMaxWidth().height(38.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(38.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     LazyRow(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                         state = listState,
+                        userScrollEnabled = false,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         itemsIndexed(tabs.paths, key = { _, path -> path }) { _, path ->
                             val file = File(path)
-                            val relativePath = file.relativeTo(workDir).invariantSeparatorsPath
                             val documentSession = remember(path) { AgentWorkspaceDocumentSessions.get(path) }
                             val document by documentSession.state.collectAsState()
                             val hasDuplicateName = tabs.paths.count { File(it).name == file.name } > 1
@@ -175,103 +239,105 @@ internal fun agentWorkspaceEditor(
                             val interactionSource = remember(path) { MutableInteractionSource() }
                             val isHovered by interactionSource.collectIsHoveredAsState()
 
-                            Column(
-                                modifier = Modifier
-                                    .widthIn(min = 104.dp, max = 240.dp)
-                                    .height(38.dp)
-                                    .background(
-                                        if (isActive) {
-                                            AppColors.surfaceColor(AppColors.Elevation.RECESSED)
-                                        } else {
-                                            AppColors.surfaceColor(AppColors.Elevation.RAISED)
-                                        },
-                                    )
-                                    .hoverable(interactionSource)
-                                    .onClick(
-                                        matcher = PointerMatcher.mouse(PointerButton.Primary),
-                                        onClick = { selectTab(path) },
-                                    )
-                                    .onClick(
-                                        matcher = PointerMatcher.mouse(PointerButton.Secondary),
-                                        onClick = { contextMenuPath = path },
-                                    )
-                                    .onClick(
-                                        matcher = PointerMatcher.mouse(PointerButton.Tertiary),
-                                        onClick = { closeTab(path) },
-                                    )
-                                    .pointerHoverIcon(PointerIcon.Hand),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Row(
+                            themedTooltip(text = file.absolutePath) {
+                                Column(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .padding(start = Spacing.small, end = Spacing.extraSmall),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                                        .widthIn(min = 104.dp, max = 240.dp)
+                                        .height(38.dp)
+                                        .background(
+                                            if (isActive) {
+                                                AppColors.sidebarSurfaceColor()
+                                            } else {
+                                                AppColors.surfaceColor(AppColors.Elevation.RAISED)
+                                            },
+                                        )
+                                        .hoverable(interactionSource)
+                                        .onClick(
+                                            matcher = PointerMatcher.mouse(PointerButton.Primary),
+                                            onClick = { selectTab(path) },
+                                        )
+                                        .onClick(
+                                            matcher = PointerMatcher.mouse(PointerButton.Secondary),
+                                            onClick = { contextMenuPath = path },
+                                        )
+                                        .onClick(
+                                            matcher = PointerMatcher.mouse(PointerButton.Tertiary),
+                                            onClick = { closeTab(path) },
+                                        )
+                                        .pointerHoverIcon(PointerIcon.Hand),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
-                                    workspaceFileIcon(
-                                        name = file.name,
-                                        size = 14.dp,
-                                    )
-                                    Text(
-                                        text = title,
-                                        style = AppTextStyles.caption,
-                                        color = if (isActive) {
-                                            MaterialTheme.colorScheme.onSurface
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (document.isDirty || document.isSaving) {
-                                        themedTooltip(text = stringResource("agents.editor.unsaved")) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(6.dp)
-                                                    .background(
-                                                        if (document.hasExternalChanges || document.saveError != null) {
-                                                            MaterialTheme.colorScheme.error
-                                                        } else {
-                                                            MaterialTheme.colorScheme.primary
-                                                        },
-                                                        CircleShape,
-                                                    ),
-                                            )
-                                        }
-                                    }
-                                    if (isActive || isHovered) {
-                                        themedTooltip(text = stringResource("action.close")) {
-                                            IconButton(
-                                                onClick = { closeTab(path) },
-                                                modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.Close,
-                                                    contentDescription = stringResource("action.close"),
-                                                    modifier = Modifier.size(14.dp),
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(start = Spacing.small, end = Spacing.extraSmall),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                                    ) {
+                                        workspaceFileIcon(
+                                            name = file.name,
+                                            size = 14.dp,
+                                        )
+                                        Text(
+                                            text = title,
+                                            style = AppTextStyles.caption,
+                                            color = if (isActive) {
+                                                MaterialTheme.colorScheme.onSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (document.isDirty || document.isSaving) {
+                                            themedTooltip(text = stringResource("agents.editor.unsaved")) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .background(
+                                                            if (document.hasExternalChanges || document.saveError != null) {
+                                                                MaterialTheme.colorScheme.error
+                                                            } else {
+                                                                MaterialTheme.colorScheme.primary
+                                                            },
+                                                            CircleShape,
+                                                        ),
                                                 )
                                             }
                                         }
-                                    } else {
-                                        Spacer(Modifier.size(24.dp))
+                                        if (isActive || isHovered) {
+                                            themedTooltip(text = stringResource("action.close")) {
+                                                IconButton(
+                                                    onClick = { closeTab(path) },
+                                                    modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.Close,
+                                                        contentDescription = stringResource("action.close"),
+                                                        modifier = Modifier.size(14.dp),
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            Spacer(Modifier.size(24.dp))
+                                        }
                                     }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(2.dp)
+                                            .background(
+                                                if (isActive) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    Color.Transparent
+                                                },
+                                            ),
+                                    )
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(2.dp)
-                                        .background(
-                                            if (isActive) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                Color.Transparent
-                                            },
-                                        ),
-                                )
                             }
 
                             AppComponents.dropdownMenu(
@@ -317,11 +383,174 @@ internal fun agentWorkspaceEditor(
                     }
 
                     if (hasOverflow) {
-                        HorizontalScrollbar(
-                            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp),
-                            adapter = rememberScrollbarAdapter(listState),
-                            style = AppComponents.scrollbarStyle(),
+                        tabStripNavButton(
+                            icon = Icons.Default.ChevronLeft,
+                            label = stringResource("agents.editor.tabs.scroll.left"),
+                            enabled = listState.canScrollBackward,
+                            onClick = {
+                                scope.launch {
+                                    listState.animateScrollToItem((listState.firstVisibleItemIndex - 1).coerceAtLeast(0))
+                                }
+                            },
                         )
+                        tabStripNavButton(
+                            icon = Icons.Default.ChevronRight,
+                            label = stringResource("agents.editor.tabs.scroll.right"),
+                            enabled = listState.canScrollForward,
+                            onClick = {
+                                scope.launch {
+                                    val lastIndex = listState.layoutInfo.totalItemsCount - 1
+                                    listState.animateScrollToItem((listState.firstVisibleItemIndex + 1).coerceAtMost(lastIndex))
+                                }
+                            },
+                        )
+                        Box {
+                            IconButton(
+                                onClick = {
+                                    isOpenTabsMenuExpanded = true
+                                    openTabsFilter = ""
+                                },
+                                modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
+                            ) {
+                                Icon(
+                                    Icons.Default.MoreVert,
+                                    contentDescription = stringResource("agents.editor.tabs.open"),
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            AppComponents.dropdownMenu(
+                                expanded = isOpenTabsMenuExpanded,
+                                onDismissRequest = { isOpenTabsMenuExpanded = false },
+                                modifier = Modifier.width(360.dp),
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = stringResource("agents.editor.tabs.open"),
+                                        style = AppTextStyles.fieldLabel,
+                                        modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
+                                    )
+                                    if (tabs.paths.size > 8) {
+                                        OutlinedTextField(
+                                            value = openTabsFilter,
+                                            onValueChange = { openTabsFilter = it },
+                                            placeholder = { Text(stringResource("agents.editor.tabs.filter")) },
+                                            leadingIcon = {
+                                                Icon(Icons.Default.Search, contentDescription = null)
+                                            },
+                                            singleLine = true,
+                                            colors = AppColors.outlinedTextFieldColors(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+                                        )
+                                    }
+                                    val filteredPaths = tabs.paths.filter { path ->
+                                        val file = File(path)
+                                        val relativePath = file.relativeTo(workDir).invariantSeparatorsPath
+                                        openTabsFilter.isBlank() ||
+                                            file.name.contains(openTabsFilter, ignoreCase = true) ||
+                                            relativePath.contains(openTabsFilter, ignoreCase = true)
+                                    }
+                                    if (filteredPaths.isEmpty()) {
+                                        Text(
+                                            text = stringResource("agents.editor.tabs.no.results"),
+                                            style = AppTextStyles.caption,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(Spacing.medium),
+                                        )
+                                    } else {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(max = 320.dp)
+                                                .verticalScroll(rememberScrollState()),
+                                        ) {
+                                            filteredPaths.forEach { path ->
+                                                key(path) {
+                                                    val file = File(path)
+                                                    val documentSession = remember(path) {
+                                                        AgentWorkspaceDocumentSessions.get(path)
+                                                    }
+                                                    val document by documentSession.state.collectAsState()
+                                                    val isActive = path == activePath
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                            .background(
+                                                                if (isActive) {
+                                                                    MaterialTheme.colorScheme.primaryContainer
+                                                                } else {
+                                                                    Color.Transparent
+                                                                },
+                                                            )
+                                                            .clickable {
+                                                                isOpenTabsMenuExpanded = false
+                                                                selectTab(path)
+                                                            }
+                                                            .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                                                    ) {
+                                                        workspaceFileIcon(name = file.name, size = 14.dp)
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = file.name,
+                                                                style = AppTextStyles.caption,
+                                                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                            Text(
+                                                                text = file.relativeTo(workDir).invariantSeparatorsPath,
+                                                                style = AppTextStyles.hint,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                        }
+                                                        when {
+                                                            document.isDirty || document.isSaving -> Box(
+                                                                modifier = Modifier
+                                                                    .size(6.dp)
+                                                                    .background(
+                                                                        if (document.hasExternalChanges || document.saveError != null) {
+                                                                            MaterialTheme.colorScheme.error
+                                                                        } else {
+                                                                            MaterialTheme.colorScheme.primary
+                                                                        },
+                                                                        CircleShape,
+                                                                    ),
+                                                            )
+
+                                                            isActive -> Icon(
+                                                                Icons.Default.Check,
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(14.dp),
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (activeEditor != null && activeEditor.modes.size > 1 && activeEditorMode != null) {
+                        activeEditor.modes.forEach { mode ->
+                            editorModeButton(
+                                mode = mode,
+                                isSelected = mode == activeEditorMode,
+                                onClick = {
+                                    activePath.let { path -> editorModes = editorModes + (path to mode) }
+                                },
+                            )
+                        }
                     }
                 }
                 HorizontalDivider(color = AppColors.codeBlockBorderColor())
@@ -351,14 +580,77 @@ internal fun agentWorkspaceEditor(
         } else {
             val activeFile = File(activePath)
             val documentSession = remember(activePath) { AgentWorkspaceDocumentSessions.get(activePath) }
+            val editor = activeEditor ?: error("No document editor registered for ${activeFile.extension}")
             stateHolder.SaveableStateProvider(activePath) {
-                agentCodeEditor(
-                    path = activePath,
-                    displayName = activeFile.relativeTo(workDir).invariantSeparatorsPath,
-                    session = documentSession,
+                editor.content(
+                    context = AgentDocumentEditorContext(
+                        path = activePath,
+                        displayName = activeFile.relativeTo(workDir).invariantSeparatorsPath,
+                        session = documentSession,
+                        mode = activeEditorMode ?: editor.defaultMode,
+                        searchRequestId = searchRequestId,
+                        onSearchRequestHandled = { searchRequestId = 0 },
+                        onCursorChange = onCursorChange,
+                        onOpenSearch = {
+                            editorModes = editorModes + (activePath to AgentDocumentEditorMode.EDIT)
+                            searchRequestId += 1
+                        },
+                    ),
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun editorModeButton(
+    mode: AgentDocumentEditorMode,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    val label = stringResource(mode.labelKey)
+    themedTooltip(text = label) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .size(32.dp)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .semantics { selected = isSelected },
+        ) {
+            Icon(
+                imageVector = mode.icon,
+                contentDescription = label,
+                modifier = Modifier.size(18.dp),
+                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun tabStripNavButton(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    themedTooltip(text = label) {
+        IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
+        ) {
+            Icon(
+                icon,
+                contentDescription = label,
+                modifier = Modifier.size(18.dp),
+                tint = if (enabled) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                },
+            )
         }
     }
 }

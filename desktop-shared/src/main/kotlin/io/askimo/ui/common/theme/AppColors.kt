@@ -221,7 +221,6 @@ object AppColors {
         )
     }
 
-
     /**
      * Matching content (text/icon) [Color] for [tier] — always paired with [surfaceColor].
      *
@@ -458,6 +457,12 @@ object AppColors {
             FileTypeTone.ENV -> if (isDark) Color(0xFFF0D561) else Color(0xFF786000)
             FileTypeTone.BUILD -> if (isDark) Color(0xFFB0BEC5) else Color(0xFF455A64)
         }
+    }
+
+    private fun contrastRatio(first: Color, second: Color): Float {
+        val lighter = maxOf(first.luminance(), second.luminance())
+        val darker = minOf(first.luminance(), second.luminance())
+        return (lighter + 0.05f) / (darker + 0.05f)
     }
 
     /** High-contrast foreground color paired with [fileTypeBadgeColor]. */

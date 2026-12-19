@@ -1,0 +1,90 @@
+/* SPDX-License-Identifier: AGPLv3
+ *
+ * Copyright (c) 2026 Askimo
+ */
+package io.askimo.ui.agent
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import io.askimo.ui.common.keymap.KeyMapManager
+import io.askimo.ui.common.keymap.KeyMapManager.AppShortcut
+import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.ui.markdownText
+import java.io.File
+
+internal object MarkdownEditor : AgentDocumentEditor {
+    override val modes = listOf(AgentDocumentEditorMode.PREVIEW, AgentDocumentEditorMode.EDIT)
+    override val defaultMode = AgentDocumentEditorMode.EDIT
+
+    override fun supports(file: File): Boolean = file.extension.lowercase() in setOf("md", "markdown")
+
+    @Composable
+    override fun content(
+        context: AgentDocumentEditorContext,
+        modifier: Modifier,
+    ) {
+        val document by context.session.state.collectAsState()
+
+        when {
+            context.mode == AgentDocumentEditorMode.EDIT ||
+                !document.isLoaded ||
+                document.loadError != null -> StandardDocumentEditor.content(
+                context = context.copy(mode = AgentDocumentEditorMode.EDIT),
+                modifier = modifier,
+            )
+
+            else -> markdownPreview(
+                markdown = document.text,
+                onOpenSearch = context.onOpenSearch,
+                modifier = modifier,
+            )
+        }
+    }
+}
+
+@Composable
+private fun markdownPreview(
+    markdown: String,
+    onOpenSearch: () -> Unit,
+    modifier: Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { event ->
+                if (
+                    event.type == KeyEventType.KeyDown &&
+                    KeyMapManager.handleKeyEvent(event) == AppShortcut.SEARCH_IN_CHAT
+                ) {
+                    onOpenSearch()
+                    true
+                } else {
+                    false
+                }
+            },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(Spacing.medium),
+        ) {
+            markdownText(
+                markdown = markdown,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}

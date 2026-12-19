@@ -4,6 +4,8 @@
  */
 package io.askimo.ui.agent
 
+import io.askimo.core.config.AppConfig
+import io.askimo.test.extensions.AskimoTestHome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,7 +19,27 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 
+@AskimoTestHome
 class AgentWorkspaceDocumentsTest {
+
+    @Test
+    fun `editable file limit comes from editor config`() = runBlocking {
+        AppConfig.updateField("editor.maxEditableFileSizeKb", 1)
+        val file = Files.createTempFile("agent-document", ".kt")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        Files.writeString(file, "x".repeat(1_100))
+        val session = AgentWorkspaceDocumentSession(file.toString(), scope)
+
+        try {
+            val state = session.state.first { it.isLoaded }
+
+            assertFalse(state.isEditable)
+        } finally {
+            session.dispose()
+            scope.cancel()
+            Files.deleteIfExists(file)
+        }
+    }
 
     @Test
     fun `autosave preserves existing CRLF line endings`() = runBlocking {

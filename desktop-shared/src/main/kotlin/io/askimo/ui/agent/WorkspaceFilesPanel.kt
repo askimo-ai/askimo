@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -144,6 +145,7 @@ private const val RECENT_WORKSPACES_COLLAPSED_LIMIT = 6
  * @param refreshKey       Increment to force a full reload (e.g. after a new run).
  * @param onWorkDirChanged If provided, shows a folder-picker button in the header.
  * @param onOpenFile       If provided, opens clicked files in the caller's editor pane.
+ * @param onQuickOpenFile  If provided, shows a quick-open button in the header.
  */
 @Composable
 internal fun workspaceFilesPanel(
@@ -151,6 +153,7 @@ internal fun workspaceFilesPanel(
     refreshKey: Int = 0,
     onWorkDirChanged: ((File) -> Unit)? = null,
     onOpenFile: ((File) -> Unit)? = null,
+    onQuickOpenFile: (() -> Unit)? = null,
     openFilePath: String? = null,
     onFileRenamed: ((File, File) -> Unit)? = null,
     onFileDeleted: ((File) -> Unit)? = null,
@@ -723,6 +726,22 @@ internal fun workspaceFilesPanel(
                         )
                     }
 
+                    if (onQuickOpenFile != null) {
+                        themedTooltip(text = stringResource("agents.quick.open.title")) {
+                            IconButton(
+                                onClick = onQuickOpenFile,
+                                modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
+                            ) {
+                                Icon(
+                                    Icons.Default.Search,
+                                    contentDescription = stringResource("agents.quick.open.title"),
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
                     // ── + New button ───────────────────────────────────────────
                     Box {
                         themedTooltip(text = stringResource("agents.view.workspace.new")) {
@@ -1121,6 +1140,7 @@ private fun workspaceNodeRow(
                     }
 
                     is WorkspaceFileNode -> {
+                        Spacer(Modifier.size(14.dp))
                         workspaceFileIcon(
                             name = node.file.name,
                             size = 14.dp,

@@ -961,6 +961,34 @@ data class SuggestionsConfig(
     val aiExtractionEnabled: Boolean = false,
 )
 
+data class EditorConfig(
+    val maxEditableFileSizeKb: Int = 512,
+    val maxSyntaxHighlightFileSizeKb: Int = 512,
+    val maxSearchMatches: Int = 1_000,
+    val undoGroupingMillis: Int = 700,
+    val undoHistoryLimit: Int = 50,
+    val undoHistoryMaxChars: Int = 1_000_000,
+    val autosaveDelayMillis: Int = 800,
+    val externalChangePollMillis: Int = 1_000,
+) {
+    companion object {
+        const val MIN_FILE_SIZE_KB = 1
+        const val MAX_FILE_SIZE_KB = 8_192
+        const val MIN_SEARCH_MATCHES = 1
+        const val MAX_SEARCH_MATCHES = 10_000
+        const val MIN_UNDO_GROUPING_MILLIS = 100
+        const val MAX_UNDO_GROUPING_MILLIS = 5_000
+        const val MIN_UNDO_HISTORY_LIMIT = 1
+        const val MAX_UNDO_HISTORY_LIMIT = 500
+        const val MIN_UNDO_HISTORY_MAX_CHARS = 1_024
+        const val MAX_UNDO_HISTORY_MAX_CHARS = 10_000_000
+        const val MIN_AUTOSAVE_DELAY_MILLIS = 100
+        const val MAX_AUTOSAVE_DELAY_MILLIS = 60_000
+        const val MIN_EXTERNAL_CHANGE_POLL_MILLIS = 250
+        const val MAX_EXTERNAL_CHANGE_POLL_MILLIS = 60_000
+    }
+}
+
 data class AppConfigData(
     val embedding: EmbeddingConfig = EmbeddingConfig(),
     val retry: RetryConfig = RetryConfig(),
@@ -978,6 +1006,7 @@ data class AppConfigData(
     val voice: VoiceConfig = VoiceConfig(),
     val notifications: NotificationsConfig = NotificationsConfig(),
     val suggestions: SuggestionsConfig = SuggestionsConfig(),
+    val editor: EditorConfig = EditorConfig(),
     val context: AppContextParams = AppContextParams.noOp(),
     val currentLocale: String? = null,
 )
@@ -994,6 +1023,7 @@ object AppConfig {
     val localLlm: LocalLlmConfig get() = delegate.localLlm
     val context: AppContextParams get() = delegate.context
     val analytics: AnalyticsConfig get() = delegate.analytics
+    val editor: EditorConfig get() = delegate.editor
 
     /**
      * Raw web search configuration **without** keychain lookup.
@@ -1337,7 +1367,10 @@ object AppConfig {
                 val baseTree = mapper.valueToTree<JsonNode>(AppConfigData())
                 val mergedTree = deepMerge(baseTree, overrideTree)
                 val loaded = mapper.treeToValue(mergedTree, AppConfigData::class.java)
-                val normalized = loaded.copy(memory = normalizeMemoryConfig(loaded.memory))
+                val normalized = loaded.copy(
+                    memory = normalizeMemoryConfig(loaded.memory),
+                    editor = normalizeEditorConfig(loaded.editor),
+                )
 
                 if (migratedProviders || migratedLocalLlm || migratedVoice) {
                     log.info(
@@ -1711,6 +1744,8 @@ object AppConfig {
 
                 "suggestions" -> current.copy(suggestions = updateSuggestionsField(current.suggestions, field, value))
 
+                "editor" -> current.copy(editor = updateEditorField(current.editor, field, value))
+
                 else -> {
                     log.error("Unknown config section: $section", null)
                     return
@@ -1761,6 +1796,105 @@ object AppConfig {
             resolved
         } else {
             memory
+        }
+    }
+
+    private fun normalizeEditorConfig(config: EditorConfig): EditorConfig = config.copy(
+        maxEditableFileSizeKb = config.maxEditableFileSizeKb.coerceIn(
+            EditorConfig.MIN_FILE_SIZE_KB,
+            EditorConfig.MAX_FILE_SIZE_KB,
+        ),
+        maxSyntaxHighlightFileSizeKb = config.maxSyntaxHighlightFileSizeKb.coerceIn(
+            EditorConfig.MIN_FILE_SIZE_KB,
+            EditorConfig.MAX_FILE_SIZE_KB,
+        ),
+        maxSearchMatches = config.maxSearchMatches.coerceIn(
+            EditorConfig.MIN_SEARCH_MATCHES,
+            EditorConfig.MAX_SEARCH_MATCHES,
+        ),
+        undoGroupingMillis = config.undoGroupingMillis.coerceIn(
+            EditorConfig.MIN_UNDO_GROUPING_MILLIS,
+            EditorConfig.MAX_UNDO_GROUPING_MILLIS,
+        ),
+        undoHistoryLimit = config.undoHistoryLimit.coerceIn(
+            EditorConfig.MIN_UNDO_HISTORY_LIMIT,
+            EditorConfig.MAX_UNDO_HISTORY_LIMIT,
+        ),
+        undoHistoryMaxChars = config.undoHistoryMaxChars.coerceIn(
+            EditorConfig.MIN_UNDO_HISTORY_MAX_CHARS,
+            EditorConfig.MAX_UNDO_HISTORY_MAX_CHARS,
+        ),
+        autosaveDelayMillis = config.autosaveDelayMillis.coerceIn(
+            EditorConfig.MIN_AUTOSAVE_DELAY_MILLIS,
+            EditorConfig.MAX_AUTOSAVE_DELAY_MILLIS,
+        ),
+        externalChangePollMillis = config.externalChangePollMillis.coerceIn(
+            EditorConfig.MIN_EXTERNAL_CHANGE_POLL_MILLIS,
+            EditorConfig.MAX_EXTERNAL_CHANGE_POLL_MILLIS,
+        ),
+    )
+
+    private fun updateEditorField(config: EditorConfig, field: String, value: Any): EditorConfig {
+        val parsed = when (value) {
+            is Number -> value.toLong()
+            is String -> value.toLongOrNull()
+            else -> null
+        } ?: run {
+            log.error("Invalid editor field value for $field: $value", null)
+            return config
+        }
+
+        fun bounded(min: Int, max: Int): Int = parsed.coerceIn(min.toLong(), max.toLong()).toInt()
+
+        return when (field) {
+            "maxEditableFileSizeKb" -> config.copy(
+                maxEditableFileSizeKb = bounded(EditorConfig.MIN_FILE_SIZE_KB, EditorConfig.MAX_FILE_SIZE_KB),
+            )
+
+            "maxSyntaxHighlightFileSizeKb" -> config.copy(
+                maxSyntaxHighlightFileSizeKb = bounded(EditorConfig.MIN_FILE_SIZE_KB, EditorConfig.MAX_FILE_SIZE_KB),
+            )
+
+            "maxSearchMatches" -> config.copy(
+                maxSearchMatches = bounded(EditorConfig.MIN_SEARCH_MATCHES, EditorConfig.MAX_SEARCH_MATCHES),
+            )
+
+            "undoGroupingMillis" -> config.copy(
+                undoGroupingMillis = bounded(
+                    EditorConfig.MIN_UNDO_GROUPING_MILLIS,
+                    EditorConfig.MAX_UNDO_GROUPING_MILLIS,
+                ),
+            )
+
+            "undoHistoryLimit" -> config.copy(
+                undoHistoryLimit = bounded(EditorConfig.MIN_UNDO_HISTORY_LIMIT, EditorConfig.MAX_UNDO_HISTORY_LIMIT),
+            )
+
+            "undoHistoryMaxChars" -> config.copy(
+                undoHistoryMaxChars = bounded(
+                    EditorConfig.MIN_UNDO_HISTORY_MAX_CHARS,
+                    EditorConfig.MAX_UNDO_HISTORY_MAX_CHARS,
+                ),
+            )
+
+            "autosaveDelayMillis" -> config.copy(
+                autosaveDelayMillis = bounded(
+                    EditorConfig.MIN_AUTOSAVE_DELAY_MILLIS,
+                    EditorConfig.MAX_AUTOSAVE_DELAY_MILLIS,
+                ),
+            )
+
+            "externalChangePollMillis" -> config.copy(
+                externalChangePollMillis = bounded(
+                    EditorConfig.MIN_EXTERNAL_CHANGE_POLL_MILLIS,
+                    EditorConfig.MAX_EXTERNAL_CHANGE_POLL_MILLIS,
+                ),
+            )
+
+            else -> {
+                log.error("Unknown editor field: $field", null)
+                config
+            }
         }
     }
 
