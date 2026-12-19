@@ -29,6 +29,7 @@ internal data class AgentDocumentEditorContext(
     val onSearchRequestHandled: () -> Unit,
     val onOpenSearch: () -> Unit,
     val onCursorChange: (AgentEditorCursor?) -> Unit,
+    val onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)? = null,
 )
 
 internal interface AgentDocumentEditor {

@@ -66,8 +66,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import io.askimo.core.event.Event
 import io.askimo.core.event.EventBus
+import io.askimo.core.event.internal.RunCodeEvent
 import io.askimo.core.event.system.ShellErrorEvent
 import io.askimo.core.event.system.UpdateAvailableEvent
+import io.askimo.core.event.user.AgentFailureEvent
+import io.askimo.core.event.user.AgentFailureOperation
 import io.askimo.core.event.user.FileRemovedFromIndexEvent
 import io.askimo.core.event.user.IndexingCompletedEvent
 import io.askimo.core.event.user.IndexingFailedEvent
@@ -171,10 +174,16 @@ fun notificationIcon(onShowUpdateDetails: () -> Unit) {
     // User-facing events (UpdateAvailableEvent, ShellErrorEvent, …)
     LaunchedEffect(Unit) {
         EventBus.userEvents.collect { event ->
-            val uniqueId = "${eventCounter++}_${event.timestamp.toEpochMilliseconds()}"
-            events.add(0, NotificationEventItem(uniqueId, event))
-            unreadCount++
-            trimEvents()
+            if (!event.presentation.showsNotification) return@collect
+
+            if (event is AgentFailureEvent) {
+                upsertEvent(NotificationEventItem(event.notificationId, event))
+            } else {
+                val uniqueId = "${eventCounter++}_${event.timestamp.toEpochMilliseconds()}"
+                events.add(0, NotificationEventItem(uniqueId, event))
+                unreadCount++
+                trimEvents()
+            }
 
             if (event is UpdateAvailableEvent &&
                 AccountPreferences.device().getDismissedUpdateVersion() != event.latestVersion
@@ -190,6 +199,13 @@ fun notificationIcon(onShowUpdateDetails: () -> Unit) {
     // Indexing events — deduplicated by the stable indexing id (containerId + containerType).
     LaunchedEffect(Unit) {
         EventBus.internalEvents.collect { event ->
+            if (!event.presentation.showsNotification &&
+                event !is LlamaBinaryDownloadCancelledEvent &&
+                event !is LlamaModelDownloadCancelledEvent
+            ) {
+                return@collect
+            }
+
             when (event) {
                 is IndexingQueuedEvent,
                 is IndexingStartedEvent,
@@ -588,6 +604,7 @@ fun notificationEventCard(
 ) {
     val isUpdateEvent = event is UpdateAvailableEvent
     val isShellError = event is ShellErrorEvent
+    val agentFailure = event as? AgentFailureEvent
     val isIndexingQueued = event is IndexingQueuedEvent
     val isIndexingStarted = event is IndexingStartedEvent
     val isIndexingCompleted = event is IndexingCompletedEvent
@@ -609,43 +626,48 @@ fun notificationEventCard(
 
     val eventName = when (event) {
         is UpdateAvailableEvent -> stringResource("event.update.available")
+
         is ShellErrorEvent -> event.title ?: stringResource("event.shell.error")
+
+        is AgentFailureEvent -> when {
+            event.authenticationRequired -> stringResource("event.agent.authentication.required", event.agentName)
+            event.operation == AgentFailureOperation.SLASH_DISCOVERY -> stringResource("event.agent.discovery.failed", event.agentName)
+            else -> stringResource("event.agent.run.failed", event.agentName)
+        }
+
         is IndexingQueuedEvent -> stringResource("event.indexing.queued")
+
         is IndexingStartedEvent -> stringResource("event.indexing.started")
+
         is IndexingCompletedEvent -> stringResource("event.indexing.completed")
+
         is IndexingFailedEvent -> stringResource("event.indexing.failed")
+
         is FileRemovedFromIndexEvent -> stringResource("event.file.removed")
+
         is WhisperModelDownloadStartedEvent -> stringResource("event.whisper_download.started")
+
         is WhisperModelDownloadCompletedEvent -> stringResource("event.whisper_download.completed")
+
         is WhisperModelDownloadFailedEvent -> stringResource("event.whisper_download.failed")
+
         is LlamaBinaryDownloadStartedEvent -> stringResource("event.llama_download.binary.started")
+
         is LlamaBinaryDownloadCompletedEvent -> stringResource("event.llama_download.binary.completed")
+
         is LlamaBinaryDownloadFailedEvent -> stringResource("event.llama_download.binary.failed")
+
         is LlamaModelDownloadStartedEvent -> stringResource("event.llama_download.model.started")
+
         is LlamaModelDownloadCompletedEvent -> stringResource("event.llama_download.model.completed")
+
         is LlamaModelDownloadFailedEvent -> stringResource("event.llama_download.model.failed")
+
         else -> event::class.simpleName ?: "Unknown"
     }
 
-    val cardColors = when {
-        isUpdateEvent -> CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        )
-
-        isIndexingCompleted || isWhisperDownloadCompleted || isLlamaDownloadCompleted -> CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-        )
-
-        else -> AppColors.cardColors(AppColors.Elevation.RAISED)
-    }
-
-    val contentColor = when {
-        isUpdateEvent -> MaterialTheme.colorScheme.onSecondaryContainer
-        isIndexingCompleted || isWhisperDownloadCompleted || isLlamaDownloadCompleted -> MaterialTheme.colorScheme.onTertiaryContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val severityColor = AppColors.eventSeverityAccentColor(event.severity)
+    val contentColor = MaterialTheme.colorScheme.onSurfaceVariant
 
     // Animated rotation for the Sync spinner shown during IndexingStartedEvent
     val infiniteTransition = rememberInfiniteTransition(label = "sync-spin")
@@ -659,14 +681,11 @@ fun notificationEventCard(
         label = "sync-rotation",
     )
 
-    Card(
+    severityCard(
+        severity = event.severity,
         modifier = Modifier.fillMaxWidth(),
-        colors = cardColors,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(Spacing.medium),
             verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
         ) {
             // ── Header row ──────────────────────────────────────────────────────────
@@ -681,31 +700,31 @@ fun notificationEventCard(
                     modifier = Modifier.weight(1f),
                 ) {
                     when {
-                        isShellError || isIndexingFailed || isWhisperDownloadFailed || isLlamaDownloadFailed -> Icon(
+                        isShellError || agentFailure != null || isIndexingFailed || isWhisperDownloadFailed || isLlamaDownloadFailed -> Icon(
                             imageVector = Icons.Outlined.ErrorOutline,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
+                            tint = severityColor,
                             modifier = Modifier.size(16.dp),
                         )
 
                         isUpdateEvent -> Icon(
                             imageVector = Icons.Outlined.SystemUpdate,
                             contentDescription = null,
-                            tint = contentColor,
+                            tint = severityColor,
                             modifier = Modifier.size(16.dp),
                         )
 
                         isIndexingQueued -> Icon(
                             imageVector = Icons.Outlined.HourglassEmpty,
                             contentDescription = null,
-                            tint = contentColor,
+                            tint = severityColor,
                             modifier = Modifier.size(16.dp),
                         )
 
                         isIndexingStarted || isWhisperDownloadStarted || isLlamaDownloadStarted -> Icon(
                             imageVector = Icons.Outlined.Sync,
                             contentDescription = null,
-                            tint = contentColor,
+                            tint = severityColor,
                             modifier = Modifier
                                 .size(16.dp)
                                 .rotate(rotationAngle),
@@ -714,21 +733,21 @@ fun notificationEventCard(
                         isIndexingCompleted || isWhisperDownloadCompleted || isLlamaDownloadCompleted -> Icon(
                             imageVector = Icons.Outlined.CheckCircleOutline,
                             contentDescription = null,
-                            tint = contentColor,
+                            tint = severityColor,
                             modifier = Modifier.size(16.dp),
                         )
 
                         isFileRemoved -> Icon(
                             imageVector = Icons.Outlined.DeleteOutline,
                             contentDescription = null,
-                            tint = contentColor,
+                            tint = severityColor,
                             modifier = Modifier.size(16.dp),
                         )
                     }
                     Text(
                         text = eventName,
                         style = AppTextStyles.itemTitle,
-                        color = contentColor,
+                        color = severityColor,
                     )
                 }
 
@@ -882,6 +901,34 @@ fun notificationEventCard(
                             style = AppTextStyles.hint,
                             fontFamily = FontFamily.Monospace,
                             color = AppColors.cardMonospaceDetailColor(contentColor),
+                        )
+                    }
+                }
+            }
+
+            val configurationCommand = agentFailure?.configurationCommand
+            if (agentFailure?.authenticationRequired == true && configurationCommand != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = Spacing.small),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    primaryButton(
+                        onClick = {
+                            EventBus.post(
+                                RunCodeEvent(
+                                    code = configurationCommand,
+                                    language = "bash",
+                                ),
+                            )
+                            onDismissPopup()
+                        },
+                    ) {
+                        Text(
+                            text = stringResource("event.agent.open.terminal"),
+                            style = AppTextStyles.fieldLabel,
+                            color = MaterialTheme.colorScheme.onPrimary,
                         )
                     }
                 }

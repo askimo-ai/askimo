@@ -92,6 +92,8 @@ fun composeTopMenuBar(
     onShowKeyboardShortcuts: () -> Unit,
     isSidebarExpanded: Boolean,
     onExit: () -> Unit,
+    onNavigateToChat: (() -> Unit)? = null,
+    onNavigateToAgents: (() -> Unit)? = null,
 ) {
     var expandedMenu by remember { mutableStateOf<TopMenu?>(null) }
 
@@ -172,31 +174,47 @@ fun composeTopMenuBar(
                     ThemePreferences.setThemeMode(ThemeMode.DARK)
                 }
                 menuDivider()
+                onNavigateToChat?.let { navigate ->
+                    menuAction("menu.view.chat", shortcut = "Ctrl+1") {
+                        expandedMenu = null
+                        navigate()
+                    }
+                }
+                if (FeatureFlags.agentsEnabled) {
+                    onNavigateToAgents?.let { navigate ->
+                        menuAction("agents.nav.title", shortcut = "Ctrl+2") {
+                            expandedMenu = null
+                            navigate()
+                        }
+                    }
+                }
                 menuAction("menu.view.discover", shortcut = "Ctrl+D") {
                     expandedMenu = null
                     onNavigateToDiscover()
                 }
-                if (FeatureFlags.plansEnabled) {
+                if (FeatureFlags.plansEnabled && onTogglePlans != null) {
                     menuToggleAction("menu.view.plans", isPlansVisible) {
                         expandedMenu = null
                         onTogglePlans?.invoke()
                     }
                 }
-                if (FeatureFlags.agentsEnabled) {
-                    menuToggleAction("menu.view.agents", isAgentsVisible) {
+                if (FeatureFlags.agentsEnabled && onToggleAgents != null) {
+                    menuToggleAction("menu.view.agents.sidebar", isAgentsVisible) {
                         expandedMenu = null
                         onToggleAgents?.invoke()
                     }
                 }
-                if (FeatureFlags.projectsEnabled) {
+                if (FeatureFlags.projectsEnabled && onToggleProjects != null) {
                     menuToggleAction("menu.view.projects", isProjectsVisible) {
                         expandedMenu = null
                         onToggleProjects?.invoke()
                     }
                 }
-                menuToggleAction("resourcecollections.title", isResourceCollectionsVisible) {
-                    expandedMenu = null
-                    onToggleResourceCollections?.invoke()
+                if (onToggleResourceCollections != null) {
+                    menuToggleAction("resourcecollections.title", isResourceCollectionsVisible) {
+                        expandedMenu = null
+                        onToggleResourceCollections.invoke()
+                    }
                 }
                 menuDivider()
                 menuAction(if (isSidebarExpanded) "menu.view.hide.sidebar" else "menu.view.show.sidebar") {

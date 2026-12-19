@@ -265,6 +265,9 @@ internal class CopilotAcpClient(
                 if (errorObject != null) {
                     val code = errorObject["code"].stringValue() ?: "unknown"
                     val messageText = errorObject["message"].stringValue() ?: "unspecified ACP error"
+                    if (messageText.contains("authentication required", ignoreCase = true)) {
+                        throw AgentAuthenticationRequiredException("Copilot ACP $method failed ($code): $messageText")
+                    }
                     error("Copilot ACP $method failed ($code): $messageText")
                 }
                 return message["result"] as? JsonObject

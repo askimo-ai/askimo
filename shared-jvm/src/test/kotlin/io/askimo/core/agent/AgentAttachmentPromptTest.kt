@@ -48,4 +48,54 @@ class AgentAttachmentPromptTest {
         assertEquals("Main.kt", AgentAttachment("src/main/Main.kt").fileName)
         assertEquals("README.md", AgentAttachment("README.md").fileName)
     }
+
+    @Test
+    fun `inlines a selected range as a fenced block after the path list`() {
+        val prompt = AgentAttachmentPrompt.compose(
+            "fix this",
+            listOf(
+                AgentAttachment("a.kt"),
+                AgentAttachment("src/Main.kt", startLine = 3, endLine = 4, selectedText = "val x = 1\nval y = 2\n"),
+            ),
+        )
+
+        assertEquals(
+            "fix this\n\n${AgentAttachmentPrompt.HEADER}\n- `a.kt`\n- `src/Main.kt` (lines 3-4)" +
+                "\n\n${AgentAttachmentPrompt.SELECTIONS_HEADER}\n\n`src/Main.kt` lines 3-4:\n```kt\nval x = 1\nval y = 2\n```",
+            prompt,
+        )
+    }
+
+    @Test
+    fun `uses a fence longer than any backtick run in the selection`() {
+        val prompt = AgentAttachmentPrompt.compose(
+            "explain",
+            listOf(AgentAttachment("README.md", startLine = 7, endLine = 7, selectedText = "````\ncode\n````")),
+        )
+
+        assertTrue(prompt.contains("`README.md` lines 7:\n`````md\n````\ncode\n````\n`````"))
+    }
+
+    @Test
+    fun `clips long selections and notes the truncation`() {
+        val text = (1..AgentAttachmentPrompt.MAX_SELECTION_LINES + 5).joinToString("\n") { "line $it" }
+
+        val (clipped, isTruncated) = AgentAttachmentPrompt.clipSelection(text)
+        val prompt = AgentAttachmentPrompt.compose(
+            "x",
+            listOf(AgentAttachment("a.txt", startLine = 1, endLine = 205, selectedText = clipped, isTruncated = isTruncated)),
+        )
+
+        assertTrue(isTruncated)
+        assertEquals(AgentAttachmentPrompt.MAX_SELECTION_LINES, clipped.lines().size)
+        assertTrue(prompt.endsWith(AgentAttachmentPrompt.TRUNCATED_NOTE))
+        assertEquals("abc" to false, AgentAttachmentPrompt.clipSelection("abc"))
+    }
+
+    @Test
+    fun `labels ranges on the display name and key`() {
+        assertEquals("Main.kt:12-30", AgentAttachment("src/Main.kt", startLine = 12, endLine = 30).displayName)
+        assertEquals("src/Main.kt:5", AgentAttachment("src/Main.kt", startLine = 5, endLine = 5).key)
+        assertEquals("src/Main.kt", AgentAttachment("src/Main.kt").key)
+    }
 }

@@ -48,6 +48,8 @@ object KeyMapManager {
         // would be indistinguishable from SEARCH_IN_CHAT's plain Ctrl+F. Alt stays a
         // distinct physical key on every platform, keeping this shortcut unambiguous.
         ENTER_FULLSCREEN("shortcut.enter.fullscreen", Key.F, requiresPrimaryModifier = true, requiresAlt = true),
+        NAVIGATE_TO_CHAT("shortcut.navigate.to.chat", Key.One, requiresPrimaryModifier = true),
+        NAVIGATE_TO_AGENTS("shortcut.navigate.to.agents", Key.Two, requiresPrimaryModifier = true),
         NAVIGATE_TO_SESSIONS("shortcut.navigate.to.sessions", Key.E, requiresPrimaryModifier = true),
         NAVIGATE_TO_PROJECTS("shortcut.navigate.to.projects", Key.P, requiresPrimaryModifier = true),
         NAVIGATE_TO_BOOKMARKS("shortcut.navigate.to.bookmarks", Key.B, requiresPrimaryModifier = true, requiresShift = true),
@@ -99,6 +101,7 @@ object KeyMapManager {
         SELECT_AGENT_TAB_9("shortcut.select.agent.tab", Key.Nine, requiresAlt = true),
         OPEN_AGENT_FILE("shortcut.quick.open.agent.file", Key.O, requiresPrimaryModifier = true),
         REVEAL_OPEN_AGENT_FILE("shortcut.reveal.open.agent.file", Key.F1, requiresAlt = true),
+        ADD_SELECTION_TO_AGENT("shortcut.add.selection.to.agent", Key.L, requiresPrimaryModifier = true),
         ;
 
         /**
@@ -155,6 +158,8 @@ object KeyMapManager {
             AppShortcut.IMPORT_BACKUP,
         ),
         LocalizationManager.getString("shortcut.category.view") to listOf(
+            AppShortcut.NAVIGATE_TO_CHAT,
+            AppShortcut.NAVIGATE_TO_AGENTS,
             AppShortcut.NAVIGATE_TO_SESSIONS,
             AppShortcut.NAVIGATE_TO_PROJECTS,
             AppShortcut.NAVIGATE_TO_BOOKMARKS,
@@ -187,6 +192,7 @@ object KeyMapManager {
             AppShortcut.TOGGLE_MARKDOWN_PREVIEW,
             AppShortcut.OPEN_AGENT_FILE,
             AppShortcut.REVEAL_OPEN_AGENT_FILE,
+            AppShortcut.ADD_SELECTION_TO_AGENT,
             AppShortcut.SELECT_AGENT_TAB_1,
             AppShortcut.SELECT_AGENT_TAB_2,
             AppShortcut.SELECT_AGENT_TAB_3,

@@ -93,6 +93,8 @@ fun terminalPanel(
     panelHeight: Dp = 300.dp,
     onHeightChange: (Dp) -> Unit = {},
     pendingCommand: PendingTerminalCommand? = null,
+    onPendingCommandConsumed: (String) -> Unit = {},
+    openDirectoryRequest: TerminalDirectoryRequest? = null,
     modifier: Modifier = Modifier,
 ) {
     // Get theme colors from Material3
@@ -109,20 +111,40 @@ fun terminalPanel(
     var selectedTabId by remember { mutableStateOf<String?>(null) }
     var renamingTabId by remember { mutableStateOf<String?>(null) }
     var renameDialogText by remember { mutableStateOf("") }
+    var lastHandledDirectoryRequestId by remember { mutableStateOf(openDirectoryRequest?.id) }
 
     // Initialize with one terminal tab
     if (terminalTabs.isEmpty()) {
+        val initialDirectory = openDirectoryRequest?.directory?.absolutePath ?: workspaceDir
         val initialTab = TerminalTab(
             id = UUID.randomUUID().toString(),
-            title = "Terminal 1",
+            title = openDirectoryRequest?.directory?.let(::terminalTitle) ?: "Terminal 1",
             widget = createTerminalWidget(
                 backgroundColor = Color(backgroundColor.toArgb()),
                 foregroundColor = Color(foregroundColor.toArgb()),
-                workDir = workspaceDir,
+                workDir = initialDirectory,
             ),
         )
         terminalTabs.add(initialTab)
         selectedTabId = initialTab.id
+    }
+
+    LaunchedEffect(openDirectoryRequest?.id) {
+        val request = openDirectoryRequest ?: return@LaunchedEffect
+        if (request.id == lastHandledDirectoryRequestId) return@LaunchedEffect
+
+        val newTab = TerminalTab(
+            id = UUID.randomUUID().toString(),
+            title = terminalTitle(request.directory),
+            widget = createTerminalWidget(
+                backgroundColor = Color(backgroundColor.toArgb()),
+                foregroundColor = Color(foregroundColor.toArgb()),
+                workDir = request.directory.absolutePath,
+            ),
+        )
+        terminalTabs.add(newTab)
+        selectedTabId = newTab.id
+        lastHandledDirectoryRequestId = request.id
     }
 
     // Ensure selectedTabId is valid
@@ -133,7 +155,7 @@ fun terminalPanel(
     // Inject pending command into the active terminal tab.
     // Wait until the terminal is fully started and the connector is ready
     // before writing — avoids double-injection from composition racing with PTY startup.
-    LaunchedEffect(pendingCommand) {
+    LaunchedEffect(pendingCommand?.id) {
         if (pendingCommand == null) return@LaunchedEffect
 
         val activeTab = terminalTabs.firstOrNull { it.id == selectedTabId }
@@ -146,6 +168,7 @@ fun terminalPanel(
         val connector = activeTab.widget.ttyConnector ?: return@LaunchedEffect
         connector.write(pendingCommand.code)
         if (pendingCommand.couldExecute) connector.write("\n")
+        onPendingCommandConsumed(pendingCommand.id)
     }
 
     // Calculate the selected index for ScrollableTabRow
@@ -781,7 +804,15 @@ private fun getShellCommand(): String {
 data class PendingTerminalCommand(
     val code: String,
     val couldExecute: Boolean = false,
+    val id: String = UUID.randomUUID().toString(),
 )
+
+data class TerminalDirectoryRequest(
+    val directory: File,
+    val id: String = UUID.randomUUID().toString(),
+)
+
+private fun terminalTitle(directory: File): String = "Terminal: ${directory.name.ifBlank { directory.absolutePath }}"
 
 /**
  * Wrapper for PtyProcess to implement TtyConnector interface.

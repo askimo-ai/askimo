@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,6 +46,45 @@ val isScreenshotMode: Boolean = System.getenv("ASKIMO_SCREENSHOT_MODE") == "true
 
 private val SCREENSHOT_MODE_WIDTH = 1920.dp
 private val SCREENSHOT_MODE_HEIGHT = 1080.dp
+
+class AppShellNavigationState {
+    var chatSidebarExpanded by mutableStateOf(true)
+        private set
+    var agentSidebarExpanded by mutableStateOf(false)
+        private set
+    var agentNewConversationRequestKey by mutableIntStateOf(0)
+        private set
+    private var lastHandledAgentConversationRequestKey = 0
+
+    fun isSidebarExpanded(isAgentView: Boolean): Boolean = if (isAgentView) agentSidebarExpanded else chatSidebarExpanded
+
+    fun toggleSidebar(isAgentView: Boolean): Boolean {
+        if (isAgentView) {
+            agentSidebarExpanded = !agentSidebarExpanded
+            return agentSidebarExpanded
+        }
+        chatSidebarExpanded = !chatSidebarExpanded
+        return chatSidebarExpanded
+    }
+
+    /** Entering Agents always starts with the sidebar collapsed to give the workspace room. */
+    fun collapseAgentSidebar() {
+        agentSidebarExpanded = false
+    }
+
+    fun requestNewAgentConversation() {
+        agentNewConversationRequestKey++
+    }
+
+    fun consumeNewAgentConversationRequest(requestKey: Int): Boolean {
+        if (requestKey <= lastHandledAgentConversationRequestKey) return false
+        lastHandledAgentConversationRequestKey = requestKey
+        return true
+    }
+}
+
+@Composable
+fun rememberAppShellNavigationState(): AppShellNavigationState = remember { AppShellNavigationState() }
 
 // ── ChatViewState ─────────────────────────────────────────────────────────────
 

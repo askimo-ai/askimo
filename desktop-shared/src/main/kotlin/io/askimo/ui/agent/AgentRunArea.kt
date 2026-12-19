@@ -648,9 +648,7 @@ internal fun agenticRunArea(
                 ) {
                     if (!attachmentContext.attachments.isEmpty || attachmentContext.activeAttachment != null) {
                         agentAttachmentChips(
-                            attachments = attachmentContext.attachments.items.filterNot {
-                                it.relativePath == attachmentContext.activeAttachment?.relativePath
-                            },
+                            attachments = attachmentContext.pinnedAttachments,
                             activeAttachment = attachmentContext.activeAttachment,
                             isActiveAttachmentSelected = attachmentContext.isActiveFileSelected,
                             enabled = !viewModel.isRunning,
@@ -827,7 +825,6 @@ internal fun agenticRunArea(
                             dropdownMenu(expanded = agentDropdownExpanded, onDismissRequest = { agentDropdownExpanded = false }) {
                                 viewModel.allAgents.forEach { agent ->
                                     val agentState = viewModel.agentStateMap[agent.id] ?: AgentReadiness.NOT_INSTALLED
-                                    val agentReady = agentState == AgentReadiness.READY
                                     DropdownMenuItem(
                                         text = {
                                             Row(
@@ -846,9 +843,14 @@ internal fun agenticRunArea(
                                                     text = agent.name,
                                                     style = AppTextStyles.body,
                                                 )
-                                                if (!agentReady) {
+                                                val readinessLabel = when (agentState) {
+                                                    AgentReadiness.NOT_INSTALLED -> stringResource("agents.view.agent.not.installed")
+                                                    AgentReadiness.NEEDS_SETUP -> stringResource("agents.footer.needs.setup")
+                                                    AgentReadiness.READY -> null
+                                                }
+                                                readinessLabel?.let { label ->
                                                     Text(
-                                                        text = stringResource("agents.view.agent.not.installed"),
+                                                        text = label,
                                                         style = AppTextStyles.hint,
                                                     )
                                                 }

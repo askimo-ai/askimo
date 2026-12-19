@@ -1,0 +1,112 @@
+/* SPDX-License-Identifier: AGPLv3
+ *
+ * Copyright (c) 2026 Askimo
+ */
+package io.askimo.ui.shell
+
+import io.askimo.core.event.Event
+import io.askimo.core.event.EventPresentation
+import io.askimo.core.event.EventSeverity
+import io.askimo.core.event.EventSource
+import io.askimo.core.event.EventText
+import io.askimo.core.event.EventToastContent
+import io.askimo.core.event.EventType
+import io.askimo.core.event.internal.RunCodeEvent
+import io.askimo.core.event.user.AgentFailureEvent
+import io.askimo.core.event.user.AgentFailureOperation
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+
+class ToastQueueTest {
+
+    @Test
+    fun `fills visible slots then promotes queued toasts in fifo order`() {
+        val queue = ToastQueue(maxVisible = 2)
+        queue.enqueue(toast("first"))
+        queue.enqueue(toast("second"))
+        queue.enqueue(toast("third"))
+
+        assertEquals(listOf("first", "second"), queue.snapshot().visible.map { it.id })
+        assertEquals(listOf("third"), queue.snapshot().pending.map { it.id })
+
+        queue.dismiss("first")
+
+        assertEquals(listOf("second", "third"), queue.snapshot().visible.map { it.id })
+        assertEquals(emptyList(), queue.snapshot().pending)
+    }
+
+    @Test
+    fun `replaces duplicate toast content without changing its queue position`() {
+        val queue = ToastQueue(maxVisible = 1)
+        queue.enqueue(toast("visible"))
+        queue.enqueue(toast("pending"))
+        queue.enqueue(toast("pending", title = "Updated"))
+
+        assertEquals("visible", queue.snapshot().visible.single().id)
+        assertEquals("Updated", queue.snapshot().pending.single().title.key)
+    }
+
+    @Test
+    fun `event presentation defaults preserve user events and hide internal events`() {
+        assertEquals(EventPresentation.NOTIFICATION, TestEvent(EventType.USER).presentation)
+        assertEquals(EventPresentation.NONE, TestEvent(EventType.INTERNAL).presentation)
+        assertEquals(EventPresentation.NONE, TestEvent(EventType.ERROR).presentation)
+        assertEquals(EventSeverity.INFO, TestEvent(EventType.USER).severity)
+    }
+
+    @Test
+    fun `agent failures are eligible for both surfaces and carry terminal action`() {
+        val event = AgentFailureEvent(
+            agentId = "copilot",
+            agentName = "Copilot",
+            operation = AgentFailureOperation.SLASH_DISCOVERY,
+            errorMessage = "Authentication required",
+            authenticationRequired = true,
+            configurationHint = "Run copilot login",
+            configurationCommand = "copilot login",
+        )
+
+        assertEquals(EventPresentation.BOTH, event.presentation)
+        assertEquals(EventSeverity.WARNING, event.severity)
+        val toast = assertNotNull(event.toastContent)
+        assertEquals(event.notificationId, toast.id)
+        assertEquals(event.severity, toast.severity)
+        assertEquals("event.agent.authentication.required", toast.title.key)
+        val action = assertNotNull(toast.action)
+        assertEquals("event.agent.open.terminal", action.label.key)
+        val runCodeEvent = assertIs<RunCodeEvent>(action.event)
+        assertEquals("copilot login", runCodeEvent.code)
+        assertEquals(false, runCodeEvent.couldExecute)
+    }
+
+    @Test
+    fun `agent execution failures use error severity`() {
+        val event = AgentFailureEvent(
+            agentId = "agent",
+            agentName = "Agent",
+            operation = AgentFailureOperation.RUN,
+            errorMessage = "Run failed",
+            authenticationRequired = false,
+        )
+
+        assertEquals(EventSeverity.ERROR, event.severity)
+        assertEquals(event.severity, assertNotNull(event.toastContent).severity)
+    }
+
+    private fun toast(id: String, title: String = id): EventToastContent = EventToastContent(
+        id = id,
+        title = EventText(title),
+        message = EventText("message"),
+        severity = EventSeverity.INFO,
+    )
+
+    private data class TestEvent(
+        override val type: EventType,
+        override val timestamp: kotlin.time.Instant = kotlin.time.Clock.System.now(),
+    ) : Event {
+        override val source = EventSource.SYSTEM
+        override fun getDetails(): String = "test"
+    }
+}

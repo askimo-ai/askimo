@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -166,6 +167,9 @@ interface ProjectsSidebarState {
 interface PinnedSidebarState {
     val starredSessions: List<ChatSession>
 }
+
+@Composable
+fun appShellHeaderHeight(): Dp = maxOf(48.dp, (48f * LocalFontScale.current).dp) + Spacing.large * 2
 
 /**
  * Shared navigation sidebar component with collapsible/expandable functionality.
@@ -357,8 +361,9 @@ private fun expandedNavigationSidebar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(appShellHeaderHeight())
                 .background(AppColors.sidebarHeaderColor())
-                .padding(Spacing.large),
+                .padding(horizontal = Spacing.large),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -626,7 +631,7 @@ private fun collapsedNavigationSidebar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(AppColors.sidebarHeaderColor())
-                    .padding(vertical = Spacing.large)
+                    .height(appShellHeaderHeight())
                     .hoverable(headerInteractionSource)
                     .clickable(
                         interactionSource = headerInteractionSource,

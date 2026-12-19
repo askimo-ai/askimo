@@ -422,7 +422,7 @@ internal fun agentAttachmentChips(
         verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
     ) {
         if (activeAttachment != null) {
-            themedTooltip(text = activeAttachment.relativePath) {
+            themedTooltip(text = activeAttachment.displayPath) {
                 Surface(
                     shape = MaterialTheme.shapes.small,
                     color = AppColors.surfaceColor(AppColors.Elevation.RECESSED),
@@ -448,7 +448,7 @@ internal fun agentAttachmentChips(
                         )
                         fileTypeIcon(fileName = activeAttachment.fileName, size = 14.dp)
                         Text(
-                            text = activeAttachment.fileName,
+                            text = activeAttachment.displayName,
                             style = AppTextStyles.caption,
                             color = AppTextStyles.secondaryContent,
                             maxLines = 1,
@@ -460,7 +460,7 @@ internal fun agentAttachmentChips(
             }
         }
         attachments.forEach { attachment ->
-            themedTooltip(text = attachment.relativePath) {
+            themedTooltip(text = attachment.displayPath) {
                 Surface(
                     shape = MaterialTheme.shapes.small,
                     color = AppColors.surfaceColor(AppColors.Elevation.RAISED),
@@ -473,7 +473,7 @@ internal fun agentAttachmentChips(
                     ) {
                         fileTypeIcon(fileName = attachment.fileName, size = 14.dp)
                         Text(
-                            text = attachment.fileName,
+                            text = attachment.displayName,
                             style = AppTextStyles.caption,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

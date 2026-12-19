@@ -4,6 +4,7 @@
  */
 package io.askimo.ui.agent
 
+import io.askimo.core.agent.AgentAttachmentPrompt
 import io.askimo.core.agent.domain.AgentAttachment
 import java.io.File
 import java.nio.file.Files
@@ -22,17 +23,17 @@ internal data class AgentAttachmentSet(
     val isEmpty: Boolean get() = items.isEmpty()
     val isFull: Boolean get() = items.size >= MAX_AGENT_ATTACHMENTS
 
-    /** Absolute normalized paths of the attached files, for matching against picker rows and tabs. */
+    /** Absolute normalized paths of the whole-file attachments, for matching against picker rows and tabs. */
     val absolutePaths: Set<String> by lazy {
-        items.mapTo(linkedSetOf()) { File(workDir, it.relativePath).absoluteFile.normalize().path }
+        items.filterNot { it.isRange }.mapTo(linkedSetOf()) { File(workDir, it.relativePath).absoluteFile.normalize().path }
     }
 
     fun contains(file: File): Boolean = file.absoluteFile.normalize().path in absolutePaths
 
     fun toggle(file: File): AgentAttachmentSet {
         val attachment = toAgentAttachment(workDir, file) ?: return this
-        return if (items.any { it.relativePath == attachment.relativePath }) {
-            copy(items = items.filterNot { it.relativePath == attachment.relativePath })
+        return if (items.any { it.key == attachment.key }) {
+            copy(items = items.filterNot { it.key == attachment.key })
         } else {
             add(attachment)
         }
@@ -40,8 +41,11 @@ internal data class AgentAttachmentSet(
 
     fun addAll(files: List<File>): AgentAttachmentSet = files.fold(this) { set, file ->
         val attachment = toAgentAttachment(workDir, file)
-        if (attachment == null || set.items.any { it.relativePath == attachment.relativePath }) set else set.add(attachment)
+        if (attachment == null || set.items.any { it.key == attachment.key }) set else set.add(attachment)
     }
+
+    /** Pins a line-range attachment; a range that is already pinned is kept once. */
+    fun addSelection(attachment: AgentAttachment): AgentAttachmentSet = if (items.any { it.key == attachment.key }) this else add(attachment)
 
     fun remove(attachment: AgentAttachment): AgentAttachmentSet = copy(items = items - attachment)
 
@@ -63,6 +67,7 @@ internal data class AgentAttachmentContext(
     val openFilePaths: List<String> = emptyList(),
     val activeFilePath: String? = null,
     val isActiveFileSelected: Boolean = true,
+    val activeSelection: AgentEditorSelection? = null,
     val focusInputRequestKey: Int = 0,
     val searchRequestKey: Int = 0,
     val onAttachmentsChange: (AgentAttachmentSet) -> Unit = {},
@@ -71,16 +76,31 @@ internal data class AgentAttachmentContext(
     val onSearchFiles: () -> Unit = {},
     val onRequestInputFocus: () -> Unit = {},
 ) {
+    /**
+     * The focused editor tab, narrowed to its live selection when the user has text selected. Once that
+     * selection is pinned it has its own chip, so the active chip falls back to the whole file.
+     */
     val activeAttachment: AgentAttachment?
-        get() = activeFilePath?.let { toAgentAttachment(attachments.workDir, File(it)) }
+        get() {
+            val path = activeFilePath ?: return null
+            val file = toAgentAttachment(attachments.workDir, File(path)) ?: return null
+            val selection = activeSelection?.takeIf { it.path == path } ?: return file
+            val ranged = selection.toAttachment(file)
+            return if (attachments.items.any { it.key == ranged.key }) file else ranged
+        }
+
+    /** Attachments other than the active-file chip, in the order they were added. */
+    val pinnedAttachments: List<AgentAttachment>
+        get() {
+            val activePath = activeAttachment?.relativePath
+            return attachments.items.filterNot { !it.isRange && it.relativePath == activePath }
+        }
 
     val selectedAttachments: List<AgentAttachment>
         get() {
             val active = activeAttachment
-            val selected = attachments.items
-                .filterNot { !isActiveFileSelected && it.relativePath == active?.relativePath }
-                .toMutableList()
-            if (isActiveFileSelected && active != null && selected.none { it.relativePath == active.relativePath }) {
+            val selected = pinnedAttachments.toMutableList()
+            if (isActiveFileSelected && active != null && selected.none { it.key == active.key }) {
                 selected.add(0, active)
             }
             return selected
@@ -99,14 +119,17 @@ internal data class AgentAttachmentContext(
 
     fun isFileSelected(file: File): Boolean {
         val attachment = toAgentAttachment(attachments.workDir, file) ?: return false
-        return selectedAttachments.any { it.relativePath == attachment.relativePath }
+        return selectedAttachments.any { !it.isRange && it.relativePath == attachment.relativePath } ||
+            (isActiveFileSelected && activeAttachment?.relativePath == attachment.relativePath)
     }
 
     fun toggleFile(file: File) {
         val attachment = toAgentAttachment(attachments.workDir, file) ?: return
         if (attachment.relativePath == activeAttachment?.relativePath) {
             if (isActiveFileSelected) {
-                onAttachmentsChange(attachments.copy(items = attachments.items.filterNot { it.relativePath == attachment.relativePath }))
+                onAttachmentsChange(
+                    attachments.copy(items = attachments.items.filterNot { !it.isRange && it.relativePath == attachment.relativePath }),
+                )
             }
             onActiveFileToggle()
         } else {
@@ -122,4 +145,35 @@ internal fun toAgentAttachment(workDir: File, file: File): AgentAttachment? {
     if (path == root || !path.startsWith(root) || !Files.isRegularFile(path)) return null
     val relativePath = root.relativize(path).toString().replace(File.separatorChar, '/')
     return AgentAttachment(relativePath = relativePath, sizeBytes = runCatching { Files.size(path) }.getOrDefault(0L))
+}
+
+/** Text selected in an editor tab; lines are 1-based and inclusive. */
+internal data class AgentEditorSelection(
+    val path: String,
+    val startLine: Int,
+    val endLine: Int,
+    val text: String,
+) {
+    /** Narrows the whole-file [file] attachment to this selection. */
+    fun toAttachment(file: AgentAttachment): AgentAttachment {
+        val (clipped, isTruncated) = AgentAttachmentPrompt.clipSelection(text)
+        return file.copy(startLine = startLine, endLine = endLine, selectedText = clipped, isTruncated = isTruncated)
+    }
+}
+
+/**
+ * Returns the selection between [start] and [end] in [text], or null when it is collapsed or blank.
+ * A selection that ends at the very start of a line does not include that line.
+ */
+internal fun editorSelectionOf(path: String, text: String, start: Int, end: Int): AgentEditorSelection? {
+    val from = minOf(start, end).coerceIn(0, text.length)
+    val to = maxOf(start, end).coerceIn(0, text.length)
+    if (from == to) return null
+    val selected = text.substring(from, to)
+    if (selected.isBlank()) return null
+    val lineStarts = lineStartOffsets(text)
+    val startLine = logicalLineAt(lineStarts, from)
+    var endLine = logicalLineAt(lineStarts, to)
+    if (endLine > startLine && lineStarts[endLine] == to) endLine -= 1
+    return AgentEditorSelection(path = path, startLine = startLine + 1, endLine = endLine + 1, text = selected)
 }
