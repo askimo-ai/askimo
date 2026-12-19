@@ -22,11 +22,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
@@ -49,6 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.RectangleShape
@@ -108,6 +111,16 @@ fun agentsView(
         }
 
         val workDir = remember(currentWorkspace.path) { File(currentWorkspace.path) }
+        val runViewModel = remember(currentWorkspace.id) {
+            AgentRunManager.getOrCreateAgentRunViewModel(currentWorkspace, skills)
+        }
+        val selectedAgent = runViewModel.selectedAgentRaw
+        val agentRunStatus = AgentFooterRunStatus(
+            agentName = selectedAgent?.name,
+            readiness = selectedAgent?.id?.let(runViewModel.agentStateMap::get),
+            isRunning = runViewModel.isRunning,
+            elapsedSeconds = runViewModel.elapsedSeconds,
+        )
         var previousWorkspacePath by remember { mutableStateOf(currentWorkspace.path) }
         LaunchedEffect(currentWorkspace.path) {
             if (previousWorkspacePath != currentWorkspace.path) {
@@ -125,23 +138,35 @@ fun agentsView(
         var isWorkspaceExpanded by remember {
             mutableStateOf(ApplicationPreferences.getAgentWorkspacePanelExpanded())
         }
+        var isChatPanelExpanded by remember {
+            mutableStateOf(ApplicationPreferences.getAgentChatPanelExpanded())
+        }
         var workspacePanelWidth by remember {
             mutableStateOf(ApplicationPreferences.getAgentWorkspacePanelWidth().dp)
         }
         var chatPanelWidth by remember {
             mutableStateOf(ApplicationPreferences.getAgentChatPanelWidth().dp)
         }
-        var hasActiveConversation by remember { mutableStateOf(false) }
-        var newConversationRequestKey by remember { mutableStateOf(0) }
+        var newConversationRequestKey by remember(currentWorkspace.id) { mutableIntStateOf(0) }
         var agentSkillCount by remember { mutableStateOf(0) }
         var editorCursor by remember { mutableStateOf<AgentEditorCursor?>(null) }
-        var agentRunStatus by remember { mutableStateOf<AgentFooterRunStatus?>(null) }
         var isTabSwitcherVisible by remember(currentWorkspace.path) { mutableStateOf(false) }
         var tabSwitcherPaths by remember(currentWorkspace.path) { mutableStateOf(emptyList<String>()) }
         var tabSwitcherIndex by remember(currentWorkspace.path) { mutableIntStateOf(0) }
         var isQuickFileOpenVisible by remember(currentWorkspace.path) { mutableStateOf(false) }
+        var attachments by remember(currentWorkspace.path) { mutableStateOf(AgentAttachmentSet(workDir)) }
+        var excludedActiveFilePath by remember(currentWorkspace.path) { mutableStateOf<String?>(null) }
+        var attachmentSearchRequestKey by remember(currentWorkspace.path) { mutableIntStateOf(0) }
+        var focusAgentInputRequestKey by remember { mutableIntStateOf(0) }
+        var revealOpenFileRequestKey by remember(currentWorkspace.path) { mutableIntStateOf(0) }
         val agentViewFocusRequester = remember { FocusRequester() }
         var agentViewHasFocus by remember { mutableStateOf(false) }
+
+        fun setChatPanelExpanded(expanded: Boolean) {
+            isChatPanelExpanded = expanded
+            ApplicationPreferences.setAgentChatPanelExpanded(expanded)
+        }
+
         LaunchedEffect(isQuickFileOpenVisible, isTabSwitcherVisible) {
             if (!isQuickFileOpenVisible && !isTabSwitcherVisible && !agentViewHasFocus) {
                 runCatching { agentViewFocusRequester.requestFocus() }
@@ -188,6 +213,15 @@ fun agentsView(
             }
         }
 
+        fun revealActiveAgentFile() {
+            if (tabs.activePath == null) return
+            if (!isWorkspaceExpanded) {
+                isWorkspaceExpanded = true
+                ApplicationPreferences.setAgentWorkspacePanelExpanded(true)
+            }
+            revealOpenFileRequestKey++
+        }
+
         fun moveTabSwitcher(direction: Int): Boolean {
             if (!isTabSwitcherVisible) {
                 val recentPaths = tabs.recentFirstPaths()
@@ -214,6 +248,12 @@ fun agentsView(
                 KeyMapManager.AppShortcut.OPEN_AGENT_FILE -> {
                     isTabSwitcherVisible = false
                     isQuickFileOpenVisible = true
+                    return true
+                }
+
+                KeyMapManager.AppShortcut.REVEAL_OPEN_AGENT_FILE -> {
+                    if (tabs.activePath == null) return false
+                    revealActiveAgentFile()
                     return true
                 }
 
@@ -282,10 +322,13 @@ fun agentsView(
                 ApplicationPreferences.setAgentWorkspacePanelExpanded(true)
             }
         }
+        LaunchedEffect(viewModel.pendingHistoryRecord) {
+            if (viewModel.pendingHistoryRecord != null) setChatPanelExpanded(true)
+        }
 
         val visibleWorkspaceWidth = if (isWorkspaceExpanded) workspacePanelWidth else 56.dp
         val maxChatWidth = (maxWidth - visibleWorkspaceWidth - 284.dp).coerceAtLeast(320.dp)
-        val visibleChatWidth = chatPanelWidth.coerceAtMost(maxChatWidth)
+        val visibleChatWidth = if (isChatPanelExpanded) chatPanelWidth.coerceAtMost(maxChatWidth) else 56.dp
 
         Box(
             modifier = Modifier
@@ -308,8 +351,6 @@ fun agentsView(
                 agentsPageHeader(
                     onBack = onBack,
                     onNavigateToSkillsSettings = onNavigateToSkillsSettings,
-                    hasActiveConversation = hasActiveConversation,
-                    onNewChat = { newConversationRequestKey++ },
                 )
                 HorizontalDivider(color = AppColors.codeBlockBorderColor())
 
@@ -320,6 +361,8 @@ fun agentsView(
                         panelWidth = workspacePanelWidth,
                         isExpanded = isWorkspaceExpanded,
                         activePath = tabs.activePath,
+                        revealOpenFileRequestKey = revealOpenFileRequestKey,
+                        onRevealOpenFile = ::revealActiveAgentFile,
                         onExpandedChange = { expanded ->
                             isWorkspaceExpanded = expanded
                             ApplicationPreferences.setAgentWorkspacePanelExpanded(expanded)
@@ -359,39 +402,80 @@ fun agentsView(
                             onCursorChange = { editorCursor = it },
                         )
                     }
-                    agentResizeHandle(
-                        onDrag = { delta ->
-                            chatPanelWidth = (chatPanelWidth - delta).coerceIn(320.dp, 640.dp)
-                        },
-                        onDragEnd = {
-                            ApplicationPreferences.setAgentChatPanelWidth(chatPanelWidth.value.toInt())
-                        },
-                    )
+                    if (isChatPanelExpanded) {
+                        agentResizeHandle(
+                            onDrag = { delta ->
+                                chatPanelWidth = (chatPanelWidth - delta).coerceIn(320.dp, 640.dp)
+                            },
+                            onDragEnd = {
+                                ApplicationPreferences.setAgentChatPanelWidth(chatPanelWidth.value.toInt())
+                            },
+                        )
+                    }
 
                     Box(
                         modifier = Modifier.width(visibleChatWidth).fillMaxHeight(),
                     ) {
-                        agenticContent(
-                            skills = skills,
-                            workspace = currentWorkspace,
-                            onNavigateToSkillsSettings = onNavigateToSkillsSettings,
-                            preloadRecord = viewModel.pendingHistoryRecord,
-                            onPreloadConsumed = { viewModel.consumePendingHistoryRecord() },
-                            runHistory = viewModel.runHistory,
-                            onSelectHistoryRecord = { viewModel.selectHistoryRecord(it) },
-                            onDeleteHistoryRecord = { viewModel.deleteHistoryRecord(it) },
-                            newConversationRequestKey = newConversationRequestKey,
-                            onConversationStateChanged = { hasActiveConversation = it },
-                            onAgentSkillCountChanged = { agentSkillCount = it },
-                            onFooterRunStatusChanged = { agentRunStatus = it },
-                            homeHeader = {
-                                agentsHomeHeader(
-                                    skills = skills,
-                                    agentSkillCount = agentSkillCount,
-                                    onNavigateToSkillsSettings = onNavigateToSkillsSettings,
+                        if (isChatPanelExpanded) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                agentRunPanelHeader(
+                                    hasActiveConversation = runViewModel.hasActiveConversation,
+                                    onNewChat = { newConversationRequestKey++ },
+                                    onCollapse = { setChatPanelExpanded(false) },
                                 )
-                            },
-                        )
+                                HorizontalDivider(color = AppColors.codeBlockBorderColor())
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                    agenticContent(
+                                        skills = skills,
+                                        workspace = currentWorkspace,
+                                        viewModel = runViewModel,
+                                        onNavigateToSkillsSettings = onNavigateToSkillsSettings,
+                                        preloadRecord = viewModel.pendingHistoryRecord,
+                                        onPreloadConsumed = { viewModel.consumePendingHistoryRecord() },
+                                        runHistory = viewModel.runHistory,
+                                        onSelectHistoryRecord = {
+                                            setChatPanelExpanded(true)
+                                            viewModel.selectHistoryRecord(it)
+                                        },
+                                        onDeleteHistoryRecord = { viewModel.deleteHistoryRecord(it) },
+                                        newConversationRequestKey = newConversationRequestKey,
+                                        onAgentSkillCountChanged = { agentSkillCount = it },
+                                        attachmentContext = AgentAttachmentContext(
+                                            attachments = attachments,
+                                            openFilePaths = tabs.recentFirstPaths(),
+                                            activeFilePath = tabs.activePath,
+                                            isActiveFileSelected = tabs.activePath != null && tabs.activePath != excludedActiveFilePath,
+                                            focusInputRequestKey = focusAgentInputRequestKey,
+                                            onAttachmentsChange = { attachments = it },
+                                            onActiveFileToggle = {
+                                                excludedActiveFilePath =
+                                                    if (excludedActiveFilePath == tabs.activePath) null else tabs.activePath
+                                            },
+                                            onResetActiveFileSelection = { excludedActiveFilePath = null },
+                                            searchRequestKey = attachmentSearchRequestKey,
+                                            onSearchFiles = {
+                                                isTabSwitcherVisible = false
+                                                isQuickFileOpenVisible = false
+                                                attachmentSearchRequestKey++
+                                            },
+                                            onRequestInputFocus = { focusAgentInputRequestKey++ },
+                                        ),
+                                        homeHeader = {
+                                            agentsHomeHeader(
+                                                skills = skills,
+                                                agentSkillCount = agentSkillCount,
+                                                onNavigateToSkillsSettings = onNavigateToSkillsSettings,
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        } else {
+                            agentCollapsedRunRail(
+                                isRunning = runViewModel.isRunning,
+                                onExpand = { setChatPanelExpanded(true) },
+                            )
+                        }
                     }
                 }
             }
@@ -427,8 +511,6 @@ fun agentsView(
 private fun agentsPageHeader(
     onBack: () -> Unit,
     onNavigateToSkillsSettings: () -> Unit,
-    hasActiveConversation: Boolean,
-    onNewChat: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -465,23 +547,6 @@ private fun agentsPageHeader(
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            themedTooltip(text = stringResource("chat.new")) {
-                IconButton(
-                    onClick = onNewChat,
-                    enabled = hasActiveConversation,
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(
-                        Icons.Default.Add,
-                        contentDescription = stringResource("chat.new"),
-                        tint = if (hasActiveConversation) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            AppColors.tertiaryIconColor()
-                        },
-                    )
-                }
-            }
             themedTooltip(text = stringResource("agents.view.docs.tooltip")) {
                 IconButton(
                     onClick = {
@@ -504,6 +569,102 @@ private fun agentsPageHeader(
                     text = stringResource("agents.view.manage"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun agentRunPanelHeader(
+    hasActiveConversation: Boolean,
+    onNewChat: () -> Unit,
+    onCollapse: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = Spacing.small, end = Spacing.extraSmall, top = Spacing.extraSmall, bottom = Spacing.extraSmall),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+    ) {
+        Text(
+            text = stringResource("agents.view.title"),
+            style = AppTextStyles.fieldLabel,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        themedTooltip(text = stringResource("chat.new"), placement = TooltipPlacement.LEFT) {
+            IconButton(
+                onClick = onNewChat,
+                enabled = hasActiveConversation,
+                modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
+            ) {
+                Icon(
+                    Icons.Default.Add,
+                    contentDescription = stringResource("chat.new"),
+                    modifier = Modifier.size(16.dp),
+                    tint = if (hasActiveConversation) MaterialTheme.colorScheme.primary else AppColors.tertiaryIconColor(),
+                )
+            }
+        }
+        themedTooltip(text = stringResource("agents.view.panel.collapse"), placement = TooltipPlacement.LEFT) {
+            IconButton(
+                onClick = onCollapse,
+                modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
+            ) {
+                Icon(
+                    Icons.Default.ChevronRight,
+                    contentDescription = stringResource("agents.view.panel.collapse"),
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun agentCollapsedRunRail(
+    isRunning: Boolean,
+    onExpand: () -> Unit,
+) {
+    Row(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .fillMaxHeight()
+                .background(MaterialTheme.colorScheme.outlineVariant),
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .background(AppColors.surfaceColor(AppColors.Elevation.RECESSED)),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            themedTooltip(text = stringResource("agents.view.panel.expand"), placement = TooltipPlacement.LEFT) {
+                Box(modifier = Modifier.padding(top = Spacing.large)) {
+                    IconButton(onClick = onExpand, modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand)) {
+                        Icon(
+                            Icons.Default.Extension,
+                            contentDescription = stringResource("agents.view.panel.expand"),
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (isRunning) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = Spacing.extraSmall, end = Spacing.extraSmall)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                    }
+                }
             }
         }
     }
@@ -563,6 +724,7 @@ private fun agentsHomeHeader(
 private fun agenticContent(
     skills: List<SkillDefinition>,
     workspace: Workspace,
+    viewModel: AgentRunViewModel,
     onNavigateToSkillsSettings: () -> Unit,
     preloadRecord: AgentRunRecord?,
     onPreloadConsumed: () -> Unit,
@@ -570,25 +732,24 @@ private fun agenticContent(
     onSelectHistoryRecord: (AgentRunRecord) -> Unit,
     onDeleteHistoryRecord: (AgentRunRecord) -> Unit,
     newConversationRequestKey: Int,
-    onConversationStateChanged: (Boolean) -> Unit,
     onAgentSkillCountChanged: (Int) -> Unit,
-    onFooterRunStatusChanged: (AgentFooterRunStatus) -> Unit,
+    attachmentContext: AgentAttachmentContext,
     homeHeader: @Composable () -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         agenticRunArea(
             skills = skills,
             workspace = workspace,
+            viewModel = viewModel,
             preloadRecord = preloadRecord,
             onPreloadConsumed = onPreloadConsumed,
-            onConversationStateChanged = onConversationStateChanged,
             newConversationRequestKey = newConversationRequestKey,
             runHistory = runHistory,
             onSelectHistoryRecord = onSelectHistoryRecord,
             onDeleteHistoryRecord = onDeleteHistoryRecord,
             onNavigateToSkillsSettings = onNavigateToSkillsSettings,
             onAgentSkillCountChanged = onAgentSkillCountChanged,
-            onFooterRunStatusChanged = onFooterRunStatusChanged,
+            attachmentContext = attachmentContext,
             homeHeader = homeHeader,
         )
     }
@@ -601,6 +762,8 @@ private fun agenticWorkspacePanel(
     panelWidth: Dp,
     isExpanded: Boolean,
     activePath: String?,
+    revealOpenFileRequestKey: Int,
+    onRevealOpenFile: () -> Unit,
     onExpandedChange: (Boolean) -> Unit,
     onPanelWidthChange: (Dp) -> Unit,
     onPanelWidthChangeEnd: () -> Unit,
@@ -664,6 +827,8 @@ private fun agenticWorkspacePanel(
                             onOpenFile = onOpenFile,
                             onQuickOpenFile = onQuickOpenFile,
                             openFilePath = activePath,
+                            revealOpenFileRequestKey = revealOpenFileRequestKey,
+                            onRevealOpenFile = onRevealOpenFile,
                             onFileRenamed = onFileRenamed,
                             onFileDeleted = onFileDeleted,
                         )

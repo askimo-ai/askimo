@@ -318,6 +318,15 @@ internal object AgentWorkspaceDocumentSessions {
         sessions.remove(normalized)?.dispose()
     }
 
+    /**
+     * Saves the open buffer for [path] if it has unsaved edits. Never creates a session, so a
+     * file that isn't open in the editor is left alone. Returns null when there was nothing to save.
+     */
+    suspend fun saveIfDirty(path: String): AgentWorkspaceSaveResult? {
+        val session = sessions[File(path).absoluteFile.normalize().path] ?: return null
+        return if (session.state.value.isDirty) session.saveNow() else null
+    }
+
     suspend fun rename(oldPath: String, newPath: String) {
         val oldKey = File(oldPath).absoluteFile.normalize().path
         val newKey = File(newPath).absoluteFile.normalize().path

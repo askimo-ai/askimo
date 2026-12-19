@@ -112,6 +112,14 @@ class KeyMapManagerTest {
     }
 
     @Test
+    fun `Alt+F1 matches REVEAL_OPEN_AGENT_FILE`() {
+        assertEquals(
+            KeyMapManager.AppShortcut.REVEAL_OPEN_AGENT_FILE,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.F1, alt = true)),
+        )
+    }
+
+    @Test
     fun `Ctrl+Shift+F matches GLOBAL_SEARCH`() {
         assertEquals(
             KeyMapManager.AppShortcut.GLOBAL_SEARCH,

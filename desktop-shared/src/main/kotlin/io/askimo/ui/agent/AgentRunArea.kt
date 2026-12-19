@@ -52,15 +52,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.key.Key
@@ -131,36 +133,18 @@ internal fun agentReadinessDotColor(state: AgentReadiness?): Color = when (state
 internal fun agenticRunArea(
     skills: List<SkillDefinition>,
     workspace: Workspace,
+    viewModel: AgentRunViewModel,
     preloadRecord: AgentRunRecord? = null,
     onPreloadConsumed: () -> Unit = {},
-    onConversationStateChanged: (Boolean) -> Unit = {},
     newConversationRequestKey: Int = 0,
     runHistory: List<AgentRunRecord> = emptyList(),
     onSelectHistoryRecord: (AgentRunRecord) -> Unit = {},
     onDeleteHistoryRecord: (AgentRunRecord) -> Unit = {},
     onNavigateToSkillsSettings: () -> Unit = {},
     onAgentSkillCountChanged: (Int) -> Unit = {},
-    onFooterRunStatusChanged: (AgentFooterRunStatus) -> Unit = {},
+    attachmentContext: AgentAttachmentContext,
     homeHeader: (@Composable () -> Unit)? = null,
 ) {
-    // Get or create ViewModel from global manager (persists across navigation)
-    val viewModel = remember(workspace.id) {
-        AgentRunManager.getOrCreateAgentRunViewModel(
-            workspace = workspace,
-            skills = skills,
-        )
-    }
-    SideEffect {
-        val selectedAgent = viewModel.selectedAgentRaw
-        onFooterRunStatusChanged(
-            AgentFooterRunStatus(
-                agentName = selectedAgent?.name,
-                readiness = selectedAgent?.id?.let(viewModel.agentStateMap::get),
-                isRunning = viewModel.isRunning,
-                elapsedSeconds = viewModel.elapsedSeconds,
-            ),
-        )
-    }
     LaunchedEffect(viewModel, skills, viewModel.selectedAgentId) {
         viewModel.updateSkills(skills)
         viewModel.refreshSlashEntries()
@@ -178,8 +162,9 @@ internal fun agenticRunArea(
         )
     }
 
-    // ── Local, pure-UI state (not part of AgentRunViewModel) ────────────────
-    var inputText by remember { mutableStateOf(TextFieldValue("")) }
+    // The draft stays on the workspace-scoped view model so it survives panel collapse.
+    val inputText = viewModel.draftInput
+    val inputFocusRequester = remember { FocusRequester() }
     var agentDropdownExpanded by remember { mutableStateOf(false) }
     var dismissedSlashToken by remember { mutableStateOf<String?>(null) }
     var slashPickerSelectedIndex by remember { mutableStateOf(0) }
@@ -200,7 +185,7 @@ internal fun agenticRunArea(
     fun insertSlashEntry(entry: AgentSlashEntry) {
         val token = slashToken ?: return
         if (!entry.invocable) return
-        inputText = replaceAgentSlashToken(inputText, token, entry)
+        viewModel.draftInput = replaceAgentSlashToken(inputText, token, entry)
         dismissedSlashToken = null
     }
 
@@ -227,6 +212,15 @@ internal fun agenticRunArea(
     // (Kotlin doesn't support forward-referencing a local val/fun from an earlier lambda).
     var cancelVoiceRecordingOnSend: () -> Unit = {}
 
+    // sendMessage() is also invoked from the voice controller's remembered callback, so read the
+    // attachments through a snapshot-backed holder instead of capturing a stale composition value.
+    val currentAttachmentContext by rememberUpdatedState(attachmentContext)
+
+    fun clearAttachments() {
+        val context = currentAttachmentContext
+        context.onAttachmentsChange(context.attachments.clear())
+    }
+
     fun sendMessage() {
         val agent = viewModel.selectedAgent ?: return
         val text = inputText.text.trim()
@@ -237,8 +231,10 @@ internal fun agenticRunArea(
         // a no-op, so an active recording would otherwise be stuck with no manual-stop path until
         // the 120s auto-stop.
         cancelVoiceRecordingOnSend()
-        inputText = TextFieldValue("")
-        viewModel.sendMessage(agent, text)
+        val attachments = currentAttachmentContext.selectedAttachments
+        viewModel.draftInput = TextFieldValue("")
+        clearAttachments()
+        viewModel.sendMessage(agent, text, attachments)
     }
 
     // ── Voice input (🎤) ─────────────────────────────────────────────────────
@@ -266,7 +262,7 @@ internal fun agenticRunArea(
         onTranscript = { transcript ->
             val currentText = voiceLiveBaseText ?: inputText.text
             val newText = if (currentText.isBlank()) transcript else "$currentText $transcript"
-            inputText = TextFieldValue(text = newText, selection = TextRange(newText.length))
+            viewModel.draftInput = TextFieldValue(text = newText, selection = TextRange(newText.length))
             voiceLiveBaseText = null
 
             // Fully hands-free mode: run immediately instead of waiting for the user to press
@@ -285,13 +281,22 @@ internal fun agenticRunArea(
         KeyMapManager.AppShortcut.NEW_LINE -> {
             val cursor = inputText.selection.start
             val newText = inputText.text.substring(0, cursor) + "\n" + inputText.text.substring(cursor)
-            inputText = TextFieldValue(text = newText, selection = TextRange(cursor + 1))
+            viewModel.draftInput = TextFieldValue(text = newText, selection = TextRange(cursor + 1))
             true
         }
 
         KeyMapManager.AppShortcut.SEND_MESSAGE -> {
             if (inputText.text.isNotBlank() && viewModel.selectedAgentReady && !viewModel.isRunning) sendMessage()
             true
+        }
+
+        KeyMapManager.AppShortcut.ATTACH_FILE -> {
+            if (!viewModel.isRunning) {
+                currentAttachmentContext.onSearchFiles()
+                true
+            } else {
+                false
+            }
         }
 
         KeyMapManager.AppShortcut.TOGGLE_VOICE_RECORDING -> {
@@ -315,7 +320,7 @@ internal fun agenticRunArea(
         if (voiceRecordingController.voiceRecordingState == VoiceRecordingState.RECORDING && transcript.isNotBlank()) {
             val base = voiceLiveBaseText ?: inputText.text.also { voiceLiveBaseText = it }
             val combined = if (base.isBlank()) transcript else "$base $transcript"
-            inputText = TextFieldValue(text = combined, selection = TextRange(combined.length))
+            viewModel.draftInput = TextFieldValue(text = combined, selection = TextRange(combined.length))
         }
     }
 
@@ -338,18 +343,19 @@ internal fun agenticRunArea(
         voiceRecordingController.cancelAll()
     }
 
-    // Report "has active conversation" up to the header whenever it changes, so the header's
-    // "New chat" button can enable/disable itself without owning any transcript state.
-    LaunchedEffect(viewModel.hasActiveConversation) {
-        onConversationStateChanged(viewModel.hasActiveConversation)
+    LaunchedEffect(attachmentContext.focusInputRequestKey) {
+        if (attachmentContext.focusInputRequestKey > 0) {
+            runCatching { inputFocusRequester.requestFocus() }
+        }
     }
 
-    // Parent-driven reset — the header's "New chat" button bumps this key instead of calling
-    // into this composable directly, keeping AgentRunViewModel the sole owner of the transcript.
+    // Parent-driven reset keeps the header independent from the run view model.
     LaunchedEffect(newConversationRequestKey) {
-        if (newConversationRequestKey > 0) {
+        if (viewModel.shouldHandleNewConversationRequest(newConversationRequestKey)) {
             voiceRecordingController.cancelAll()
-            inputText = TextFieldValue("")
+            viewModel.draftInput = TextFieldValue("")
+            clearAttachments()
+            currentAttachmentContext.onResetActiveFileSelection()
             viewModel.startNewConversation()
         }
     }
@@ -357,7 +363,9 @@ internal fun agenticRunArea(
     LaunchedEffect(preloadRecord) {
         if (preloadRecord != null) {
             voiceRecordingController.cancelAll()
-            inputText = TextFieldValue("")
+            viewModel.draftInput = TextFieldValue("")
+            clearAttachments()
+            currentAttachmentContext.onResetActiveFileSelection()
             viewModel.preload(preloadRecord)
             onPreloadConsumed()
         }
@@ -373,7 +381,11 @@ internal fun agenticRunArea(
         transcriptScroll.animateScrollTo(transcriptScroll.maxValue)
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AppColors.sidebarSurfaceColor()),
+    ) {
         val nonBlockingWarning = viewModel.selectedAgentRaw?.nonBlockingWarning
         if (nonBlockingWarning != null) {
             val warningText = stringResource(nonBlockingWarning.messageKey, *nonBlockingWarning.args.toTypedArray())
@@ -491,7 +503,7 @@ internal fun agenticRunArea(
                                 Text(
                                     text = viewModel.selectedAgentRaw?.configurationHint ?: "",
                                     style = AppTextStyles.caption,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -626,7 +638,7 @@ internal fun agenticRunArea(
                 val agentInputBorderColor = if (agentInputFocused) {
                     MaterialTheme.colorScheme.onSurface
                 } else {
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f)
+                    MaterialTheme.colorScheme.outlineVariant
                 }
                 Column(
                     modifier = Modifier
@@ -634,13 +646,29 @@ internal fun agenticRunArea(
                         .border(if (agentInputFocused) 2.dp else 1.dp, agentInputBorderColor, RoundedCornerShape(4.dp))
                         .clip(RoundedCornerShape(4.dp)),
                 ) {
+                    if (!attachmentContext.attachments.isEmpty || attachmentContext.activeAttachment != null) {
+                        agentAttachmentChips(
+                            attachments = attachmentContext.attachments.items.filterNot {
+                                it.relativePath == attachmentContext.activeAttachment?.relativePath
+                            },
+                            activeAttachment = attachmentContext.activeAttachment,
+                            isActiveAttachmentSelected = attachmentContext.isActiveFileSelected,
+                            enabled = !viewModel.isRunning,
+                            onRemove = { attachmentContext.onAttachmentsChange(attachmentContext.attachments.remove(it)) },
+                            onToggleActiveAttachment = attachmentContext.onActiveFileToggle,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = Spacing.small, end = Spacing.small, top = Spacing.small),
+                        )
+                    }
                     Box(modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
                             value = inputText,
-                            onValueChange = { inputText = it },
+                            onValueChange = { viewModel.draftInput = it },
                             placeholder = { Text(stringResource("agents.agentic.goal.placeholder")) },
                             enabled = !viewModel.isRunning,
                             modifier = Modifier.fillMaxWidth()
+                                .focusRequester(inputFocusRequester)
                                 .onImeAwarePreviewKeyEvent(inputText.composition) { keyEvent ->
                                     if (slashPickerExpanded) {
                                         when (keyEvent.key) {
@@ -731,6 +759,11 @@ internal fun agenticRunArea(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                     ) {
+                        agentAttachButton(
+                            context = attachmentContext,
+                            enabled = !viewModel.isRunning,
+                        )
+
                         Spacer(modifier = Modifier.weight(1f))
 
                         // ── Voice input (🎤) — hidden entirely when disabled in Settings > Voice ──
@@ -1155,11 +1188,25 @@ private fun androidx.compose.foundation.layout.ColumnScope.agentSlashPickerConte
                         val source = entry.source
                         val selected = index == selectedIndex
                         val enabled = entry.invocable
+                        val contentColor = if (enabled) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            AppColors.disabledContentColor()
+                        }
+                        val supportingColor = if (enabled) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            AppColors.disabledContentColor()
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(
-                                    if (selected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f) else Color.Transparent,
+                                    if (selected) {
+                                        AppColors.surfaceColor(AppColors.Elevation.SELECTED)
+                                    } else {
+                                        Color.Transparent
+                                    },
                                 )
                                 .clickable(
                                     enabled = enabled,
@@ -1174,7 +1221,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.agentSlashPickerConte
                                 Icons.Default.Extension,
                                 contentDescription = null,
                                 modifier = Modifier.size(15.dp).padding(top = Spacing.micro),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.5f),
+                                tint = supportingColor,
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(
@@ -1185,7 +1232,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.agentSlashPickerConte
                                     Text(
                                         text = "/${entry.name}",
                                         style = AppTextStyles.body,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.55f),
+                                        color = contentColor,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
@@ -1196,7 +1243,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.agentSlashPickerConte
                                     Text(
                                         text = entry.description,
                                         style = AppTextStyles.hint,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.6f),
+                                        color = supportingColor,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )

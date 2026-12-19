@@ -368,6 +368,7 @@ fun messageBubble(
     onForkFromMessage: ((String) -> Unit)? = null,
     voiceOutputEnabled: Boolean = false,
     onDeleteMessage: ((String) -> Unit)? = null,
+    showAttachmentSize: Boolean = true,
 ) {
     Box(
         modifier = Modifier
@@ -382,6 +383,7 @@ fun messageBubble(
                 onMessageClick = onMessageClick,
                 onEditMessage = onEditMessage,
                 onDownloadAttachment = onDownloadAttachment,
+                showAttachmentSize = showAttachmentSize,
                 userAvatarPainter = userAvatarPainter,
                 isOutdatedMessage = isOutdatedMessage,
                 isBookmarked = message.id != null && message.id in bookmarkedMessageIds,
@@ -396,6 +398,7 @@ fun messageBubble(
                 onMessageClick = onMessageClick,
                 onEditMessage = onEditMessage,
                 onDownloadAttachment = onDownloadAttachment,
+                showAttachmentSize = showAttachmentSize,
                 aiAvatarPainter = aiAvatarPainter,
                 onRetryMessage = onRetryMessage,
                 viewportTopY = viewportTopY,
@@ -430,6 +433,7 @@ private fun userMessageBubble(
     isBookmarked: Boolean = false,
     onToggleBookmark: ((String) -> Unit)? = null,
     onDeleteMessage: ((String) -> Unit)? = null,
+    showAttachmentSize: Boolean = true,
 ) {
     val clipboardManager = LocalClipboardManager.current
     var isHovered by remember { mutableStateOf(false) }
@@ -491,7 +495,7 @@ private fun userMessageBubble(
                                 verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                             ) {
                                 message.attachments.forEach { attachment ->
-                                    fileAttachmentChip(attachment = attachment, onDownload = onDownloadAttachment)
+                                    fileAttachmentChip(attachment = attachment, onDownload = onDownloadAttachment, showSize = showAttachmentSize)
                                 }
                             }
                         }
@@ -700,6 +704,7 @@ private fun aiMessageBubble(
     onToggleBookmark: ((String) -> Unit)? = null,
     onForkFromMessage: ((String) -> Unit)? = null,
     voiceOutputEnabled: Boolean = false,
+    showAttachmentSize: Boolean = true,
 ) {
     val clipboardManager = LocalClipboardManager.current
     var showCopyFeedback by remember { mutableStateOf(false) }
@@ -815,7 +820,7 @@ private fun aiMessageBubble(
                                         verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                                     ) {
                                         message.attachments.forEach { attachment ->
-                                            fileAttachmentChip(attachment = attachment, onDownload = onDownloadAttachment)
+                                            fileAttachmentChip(attachment = attachment, onDownload = onDownloadAttachment, showSize = showAttachmentSize)
                                         }
                                     }
                                 }
@@ -1835,6 +1840,7 @@ private fun toolCallDetailSection(
 private fun fileAttachmentChip(
     attachment: FileAttachmentDTO,
     onDownload: ((FileAttachmentDTO) -> Unit)? = null,
+    showSize: Boolean = true,
 ) {
     themedTooltip(
         text = if (onDownload != null) stringResource("attachment.download") else "",
@@ -1863,10 +1869,12 @@ private fun fileAttachmentChip(
                         text = attachment.fileName,
                         style = AppTextStyles.caption,
                     )
-                    Text(
-                        text = formatFileSize(attachment.size),
-                        style = AppTextStyles.hint,
-                    )
+                    if (showSize) {
+                        Text(
+                            text = formatFileSize(attachment.size),
+                            style = AppTextStyles.hint,
+                        )
+                    }
                 }
                 if (onDownload != null) {
                     Icon(

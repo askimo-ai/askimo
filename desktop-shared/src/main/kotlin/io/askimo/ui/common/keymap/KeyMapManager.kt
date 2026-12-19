@@ -98,6 +98,7 @@ object KeyMapManager {
         SELECT_AGENT_TAB_8("shortcut.select.agent.tab", Key.Eight, requiresAlt = true),
         SELECT_AGENT_TAB_9("shortcut.select.agent.tab", Key.Nine, requiresAlt = true),
         OPEN_AGENT_FILE("shortcut.quick.open.agent.file", Key.O, requiresPrimaryModifier = true),
+        REVEAL_OPEN_AGENT_FILE("shortcut.reveal.open.agent.file", Key.F1, requiresAlt = true),
         ;
 
         /**
@@ -185,6 +186,7 @@ object KeyMapManager {
             AppShortcut.REOPEN_CLOSED_AGENT_TAB,
             AppShortcut.TOGGLE_MARKDOWN_PREVIEW,
             AppShortcut.OPEN_AGENT_FILE,
+            AppShortcut.REVEAL_OPEN_AGENT_FILE,
             AppShortcut.SELECT_AGENT_TAB_1,
             AppShortcut.SELECT_AGENT_TAB_2,
             AppShortcut.SELECT_AGENT_TAB_3,

@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS agent_run_history (
     created_at       TEXT AS kotlin.time.Instant NOT NULL,
     content_json     TEXT,
     agent_id         TEXT,
-    is_cancelled     INTEGER NOT NULL DEFAULT 0
+    is_cancelled     INTEGER NOT NULL DEFAULT 0,
+    attachments_json TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_agent_run_history_workspace ON agent_run_history (workspace_id, created_at);
@@ -24,11 +25,11 @@ CREATE INDEX IF NOT EXISTS idx_agent_run_history_conversation ON agent_run_histo
 insertHistory:
 INSERT INTO agent_run_history (
     id, workspace_id, conversation_id, title, user_input, response, error,
-    is_cancelled, agent_id, agent_session_id, activity_log, content_json,
+    is_cancelled, agent_id, agent_session_id, activity_log, content_json, attachments_json,
     input_tokens, output_tokens, total_tokens, duration_ms, created_at
 ) VALUES (
     :id, :workspaceId, :conversationId, :title, :userInput, :response, :error,
-    :isCancelled, :agentId, :agentSessionId, :activityLog, :contentJson,
+    :isCancelled, :agentId, :agentSessionId, :activityLog, :contentJson, :attachmentsJson,
     :inputTokens, :outputTokens, :totalTokens, :durationMs, :createdAt
 );
 

@@ -74,6 +74,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.askimo.ui.common.components.fileTypeIcon
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.keymap.KeyMapManager.AppShortcut
@@ -274,8 +275,8 @@ internal fun agentWorkspaceEditor(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                                     ) {
-                                        workspaceFileIcon(
-                                            name = file.name,
+                                        fileTypeIcon(
+                                            fileName = file.name,
                                             size = 14.dp,
                                         )
                                         Text(
@@ -493,7 +494,7 @@ internal fun agentWorkspaceEditor(
                                                         verticalAlignment = Alignment.CenterVertically,
                                                         horizontalArrangement = Arrangement.spacedBy(Spacing.small),
                                                     ) {
-                                                        workspaceFileIcon(name = file.name, size = 14.dp)
+                                                        fileTypeIcon(fileName = file.name, size = 14.dp)
                                                         Column(modifier = Modifier.weight(1f)) {
                                                             Text(
                                                                 text = file.name,

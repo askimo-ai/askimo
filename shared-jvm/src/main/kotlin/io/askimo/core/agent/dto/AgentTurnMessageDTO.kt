@@ -4,13 +4,15 @@
  */
 package io.askimo.core.agent.dto
 
+import io.askimo.core.agent.domain.AgentAttachment
 import kotlin.time.Instant
 
 /**
  * UI-layer transcript entry for one turn (user input or AI response) of an agentic run —
  * the agent-domain equivalent of [io.askimo.core.chat.dto.ChatMessageDTO] for regular chat,
- * but slimmer: agent conversations never support inline edit, retry, bookmarking, forking, or
- * attachments, so this type only carries the fields an agent turn actually produces.
+ * but slimmer: agent conversations never support inline edit, retry, bookmarking, or forking,
+ * so this type only carries the fields an agent turn actually produces (including by-reference
+ * workspace file [attachments]).
  *
  * Rendered via the shared `messageBubble`/`turnTimelineView` blocks by `agentMessageList`,
  * which adapts instances of this type to a `ChatMessageDTO` at the rendering boundary.
@@ -29,4 +31,6 @@ data class AgentTurnMessageDTO(
     val outputTokens: Int? = null,
     val totalTokens: Int? = null,
     val durationMs: Long? = null,
+    // Files attached to this turn (user messages only), shown as chips in the transcript.
+    val attachments: List<AgentAttachment> = emptyList(),
 )

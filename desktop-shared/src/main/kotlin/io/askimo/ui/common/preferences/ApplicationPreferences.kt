@@ -77,6 +77,8 @@ object ApplicationPreferences {
     private const val DEFAULT_AGENT_WORKSPACE_PANEL_EXPANDED = true
     private const val AGENT_CHAT_PANEL_WIDTH_KEY = "ui.agent_chat_panel_width"
     private const val DEFAULT_AGENT_CHAT_PANEL_WIDTH = 440
+    private const val AGENT_CHAT_PANEL_EXPANDED_KEY = "ui.agent_chat_panel_expanded"
+    private const val DEFAULT_AGENT_CHAT_PANEL_EXPANDED = true
     private const val SHOW_PLANS_IN_SIDEBAR_KEY = "ui.show_plans_in_sidebar"
     private const val SHOW_SKILLS_IN_SIDEBAR_KEY = "ui.show_skills_in_sidebar"
     private const val SHOW_PROJECTS_IN_SIDEBAR_KEY = "ui.show_projects_in_sidebar"
@@ -119,6 +121,10 @@ object ApplicationPreferences {
     fun getAgentChatPanelWidth(): Int = safeGetInt(AGENT_CHAT_PANEL_WIDTH_KEY, DEFAULT_AGENT_CHAT_PANEL_WIDTH).coerceIn(320, 640)
 
     fun setAgentChatPanelWidth(width: Int) = safePutInt(AGENT_CHAT_PANEL_WIDTH_KEY, width.coerceIn(320, 640))
+
+    fun getAgentChatPanelExpanded(): Boolean = safeGetBoolean(AGENT_CHAT_PANEL_EXPANDED_KEY, DEFAULT_AGENT_CHAT_PANEL_EXPANDED)
+
+    fun setAgentChatPanelExpanded(expanded: Boolean) = safePutBoolean(AGENT_CHAT_PANEL_EXPANDED_KEY, expanded)
 
     private const val SELECTED_AGENT_KEY = "ui.selected_agent"
 
