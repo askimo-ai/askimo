@@ -176,6 +176,7 @@ import io.askimo.ui.session.sessionMemoryDialog
 import io.askimo.ui.session.sessionsView
 import io.askimo.ui.shell.ChatViewState
 import io.askimo.ui.shell.ErrorDialogState
+import io.askimo.ui.shell.LocalFooterSlot
 import io.askimo.ui.shell.NativeMenuBar
 import io.askimo.ui.shell.UpdateViewModel
 import io.askimo.ui.shell.composeTopMenuBar
@@ -186,6 +187,7 @@ import io.askimo.ui.shell.happinessGateDialog
 import io.askimo.ui.shell.isScreenshotMode
 import io.askimo.ui.shell.keyboardShortcutsDialog
 import io.askimo.ui.shell.quickSwitcherDialog
+import io.askimo.ui.shell.rememberFooterSlot
 import io.askimo.ui.shell.rememberPersistedWindowState
 import io.askimo.ui.shell.rememberThemeState
 import io.askimo.ui.shell.sharePromptDialog
@@ -946,6 +948,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
             LocalCodeFontFamily provides customCodeFontFamily,
             LocalLayoutDensity provides layoutDensity,
             LocalSpacing provides SpacingValues(scale = layoutDensity.scale),
+            LocalFooterSlot provides rememberFooterSlot(),
             LocalUriHandler provides CustomUriHandler(
                 onShowFileViewer = { title, filePath, content ->
                     fileViewerTitle = title
@@ -1040,10 +1043,15 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                             }
 
                                             AppShortcut.SEARCH_IN_CHAT -> {
-                                                if (currentView == View.CHAT && chatViewModel?.isSearchMode == false) {
-                                                    chatViewModel.enableSearchMode()
+                                                // Outside Chat, let focused views (e.g. the Agent editor) handle find.
+                                                if (currentView == View.CHAT) {
+                                                    if (chatViewModel?.isSearchMode == false) {
+                                                        chatViewModel.enableSearchMode()
+                                                    }
+                                                    true
+                                                } else {
+                                                    false
                                                 }
-                                                true
                                             }
 
                                             AppShortcut.GLOBAL_SEARCH -> {

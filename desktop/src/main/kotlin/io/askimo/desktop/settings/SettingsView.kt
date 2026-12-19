@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.outlined.Cable
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Mic
@@ -67,6 +68,7 @@ import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.settings.agentsSettingsSection
 import io.askimo.ui.settings.appearanceSettingsSection
+import io.askimo.ui.settings.editorSettingsSection
 import io.askimo.ui.settings.networkSettingsSection
 import io.askimo.ui.settings.shortcutsSettingsSection
 import org.jetbrains.skia.Image
@@ -74,6 +76,7 @@ import java.awt.Cursor
 
 enum class SettingsSection {
     APPEARANCE,
+    EDITOR,
     AI_PROVIDER,
     NETWORK,
     WEB_SEARCH,
@@ -249,6 +252,12 @@ fun settingsViewWithSidebar(
                             onClick = { onSectionChange(SettingsSection.AGENTS) },
                         )
                         settingsSidebarItem(
+                            title = stringResource("settings.editor"),
+                            icon = Icons.Outlined.Description,
+                            isSelected = selectedSection == SettingsSection.EDITOR,
+                            onClick = { onSectionChange(SettingsSection.EDITOR) },
+                        )
+                        settingsSidebarItem(
                             title = stringResource("settings.advanced"),
                             icon = Icons.Outlined.Tune,
                             isSelected = selectedSection == SettingsSection.ADVANCED,
@@ -321,6 +330,7 @@ fun settingsViewWithSidebar(
                     when (selectedSection) {
                         SettingsSection.AI_PROVIDER -> aiProviderSettingsSection(settingsViewModel)
                         SettingsSection.APPEARANCE -> appearanceSettingsSection()
+                        SettingsSection.EDITOR -> editorSettingsSection()
                         SettingsSection.NETWORK -> networkSettingsSection()
                         SettingsSection.WEB_SEARCH -> webSearchSettingsSection()
                         SettingsSection.VOICE -> voiceSettingsSection()

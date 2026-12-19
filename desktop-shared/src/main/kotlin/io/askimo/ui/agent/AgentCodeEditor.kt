@@ -4,15 +4,31 @@
  */
 package io.askimo.ui.agent
 
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -29,6 +45,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -37,32 +62,53 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
+import io.askimo.core.config.AppConfig
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.theme.AppColors
+import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.LocalCodeFontFamily
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.CodeHighlighter
 import io.askimo.ui.common.ui.filePreviewPane
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.charset.StandardCharsets
 
-private const val SYNTAX_HIGHLIGHT_MAX_CHARS = 128 * 1024
-private const val UNDO_GROUPING_MILLIS = 700L
-private const val UNDO_HISTORY_LIMIT = 50
-private const val UNDO_HISTORY_MAX_CHARS = 1_000_000
+private const val LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_MILLIS = 100L
+private const val LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_CHARS = 32 * 1024
+private val EDITOR_VERTICAL_PADDING = 8.dp
+private val SEARCH_HIGHLIGHT_COLOR = Color(0xFFFFD54F)
+private val ACTIVE_SEARCH_HIGHLIGHT_COLOR = Color(0xFFFF8F00)
 
 @Composable
 internal fun agentCodeEditor(
     path: String,
     displayName: String,
     session: AgentWorkspaceDocumentSession,
+    openSearchRequestId: Int = 0,
+    onSearchRequestHandled: () -> Unit = {},
+    onCursorChange: (AgentEditorCursor?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val document by session.state.collectAsState()
@@ -84,19 +130,21 @@ internal fun agentCodeEditor(
 
         else -> editableDocument(
             path = path,
-            displayName = displayName,
             session = session,
             document = document,
+            openSearchRequestId = openSearchRequestId,
+            onSearchRequestHandled = onSearchRequestHandled,
+            onCursorChange = onCursorChange,
             modifier = modifier,
         )
     }
 }
 
-private fun List<String>.appendSnapshot(snapshot: String): List<String> {
+private fun List<String>.appendSnapshot(snapshot: String, limit: Int, maxChars: Int): List<String> {
     val retained = mutableListOf<String>()
     var totalChars = 0
     for (entry in (this + snapshot).asReversed()) {
-        if (retained.size == UNDO_HISTORY_LIMIT || totalChars + entry.length > UNDO_HISTORY_MAX_CHARS) break
+        if (retained.size == limit || totalChars + entry.length > maxChars) break
         retained += entry
         totalChars += entry.length
     }
@@ -106,9 +154,11 @@ private fun List<String>.appendSnapshot(snapshot: String): List<String> {
 @Composable
 private fun editableDocument(
     path: String,
-    displayName: String,
     session: AgentWorkspaceDocumentSession,
     document: AgentWorkspaceDocumentState,
+    openSearchRequestId: Int,
+    onSearchRequestHandled: () -> Unit,
+    onCursorChange: (AgentEditorCursor?) -> Unit,
     modifier: Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -117,7 +167,32 @@ private fun editableDocument(
     }
     var undoHistory by rememberSaveable(path) { mutableStateOf(emptyList<String>()) }
     var redoHistory by rememberSaveable(path) { mutableStateOf(emptyList<String>()) }
+    var isSearchVisible by rememberSaveable(path) { mutableStateOf(false) }
+    var searchQuery by rememberSaveable(path) { mutableStateOf("") }
+    var isSearchCaseSensitive by rememberSaveable(path) { mutableStateOf(false) }
+    var currentSearchMatchIndex by rememberSaveable(path) { mutableStateOf(0) }
     var lastEditTime by remember(path) { mutableLongStateOf(0L) }
+    val editorFocusRequester = remember { FocusRequester() }
+    val editorConfig = AppConfig.editor
+    val searchFocusRequester = remember { FocusRequester() }
+    var isSearchFieldFocused by remember { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+
+    LaunchedEffect(path, editorValue.text, editorValue.selection.start) {
+        val offset = editorValue.selection.start.coerceIn(0, editorValue.text.length)
+        val lineStarts = lineStartOffsets(editorValue.text)
+        val lineIndex = logicalLineAt(lineStarts, offset).coerceIn(0, lineStarts.lastIndex)
+        onCursorChange(
+            AgentEditorCursor(
+                path = path,
+                line = lineIndex + 1,
+                column = offset - lineStarts[lineIndex] + 1,
+            ),
+        )
+    }
 
     LaunchedEffect(document.text, document.isLoaded) {
         if (document.isLoaded && editorValue.text != document.text) {
@@ -130,6 +205,7 @@ private fun editableDocument(
     fun applyHistory(text: String) {
         editorValue = TextFieldValue(text, TextRange(text.length))
         session.updateText(text)
+        currentSearchMatchIndex = 0
         lastEditTime = 0L
     }
 
@@ -137,7 +213,11 @@ private fun editableDocument(
         if (undoHistory.isEmpty()) return
         val restored = undoHistory.last()
         undoHistory = undoHistory.dropLast(1)
-        redoHistory = redoHistory.appendSnapshot(editorValue.text)
+        redoHistory = redoHistory.appendSnapshot(
+            editorValue.text,
+            editorConfig.undoHistoryLimit,
+            editorConfig.undoHistoryMaxChars,
+        )
         applyHistory(restored)
     }
 
@@ -145,7 +225,11 @@ private fun editableDocument(
         if (redoHistory.isEmpty()) return
         val restored = redoHistory.last()
         redoHistory = redoHistory.dropLast(1)
-        undoHistory = undoHistory.appendSnapshot(editorValue.text)
+        undoHistory = undoHistory.appendSnapshot(
+            editorValue.text,
+            editorConfig.undoHistoryLimit,
+            editorConfig.undoHistoryMaxChars,
+        )
         applyHistory(restored)
     }
 
@@ -153,43 +237,253 @@ private fun editableDocument(
     val highlightTheme = if (isDark) CodeHighlighter.darkTheme() else CodeHighlighter.lightTheme()
     val codeFontFamily = LocalCodeFontFamily.current
     val language = File(path).extension.lowercase()
-    val visualTransformation = remember(editorValue.text, language, highlightTheme, codeFontFamily) {
-        val highlighted = if (editorValue.text.length <= SYNTAX_HIGHLIGHT_MAX_CHARS) {
-            CodeHighlighter.highlight(editorValue.text, language, highlightTheme, codeFontFamily)
+    val searchResults = remember(
+        editorValue.text,
+        searchQuery,
+        isSearchCaseSensitive,
+        isSearchVisible,
+        editorConfig.maxSearchMatches,
+    ) {
+        if (isSearchVisible) {
+            findEditorSearchMatches(
+                text = editorValue.text,
+                query = searchQuery,
+                caseSensitive = isSearchCaseSensitive,
+                limit = editorConfig.maxSearchMatches,
+            )
         } else {
-            AnnotatedString(editorValue.text)
+            EditorSearchResults(emptyList(), isCapped = false)
         }
+    }
+    val activeSearchMatchIndex = currentSearchMatchIndex.coerceIn(
+        minimumValue = 0,
+        maximumValue = (searchResults.matches.size - 1).coerceAtLeast(0),
+    )
+    var syntaxHighlight by remember(path) { mutableStateOf<AnnotatedString?>(null) }
+    val maxHighlightBytes = editorConfig.maxSyntaxHighlightFileSizeKb * 1024L
+    LaunchedEffect(editorValue.text, language, highlightTheme, codeFontFamily, maxHighlightBytes) {
+        val source = editorValue.text
+        syntaxHighlight = null
+        if (source.length > LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_CHARS) {
+            delay(LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_MILLIS)
+        }
+        syntaxHighlight = highlightEditorText(
+            code = source,
+            language = language,
+            theme = highlightTheme,
+            codeFontFamily = codeFontFamily,
+            maxBytes = maxHighlightBytes,
+        )
+    }
+
+    val visualTransformation = remember(
+        editorValue.text,
+        language,
+        highlightTheme,
+        codeFontFamily,
+        syntaxHighlight,
+        searchResults,
+        activeSearchMatchIndex,
+    ) {
         VisualTransformation { source ->
-            val transformed = if (source.text == editorValue.text) highlighted else AnnotatedString(source.text)
+            val base = syntaxHighlight
+                ?.takeIf { it.text == source.text }
+                ?: AnnotatedString(source.text)
+            val transformed = if (searchResults.matches.isEmpty()) {
+                base
+            } else {
+                highlightEditorSearchMatches(base, searchResults.matches, activeSearchMatchIndex)
+            }
             TransformedText(transformed, OffsetMapping.Identity)
         }
+    }
+
+    fun openSearch() {
+        if (!isSearchFieldFocused) {
+            val selection = editorValue.selection
+            val selectedText = editorValue.text.substring(selection.min, selection.max)
+            if (selectedText.isNotEmpty() && '\n' !in selectedText) {
+                searchQuery = selectedText
+                currentSearchMatchIndex = 0
+            }
+        }
+        if (isSearchVisible) {
+            searchFocusRequester.requestFocus()
+        } else {
+            isSearchVisible = true
+        }
+    }
+
+    LaunchedEffect(openSearchRequestId) {
+        if (openSearchRequestId > 0) {
+            openSearch()
+            onSearchRequestHandled()
+        }
+    }
+
+    fun closeSearch() {
+        isSearchVisible = false
+        editorFocusRequester.requestFocus()
+    }
+
+    fun navigateSearch(direction: Int) {
+        val matchCount = searchResults.matches.size
+        if (matchCount == 0) return
+        currentSearchMatchIndex = (activeSearchMatchIndex + direction + matchCount) % matchCount
+    }
+
+    LaunchedEffect(isSearchVisible) {
+        if (isSearchVisible) searchFocusRequester.requestFocus()
+    }
+
+    LaunchedEffect(
+        isSearchVisible,
+        searchQuery,
+        isSearchCaseSensitive,
+        editorValue.text,
+        activeSearchMatchIndex,
+    ) {
+        if (!isSearchVisible) return@LaunchedEffect
+        val match = searchResults.matches.getOrNull(activeSearchMatchIndex) ?: return@LaunchedEffect
+
+        editorValue = editorValue.copy(selection = TextRange(match.start, match.end))
+        val layout = textLayout ?: return@LaunchedEffect
+        val visualLine = layout.getLineForOffset(match.start)
+        val scrollTarget = (with(density) { EDITOR_VERTICAL_PADDING.toPx() } + layout.getLineTop(visualLine)).toInt()
+        scrollState.animateScrollTo(scrollTarget.coerceAtLeast(0))
     }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(AppColors.surfaceColor(AppColors.Elevation.RECESSED)),
+            .background(AppColors.sidebarSurfaceColor())
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+
+                when (KeyMapManager.handleKeyEvent(event)) {
+                    KeyMapManager.AppShortcut.SEARCH_IN_CHAT -> {
+                        openSearch()
+                        true
+                    }
+
+                    KeyMapManager.AppShortcut.CLOSE_SEARCH -> {
+                        if (!isSearchVisible) return@onPreviewKeyEvent false
+                        closeSearch()
+                        true
+                    }
+
+                    KeyMapManager.AppShortcut.NEXT_SEARCH_RESULT -> {
+                        if (!isSearchVisible || searchResults.matches.isEmpty()) return@onPreviewKeyEvent false
+                        navigateSearch(1)
+                        true
+                    }
+
+                    KeyMapManager.AppShortcut.PREVIOUS_SEARCH_RESULT -> {
+                        if (!isSearchVisible || searchResults.matches.isEmpty()) return@onPreviewKeyEvent false
+                        navigateSearch(-1)
+                        true
+                    }
+
+                    else -> if (isSearchFieldFocused && event.key == Key.Enter) {
+                        navigateSearch(if (event.isShiftPressed) -1 else 1)
+                        searchResults.matches.isNotEmpty()
+                    } else {
+                        false
+                    }
+                }
+            },
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = displayName,
-                style = AppTextStyles.fieldLabel,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            if (document.isSaving) {
+        if (isSearchVisible) {
+            val caseSensitiveLabel = stringResource("agents.editor.search.case.sensitive")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(AppColors.surfaceColor(AppColors.Elevation.RAISED))
+                    .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = {
+                        searchQuery = it
+                        currentSearchMatchIndex = 0
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(searchFocusRequester)
+                        .onFocusChanged { isSearchFieldFocused = it.isFocused },
+                    placeholder = { Text(stringResource("agents.editor.search.placeholder")) },
+                    singleLine = true,
+                    colors = AppColors.outlinedTextFieldColors(),
+                )
                 Text(
-                    text = stringResource("agents.editor.saving"),
-                    style = AppTextStyles.hint,
+                    text = when {
+                        searchQuery.isEmpty() -> ""
+
+                        searchResults.matches.isEmpty() -> stringResource("agents.editor.search.no.results")
+
+                        else -> stringResource(
+                            "agents.editor.search.result.count",
+                            activeSearchMatchIndex + 1,
+                            "${searchResults.matches.size}${if (searchResults.isCapped) "+" else ""}",
+                        )
+                    },
+                    style = AppTextStyles.caption,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                IconButton(
+                    onClick = {
+                        isSearchCaseSensitive = !isSearchCaseSensitive
+                        currentSearchMatchIndex = 0
+                    },
+                    modifier = Modifier.background(
+                        if (isSearchCaseSensitive) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            Color.Transparent
+                        },
+                        MaterialTheme.shapes.small,
+                    ).semantics {
+                        contentDescription = caseSensitiveLabel
+                        selected = isSearchCaseSensitive
+                    },
+                ) {
+                    Text(
+                        text = "Aa",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = AppTextStyles.caption,
+                    )
+                }
+                IconButton(
+                    onClick = { navigateSearch(-1) },
+                    enabled = searchResults.matches.isNotEmpty(),
+                ) {
+                    Icon(
+                        Icons.Default.KeyboardArrowUp,
+                        contentDescription = stringResource("shortcut.previous.search.result"),
+                    )
+                }
+                IconButton(
+                    onClick = { navigateSearch(1) },
+                    enabled = searchResults.matches.isNotEmpty(),
+                ) {
+                    Icon(
+                        Icons.Default.KeyboardArrowDown,
+                        contentDescription = stringResource("shortcut.next.search.result"),
+                    )
+                }
+                IconButton(onClick = ::closeSearch) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = stringResource("shortcut.close.search"),
+                    )
+                }
             }
         }
 
@@ -237,62 +531,215 @@ private fun editableDocument(
             }
         }
 
-        OutlinedTextField(
-            value = editorValue,
-            onValueChange = { value ->
-                if (value.text != editorValue.text) {
-                    val now = System.currentTimeMillis()
-                    if (now - lastEditTime > UNDO_GROUPING_MILLIS) {
-                        undoHistory = undoHistory.appendSnapshot(editorValue.text)
-                    }
-                    lastEditTime = now
-                    redoHistory = emptyList()
-                }
-                editorValue = value
-                session.updateText(value.text)
-            },
+        val contentColor = AppColors.codeBlockContentColor()
+        val editorTextStyle = AppTextStyles.body.copy(fontFamily = codeFontFamily, color = contentColor)
+        val lineNumberColor = contentColor.copy(alpha = 0.4f)
+        val activeLineNumberColor = contentColor.copy(alpha = 0.85f)
+        val dividerColor = contentColor.copy(alpha = 0.15f)
+        val lineStarts = remember(editorValue.text) { lineStartOffsets(editorValue.text) }
+        val lineNumberStyle = AppTextStyles.body.copy(fontFamily = codeFontFamily)
+        val gutterHorizontalPadding = Spacing.medium + Spacing.small
+        val gutterRightPaddingPx = with(density) { Spacing.small.toPx() }
+        val gutterWidth = remember(lineStarts.size, lineNumberStyle, density) {
+            val label = "8".repeat(lineStarts.size.toString().length)
+            with(density) {
+                (textMeasurer.measure(label, lineNumberStyle).size.width.toDp() + gutterHorizontalPadding)
+                    .coerceAtLeast(32.dp)
+            }
+        }
+
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(Spacing.small)
-                .onPreviewKeyEvent { event ->
-                    val hasShortcutModifier = event.isCtrlPressed || event.isMetaPressed
-                    if (event.type != KeyEventType.KeyDown || !hasShortcutModifier) {
-                        false
-                    } else {
-                        when {
-                            event.key == Key.Z && event.isShiftPressed -> {
-                                redo()
-                                true
+                .padding(Spacing.small),
+        ) {
+            val editorViewportHeight = maxHeight
+            Box(modifier = Modifier.fillMaxSize()) {
+                BasicTextField(
+                    value = editorValue,
+                    onValueChange = { value ->
+                        if (value.text != editorValue.text) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastEditTime > editorConfig.undoGroupingMillis.toLong()) {
+                                undoHistory = undoHistory.appendSnapshot(
+                                    editorValue.text,
+                                    editorConfig.undoHistoryLimit,
+                                    editorConfig.undoHistoryMaxChars,
+                                )
                             }
-
-                            event.key == Key.Z -> {
-                                undo()
-                                true
-                            }
-
-                            event.key == Key.Y -> {
-                                redo()
-                                true
-                            }
-
-                            else -> false
+                            lastEditTime = now
+                            redoHistory = emptyList()
+                            currentSearchMatchIndex = 0
                         }
-                    }
-                },
-            textStyle = AppTextStyles.body.copy(
-                fontFamily = codeFontFamily,
-                color = AppColors.codeBlockContentColor(),
+                        editorValue = value
+                        session.updateText(value.text)
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .focusRequester(editorFocusRequester)
+                        .heightIn(min = editorViewportHeight)
+                        .drawBehind {
+                            val gutterPx = gutterWidth.toPx()
+                            drawLine(
+                                color = dividerColor,
+                                start = Offset(gutterPx, 0f),
+                                end = Offset(gutterPx, size.height),
+                                strokeWidth = 1.dp.toPx(),
+                            )
+
+                            val layout = textLayout ?: return@drawBehind
+                            val visibleTop = (scrollState.value - EDITOR_VERTICAL_PADDING.toPx())
+                                .coerceIn(0f, layout.size.height.toFloat())
+                            val visibleBottom = (scrollState.value + size.height - EDITOR_VERTICAL_PADDING.toPx())
+                                .coerceIn(0f, layout.size.height.toFloat())
+                            val firstVisibleLine = layout.getLineForVerticalPosition(visibleTop)
+                            val lastVisibleLine = layout.getLineForVerticalPosition(visibleBottom)
+                            val activeLine = logicalLineAt(lineStarts, editorValue.selection.start)
+                            val labelRight = gutterPx - gutterRightPaddingPx
+
+                            for (visualLine in firstVisibleLine..lastVisibleLine) {
+                                val logicalLine = lineStarts.binarySearch(layout.getLineStart(visualLine))
+                                if (logicalLine < 0) continue
+
+                                val labelLayout = textMeasurer.measure(
+                                    text = "${logicalLine + 1}",
+                                    style = lineNumberStyle,
+                                )
+                                val labelColor =
+                                    if (logicalLine == activeLine) activeLineNumberColor else lineNumberColor
+                                translate(
+                                    left = labelRight - labelLayout.size.width,
+                                    top = EDITOR_VERTICAL_PADDING.toPx() + layout.getLineTop(visualLine) -
+                                        scrollState.value,
+                                ) {
+                                    labelLayout.multiParagraph.paint(drawContext.canvas, labelColor)
+                                }
+                            }
+                        }
+                        .verticalScroll(scrollState)
+                        .padding(
+                            start = gutterWidth + Spacing.small,
+                            end = Spacing.medium,
+                            top = EDITOR_VERTICAL_PADDING,
+                            bottom = EDITOR_VERTICAL_PADDING,
+                        )
+                        .onPreviewKeyEvent { event ->
+                            val hasShortcutModifier = event.isCtrlPressed || event.isMetaPressed
+                            if (event.type != KeyEventType.KeyDown || !hasShortcutModifier) {
+                                false
+                            } else {
+                                when {
+                                    event.key == Key.Z && event.isShiftPressed -> {
+                                        redo()
+                                        true
+                                    }
+
+                                    event.key == Key.Z -> {
+                                        undo()
+                                        true
+                                    }
+
+                                    event.key == Key.Y -> {
+                                        redo()
+                                        true
+                                    }
+
+                                    else -> false
+                                }
+                            }
+                        },
+                    textStyle = editorTextStyle,
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    visualTransformation = visualTransformation,
+                    maxLines = Int.MAX_VALUE,
+                    onTextLayout = { textLayout = it },
+                )
+
+                VerticalScrollbar(
+                    adapter = rememberScrollbarAdapter(scrollState),
+                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp),
+                    style = AppComponents.scrollbarStyle(),
+                )
+            }
+        }
+    }
+}
+
+internal suspend fun highlightEditorText(
+    code: String,
+    language: String,
+    theme: CodeHighlighter.Theme,
+    codeFontFamily: FontFamily,
+    maxBytes: Long,
+): AnnotatedString? = withContext(Dispatchers.Default) {
+    if (code.toByteArray(StandardCharsets.UTF_8).size > maxBytes) {
+        null
+    } else {
+        CodeHighlighter.highlight(code, language, theme, codeFontFamily)
+    }
+}
+
+internal fun lineStartOffsets(text: String): IntArray {
+    val starts = mutableListOf(0)
+    text.forEachIndexed { index, char ->
+        if (char == '\n') starts += index + 1
+    }
+    return starts.toIntArray()
+}
+
+internal fun logicalLineAt(lineStarts: IntArray, offset: Int): Int {
+    val index = lineStarts.binarySearch(offset)
+    return if (index >= 0) index else -index - 2
+}
+
+internal data class EditorSearchMatch(
+    val start: Int,
+    val end: Int,
+)
+
+internal data class EditorSearchResults(
+    val matches: List<EditorSearchMatch>,
+    val isCapped: Boolean,
+)
+
+internal fun findEditorSearchMatches(
+    text: String,
+    query: String,
+    caseSensitive: Boolean = false,
+    limit: Int,
+): EditorSearchResults {
+    if (query.isEmpty() || limit <= 0) return EditorSearchResults(emptyList(), isCapped = false)
+
+    val matches = mutableListOf<EditorSearchMatch>()
+    var index = 0
+    while (index <= text.length - query.length) {
+        if (text.regionMatches(index, query, 0, query.length, ignoreCase = !caseSensitive)) {
+            if (matches.size == limit) return EditorSearchResults(matches, isCapped = true)
+            matches += EditorSearchMatch(index, index + query.length)
+            index += query.length
+        } else {
+            index++
+        }
+    }
+    return EditorSearchResults(matches, isCapped = false)
+}
+
+private fun highlightEditorSearchMatches(
+    text: AnnotatedString,
+    matches: List<EditorSearchMatch>,
+    activeIndex: Int,
+): AnnotatedString = buildAnnotatedString {
+    append(text)
+    matches.forEachIndexed { index, match ->
+        val background = if (index == activeIndex) ACTIVE_SEARCH_HIGHLIGHT_COLOR else SEARCH_HIGHLIGHT_COLOR
+        addStyle(
+            SpanStyle(
+                background = background,
+                color = if (background.luminance() > 0.3f) Color.Black else Color.White,
             ),
-            visualTransformation = visualTransformation,
-            maxLines = Int.MAX_VALUE,
-            colors = AppColors.outlinedTextFieldColors(
-                focusedBorderColor = AppColors.codeBlockBorderColor(),
-                unfocusedBorderColor = AppColors.codeBlockBorderColor(),
-                focusedTextColor = AppColors.codeBlockContentColor(),
-                unfocusedTextColor = AppColors.codeBlockContentColor(),
-                cursorColor = MaterialTheme.colorScheme.primary,
-            ),
+            start = match.start,
+            end = match.end,
         )
     }
 }

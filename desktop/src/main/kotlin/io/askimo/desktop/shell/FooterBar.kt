@@ -65,6 +65,8 @@ import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.clickableCard
 import io.askimo.ui.common.ui.themedTooltip
+import io.askimo.ui.shell.FooterContent
+import io.askimo.ui.shell.LocalFooterSlot
 import io.askimo.ui.shell.notificationIcon
 import kotlinx.coroutines.launch
 import org.koin.java.KoinJavaComponent.get
@@ -371,6 +373,9 @@ fun footerBar(
     onShowUpdateDetails: () -> Unit = {},
     onAddProvider: () -> Unit = {},
 ) {
+    val content = LocalFooterSlot.current?.content
+        ?: FooterContent(center = { chatFooterContent(onAddProvider) })
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -383,9 +388,16 @@ fun footerBar(
                 .fillMaxWidth()
                 .padding(horizontal = Spacing.large, vertical = Spacing.small),
         ) {
-            // Centre — unified provider + model selector
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .widthIn(max = 360.dp),
+            ) {
+                content.start()
+            }
+
             Box(modifier = Modifier.align(Alignment.Center)) {
-                aiConfigInfo(onAddProvider = onAddProvider)
+                content.center()
             }
 
             // Right — Local LLM engine status + notification bell
@@ -399,4 +411,9 @@ fun footerBar(
             }
         }
     }
+}
+
+@Composable
+private fun chatFooterContent(onAddProvider: () -> Unit) {
+    aiConfigInfo(onAddProvider = onAddProvider)
 }

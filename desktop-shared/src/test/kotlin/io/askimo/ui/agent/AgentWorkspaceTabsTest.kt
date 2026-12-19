@@ -50,7 +50,10 @@ class AgentWorkspaceTabsTest {
         val onlySecond = state.closeOthers(second.path)
         assertEquals(listOf(second.path), onlySecond.paths)
         assertEquals(second.path, onlySecond.activePath)
-        assertEquals(AgentWorkspaceTabs(), onlySecond.closeAll())
+        val closedAll = onlySecond.closeAll()
+        assertEquals(emptyList<String>(), closedAll.paths)
+        assertEquals(null, closedAll.activePath)
+        assertEquals(second.path, closedAll.reopenLastClosed().activePath)
     }
 
     @Test
@@ -101,5 +104,34 @@ class AgentWorkspaceTabsTest {
         assertEquals(tabs, AgentWorkspaceTabSessions.get("/workspace"))
         assertEquals(AgentWorkspaceTabs(), AgentWorkspaceTabSessions.get("/another-workspace"))
         assertEquals(AgentWorkspaceTabs(), AgentWorkspaceTabSessions.get("/workspace"))
+    }
+
+    @Test
+    fun `selecting a tab updates most recently used order`() {
+        val first = File("/workspace/one.txt").absoluteFile.normalize().path
+        val second = File("/workspace/two.txt").absoluteFile.normalize().path
+        val third = File("/workspace/three.txt").absoluteFile.normalize().path
+        val tabs = AgentWorkspaceTabs()
+            .open(File(first))
+            .open(File(second))
+            .open(File(third))
+
+        assertEquals(listOf(third, second, first), tabs.recentFirstPaths())
+        assertEquals(second, tabs.nextRecentPath(1))
+        assertEquals(first, tabs.nextRecentPath(-1))
+        assertEquals(listOf(first, third, second), tabs.select(first).recentFirstPaths())
+    }
+
+    @Test
+    fun `reopening a closed tab restores it and removes it from closed history`() {
+        val first = File("/workspace/one.txt").absoluteFile.normalize().path
+        val second = File("/workspace/two.txt").absoluteFile.normalize().path
+        val tabs = AgentWorkspaceTabs().open(File(first)).open(File(second)).close(second)
+
+        val reopened = tabs.reopenLastClosed()
+
+        assertEquals(listOf(first, second), reopened.paths)
+        assertEquals(second, reopened.activePath)
+        assertEquals(emptyList<String>(), reopened.closedPaths)
     }
 }

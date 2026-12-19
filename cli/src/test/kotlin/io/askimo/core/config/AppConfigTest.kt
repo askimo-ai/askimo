@@ -66,6 +66,51 @@ class AppConfigTest {
     }
 
     @Test
+    fun `missing editor section uses editor defaults`() {
+        assertEquals(EditorConfig(), AppConfig.editor)
+    }
+
+    @Test
+    fun `editor settings update and clamp values`() {
+        AppConfig.updateField("editor.maxEditableFileSizeKb", 1_024)
+        AppConfig.updateField("editor.maxSyntaxHighlightFileSizeKb", 1_024)
+        AppConfig.updateField("editor.maxSearchMatches", 2_500)
+        AppConfig.updateField("editor.undoGroupingMillis", 900)
+        AppConfig.updateField("editor.undoHistoryLimit", 75)
+        AppConfig.updateField("editor.undoHistoryMaxChars", 2_000_000)
+        AppConfig.updateField("editor.autosaveDelayMillis", 1_200)
+        AppConfig.updateField("editor.externalChangePollMillis", 2_000)
+
+        assertEquals(
+            EditorConfig(
+                maxEditableFileSizeKb = 1_024,
+                maxSyntaxHighlightFileSizeKb = 1_024,
+                maxSearchMatches = 2_500,
+                undoGroupingMillis = 900,
+                undoHistoryLimit = 75,
+                undoHistoryMaxChars = 2_000_000,
+                autosaveDelayMillis = 1_200,
+                externalChangePollMillis = 2_000,
+            ),
+            AppConfig.editor,
+        )
+
+        AppConfig.updateField("editor.undoHistoryLimit", EditorConfig.MAX_UNDO_HISTORY_LIMIT + 10)
+        AppConfig.updateField("editor.maxEditableFileSizeKb", 0)
+        assertEquals(EditorConfig.MAX_UNDO_HISTORY_LIMIT, AppConfig.editor.undoHistoryLimit)
+        assertEquals(EditorConfig.MIN_FILE_SIZE_KB, AppConfig.editor.maxEditableFileSizeKb)
+    }
+
+    @Test
+    fun `editor settings are persisted in snake case YAML`() {
+        AppConfig.updateField("editor.maxSyntaxHighlightFileSizeKb", 1_024)
+
+        val yaml = Files.readString(AskimoHome.base().resolve("askimo.yml"))
+        assertTrue(yaml.contains("editor:"))
+        assertTrue(yaml.contains("max_syntax_highlight_file_size_kb: 1024"))
+    }
+
+    @Test
     fun `YAML round-trip preserves timeout values after updateField`() {
         AppConfig.updateField("models.requestTimeoutInSeconds", "120")
         assertEquals(120L, AppConfig.models.requestTimeoutInSeconds)

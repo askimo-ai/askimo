@@ -5,6 +5,9 @@
 package io.askimo.ui.agent
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,13 +42,24 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -60,11 +74,13 @@ import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.agent.repository.SkillRepository
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.preferences.ApplicationPreferences
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.TooltipPlacement
+import io.askimo.ui.common.ui.focusRequesterAutoFocus
 import io.askimo.ui.common.ui.themedTooltip
 import kotlinx.coroutines.launch
 import java.awt.Cursor
@@ -118,6 +134,147 @@ fun agentsView(
         var hasActiveConversation by remember { mutableStateOf(false) }
         var newConversationRequestKey by remember { mutableStateOf(0) }
         var agentSkillCount by remember { mutableStateOf(0) }
+        var editorCursor by remember { mutableStateOf<AgentEditorCursor?>(null) }
+        var agentRunStatus by remember { mutableStateOf<AgentFooterRunStatus?>(null) }
+        var isTabSwitcherVisible by remember(currentWorkspace.path) { mutableStateOf(false) }
+        var tabSwitcherPaths by remember(currentWorkspace.path) { mutableStateOf(emptyList<String>()) }
+        var tabSwitcherIndex by remember(currentWorkspace.path) { mutableIntStateOf(0) }
+        var isQuickFileOpenVisible by remember(currentWorkspace.path) { mutableStateOf(false) }
+        val agentViewFocusRequester = remember { FocusRequester() }
+        var agentViewHasFocus by remember { mutableStateOf(false) }
+        LaunchedEffect(isQuickFileOpenVisible, isTabSwitcherVisible) {
+            if (!isQuickFileOpenVisible && !isTabSwitcherVisible && !agentViewHasFocus) {
+                runCatching { agentViewFocusRequester.requestFocus() }
+            }
+        }
+
+        agentFooterContent(
+            activePath = tabs.activePath,
+            cursor = editorCursor,
+            runStatus = agentRunStatus,
+        )
+
+        fun selectAgentTab(path: String) {
+            scope.launch {
+                val activePath = AgentWorkspaceTabSessions.get(currentWorkspace.path).activePath
+                if (activePath != null && activePath != path) {
+                    if (AgentWorkspaceDocumentSessions.get(activePath).saveNow() != AgentWorkspaceSaveResult.SAVED) {
+                        return@launch
+                    }
+                }
+                updateTabs(AgentWorkspaceTabSessions.get(currentWorkspace.path).select(path))
+            }
+        }
+
+        fun closeActiveAgentTab() {
+            val path = tabs.activePath ?: return
+            scope.launch {
+                if (AgentWorkspaceDocumentSessions.get(path).saveNow() != AgentWorkspaceSaveResult.SAVED) {
+                    return@launch
+                }
+                AgentWorkspaceDocumentSessions.remove(path)
+                updateTabs(AgentWorkspaceTabSessions.get(currentWorkspace.path).close(path))
+            }
+        }
+
+        fun reopenClosedAgentTab() {
+            val path = tabs.closedPaths.firstOrNull() ?: return
+            scope.launch {
+                val activePath = AgentWorkspaceTabSessions.get(currentWorkspace.path).activePath
+                if (activePath != null && AgentWorkspaceDocumentSessions.get(activePath).saveNow() != AgentWorkspaceSaveResult.SAVED) {
+                    return@launch
+                }
+                updateTabs(AgentWorkspaceTabSessions.get(currentWorkspace.path).reopenLastClosed())
+            }
+        }
+
+        fun moveTabSwitcher(direction: Int): Boolean {
+            if (!isTabSwitcherVisible) {
+                val recentPaths = tabs.recentFirstPaths()
+                if (recentPaths.size < 2) return false
+                tabSwitcherPaths = recentPaths
+                val currentIndex = recentPaths.indexOf(tabs.activePath).coerceAtLeast(0)
+                tabSwitcherIndex = (currentIndex + direction + recentPaths.size) % recentPaths.size
+                isTabSwitcherVisible = true
+            } else if (tabSwitcherPaths.isNotEmpty()) {
+                tabSwitcherIndex = (tabSwitcherIndex + direction + tabSwitcherPaths.size) % tabSwitcherPaths.size
+            }
+            return isTabSwitcherVisible
+        }
+
+        fun commitTabSwitcher() {
+            val selectedPath = tabSwitcherPaths.getOrNull(tabSwitcherIndex)
+            isTabSwitcherVisible = false
+            if (selectedPath != null) selectAgentTab(selectedPath)
+        }
+
+        fun handleAgentTabShortcut(event: KeyEvent): Boolean {
+            val shortcut = KeyMapManager.handleKeyEvent(event)
+            when (shortcut) {
+                KeyMapManager.AppShortcut.OPEN_AGENT_FILE -> {
+                    isTabSwitcherVisible = false
+                    isQuickFileOpenVisible = true
+                    return true
+                }
+
+                KeyMapManager.AppShortcut.NEXT_AGENT_TAB -> return moveTabSwitcher(1)
+
+                KeyMapManager.AppShortcut.PREVIOUS_AGENT_TAB -> return moveTabSwitcher(-1)
+
+                KeyMapManager.AppShortcut.CLOSE_AGENT_TAB -> {
+                    closeActiveAgentTab()
+                    return true
+                }
+
+                KeyMapManager.AppShortcut.REOPEN_CLOSED_AGENT_TAB -> {
+                    reopenClosedAgentTab()
+                    return true
+                }
+
+                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_1,
+                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_2,
+                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_3,
+                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_4,
+                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_5,
+                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_6,
+                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_7,
+                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_8,
+                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_9,
+                -> {
+                    val index = when (shortcut) {
+                        KeyMapManager.AppShortcut.SELECT_AGENT_TAB_1 -> 0
+                        KeyMapManager.AppShortcut.SELECT_AGENT_TAB_2 -> 1
+                        KeyMapManager.AppShortcut.SELECT_AGENT_TAB_3 -> 2
+                        KeyMapManager.AppShortcut.SELECT_AGENT_TAB_4 -> 3
+                        KeyMapManager.AppShortcut.SELECT_AGENT_TAB_5 -> 4
+                        KeyMapManager.AppShortcut.SELECT_AGENT_TAB_6 -> 5
+                        KeyMapManager.AppShortcut.SELECT_AGENT_TAB_7 -> 6
+                        KeyMapManager.AppShortcut.SELECT_AGENT_TAB_8 -> 7
+                        else -> 8
+                    }
+                    tabs.paths.getOrNull(index)?.let(::selectAgentTab)
+                    return true
+                }
+
+                else -> Unit
+            }
+
+            if (isTabSwitcherVisible) {
+                if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                    isTabSwitcherVisible = false
+                    return true
+                }
+                if (event.type == KeyEventType.KeyDown && event.key == Key.Enter) {
+                    commitTabSwitcher()
+                    return true
+                }
+                if (event.type == KeyEventType.KeyUp && !event.isCtrlPressed) {
+                    commitTabSwitcher()
+                    return true
+                }
+            }
+            return false
+        }
 
         LaunchedEffect(viewModel.historyRefreshKey) {
             if (viewModel.historyRefreshKey > 0) {
@@ -126,52 +283,68 @@ fun agentsView(
             }
         }
 
-        val isEditorOpen = tabs.paths.isNotEmpty()
         val visibleWorkspaceWidth = if (isWorkspaceExpanded) workspacePanelWidth else 56.dp
         val maxChatWidth = (maxWidth - visibleWorkspaceWidth - 284.dp).coerceAtLeast(320.dp)
         val visibleChatWidth = chatPanelWidth.coerceAtMost(maxChatWidth)
 
-        Column(modifier = Modifier.fillMaxSize()) {
-            agentsPageHeader(
-                onBack = onBack,
-                onNavigateToSkillsSettings = onNavigateToSkillsSettings,
-                hasActiveConversation = hasActiveConversation,
-                onNewChat = { newConversationRequestKey++ },
-            )
-            HorizontalDivider(color = AppColors.codeBlockBorderColor())
-
-            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                agenticWorkspacePanel(
-                    workDir = workDir,
-                    workDirRefreshKey = viewModel.historyRefreshKey,
-                    panelWidth = workspacePanelWidth,
-                    isExpanded = isWorkspaceExpanded,
-                    activePath = tabs.activePath,
-                    onExpandedChange = { expanded ->
-                        isWorkspaceExpanded = expanded
-                        ApplicationPreferences.setAgentWorkspacePanelExpanded(expanded)
-                    },
-                    onPanelWidthChange = { delta ->
-                        workspacePanelWidth = (workspacePanelWidth + delta).coerceIn(180.dp, 480.dp)
-                    },
-                    onPanelWidthChangeEnd = {
-                        ApplicationPreferences.setAgentWorkspacePanelWidth(workspacePanelWidth.value.toInt())
-                    },
-                    onWorkDirChanged = { viewModel.selectWorkspace(it) },
-                    onOpenFile = { updateTabs(tabs.open(it)) },
-                    onFileRenamed = { oldFile, newFile ->
-                        scope.launch {
-                            AgentWorkspaceDocumentSessions.rename(oldFile.path, newFile.path)
-                            updateTabs(tabs.rename(oldFile.path, newFile))
-                        }
-                    },
-                    onFileDeleted = { file ->
-                        AgentWorkspaceDocumentSessions.removeAtOrBelow(file.path)
-                        updateTabs(tabs.closeAtOrBelow(file.path))
-                    },
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent(::handleAgentTabShortcut)
+                // Agent shortcuts only fire while focus is inside this view. Reclaim focus on any
+                // press when nothing inside holds it (e.g. after clicking the file tree or after
+                // the focused editor was disposed), without stealing it from focused children.
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        if (!agentViewHasFocus) runCatching { agentViewFocusRequester.requestFocus() }
+                    }
+                }
+                .onFocusChanged { agentViewHasFocus = it.hasFocus }
+                .focusRequesterAutoFocus(agentViewFocusRequester)
+                .focusable(),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                agentsPageHeader(
+                    onBack = onBack,
+                    onNavigateToSkillsSettings = onNavigateToSkillsSettings,
+                    hasActiveConversation = hasActiveConversation,
+                    onNewChat = { newConversationRequestKey++ },
                 )
+                HorizontalDivider(color = AppColors.codeBlockBorderColor())
 
-                if (isEditorOpen) {
+                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    agenticWorkspacePanel(
+                        workDir = workDir,
+                        workDirRefreshKey = viewModel.historyRefreshKey,
+                        panelWidth = workspacePanelWidth,
+                        isExpanded = isWorkspaceExpanded,
+                        activePath = tabs.activePath,
+                        onExpandedChange = { expanded ->
+                            isWorkspaceExpanded = expanded
+                            ApplicationPreferences.setAgentWorkspacePanelExpanded(expanded)
+                        },
+                        onPanelWidthChange = { delta ->
+                            workspacePanelWidth = (workspacePanelWidth + delta).coerceIn(180.dp, 480.dp)
+                        },
+                        onPanelWidthChangeEnd = {
+                            ApplicationPreferences.setAgentWorkspacePanelWidth(workspacePanelWidth.value.toInt())
+                        },
+                        onWorkDirChanged = { viewModel.selectWorkspace(it) },
+                        onOpenFile = { updateTabs(tabs.open(it)) },
+                        onQuickOpenFile = { isQuickFileOpenVisible = true },
+                        onFileRenamed = { oldFile, newFile ->
+                            scope.launch {
+                                AgentWorkspaceDocumentSessions.rename(oldFile.path, newFile.path)
+                                updateTabs(tabs.rename(oldFile.path, newFile))
+                            }
+                        },
+                        onFileDeleted = { file ->
+                            AgentWorkspaceDocumentSessions.removeAtOrBelow(file.path)
+                            updateTabs(tabs.closeAtOrBelow(file.path))
+                        },
+                    )
+
                     Box(
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     ) {
@@ -183,6 +356,7 @@ fun agentsView(
                             onCloseOthers = { updateTabs(tabs.closeOthers(it)) },
                             onCloseToRight = { updateTabs(tabs.closeToRight(it)) },
                             onCloseAll = { updateTabs(tabs.closeAll()) },
+                            onCursorChange = { editorCursor = it },
                         )
                     }
                     agentResizeHandle(
@@ -193,36 +367,57 @@ fun agentsView(
                             ApplicationPreferences.setAgentChatPanelWidth(chatPanelWidth.value.toInt())
                         },
                     )
-                }
 
-                Box(
-                    modifier = if (isEditorOpen) {
-                        Modifier.width(visibleChatWidth).fillMaxHeight()
-                    } else {
-                        Modifier.weight(1f).fillMaxHeight()
-                    },
-                ) {
-                    agenticContent(
-                        skills = skills,
-                        workspace = currentWorkspace,
-                        onNavigateToSkillsSettings = onNavigateToSkillsSettings,
-                        preloadRecord = viewModel.pendingHistoryRecord,
-                        onPreloadConsumed = { viewModel.consumePendingHistoryRecord() },
-                        runHistory = viewModel.runHistory,
-                        onSelectHistoryRecord = { viewModel.selectHistoryRecord(it) },
-                        onDeleteHistoryRecord = { viewModel.deleteHistoryRecord(it) },
-                        newConversationRequestKey = newConversationRequestKey,
-                        onConversationStateChanged = { hasActiveConversation = it },
-                        onAgentSkillCountChanged = { agentSkillCount = it },
-                        homeHeader = {
-                            agentsHomeHeader(
-                                skills = skills,
-                                agentSkillCount = agentSkillCount,
-                                onNavigateToSkillsSettings = onNavigateToSkillsSettings,
-                            )
-                        },
-                    )
+                    Box(
+                        modifier = Modifier.width(visibleChatWidth).fillMaxHeight(),
+                    ) {
+                        agenticContent(
+                            skills = skills,
+                            workspace = currentWorkspace,
+                            onNavigateToSkillsSettings = onNavigateToSkillsSettings,
+                            preloadRecord = viewModel.pendingHistoryRecord,
+                            onPreloadConsumed = { viewModel.consumePendingHistoryRecord() },
+                            runHistory = viewModel.runHistory,
+                            onSelectHistoryRecord = { viewModel.selectHistoryRecord(it) },
+                            onDeleteHistoryRecord = { viewModel.deleteHistoryRecord(it) },
+                            newConversationRequestKey = newConversationRequestKey,
+                            onConversationStateChanged = { hasActiveConversation = it },
+                            onAgentSkillCountChanged = { agentSkillCount = it },
+                            onFooterRunStatusChanged = { agentRunStatus = it },
+                            homeHeader = {
+                                agentsHomeHeader(
+                                    skills = skills,
+                                    agentSkillCount = agentSkillCount,
+                                    onNavigateToSkillsSettings = onNavigateToSkillsSettings,
+                                )
+                            },
+                        )
+                    }
                 }
+            }
+            if (isTabSwitcherVisible) {
+                agentTabSwitcher(
+                    paths = tabSwitcherPaths,
+                    selectedPath = tabSwitcherPaths.getOrNull(tabSwitcherIndex),
+                    workDir = workDir,
+                    onSelect = { path ->
+                        isTabSwitcherVisible = false
+                        selectAgentTab(path)
+                    },
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+            if (isQuickFileOpenVisible) {
+                agentQuickFileOpenDialog(
+                    workDir = workDir,
+                    recentPaths = tabs.recentFirstPaths(),
+                    onDismiss = { isQuickFileOpenVisible = false },
+                    onOpenFile = { file ->
+                        isQuickFileOpenVisible = false
+                        updateTabs(tabs.open(file))
+                    },
+                    modifier = Modifier.align(Alignment.Center),
+                )
             }
         }
     }
@@ -377,6 +572,7 @@ private fun agenticContent(
     newConversationRequestKey: Int,
     onConversationStateChanged: (Boolean) -> Unit,
     onAgentSkillCountChanged: (Int) -> Unit,
+    onFooterRunStatusChanged: (AgentFooterRunStatus) -> Unit,
     homeHeader: @Composable () -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
@@ -392,6 +588,7 @@ private fun agenticContent(
             onDeleteHistoryRecord = onDeleteHistoryRecord,
             onNavigateToSkillsSettings = onNavigateToSkillsSettings,
             onAgentSkillCountChanged = onAgentSkillCountChanged,
+            onFooterRunStatusChanged = onFooterRunStatusChanged,
             homeHeader = homeHeader,
         )
     }
@@ -409,6 +606,7 @@ private fun agenticWorkspacePanel(
     onPanelWidthChangeEnd: () -> Unit,
     onWorkDirChanged: (File) -> Unit,
     onOpenFile: (File) -> Unit,
+    onQuickOpenFile: () -> Unit,
     onFileRenamed: (File, File) -> Unit,
     onFileDeleted: (File) -> Unit,
 ) {
@@ -464,6 +662,7 @@ private fun agenticWorkspacePanel(
                             refreshKey = workDirRefreshKey,
                             onWorkDirChanged = onWorkDirChanged,
                             onOpenFile = onOpenFile,
+                            onQuickOpenFile = onQuickOpenFile,
                             openFilePath = activePath,
                             onFileRenamed = onFileRenamed,
                             onFileDeleted = onFileDeleted,

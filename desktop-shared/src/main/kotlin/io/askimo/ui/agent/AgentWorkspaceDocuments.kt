@@ -4,6 +4,7 @@
  */
 package io.askimo.ui.agent
 
+import io.askimo.core.config.AppConfig
 import io.askimo.core.logging.currentFileLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -32,11 +33,9 @@ import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
-private const val MAX_EDITABLE_FILE_BYTES = 512 * 1024L
-private const val AUTOSAVE_DELAY_MILLIS = 800L
-private const val EXTERNAL_CHANGE_POLL_MILLIS = 1_000L
-
 private val log = currentFileLogger()
+
+private fun configuredMaxEditableFileBytes(): Long = AppConfig.editor.maxEditableFileSizeKb * 1024L
 
 internal data class AgentWorkspaceDocumentState(
     val text: String = "",
@@ -62,6 +61,7 @@ internal class AgentWorkspaceDocumentSession(
     parentScope: CoroutineScope,
 ) {
     private var file = File(path).absoluteFile.normalize()
+    private val maxEditableFileBytes = configuredMaxEditableFileBytes()
     private val lock = Mutex()
     private val job = SupervisorJob(parentScope.coroutineContext[Job])
     private val scope = CoroutineScope(parentScope.coroutineContext + job)
@@ -76,7 +76,7 @@ internal class AgentWorkspaceDocumentSession(
         scope.launch {
             loadInitial()
             while (isActive) {
-                delay(EXTERNAL_CHANGE_POLL_MILLIS)
+                delay(AppConfig.editor.externalChangePollMillis.toLong())
                 checkForExternalChanges()
             }
         }
@@ -101,7 +101,7 @@ internal class AgentWorkspaceDocumentSession(
     suspend fun reloadFromDisk() {
         lock.withLock {
             try {
-                val disk = withContext(Dispatchers.IO) { readDiskSnapshot(file.toPath()) }
+                val disk = withContext(Dispatchers.IO) { readDiskSnapshot(file.toPath(), maxEditableFileBytes) }
                 baseline = disk
                 externalSnapshot = null
                 mutableState.value = AgentWorkspaceDocumentState(
@@ -127,7 +127,7 @@ internal class AgentWorkspaceDocumentSession(
             val newFile = File(newPath).absoluteFile.normalize()
             file = newFile
             try {
-                val disk = withContext(Dispatchers.IO) { readDiskSnapshot(newFile.toPath()) }
+                val disk = withContext(Dispatchers.IO) { readDiskSnapshot(newFile.toPath(), maxEditableFileBytes) }
                 val current = mutableState.value
                 val oldBaseline = baseline
                 if (oldBaseline != null && disk.fingerprint != oldBaseline.fingerprint && current.isDirty) {
@@ -175,7 +175,7 @@ internal class AgentWorkspaceDocumentSession(
         lock.withLock {
             val knownBaseline = baseline ?: return
             try {
-                val disk = withContext(Dispatchers.IO) { readDiskSnapshot(file.toPath()) }
+                val disk = withContext(Dispatchers.IO) { readDiskSnapshot(file.toPath(), maxEditableFileBytes) }
                 if (disk.fingerprint == knownBaseline.fingerprint) return
 
                 val current = mutableState.value
@@ -214,7 +214,7 @@ internal class AgentWorkspaceDocumentSession(
     private suspend fun loadInitial() {
         lock.withLock {
             try {
-                val disk = withContext(Dispatchers.IO) { readDiskSnapshot(file.toPath()) }
+                val disk = withContext(Dispatchers.IO) { readDiskSnapshot(file.toPath(), maxEditableFileBytes) }
                 baseline = disk
                 mutableState.value = AgentWorkspaceDocumentState(
                     text = disk.text.orEmpty(),
@@ -239,7 +239,7 @@ internal class AgentWorkspaceDocumentSession(
             saveJob?.cancel()
             if (!mutableState.value.isDirty || mutableState.value.hasExternalChanges) return
             saveJob = scope.launch {
-                delay(AUTOSAVE_DELAY_MILLIS)
+                delay(AppConfig.editor.autosaveDelayMillis.toLong())
                 synchronized(this@AgentWorkspaceDocumentSession) {
                     saveJob = null
                 }
@@ -259,7 +259,12 @@ internal class AgentWorkspaceDocumentSession(
         try {
             val savedText = beforeSave.text
             val attempt = withContext(Dispatchers.IO) {
-                writeIfUnchanged(file.toPath(), knownBaseline, savedText)
+                writeIfUnchanged(
+                    file.toPath(),
+                    knownBaseline,
+                    savedText,
+                    maxEditableFileBytes,
+                )
             }
             when (attempt) {
                 is WriteAttempt.ChangedOnDisk -> {
@@ -339,6 +344,14 @@ internal object AgentWorkspaceDocumentSessions {
                 if (sessions.remove(key, session)) session.dispose()
             }
     }
+
+    fun invalidateCleanSessions() {
+        sessions.entries
+            .filter { (_, session) -> !session.state.value.isDirty }
+            .forEach { (key, session) ->
+                if (sessions.remove(key, session)) session.dispose()
+            }
+    }
 }
 
 private data class DiskSnapshot(
@@ -353,13 +366,16 @@ private sealed interface WriteAttempt {
     data class ChangedOnDisk(val snapshot: DiskSnapshot) : WriteAttempt
 }
 
-private fun readDiskSnapshot(path: Path): DiskSnapshot {
+private fun readDiskSnapshot(
+    path: Path,
+    maxEditableFileBytes: Long,
+): DiskSnapshot {
     if (!Files.exists(path)) {
         return DiskSnapshot(fingerprint = "missing", text = null, lineEnding = "\n", problem = "File not found")
     }
 
     val size = Files.size(path)
-    if (size > MAX_EDITABLE_FILE_BYTES) {
+    if (size > maxEditableFileBytes) {
         val modified = Files.getLastModifiedTime(path).toString()
         return DiskSnapshot(
             fingerprint = "large:$size:$modified",
@@ -393,8 +409,13 @@ private fun readDiskSnapshot(path: Path): DiskSnapshot {
     return DiskSnapshot(fingerprint, normalizedText, lineEnding)
 }
 
-private fun writeIfUnchanged(path: Path, baseline: DiskSnapshot, text: String): WriteAttempt {
-    val current = readDiskSnapshot(path)
+private fun writeIfUnchanged(
+    path: Path,
+    baseline: DiskSnapshot,
+    text: String,
+    maxEditableFileBytes: Long,
+): WriteAttempt {
+    val current = readDiskSnapshot(path, maxEditableFileBytes)
     if (current.fingerprint != baseline.fingerprint) return WriteAttempt.ChangedOnDisk(current)
 
     val parent = path.parent ?: error("File has no parent directory")
@@ -418,7 +439,7 @@ private fun writeIfUnchanged(path: Path, baseline: DiskSnapshot, text: String): 
         }
         if (permissions != null) Files.setPosixFilePermissions(temporary, permissions)
 
-        val beforeCommit = readDiskSnapshot(path)
+        val beforeCommit = readDiskSnapshot(path, maxEditableFileBytes)
         if (beforeCommit.fingerprint != baseline.fingerprint) return WriteAttempt.ChangedOnDisk(beforeCommit)
 
         try {
@@ -434,7 +455,7 @@ private fun writeIfUnchanged(path: Path, baseline: DiskSnapshot, text: String): 
 
         return WriteAttempt.Saved(
             DiskSnapshot(
-                fingerprint = if (bytes.size > MAX_EDITABLE_FILE_BYTES) {
+                fingerprint = if (bytes.size > maxEditableFileBytes) {
                     "large:${bytes.size}:${Files.getLastModifiedTime(path)}"
                 } else {
                     bytes.sha256()

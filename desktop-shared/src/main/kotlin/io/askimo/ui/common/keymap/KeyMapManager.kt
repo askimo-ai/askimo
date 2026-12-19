@@ -81,6 +81,23 @@ object KeyMapManager {
             requiresShift = true,
         ),
         FOCUS_MESSAGE_LIST("shortcut.focus.message.list", Key.J, requiresPrimaryModifier = true, requiresShift = true),
+
+        // Agent workspace tabs
+        NEXT_AGENT_TAB("shortcut.next.agent.tab", Key.Tab, requiresCtrl = true),
+        PREVIOUS_AGENT_TAB("shortcut.previous.agent.tab", Key.Tab, requiresCtrl = true, requiresShift = true),
+        CLOSE_AGENT_TAB("shortcut.close.agent.tab", Key.W, requiresPrimaryModifier = true),
+        REOPEN_CLOSED_AGENT_TAB("shortcut.reopen.closed.agent.tab", Key.W, requiresPrimaryModifier = true, requiresShift = true),
+        TOGGLE_MARKDOWN_PREVIEW("shortcut.toggle.markdown.preview", Key.V, requiresPrimaryModifier = true, requiresShift = true),
+        SELECT_AGENT_TAB_1("shortcut.select.agent.tab", Key.One, requiresAlt = true),
+        SELECT_AGENT_TAB_2("shortcut.select.agent.tab", Key.Two, requiresAlt = true),
+        SELECT_AGENT_TAB_3("shortcut.select.agent.tab", Key.Three, requiresAlt = true),
+        SELECT_AGENT_TAB_4("shortcut.select.agent.tab", Key.Four, requiresAlt = true),
+        SELECT_AGENT_TAB_5("shortcut.select.agent.tab", Key.Five, requiresAlt = true),
+        SELECT_AGENT_TAB_6("shortcut.select.agent.tab", Key.Six, requiresAlt = true),
+        SELECT_AGENT_TAB_7("shortcut.select.agent.tab", Key.Seven, requiresAlt = true),
+        SELECT_AGENT_TAB_8("shortcut.select.agent.tab", Key.Eight, requiresAlt = true),
+        SELECT_AGENT_TAB_9("shortcut.select.agent.tab", Key.Nine, requiresAlt = true),
+        OPEN_AGENT_FILE("shortcut.quick.open.agent.file", Key.O, requiresPrimaryModifier = true),
         ;
 
         /**
@@ -160,6 +177,23 @@ object KeyMapManager {
             AppShortcut.NEW_LINE,
             AppShortcut.TOGGLE_LAST_RESPONSE_PLAYBACK,
             AppShortcut.FOCUS_MESSAGE_LIST,
+        ),
+        LocalizationManager.getString("shortcut.category.agent") to listOf(
+            AppShortcut.NEXT_AGENT_TAB,
+            AppShortcut.PREVIOUS_AGENT_TAB,
+            AppShortcut.CLOSE_AGENT_TAB,
+            AppShortcut.REOPEN_CLOSED_AGENT_TAB,
+            AppShortcut.TOGGLE_MARKDOWN_PREVIEW,
+            AppShortcut.OPEN_AGENT_FILE,
+            AppShortcut.SELECT_AGENT_TAB_1,
+            AppShortcut.SELECT_AGENT_TAB_2,
+            AppShortcut.SELECT_AGENT_TAB_3,
+            AppShortcut.SELECT_AGENT_TAB_4,
+            AppShortcut.SELECT_AGENT_TAB_5,
+            AppShortcut.SELECT_AGENT_TAB_6,
+            AppShortcut.SELECT_AGENT_TAB_7,
+            AppShortcut.SELECT_AGENT_TAB_8,
+            AppShortcut.SELECT_AGENT_TAB_9,
         ),
     )
 }

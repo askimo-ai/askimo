@@ -96,6 +96,22 @@ class KeyMapManagerTest {
     }
 
     @Test
+    fun `Ctrl+Shift+V matches TOGGLE_MARKDOWN_PREVIEW`() {
+        assertEquals(
+            KeyMapManager.AppShortcut.TOGGLE_MARKDOWN_PREVIEW,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.V, ctrl = true, shift = true)),
+        )
+    }
+
+    @Test
+    fun `Ctrl+O matches OPEN_AGENT_FILE`() {
+        assertEquals(
+            KeyMapManager.AppShortcut.OPEN_AGENT_FILE,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.O, ctrl = true)),
+        )
+    }
+
+    @Test
     fun `Ctrl+Shift+F matches GLOBAL_SEARCH`() {
         assertEquals(
             KeyMapManager.AppShortcut.GLOBAL_SEARCH,
@@ -169,6 +185,34 @@ class KeyMapManagerTest {
         assertEquals(
             KeyMapManager.AppShortcut.TOGGLE_LAST_RESPONSE_PLAYBACK,
             KeyMapManager.handleKeyEvent(keyEvent(Key.L, ctrl = true, shift = true)),
+        )
+    }
+
+    @Test
+    fun `Ctrl+Tab and Ctrl+Shift+Tab match Agent tab navigation`() {
+        assertEquals(
+            KeyMapManager.AppShortcut.NEXT_AGENT_TAB,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.Tab, ctrl = true)),
+        )
+        assertEquals(
+            KeyMapManager.AppShortcut.PREVIOUS_AGENT_TAB,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.Tab, ctrl = true, shift = true)),
+        )
+    }
+
+    @Test
+    fun `Agent tab close and jump shortcuts match their modifiers`() {
+        assertEquals(
+            KeyMapManager.AppShortcut.CLOSE_AGENT_TAB,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.W, ctrl = true)),
+        )
+        assertEquals(
+            KeyMapManager.AppShortcut.REOPEN_CLOSED_AGENT_TAB,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.W, ctrl = true, shift = true)),
+        )
+        assertEquals(
+            KeyMapManager.AppShortcut.SELECT_AGENT_TAB_1,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.One, alt = true)),
         )
     }
 

@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -115,7 +116,7 @@ import org.koin.core.context.GlobalContext
 import java.io.File
 
 @Composable
-private fun agentReadinessDotColor(state: AgentReadiness?): Color = when (state) {
+internal fun agentReadinessDotColor(state: AgentReadiness?): Color = when (state) {
     AgentReadiness.READY -> MaterialTheme.colorScheme.tertiary
     AgentReadiness.NEEDS_SETUP -> MaterialTheme.colorScheme.secondary
     AgentReadiness.NOT_INSTALLED, null -> AppColors.surfaceColor(AppColors.Elevation.RECESSED)
@@ -139,6 +140,7 @@ internal fun agenticRunArea(
     onDeleteHistoryRecord: (AgentRunRecord) -> Unit = {},
     onNavigateToSkillsSettings: () -> Unit = {},
     onAgentSkillCountChanged: (Int) -> Unit = {},
+    onFooterRunStatusChanged: (AgentFooterRunStatus) -> Unit = {},
     homeHeader: (@Composable () -> Unit)? = null,
 ) {
     // Get or create ViewModel from global manager (persists across navigation)
@@ -146,6 +148,17 @@ internal fun agenticRunArea(
         AgentRunManager.getOrCreateAgentRunViewModel(
             workspace = workspace,
             skills = skills,
+        )
+    }
+    SideEffect {
+        val selectedAgent = viewModel.selectedAgentRaw
+        onFooterRunStatusChanged(
+            AgentFooterRunStatus(
+                agentName = selectedAgent?.name,
+                readiness = selectedAgent?.id?.let(viewModel.agentStateMap::get),
+                isRunning = viewModel.isRunning,
+                elapsedSeconds = viewModel.elapsedSeconds,
+            ),
         )
     }
     LaunchedEffect(viewModel, skills, viewModel.selectedAgentId) {

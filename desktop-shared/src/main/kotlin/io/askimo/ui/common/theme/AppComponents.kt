@@ -1044,6 +1044,7 @@ object AppComponents {
         labelStyle: TextStyle = AppTextStyles.body,
         hintStyle: TextStyle = AppTextStyles.caption,
         colors: TextFieldColors = AppColors.outlinedTextFieldColors(),
+        maxValue: Int = Int.MAX_VALUE,
     ) {
         var lastValidValue by remember { mutableStateOf(value) }
         var textValue by remember { mutableStateOf(LocalizationManager.formatNumber(value)) }
@@ -1078,7 +1079,7 @@ object AppComponents {
                             textValue = lastValidValue.toString()
                         } else {
                             isEditing = false
-                            textValue.toIntOrNull()?.takeIf { it >= minValue }?.let { validInt ->
+                            textValue.toIntOrNull()?.takeIf { it in minValue..maxValue }?.let { validInt ->
                                 if (validInt != lastValidValue) {
                                     lastValidValue = validInt
                                     onValueChange(validInt)
@@ -1092,7 +1093,7 @@ object AppComponents {
                     },
                 textStyle = AppTextStyles.body,
                 singleLine = true,
-                isError = isEditing && (parsedValue == null || parsedValue < minValue),
+                isError = isEditing && (parsedValue == null || parsedValue !in minValue..maxValue),
                 trailingIcon = { savedIndicator(showSavedIndicator) },
                 colors = colors,
             )
