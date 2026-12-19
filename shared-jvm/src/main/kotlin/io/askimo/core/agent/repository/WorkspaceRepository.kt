@@ -99,4 +99,13 @@ class WorkspaceRepository internal constructor(
         queries.deleteWorkspaceById(id)
         log.debug("Removed workspace reference '{}'", id)
     }
+
+    /** Removes a workspace and its run history atomically; the underlying folder is not deleted. */
+    fun deleteWithHistory(id: String) {
+        db.transaction {
+            db.agentRunHistoryQueries.deleteByWorkspaceId(id)
+            queries.deleteWorkspaceById(id)
+        }
+        log.debug("Removed workspace '{}' and its run history", id)
+    }
 }
