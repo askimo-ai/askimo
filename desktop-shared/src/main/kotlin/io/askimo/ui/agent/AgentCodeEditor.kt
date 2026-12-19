@@ -4,6 +4,8 @@
  */
 package io.askimo.ui.agent
 
+import androidx.compose.foundation.ContextMenuDataProvider
+import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
@@ -112,6 +114,7 @@ internal fun agentCodeEditor(
     openSearchRequestId: Int = 0,
     onSearchRequestHandled: () -> Unit = {},
     onCursorChange: (AgentEditorCursor?) -> Unit = {},
+    onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val document by session.state.collectAsState()
@@ -138,6 +141,7 @@ internal fun agentCodeEditor(
             openSearchRequestId = openSearchRequestId,
             onSearchRequestHandled = onSearchRequestHandled,
             onCursorChange = onCursorChange,
+            onAddSelectionToAgent = onAddSelectionToAgent,
             modifier = modifier,
         )
     }
@@ -162,6 +166,7 @@ private fun editableDocument(
     openSearchRequestId: Int,
     onSearchRequestHandled: () -> Unit,
     onCursorChange: (AgentEditorCursor?) -> Unit,
+    onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)?,
     modifier: Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -186,7 +191,23 @@ private fun editableDocument(
     val editorHorizontalStartPaddingPx = with(density) { Spacing.small.toPx() }
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
 
-    LaunchedEffect(path, editorValue.text, editorValue.selection.start) {
+    fun currentSelection(): AgentEditorSelection? = editorSelectionOf(
+        path = path,
+        text = editorValue.text,
+        start = editorValue.selection.start,
+        end = editorValue.selection.end,
+    )
+
+    val addSelectionLabel = "${stringResource("agents.attach.selection.add")} (${KeyMapManager.AppShortcut.ADD_SELECTION_TO_AGENT.getDisplayString()})"
+
+    fun addSelectionToAgent(): Boolean {
+        val callback = onAddSelectionToAgent ?: return false
+        val selection = currentSelection() ?: return false
+        callback(selection)
+        return true
+    }
+
+    LaunchedEffect(path, editorValue.text, editorValue.selection) {
         val offset = editorValue.selection.start.coerceIn(0, editorValue.text.length)
         val lineStarts = lineStartOffsets(editorValue.text)
         val lineIndex = logicalLineAt(lineStarts, offset).coerceIn(0, lineStarts.lastIndex)
@@ -195,6 +216,7 @@ private fun editableDocument(
                 path = path,
                 line = lineIndex + 1,
                 column = offset - lineStarts[lineIndex] + 1,
+                selection = currentSelection(),
             ),
         )
     }
@@ -632,68 +654,81 @@ private fun editableDocument(
                                 },
                         )
 
-                        BasicTextField(
-                            value = editorValue,
-                            onValueChange = { value ->
-                                if (value.text != editorValue.text) {
-                                    val now = System.currentTimeMillis()
-                                    if (now - lastEditTime > editorConfig.undoGroupingMillis.toLong()) {
-                                        undoHistory = undoHistory.appendSnapshot(
-                                            editorValue.text,
-                                            editorConfig.undoHistoryLimit,
-                                            editorConfig.undoHistoryMaxChars,
-                                        )
-                                    }
-                                    lastEditTime = now
-                                    redoHistory = emptyList()
-                                    currentSearchMatchIndex = 0
+                        ContextMenuDataProvider(
+                            items = {
+                                if (onAddSelectionToAgent != null && currentSelection() != null) {
+                                    listOf(ContextMenuItem(addSelectionLabel) { addSelectionToAgent() })
+                                } else {
+                                    emptyList()
                                 }
-                                editorValue = value
-                                session.updateText(value.text)
                             },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .verticalScroll(scrollState)
-                                .horizontalScroll(horizontalScrollState)
-                                .padding(
-                                    start = Spacing.small,
-                                    end = Spacing.medium,
-                                    top = EDITOR_VERTICAL_PADDING,
-                                    bottom = EDITOR_VERTICAL_PADDING,
-                                )
-                                .focusRequester(editorFocusRequester)
-                                .onPreviewKeyEvent { event ->
-                                    val hasShortcutModifier = event.isCtrlPressed || event.isMetaPressed
-                                    if (event.type != KeyEventType.KeyDown || !hasShortcutModifier) {
-                                        false
-                                    } else {
-                                        when {
-                                            event.key == Key.Z && event.isShiftPressed -> {
-                                                redo()
-                                                true
-                                            }
-
-                                            event.key == Key.Z -> {
-                                                undo()
-                                                true
-                                            }
-
-                                            event.key == Key.Y -> {
-                                                redo()
-                                                true
-                                            }
-
-                                            else -> false
+                        ) {
+                            BasicTextField(
+                                value = editorValue,
+                                onValueChange = { value ->
+                                    if (value.text != editorValue.text) {
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastEditTime > editorConfig.undoGroupingMillis.toLong()) {
+                                            undoHistory = undoHistory.appendSnapshot(
+                                                editorValue.text,
+                                                editorConfig.undoHistoryLimit,
+                                                editorConfig.undoHistoryMaxChars,
+                                            )
                                         }
+                                        lastEditTime = now
+                                        redoHistory = emptyList()
+                                        currentSearchMatchIndex = 0
                                     }
+                                    editorValue = value
+                                    session.updateText(value.text)
                                 },
-                            textStyle = editorTextStyle,
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            visualTransformation = visualTransformation,
-                            maxLines = Int.MAX_VALUE,
-                            onTextLayout = { textLayout = it },
-                        )
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .verticalScroll(scrollState)
+                                    .horizontalScroll(horizontalScrollState)
+                                    .padding(
+                                        start = Spacing.small,
+                                        end = Spacing.medium,
+                                        top = EDITOR_VERTICAL_PADDING,
+                                        bottom = EDITOR_VERTICAL_PADDING,
+                                    )
+                                    .focusRequester(editorFocusRequester)
+                                    .onPreviewKeyEvent { event ->
+                                        val hasShortcutModifier = event.isCtrlPressed || event.isMetaPressed
+                                        if (event.type != KeyEventType.KeyDown || !hasShortcutModifier) {
+                                            false
+                                        } else {
+                                            when {
+                                                event.key == Key.Z && event.isShiftPressed -> {
+                                                    redo()
+                                                    true
+                                                }
+
+                                                event.key == Key.Z -> {
+                                                    undo()
+                                                    true
+                                                }
+
+                                                event.key == Key.Y -> {
+                                                    redo()
+                                                    true
+                                                }
+
+                                                KeyMapManager.AppShortcut.ADD_SELECTION_TO_AGENT.matches(event) ->
+                                                    addSelectionToAgent()
+
+                                                else -> false
+                                            }
+                                        }
+                                    },
+                                textStyle = editorTextStyle,
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                visualTransformation = visualTransformation,
+                                maxLines = Int.MAX_VALUE,
+                                onTextLayout = { textLayout = it },
+                            )
+                        }
                         VerticalScrollbar(
                             adapter = rememberScrollbarAdapter(scrollState),
                             modifier = Modifier.fillMaxHeight().width(6.dp),

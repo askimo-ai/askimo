@@ -804,6 +804,7 @@ object AppComponents {
         sectionSpacing: Dp = dialogSectionSpacing,
         onCloseRequest: (() -> Unit)? = null,
         listState: LazyListState = rememberLazyListState(),
+        itemSpacing: Dp = sectionSpacing,
         title: @Composable (() -> Unit)? = null,
         stickyHeader: (@Composable ColumnScope.() -> Unit)? = null,
         content: LazyListScope.() -> Unit,
@@ -855,7 +856,7 @@ object AppComponents {
                                         .padding(horizontal = contentPadding)
                                         .padding(end = dialogScrollbarPadding)
                                         .padding(vertical = sectionSpacing),
-                                    verticalArrangement = Arrangement.spacedBy(sectionSpacing),
+                                    verticalArrangement = Arrangement.spacedBy(itemSpacing),
                                     content = content,
                                 )
 

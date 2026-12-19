@@ -11,6 +11,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import io.askimo.core.agent.AgentApprovalEffect
 import io.askimo.core.agent.AgentApprovalRequest
 import io.askimo.core.agent.AgentAttachmentPrompt
+import io.askimo.core.agent.AgentAuthenticationRequiredException
 import io.askimo.core.agent.AgentCancelledException
 import io.askimo.core.agent.AgentReadiness
 import io.askimo.core.agent.AgentSlashEntry
@@ -39,6 +40,8 @@ import io.askimo.core.context.AppContext
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.AgentRunTitleUpdatedEvent
+import io.askimo.core.event.user.AgentFailureEvent
+import io.askimo.core.event.user.AgentFailureOperation
 import io.askimo.core.logging.currentFileLogger
 import io.askimo.ui.common.OrderedEventQueue
 import io.askimo.ui.common.preferences.ApplicationPreferences
@@ -185,7 +188,9 @@ internal class AgentRunViewModel(
 
     /** Resolved selected agent; falls back to the first ready one if the saved pref is unavailable. */
     val selectedAgent: ExternalAgent?
-        get() = allAgents.firstOrNull { it.id == selectedAgentId && agentStateMap[it.id] == AgentReadiness.READY }
+        get() = allAgents.firstOrNull {
+            it.id == selectedAgentId && agentStateMap[it.id] != AgentReadiness.NOT_INSTALLED
+        }
             ?: allAgents.firstOrNull { agentStateMap[it.id] == AgentReadiness.READY }
 
     /** The raw selected agent (or the first available one), regardless of readiness — used for setup hints. */
@@ -287,16 +292,23 @@ internal class AgentRunViewModel(
                             slashEntriesSkillsSignature = signature
                             slashEntriesUpdatedAtMillis = System.currentTimeMillis()
                             slashDiscoveryError = null
+                            markAgentReady(agent)
                         }
                     },
                     onFailure = { error ->
                         log.warn("Could not discover slash entries for agent {}: {}", agent.id, error.message, error)
-                        if (generation == slashDiscoveryGeneration.get()) slashDiscoveryError = error.message
+                        if (generation == slashDiscoveryGeneration.get()) {
+                            slashDiscoveryError = error.message
+                            notifyAgentFailure(agent, AgentFailureOperation.SLASH_DISCOVERY, error)
+                        }
                     },
                 )
             } catch (error: Exception) {
                 log.warn("Could not discover slash entries for agent {}: {}", agent.id, error.message, error)
-                if (generation == slashDiscoveryGeneration.get()) slashDiscoveryError = error.message
+                if (generation == slashDiscoveryGeneration.get()) {
+                    slashDiscoveryError = error.message
+                    notifyAgentFailure(agent, AgentFailureOperation.SLASH_DISCOVERY, error)
+                }
             } finally {
                 materialized.asReversed().forEach { handle ->
                     runCatching { handle.close() }
@@ -305,6 +317,28 @@ internal class AgentRunViewModel(
                 if (generation == slashDiscoveryGeneration.get()) isLoadingSlashEntries = false
             }
         }
+    }
+
+    private fun markAgentReady(agent: ExternalAgent) {
+        agentStateMap = agentStateMap + (agent.id to agent.readiness)
+    }
+
+    private fun notifyAgentFailure(agent: ExternalAgent, operation: AgentFailureOperation, error: Throwable) {
+        val authenticationRequired = error.isAuthenticationRequired()
+        if (authenticationRequired) {
+            agentStateMap = agentStateMap + (agent.id to AgentReadiness.NEEDS_SETUP)
+        }
+        EventBus.post(
+            AgentFailureEvent(
+                agentId = agent.id,
+                agentName = agent.name,
+                operation = operation,
+                errorMessage = error.message ?: agent.name,
+                authenticationRequired = authenticationRequired,
+                configurationHint = agent.configurationHint.takeIf { authenticationRequired },
+                configurationCommand = agent.configurationCommand.takeIf { authenticationRequired },
+            ),
+        )
     }
 
     /**
@@ -324,6 +358,8 @@ internal class AgentRunViewModel(
 
     var draftInput by mutableStateOf(TextFieldValue(""))
     private var lastHandledNewConversationRequestKey = 0
+    val lastHandledConversationRequestKey: Int
+        get() = lastHandledNewConversationRequestKey
 
     fun shouldHandleNewConversationRequest(requestKey: Int): Boolean {
         if (requestKey <= lastHandledNewConversationRequestKey) return false
@@ -899,6 +935,11 @@ internal class AgentRunViewModel(
             // below — no race with a separately-launched coroutine.
             val exception = result.exceptionOrNull()
             val isCancelled = exception is AgentCancelledException
+            if (exception != null && !isCancelled) {
+                notifyAgentFailure(agent, AgentFailureOperation.RUN, exception)
+            } else if (result.isSuccess) {
+                markAgentReady(agent)
+            }
             // A cancellation is a deliberate user action, not a failure — never surface it via
             // the same error path a genuine failure would take.
             val errorText = exception?.message?.takeIf { !isCancelled }
@@ -921,6 +962,7 @@ internal class AgentRunViewModel(
                 completeRunningTools()
                 timeline
             }
+
             // Only clear these if no newer turn has already claimed them — bumpTurnId() means
             // a new turn started in the (now closed) window after `isRunning = false` above,
             // and unconditionally nulling here would null *that* turn's active agent/job and
@@ -1069,4 +1111,24 @@ internal class AgentRunViewModel(
         const val SLASH_ENTRIES_CACHE_MS = 60_000L
         const val SLASH_DISCOVERY_RETRY_MS = 5_000L
     }
+}
+
+internal fun Throwable.isAuthenticationRequired(): Boolean {
+    val seen = mutableSetOf<Throwable>()
+    var current: Throwable? = this
+    while (current != null && seen.add(current)) {
+        if (current is AgentAuthenticationRequiredException) return true
+        val message = current.message.orEmpty()
+        if (
+            message.contains("authentication required", ignoreCase = true) ||
+            message.contains("not authenticated", ignoreCase = true) ||
+            message.contains("not logged in", ignoreCase = true) ||
+            message.contains("please log in", ignoreCase = true) ||
+            message.contains("please login", ignoreCase = true)
+        ) {
+            return true
+        }
+        current = current.cause
+    }
+    return false
 }

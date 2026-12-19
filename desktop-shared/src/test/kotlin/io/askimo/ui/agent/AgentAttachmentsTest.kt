@@ -174,4 +174,41 @@ class AgentAttachmentsTest {
         assertTrue(deselected.selectedAttachments.isEmpty())
         assertTrue(updatedAttachments.isEmpty)
     }
+
+    @Test
+    fun `selection excludes a trailing line it only touches at column one`() {
+        val text = "one\ntwo\nthree\n"
+
+        val selection = editorSelectionOf("f", text, start = 4, end = 8)!!
+        val acrossLines = editorSelectionOf("f", text, start = text.length, end = 0)!!
+
+        assertEquals(2 to 2, selection.startLine to selection.endLine)
+        assertEquals("two\n", selection.text)
+        assertEquals(1 to 3, acrossLines.startLine to acrossLines.endLine)
+        assertNull(editorSelectionOf("f", text, start = 5, end = 5))
+        assertNull(editorSelectionOf("f", "a \n b", start = 1, end = 3))
+    }
+
+    @Test
+    fun `the active chip follows the live selection until it is pinned`() {
+        val file = file("src/Main.kt", "one\ntwo\n")
+        val selection = editorSelectionOf(file.path, "one\ntwo\n", start = 4, end = 7)!!
+        val live = AgentAttachmentContext(
+            attachments = AgentAttachmentSet(root),
+            activeFilePath = file.path,
+            activeSelection = selection,
+        )
+
+        assertEquals("src/Main.kt:2", live.activeAttachment?.key)
+        assertEquals(listOf("src/Main.kt:2"), live.selectedAttachments.map { it.key })
+
+        val pinnedSet = live.attachments.addSelection(live.activeAttachment!!)
+        val pinned = live.copy(attachments = pinnedSet.addSelection(live.activeAttachment!!))
+
+        assertEquals(1, pinned.attachments.items.size)
+        assertEquals("src/Main.kt", pinned.activeAttachment?.key)
+        assertEquals(listOf("src/Main.kt", "src/Main.kt:2"), pinned.selectedAttachments.map { it.key })
+        assertEquals(listOf("src/Main.kt:2"), pinned.pinnedAttachments.map { it.key })
+        assertFalse(pinned.attachments.contains(file))
+    }
 }

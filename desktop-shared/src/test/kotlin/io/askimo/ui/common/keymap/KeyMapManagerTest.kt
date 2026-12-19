@@ -61,6 +61,18 @@ class KeyMapManagerTest {
     }
 
     @Test
+    fun `Ctrl+1 and Ctrl+2 navigate to Chat and Agents`() {
+        assertEquals(
+            KeyMapManager.AppShortcut.NAVIGATE_TO_CHAT,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.One, ctrl = true)),
+        )
+        assertEquals(
+            KeyMapManager.AppShortcut.NAVIGATE_TO_AGENTS,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.Two, ctrl = true)),
+        )
+    }
+
+    @Test
     fun `Ctrl+Shift+N matches CREATE_PROJECT, not NEW_CHAT`() {
         assertEquals(
             KeyMapManager.AppShortcut.CREATE_PROJECT,

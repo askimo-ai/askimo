@@ -163,8 +163,8 @@ private fun AgentTurnMessageDTO.toRenderableMessage(): ChatMessageDTO = ChatMess
     durationMs = durationMs,
     attachments = attachments.map { attachment ->
         FileAttachmentDTO(
-            id = "${id ?: "pending"}:${attachment.relativePath}",
-            fileName = attachment.relativePath,
+            id = "${id ?: "pending"}:${attachment.key}",
+            fileName = attachment.displayPath,
             mimeType = attachment.relativePath.substringAfterLast('.', ""),
             size = attachment.sizeBytes,
             createdAt = timestamp ?: Clock.System.now(),

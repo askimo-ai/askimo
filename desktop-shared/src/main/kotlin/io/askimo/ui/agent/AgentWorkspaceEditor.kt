@@ -97,6 +97,7 @@ internal fun agentWorkspaceEditor(
     onCloseToRight: (String) -> Unit,
     onCloseAll: () -> Unit,
     onCursorChange: (AgentEditorCursor?) -> Unit = {},
+    onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val stateHolder = rememberSaveableStateHolder()
@@ -592,6 +593,7 @@ internal fun agentWorkspaceEditor(
                         searchRequestId = searchRequestId,
                         onSearchRequestHandled = { searchRequestId = 0 },
                         onCursorChange = onCursorChange,
+                        onAddSelectionToAgent = onAddSelectionToAgent,
                         onOpenSearch = {
                             editorModes = editorModes + (activePath to AgentDocumentEditorMode.EDIT)
                             searchRequestId += 1

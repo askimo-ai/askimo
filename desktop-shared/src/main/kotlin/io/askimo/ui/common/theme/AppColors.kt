@@ -23,9 +23,11 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.askimo.core.event.EventSeverity
 
 /**
  * Every color token in Askimo — the single place to look when changing "what color is X".
@@ -72,6 +74,7 @@ import androidx.compose.ui.unit.dp
  * | Text/badge tint derived from a card's own contentColor (pass the card's `contentColor`) | [cardBadgeContainerColor] / [cardSecondaryContentColor] / [cardMonospaceDetailColor] |
  */
 object AppColors {
+    private const val EVENT_SEVERITY_TINT_ALPHA = 0.07f
 
     /** Contrast measurements and foreground-color selection shared by color roles. */
     object Contrast {
@@ -520,6 +523,25 @@ object AppColors {
      */
     @Composable
     fun warningColor(): Color = MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
+
+    /** Consistent semantic accent used by notification cards and toast cards. */
+    @Composable
+    fun eventSeverityAccentColor(severity: EventSeverity): Color {
+        val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+        return when (severity) {
+            EventSeverity.INFO -> MaterialTheme.colorScheme.primary
+            EventSeverity.SUCCESS -> if (isDark) Color(0xFF72D6A0) else Color(0xFF16834A)
+            EventSeverity.WARNING -> if (isDark) Color(0xFFFFC857) else Color(0xFF9A5B00)
+            EventSeverity.ERROR -> MaterialTheme.colorScheme.error
+        }
+    }
+
+    /** Softly tinted raised surface for an event severity card. */
+    @Composable
+    fun eventSeverityContainerColor(severity: EventSeverity): Color {
+        val surface = surfaceColor(Elevation.RAISED).compositeOver(MaterialTheme.colorScheme.surface)
+        return eventSeverityAccentColor(severity).copy(alpha = EVENT_SEVERITY_TINT_ALPHA).compositeOver(surface)
+    }
 
     /**
      * Muted destructive-action tint — the standard tint for delete/remove icon buttons

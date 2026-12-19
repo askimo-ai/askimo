@@ -26,6 +26,7 @@ internal object StandardDocumentEditor : AgentDocumentEditor {
             openSearchRequestId = context.searchRequestId,
             onSearchRequestHandled = context.onSearchRequestHandled,
             onCursorChange = context.onCursorChange,
+            onAddSelectionToAgent = context.onAddSelectionToAgent,
             modifier = modifier,
         )
     }

@@ -41,6 +41,7 @@ internal data class AgentEditorCursor(
     val path: String,
     val line: Int,
     val column: Int,
+    val selection: AgentEditorSelection? = null,
 )
 
 @Composable

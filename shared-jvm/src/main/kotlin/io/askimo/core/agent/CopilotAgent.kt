@@ -28,6 +28,8 @@ class CopilotAgent : ExternalAgentTemplate() {
 
     override val configurationHint = "Run 'copilot login' in a terminal to authenticate with GitHub, then return here."
 
+    override val configurationCommand = "copilot login"
+
     override val supportsNativeSkillDiscovery = true
 
     @Volatile

@@ -90,12 +90,14 @@ object NativeMenuBar {
         onSupportAskimo: () -> Unit = {},
         onShareFeedback: () -> Unit = {},
         onShowKeyboardShortcuts: () -> Unit = {},
+        onNavigateToChat: (() -> Unit)? = null,
+        onNavigateToAgents: (() -> Unit)? = null,
     ) {
         val window = frameWindowScope.window
 
         // Use native AWT menu bar only on macOS to avoid CJK glyph issues on some platforms.
         if (Platform.isMac) {
-            setupAWTMenuBar(window, onShowAbout, onNewChat, onNewProject, onSearchInSessions, onShowSettings, onCheckForUpdates, onToggleFullScreen, onNavigateToDiscover, onToggleSidebar, onInvalidateCaches, onExportBackup, onImportBackup, onShowGettingStarted, onOpenTerminal, onClearPreferences, onClearAccountPreferences, onTogglePlans, onToggleAgents, onToggleProjects, onToggleResourceCollections, isPlansVisible, isAgentsVisible, isProjectsVisible, isResourceCollectionsVisible, isFullScreen, onShowSystemDiagnostics, onNavigateToBookmarks, onSupportAskimo, onShareFeedback, onShowKeyboardShortcuts)
+            setupAWTMenuBar(window, onShowAbout, onNewChat, onNewProject, onSearchInSessions, onShowSettings, onCheckForUpdates, onToggleFullScreen, onNavigateToDiscover, onToggleSidebar, onInvalidateCaches, onExportBackup, onImportBackup, onShowGettingStarted, onOpenTerminal, onClearPreferences, onClearAccountPreferences, onTogglePlans, onToggleAgents, onToggleProjects, onToggleResourceCollections, isPlansVisible, isAgentsVisible, isProjectsVisible, isResourceCollectionsVisible, isFullScreen, onShowSystemDiagnostics, onNavigateToBookmarks, onSupportAskimo, onShareFeedback, onShowKeyboardShortcuts, onNavigateToChat, onNavigateToAgents)
 
             // Register About handler in the macOS application menu.
             setupMacAboutHandler(onShowAbout)
@@ -148,6 +150,8 @@ object NativeMenuBar {
         onSupportAskimo: () -> Unit,
         onShareFeedback: () -> Unit,
         onShowKeyboardShortcuts: () -> Unit,
+        onNavigateToChat: (() -> Unit)?,
+        onNavigateToAgents: (() -> Unit)?,
     ) {
         if (window is Frame) {
             val menuBar = MenuBar()
@@ -279,6 +283,26 @@ object NativeMenuBar {
             // Separator after Appearance group
             viewMenu.addSeparator()
 
+            onNavigateToChat?.let { navigate ->
+                val chatItem = MenuItem(
+                    menuLabel("menu.view.chat"),
+                    MenuShortcut(KeyEvent.VK_1),
+                )
+                chatItem.addActionListener { navigate() }
+                viewMenu.add(chatItem)
+            }
+
+            if (FeatureFlags.agentsEnabled) {
+                onNavigateToAgents?.let { navigate ->
+                    val agentsItem = MenuItem(
+                        menuLabel("agents.nav.title"),
+                        MenuShortcut(KeyEvent.VK_2),
+                    )
+                    agentsItem.addActionListener { navigate() }
+                    viewMenu.add(agentsItem)
+                }
+            }
+
             // Discover — standalone menu item
             val discoverItemGo = MenuItem(
                 menuLabel("menu.view.discover"),
@@ -287,7 +311,7 @@ object NativeMenuBar {
             discoverItemGo.addActionListener { onNavigateToDiscover() }
             viewMenu.add(discoverItemGo)
 
-            if (FeatureFlags.plansEnabled) {
+            if (FeatureFlags.plansEnabled && onTogglePlans != null) {
                 val plansToggleItem = MenuItem("")
                 val updatePlansMenuItemFunc: (Boolean) -> Unit = { visible ->
                     plansToggleItem.label = (if (visible) "✓ " else "  ") +
@@ -299,11 +323,11 @@ object NativeMenuBar {
                 viewMenu.add(plansToggleItem)
             }
 
-            if (FeatureFlags.agentsEnabled) {
+            if (FeatureFlags.agentsEnabled && onToggleSkills != null) {
                 val skillsToggleItem = MenuItem("")
                 val updateSkillsMenuItemFunc: (Boolean) -> Unit = { visible ->
                     skillsToggleItem.label = (if (visible) "✓ " else "  ") +
-                        menuLabel("menu.view.agents")
+                        menuLabel("menu.view.agents.sidebar")
                 }
                 updateSkillsMenuItem = updateSkillsMenuItemFunc
                 updateSkillsMenuItemFunc(isSkillsVisible)
@@ -311,7 +335,7 @@ object NativeMenuBar {
                 viewMenu.add(skillsToggleItem)
             }
 
-            if (FeatureFlags.projectsEnabled) {
+            if (FeatureFlags.projectsEnabled && onToggleProjects != null) {
                 val projectsToggleItem = MenuItem("")
                 val updateProjectsMenuItemFunc: (Boolean) -> Unit = { visible ->
                     projectsToggleItem.label = (if (visible) "✓ " else "  ") +
@@ -323,15 +347,17 @@ object NativeMenuBar {
                 viewMenu.add(projectsToggleItem)
             }
 
-            val resourceCollectionsToggleItem = MenuItem("")
-            val updateResourceCollectionsMenuItemFunc: (Boolean) -> Unit = { visible ->
-                resourceCollectionsToggleItem.label = (if (visible) "✓ " else "  ") +
-                    menuLabel("resourcecollections.title")
+            if (onToggleResourceCollections != null) {
+                val resourceCollectionsToggleItem = MenuItem("")
+                val updateResourceCollectionsMenuItemFunc: (Boolean) -> Unit = { visible ->
+                    resourceCollectionsToggleItem.label = (if (visible) "✓ " else "  ") +
+                        menuLabel("resourcecollections.title")
+                }
+                updateResourceCollectionsMenuItem = updateResourceCollectionsMenuItemFunc
+                updateResourceCollectionsMenuItemFunc(isResourceCollectionsVisible)
+                resourceCollectionsToggleItem.addActionListener { onToggleResourceCollections.invoke() }
+                viewMenu.add(resourceCollectionsToggleItem)
             }
-            updateResourceCollectionsMenuItem = updateResourceCollectionsMenuItemFunc
-            updateResourceCollectionsMenuItemFunc(isResourceCollectionsVisible)
-            resourceCollectionsToggleItem.addActionListener { onToggleResourceCollections?.invoke() }
-            viewMenu.add(resourceCollectionsToggleItem)
 
             viewMenu.addSeparator()
 

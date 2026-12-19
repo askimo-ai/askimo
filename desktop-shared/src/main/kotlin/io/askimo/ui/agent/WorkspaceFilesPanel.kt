@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -166,6 +167,7 @@ internal fun workspaceFilesPanel(
     onRevealOpenFile: (() -> Unit)? = null,
     onFileRenamed: ((File, File) -> Unit)? = null,
     onFileDeleted: ((File) -> Unit)? = null,
+    onOpenTerminal: (File) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var rootChildren by remember(workDir, refreshKey) { mutableStateOf<List<WorkspaceNode>>(emptyList()) }
@@ -968,6 +970,7 @@ internal fun workspaceFilesPanel(
                                         newItemTarget = Pair(dir, true)
                                         newItemName = ""
                                     },
+                                    onOpenTerminal = onOpenTerminal,
                                 )
                             }
                         }
@@ -1119,6 +1122,7 @@ private fun workspaceNodeRow(
     onDuplicate: (WorkspaceFileNode) -> Unit = {},
     onNewFileHere: (File) -> Unit = {},
     onNewSubfolderHere: (File) -> Unit = {},
+    onOpenTerminal: (File) -> Unit = {},
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
     val renameFocusRequester = remember { FocusRequester() }
@@ -1349,6 +1353,15 @@ private fun workspaceNodeRow(
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                     )
                     DropdownMenuItem(
+                        text = { Text(stringResource("agents.view.workspace.open.terminal")) },
+                        leadingIcon = { Icon(Icons.Default.Terminal, null, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            onOpenTerminal(node.file)
+                            showContextMenu = false
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    )
+                    DropdownMenuItem(
                         text = { Text(stringResource("agents.view.workspace.copy.path")) },
                         leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
                         onClick = {
@@ -1403,6 +1416,15 @@ private fun workspaceNodeRow(
                         leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp)) },
                         onClick = {
                             runCatching { Desktop.getDesktop().open(node.file.parentFile) }
+                            showContextMenu = false
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource("agents.view.workspace.open.terminal")) },
+                        leadingIcon = { Icon(Icons.Default.Terminal, null, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            node.file.parentFile?.let(onOpenTerminal)
                             showContextMenu = false
                         },
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),

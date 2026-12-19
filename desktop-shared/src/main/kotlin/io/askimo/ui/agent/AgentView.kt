@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -52,8 +51,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -85,6 +86,7 @@ import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.TooltipPlacement
 import io.askimo.ui.common.ui.focusRequesterAutoFocus
 import io.askimo.ui.common.ui.themedTooltip
+import io.askimo.ui.shell.appShellHeaderHeight
 import kotlinx.coroutines.launch
 import java.awt.Cursor
 import java.awt.Desktop
@@ -94,7 +96,9 @@ import java.net.URI
 @Composable
 fun agentsView(
     onNavigateToSkillsSettings: () -> Unit = {},
-    onBack: () -> Unit = {},
+    onOpenTerminal: (File) -> Unit = {},
+    externalNewConversationRequestKey: Int = 0,
+    consumeExternalNewConversationRequest: (Int) -> Boolean = { it > 0 },
 ) {
     val skillRepository = remember { SkillRepository() }
     val scope = rememberCoroutineScope()
@@ -147,7 +151,9 @@ fun agentsView(
         var chatPanelWidth by remember {
             mutableStateOf(ApplicationPreferences.getAgentChatPanelWidth().dp)
         }
-        var newConversationRequestKey by remember(currentWorkspace.id) { mutableIntStateOf(0) }
+        var newConversationRequestKey by remember(currentWorkspace.id, runViewModel) {
+            mutableIntStateOf(runViewModel.lastHandledConversationRequestKey)
+        }
         var agentSkillCount by remember { mutableStateOf(0) }
         var editorCursor by remember { mutableStateOf<AgentEditorCursor?>(null) }
         var isTabSwitcherVisible by remember(currentWorkspace.path) { mutableStateOf(false) }
@@ -165,6 +171,13 @@ fun agentsView(
         fun setChatPanelExpanded(expanded: Boolean) {
             isChatPanelExpanded = expanded
             ApplicationPreferences.setAgentChatPanelExpanded(expanded)
+        }
+
+        LaunchedEffect(externalNewConversationRequestKey) {
+            if (consumeExternalNewConversationRequest(externalNewConversationRequestKey)) {
+                setChatPanelExpanded(true)
+                newConversationRequestKey++
+            }
         }
 
         LaunchedEffect(isQuickFileOpenVisible, isTabSwitcherVisible) {
@@ -330,6 +343,7 @@ fun agentsView(
         val maxChatWidth = (maxWidth - visibleWorkspaceWidth - 284.dp).coerceAtLeast(320.dp)
         val visibleChatWidth = if (isChatPanelExpanded) chatPanelWidth.coerceAtMost(maxChatWidth) else 56.dp
 
+        val agentViewBorderColor = AppColors.codeBlockBorderColor()
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -345,11 +359,20 @@ fun agentsView(
                 }
                 .onFocusChanged { agentViewHasFocus = it.hasFocus }
                 .focusRequesterAutoFocus(agentViewFocusRequester)
-                .focusable(),
+                .focusable()
+                .drawWithContent {
+                    drawContent()
+                    val strokeWidth = 1.dp.toPx()
+                    drawLine(
+                        color = agentViewBorderColor,
+                        start = Offset(strokeWidth / 2, 0f),
+                        end = Offset(strokeWidth / 2, size.height),
+                        strokeWidth = strokeWidth,
+                    )
+                },
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 agentsPageHeader(
-                    onBack = onBack,
                     onNavigateToSkillsSettings = onNavigateToSkillsSettings,
                 )
                 HorizontalDivider(color = AppColors.codeBlockBorderColor())
@@ -375,6 +398,7 @@ fun agentsView(
                         },
                         onWorkDirChanged = { viewModel.selectWorkspace(it) },
                         onOpenFile = { updateTabs(tabs.open(it)) },
+                        onOpenTerminal = onOpenTerminal,
                         onQuickOpenFile = { isQuickFileOpenVisible = true },
                         onFileRenamed = { oldFile, newFile ->
                             scope.launch {
@@ -400,6 +424,13 @@ fun agentsView(
                             onCloseToRight = { updateTabs(tabs.closeToRight(it)) },
                             onCloseAll = { updateTabs(tabs.closeAll()) },
                             onCursorChange = { editorCursor = it },
+                            onAddSelectionToAgent = { selection ->
+                                toAgentAttachment(workDir, File(selection.path))?.let { file ->
+                                    attachments = attachments.addSelection(selection.toAttachment(file))
+                                    setChatPanelExpanded(true)
+                                    focusAgentInputRequestKey++
+                                }
+                            },
                         )
                     }
                     if (isChatPanelExpanded) {
@@ -445,6 +476,7 @@ fun agentsView(
                                             openFilePaths = tabs.recentFirstPaths(),
                                             activeFilePath = tabs.activePath,
                                             isActiveFileSelected = tabs.activePath != null && tabs.activePath != excludedActiveFilePath,
+                                            activeSelection = editorCursor?.selection,
                                             focusInputRequestKey = focusAgentInputRequestKey,
                                             onAttachmentsChange = { attachments = it },
                                             onActiveFileToggle = {
@@ -509,13 +541,15 @@ fun agentsView(
 
 @Composable
 private fun agentsPageHeader(
-    onBack: () -> Unit,
     onNavigateToSkillsSettings: () -> Unit,
 ) {
+    val headerContentColor = AppColors.sidebarHeaderContentColor()
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = Spacing.large, vertical = Spacing.extraSmall),
+            .height(appShellHeaderHeight())
+            .background(AppColors.sidebarHeaderColor())
+            .padding(horizontal = Spacing.large),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -524,24 +558,15 @@ private fun agentsPageHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.small),
         ) {
-            themedTooltip(text = stringResource("action.back")) {
-                IconButton(onClick = onBack, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource("action.back"),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
             Icon(
                 Icons.Default.Extension,
                 contentDescription = null,
                 modifier = Modifier.size(22.dp),
-                tint = MaterialTheme.colorScheme.onBackground,
+                tint = headerContentColor,
             )
             Text(
                 text = stringResource("agents.view.title"),
-                style = AppTextStyles.sectionTitle,
+                style = AppTextStyles.sectionTitle.copy(color = headerContentColor),
                 maxLines = 1,
             )
         }
@@ -557,7 +582,7 @@ private fun agentsPageHeader(
                     Icon(
                         Icons.Default.Info,
                         contentDescription = stringResource("agents.view.docs.tooltip"),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = headerContentColor,
                     )
                 }
             }
@@ -567,7 +592,7 @@ private fun agentsPageHeader(
             ) {
                 Text(
                     text = stringResource("agents.view.manage"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = headerContentColor,
                 )
             }
         }
@@ -769,6 +794,7 @@ private fun agenticWorkspacePanel(
     onPanelWidthChangeEnd: () -> Unit,
     onWorkDirChanged: (File) -> Unit,
     onOpenFile: (File) -> Unit,
+    onOpenTerminal: (File) -> Unit,
     onQuickOpenFile: () -> Unit,
     onFileRenamed: (File, File) -> Unit,
     onFileDeleted: (File) -> Unit,
@@ -825,6 +851,7 @@ private fun agenticWorkspacePanel(
                             refreshKey = workDirRefreshKey,
                             onWorkDirChanged = onWorkDirChanged,
                             onOpenFile = onOpenFile,
+                            onOpenTerminal = onOpenTerminal,
                             onQuickOpenFile = onQuickOpenFile,
                             openFilePath = activePath,
                             revealOpenFileRequestKey = revealOpenFileRequestKey,

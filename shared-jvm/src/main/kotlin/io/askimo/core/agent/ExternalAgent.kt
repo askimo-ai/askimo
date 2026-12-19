@@ -96,6 +96,9 @@ interface ExternalAgent {
      */
     val configurationHint: String get() = ""
 
+    /** Optional command users can run in a terminal to complete agent setup. */
+    val configurationCommand: String? get() = null
+
     /**
      * Optional non-blocking heads-up shown above the conversation title whenever non-null —
      * unlike [configurationHint], this does **not** gate [readiness]/[isConfigured]: the agent
@@ -315,3 +318,11 @@ interface ExternalAgent {
         return result
     }
 }
+
+/**
+ * Thrown when an agent explicitly reports that authentication is required.
+ *
+ * This lets the UI distinguish a missing login from other agent failures without relying
+ * exclusively on provider-specific error text.
+ */
+class AgentAuthenticationRequiredException(message: String) : IllegalStateException(message)
