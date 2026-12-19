@@ -108,6 +108,8 @@ object AgentRunManager {
         }
     }
 
+    internal fun isWorkspaceRunning(workspaceId: String): Boolean = agentRunViewModels[workspaceId]?.isRunning == true
+
     /**
      * Remove inactive ViewModels (not active, not running) at capacity.
      * If none are inactive, remove oldest to make room. Mirrors SessionManager.

@@ -8,12 +8,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.PointerMatcher
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -21,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -33,22 +29,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -87,8 +79,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
-import io.askimo.core.agent.domain.Workspace
-import io.askimo.core.db.DatabaseManager
 import io.askimo.core.logging.currentFileLogger
 import io.askimo.ui.common.components.dangerButton
 import io.askimo.ui.common.components.fileTypeIcon
@@ -117,7 +107,6 @@ import java.nio.file.FileSystems
 import java.nio.file.Path
 import java.nio.file.StandardWatchEventKinds
 import java.nio.file.WatchKey
-import javax.swing.JFileChooser
 import kotlin.time.Duration.Companion.milliseconds
 
 private val log = currentFileLogger()
@@ -139,9 +128,6 @@ private data class WorkspaceFileNode(override val file: File) : WorkspaceNode() 
 
 private data class WorkspaceRenderItem(val node: WorkspaceNode, val depth: Int)
 
-/** Number of "Recent" workspaces shown before collapsing behind a "Show N more" toggle. */
-private const val RECENT_WORKSPACES_COLLAPSED_LIMIT = 6
-
 // ── Public entry point ────────────────────────────────────────────────────────
 
 /**
@@ -149,7 +135,6 @@ private const val RECENT_WORKSPACES_COLLAPSED_LIMIT = 6
  *
  * @param workDir          Root directory to display.
  * @param refreshKey       Increment to force a full reload (e.g. after a new run).
- * @param onWorkDirChanged If provided, shows a folder-picker button in the header.
  * @param onOpenFile       If provided, opens clicked files in the caller's editor pane.
  * @param onQuickOpenFile  If provided, shows a quick-open button in the header.
  * @param revealOpenFileRequestKey Incremented to reveal the active editor file in the tree.
@@ -159,7 +144,6 @@ private const val RECENT_WORKSPACES_COLLAPSED_LIMIT = 6
 internal fun workspaceFilesPanel(
     workDir: File,
     refreshKey: Int = 0,
-    onWorkDirChanged: ((File) -> Unit)? = null,
     onOpenFile: ((File) -> Unit)? = null,
     onQuickOpenFile: (() -> Unit)? = null,
     openFilePath: String? = null,
@@ -193,23 +177,6 @@ internal fun workspaceFilesPanel(
     val selectedPaths = remember(workDir) { mutableStateMapOf<String, Boolean>() }
     var lastSelectedPath by remember(workDir) { mutableStateOf<String?>(null) }
     val selectedCount = selectedPaths.values.count { it }
-
-    // ── Workspace switcher state ───────────────────────────────────────────────
-    val workspaceRepo = remember { DatabaseManager.getInstance().getWorkspaceRepository() }
-    var workspaces by remember { mutableStateOf<List<Workspace>>(emptyList()) }
-    var workspaceMenuExpanded by remember { mutableStateOf(false) }
-    var workspaceListVersion by remember { mutableStateOf(0) }
-    var renameWorkspaceTarget by remember { mutableStateOf<Workspace?>(null) }
-    var renameWorkspaceText by remember { mutableStateOf("") }
-    var deleteWorkspaceTarget by remember { mutableStateOf<Workspace?>(null) }
-    var showAllRecentWorkspaces by remember { mutableStateOf(false) }
-    val currentWorkspace = remember(workspaces, workDir) {
-        workspaces.firstOrNull { it.path == workDir.absoluteFile.normalize().path }
-    }
-
-    LaunchedEffect(workDir, workspaceListVersion) {
-        workspaces = withContext(Dispatchers.IO) { workspaceRepo.findAll() }
-    }
 
     LaunchedEffect(workDir, refreshKey, internalRefreshKey) {
         isLoading = true
@@ -408,76 +375,6 @@ internal fun workspaceFilesPanel(
         )
     }
 
-    // ── Rename workspace dialog ────────────────────────────────────────────────
-    renameWorkspaceTarget?.let { target ->
-        val focusRequester = remember { FocusRequester() }
-        AppComponents.alertDialog(
-            onDismissRequest = { renameWorkspaceTarget = null },
-            title = { Text(stringResource("agents.view.workspace.switcher.rename")) },
-            text = {
-                OutlinedTextField(
-                    value = renameWorkspaceText,
-                    onValueChange = { renameWorkspaceText = it },
-                    singleLine = true,
-                    colors = AppColors.outlinedTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).onKeyEvent { event ->
-                        if (event.key == Key.Enter && renameWorkspaceText.trim().isNotBlank()) {
-                            val newName = renameWorkspaceText.trim()
-                            scope.launch {
-                                withContext(Dispatchers.IO) { workspaceRepo.rename(target.id, newName) }
-                                renameWorkspaceTarget = null
-                                workspaceListVersion++
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = renameWorkspaceText.trim().isNotBlank(),
-                    onClick = {
-                        val newName = renameWorkspaceText.trim()
-                        scope.launch {
-                            withContext(Dispatchers.IO) { workspaceRepo.rename(target.id, newName) }
-                            renameWorkspaceTarget = null
-                            workspaceListVersion++
-                        }
-                    },
-                ) { Text(stringResource("action.rename")) }
-            },
-            dismissButton = {
-                TextButton(onClick = { renameWorkspaceTarget = null }) { Text(stringResource("action.cancel")) }
-            },
-        )
-        LaunchedEffect(Unit) { focusRequester.requestFocus() }
-    }
-
-    // ── Remove workspace confirmation ─────────────────────────────────────────
-    deleteWorkspaceTarget?.let { target ->
-        AppComponents.alertDialog(
-            onDismissRequest = { deleteWorkspaceTarget = null },
-            title = { Text(stringResource("agents.view.workspace.switcher.remove.title", target.name)) },
-            text = { Text(stringResource("agents.view.workspace.switcher.remove.message")) },
-            confirmButton = {
-                dangerButton(onClick = {
-                    scope.launch {
-                        withContext(Dispatchers.IO) { workspaceRepo.delete(target.id) }
-                        deleteWorkspaceTarget = null
-                        workspaceListVersion++
-                    }
-                }) {
-                    Text(stringResource("action.remove"))
-                }
-            },
-            dismissButton = {
-                secondaryButton(onClick = { deleteWorkspaceTarget = null }) { Text(stringResource("action.cancel")) }
-            },
-        )
-    }
-
     // ── New item dialog ───────────────────────────────────────────────────────
     newItemTarget?.let { (parentDir, isFolder) ->
         val focusRequester = remember { FocusRequester() }
@@ -606,179 +503,20 @@ internal fun workspaceFilesPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacing.micro),
                 ) {
-                    if (onWorkDirChanged != null) {
-                        // ── Workspace switcher ───────────────────────────────────
-                        Box(modifier = Modifier.weight(1f)) {
-                            themedTooltip(text = stringResource("agents.view.workspace.switcher.title")) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = { workspaceMenuExpanded = true },
-                                        )
-                                        .pointerHoverIcon(PointerIcon.Hand)
-                                        .padding(start = Spacing.extraSmall, end = Spacing.micro, top = Spacing.micro, bottom = Spacing.micro),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                                ) {
-                                    Icon(
-                                        Icons.Default.FolderOpen,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        currentWorkspace?.name ?: workDir.name.ifEmpty { workDir.path },
-                                        style = AppTextStyles.fieldLabel,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Icon(
-                                        Icons.Default.ExpandMore,
-                                        contentDescription = stringResource("agents.view.workspace.switcher.title"),
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-
-                            dropdownMenu(
-                                expanded = workspaceMenuExpanded,
-                                onDismissRequest = { workspaceMenuExpanded = false },
-                                modifier = Modifier.widthIn(min = 320.dp),
-                            ) {
-                                if (workspaces.isEmpty()) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                stringResource("agents.view.workspace.switcher.empty"),
-                                                style = AppTextStyles.caption,
-                                                color = AppColors.tertiaryIconColor(),
-                                            )
-                                        },
-                                        onClick = {},
-                                        enabled = false,
-                                    )
-                                } else {
-                                    val pinnedWorkspaces = workspaces.filter { it.pinned }
-                                    val recentWorkspaces = workspaces.filterNot { it.pinned }
-                                    val visibleRecent = if (showAllRecentWorkspaces) {
-                                        recentWorkspaces
-                                    } else {
-                                        recentWorkspaces.take(RECENT_WORKSPACES_COLLAPSED_LIMIT)
-                                    }
-
-                                    fun renameHandler(ws: Workspace): () -> Unit = {
-                                        renameWorkspaceTarget = ws
-                                        renameWorkspaceText = ws.name
-                                        workspaceMenuExpanded = false
-                                    }
-                                    fun removeHandler(ws: Workspace): () -> Unit = {
-                                        deleteWorkspaceTarget = ws
-                                        workspaceMenuExpanded = false
-                                    }
-                                    fun pinHandler(ws: Workspace): () -> Unit = {
-                                        scope.launch {
-                                            withContext(Dispatchers.IO) { workspaceRepo.setPinned(ws.id, !ws.pinned) }
-                                            workspaceListVersion++
-                                        }
-                                    }
-                                    fun selectHandler(ws: Workspace, isCurrent: Boolean): () -> Unit = {
-                                        workspaceMenuExpanded = false
-                                        if (!isCurrent) onWorkDirChanged(File(ws.path))
-                                    }
-
-                                    if (pinnedWorkspaces.isNotEmpty()) {
-                                        workspaceSectionHeader(stringResource("agents.view.workspace.switcher.section.pinned"))
-                                        pinnedWorkspaces.forEach { ws ->
-                                            val isCurrent = ws.id == currentWorkspace?.id
-                                            workspaceMenuItem(
-                                                ws = ws,
-                                                isCurrent = isCurrent,
-                                                onSelect = selectHandler(ws, isCurrent),
-                                                onTogglePin = pinHandler(ws),
-                                                onRenameRequest = renameHandler(ws),
-                                                onRemoveRequest = removeHandler(ws),
-                                            )
-                                        }
-                                        if (recentWorkspaces.isNotEmpty()) HorizontalDivider()
-                                    }
-
-                                    if (recentWorkspaces.isNotEmpty()) {
-                                        workspaceSectionHeader(stringResource("agents.view.workspace.switcher.section.recent"))
-                                        visibleRecent.forEach { ws ->
-                                            val isCurrent = ws.id == currentWorkspace?.id
-                                            workspaceMenuItem(
-                                                ws = ws,
-                                                isCurrent = isCurrent,
-                                                onSelect = selectHandler(ws, isCurrent),
-                                                onTogglePin = pinHandler(ws),
-                                                onRenameRequest = renameHandler(ws),
-                                                onRemoveRequest = removeHandler(ws),
-                                            )
-                                        }
-                                        if (recentWorkspaces.size > RECENT_WORKSPACES_COLLAPSED_LIMIT) {
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        if (showAllRecentWorkspaces) {
-                                                            stringResource("action.show.less")
-                                                        } else {
-                                                            stringResource(
-                                                                "agents.view.workspace.switcher.show.more",
-                                                                (recentWorkspaces.size - RECENT_WORKSPACES_COLLAPSED_LIMIT).toString(),
-                                                            )
-                                                        },
-                                                        style = AppTextStyles.caption,
-                                                        color = MaterialTheme.colorScheme.primary,
-                                                    )
-                                                },
-                                                onClick = { showAllRecentWorkspaces = !showAllRecentWorkspaces },
-                                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                            )
-                                        }
-                                    }
-                                }
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = { Text(stringResource("agents.view.workspace.switcher.add")) },
-                                    leadingIcon = { Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp)) },
-                                    onClick = {
-                                        workspaceMenuExpanded = false
-                                        val chooser = JFileChooser().apply {
-                                            fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-                                            currentDirectory = workDir
-                                            dialogTitle = "Select Working Directory"
-                                        }
-                                        if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-                                            onWorkDirChanged(chooser.selectedFile)
-                                            workspaceListVersion++
-                                        }
-                                    },
-                                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                )
-                            }
-                        }
-                    } else {
-                        Icon(
-                            Icons.Default.FolderOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            workDir.name.ifEmpty { workDir.path },
-                            style = AppTextStyles.fieldLabel,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f).padding(start = Spacing.extraSmall),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    Icon(
+                        Icons.Default.FolderOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        workDir.name.ifEmpty { workDir.path },
+                        style = AppTextStyles.fieldLabel,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f).padding(start = Spacing.extraSmall),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
 
                     if (onQuickOpenFile != null) {
                         themedTooltip(text = stringResource("agents.quick.open.title")) {
@@ -996,107 +734,6 @@ internal fun workspaceFilesPanel(
             }
         }
     }
-}
-
-// ── Workspace switcher: dropdown list items ───────────────────────────────────
-
-/** Small, non-interactive uppercase label separating "Pinned" from "Recent" workspaces. */
-@Composable
-private fun workspaceSectionHeader(text: String) {
-    Text(
-        text.uppercase(),
-        style = AppTextStyles.hint,
-        color = AppColors.tertiaryIconColor(),
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.micro),
-    )
-}
-
-/** A single workspace row inside the switcher dropdown, with pin/rename/remove actions. */
-@Composable
-private fun workspaceMenuItem(
-    ws: Workspace,
-    isCurrent: Boolean,
-    onSelect: () -> Unit,
-    onTogglePin: () -> Unit,
-    onRenameRequest: () -> Unit,
-    onRemoveRequest: () -> Unit,
-) {
-    DropdownMenuItem(
-        text = {
-            themedTooltip(text = ws.path) {
-                Column(modifier = Modifier.widthIn(max = 320.dp)) {
-                    Text(
-                        ws.name,
-                        style = AppTextStyles.body,
-                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        ws.path,
-                        style = AppTextStyles.hint,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        },
-        leadingIcon = {
-            if (isCurrent) {
-                Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-            } else {
-                Spacer(modifier = Modifier.size(16.dp))
-            }
-        },
-        trailingIcon = {
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.micro)) {
-                themedTooltip(text = stringResource("agents.view.workspace.switcher.pin")) {
-                    IconButton(
-                        onClick = onTogglePin,
-                        modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            if (ws.pinned) Icons.Default.PushPin else Icons.Outlined.PushPin,
-                            contentDescription = stringResource("agents.view.workspace.switcher.pin"),
-                            modifier = Modifier.size(13.dp),
-                            tint = if (ws.pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                themedTooltip(text = stringResource("action.rename")) {
-                    IconButton(
-                        onClick = onRenameRequest,
-                        modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            Icons.Default.DriveFileRenameOutline,
-                            contentDescription = stringResource("action.rename"),
-                            modifier = Modifier.size(13.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                themedTooltip(text = stringResource("action.remove")) {
-                    IconButton(
-                        onClick = onRemoveRequest,
-                        modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = stringResource("action.remove"),
-                            modifier = Modifier.size(13.dp),
-                            tint = AppColors.destructiveIconColor(),
-                        )
-                    }
-                }
-            }
-        },
-        onClick = onSelect,
-        contentPadding = PaddingValues(horizontal = Spacing.medium, vertical = Spacing.small),
-        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-    )
 }
 
 // ── Node row ──────────────────────────────────────────────────────────────────

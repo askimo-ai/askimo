@@ -4,6 +4,7 @@
  */
 package io.askimo.core.agent.repository
 
+import io.askimo.core.agent.domain.AgentRunRecord
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.util.AskimoHome
@@ -34,6 +35,7 @@ class WorkspaceRepositoryIT {
         private lateinit var testBaseScope: AskimoHome.TestBaseScope
         private lateinit var databaseManager: DatabaseManager
         private lateinit var repository: WorkspaceRepository
+        private lateinit var historyRepository: AgentRunHistoryRepository
 
         @JvmStatic
         @BeforeAll
@@ -43,6 +45,7 @@ class WorkspaceRepositoryIT {
             databaseManager = DatabaseManager.getInMemoryTestInstance(this)
 
             repository = databaseManager.getWorkspaceRepository()
+            historyRepository = databaseManager.getAgentRunHistoryRepository()
         }
 
         @JvmStatic
@@ -235,6 +238,28 @@ class WorkspaceRepositoryIT {
 
         assertNull(repository.findById(workspace.id))
         assertTrue(folder.exists())
+    }
+
+    @Test
+    fun `should atomically remove workspace and its run history`(@TempDir dir: Path) {
+        val workspace = track(repository.upsertByPath(dir.resolve("workspace-with-history").toFile().apply { mkdirs() }))
+        historyRepository.save(
+            AgentRunRecord(
+                workspaceId = workspace.id,
+                conversationId = "conversation-${workspace.id}",
+                title = "Test conversation",
+                userInput = "hello",
+                response = "hi",
+                error = null,
+                activityLog = emptyList(),
+            ),
+        )
+
+        repository.deleteWithHistory(workspace.id)
+        createdIds.remove(workspace.id)
+
+        assertNull(repository.findById(workspace.id))
+        assertTrue(historyRepository.findByWorkspaceId(workspace.id).isEmpty())
     }
 
     @Test
