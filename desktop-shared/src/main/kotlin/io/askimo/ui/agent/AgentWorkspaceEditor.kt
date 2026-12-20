@@ -103,6 +103,9 @@ internal fun agentWorkspaceEditor(
     onCloseAll: () -> Unit,
     onCursorChange: (AgentEditorCursor?) -> Unit = {},
     onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)? = null,
+    onAddFileToAgent: ((File) -> Unit)? = null,
+    canAddFileToAgent: Boolean = true,
+    onOpenTerminal: ((File) -> Unit)? = null,
     onRunInTerminal: (directory: File, command: String, title: String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
@@ -629,6 +632,17 @@ internal fun agentWorkspaceEditor(
                         onSearchRequestHandled = { searchRequestId = 0 },
                         onCursorChange = onCursorChange,
                         onAddSelectionToAgent = onAddSelectionToAgent,
+                        onAddFileToAgent = if (onAddFileToAgent != null) {
+                            { onAddFileToAgent(activeFile) }
+                        } else {
+                            null
+                        },
+                        canAddFileToAgent = canAddFileToAgent,
+                        onOpenTerminal = if (onOpenTerminal != null) {
+                            { activeFile.parentFile?.let(onOpenTerminal) }
+                        } else {
+                            null
+                        },
                         lineChanges = lineChanges,
                         gitBlameEnabled = gitBlameEnabled,
                         gitBlame = gitBlame,

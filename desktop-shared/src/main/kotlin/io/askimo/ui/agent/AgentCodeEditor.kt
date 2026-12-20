@@ -33,12 +33,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -116,6 +115,7 @@ import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
+import io.askimo.ui.common.theme.AppContextMenuItem
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.LocalCodeFontFamily
 import io.askimo.ui.common.theme.Spacing
@@ -153,6 +153,9 @@ internal fun agentCodeEditor(
     onSearchRequestHandled: () -> Unit = {},
     onCursorChange: (AgentEditorCursor?) -> Unit = {},
     onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)? = null,
+    onAddFileToAgent: (() -> Unit)? = null,
+    canAddFileToAgent: Boolean = true,
+    onOpenTerminal: (() -> Unit)? = null,
     lineChanges: List<LineChange> = emptyList(),
     gitBlameEnabled: Boolean = false,
     gitBlame: VcsBlame? = null,
@@ -185,6 +188,9 @@ internal fun agentCodeEditor(
             onSearchRequestHandled = onSearchRequestHandled,
             onCursorChange = onCursorChange,
             onAddSelectionToAgent = onAddSelectionToAgent,
+            onAddFileToAgent = onAddFileToAgent,
+            canAddFileToAgent = canAddFileToAgent,
+            onOpenTerminal = onOpenTerminal,
             lineChanges = lineChanges,
             gitBlameEnabled = gitBlameEnabled,
             gitBlame = gitBlame,
@@ -216,6 +222,9 @@ private fun editableDocument(
     onSearchRequestHandled: () -> Unit,
     onCursorChange: (AgentEditorCursor?) -> Unit,
     onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)?,
+    onAddFileToAgent: (() -> Unit)?,
+    canAddFileToAgent: Boolean,
+    onOpenTerminal: (() -> Unit)?,
     lineChanges: List<LineChange>,
     gitBlameEnabled: Boolean,
     gitBlame: VcsBlame?,
@@ -257,7 +266,13 @@ private fun editableDocument(
         end = editorValue.selection.end,
     )
 
-    val addSelectionLabel = "${stringResource("agents.attach.selection.add")} (${KeyMapManager.AppShortcut.ADD_SELECTION_TO_AGENT.getDisplayString()})"
+    val addSelectionLabel = stringResource("agents.attach.selection.add")
+    val addSelectionShortcut = KeyMapManager.AppShortcut.ADD_SELECTION_TO_AGENT.getDisplayString()
+    val fileMenuItems = rememberAgentFileContextMenuItems(
+        onAddFileToAgent = onAddFileToAgent,
+        canAddFileToAgent = canAddFileToAgent,
+        onOpenTerminal = onOpenTerminal,
+    )
 
     fun addSelectionToAgent(): Boolean {
         val callback = onAddSelectionToAgent ?: return false
@@ -905,18 +920,18 @@ private fun editableDocument(
                                     .offset { gitBlameMenuPosition }
                                     .size(0.dp),
                             ) {
-                                DropdownMenu(
+                                AppComponents.dropdownMenu(
                                     expanded = isGitBlameMenuExpanded,
                                     onDismissRequest = { isGitBlameMenuExpanded = false },
                                 ) {
                                     onToggleGitBlame?.let { toggle ->
-                                        DropdownMenuItem(
+                                        AppComponents.menuItem(
                                             text = { Text(blameMenuLabel) },
                                             onClick = {
                                                 isGitBlameMenuExpanded = false
                                                 toggle()
                                             },
-                                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                                            colors = AppColors.menuItemColors(),
                                         )
                                     }
                                 }
@@ -935,10 +950,18 @@ private fun editableDocument(
 
                         ContextMenuDataProvider(
                             items = {
-                                if (onAddSelectionToAgent != null && currentSelection() != null) {
-                                    listOf(ContextMenuItem(addSelectionLabel) { addSelectionToAgent() })
-                                } else {
-                                    emptyList()
+                                buildList<ContextMenuItem> {
+                                    if (onAddSelectionToAgent != null && currentSelection() != null) {
+                                        add(
+                                            AppContextMenuItem(
+                                                label = addSelectionLabel,
+                                                icon = Icons.Default.FormatQuote,
+                                                shortcut = addSelectionShortcut,
+                                                group = AGENT_CONTEXT_MENU_GROUP,
+                                            ) { addSelectionToAgent() },
+                                        )
+                                    }
+                                    addAll(fileMenuItems())
                                 }
                             },
                         ) {

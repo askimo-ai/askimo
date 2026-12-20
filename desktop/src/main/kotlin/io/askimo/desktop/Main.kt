@@ -4,6 +4,7 @@
  */
 package io.askimo.desktop
 
+import androidx.compose.foundation.LocalContextMenuRepresentation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -141,6 +142,7 @@ import io.askimo.ui.common.preferences.ApplicationPreferences
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppComponents.alertDialog
+import io.askimo.ui.common.theme.AppContextMenuRepresentation
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.BackgroundImage
 import io.askimo.ui.common.theme.LocalBackgroundActive
@@ -968,6 +970,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
 
     provideLocalization(locale = locale) {
         CompositionLocalProvider(
+            LocalContextMenuRepresentation provides AppContextMenuRepresentation,
             LocalFontScale provides fontSettings.effectiveScale,
             LocalCodeFontFamily provides customCodeFontFamily,
             LocalLayoutDensity provides layoutDensity,
@@ -1198,6 +1201,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                     navigationSidebar(
                                                         isExpanded = effectiveSidebarExpanded,
                                                         width = calculatedWidth,
+                                                        widthAnimationKey = currentView == View.AGENTS,
                                                         currentView = currentView,
                                                         isProjectsExpanded = isProjectsExpanded,
                                                         isSessionsExpanded = isSessionsExpanded,

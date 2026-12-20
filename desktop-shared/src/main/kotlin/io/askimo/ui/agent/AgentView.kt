@@ -13,14 +13,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -46,7 +49,9 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.agent.repository.SkillRepository
 import io.askimo.core.vcs.WorkspaceVcsStatus
@@ -56,7 +61,10 @@ import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.focusRequesterAutoFocus
 import io.askimo.ui.shell.appShellHeaderHeight
+import io.askimo.ui.shell.provideFooterContent
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
@@ -70,14 +78,38 @@ fun agentsView(
     val skillRepository = remember { SkillRepository() }
     val scope = rememberCoroutineScope()
     val viewModel = remember { AgentsViewModel(scope) }
-    val skills by remember { mutableStateOf(skillRepository.getSkillsOnly()) }
+    var skills by remember { mutableStateOf<List<SkillDefinition>>(emptyList()) }
+    var skillsLoaded by remember { mutableStateOf(false) }
+    LaunchedEffect(skillRepository) {
+        skills = withContext(Dispatchers.IO) { skillRepository.getSkillsOnly() }
+        skillsLoaded = true
+    }
     val currentWorkspace = viewModel.workspace
+    var isWorkspaceExpanded by remember {
+        mutableStateOf(ApplicationPreferences.getAgentWorkspacePanelExpanded())
+    }
+    var isChatPanelExpanded by remember {
+        mutableStateOf(ApplicationPreferences.getAgentChatPanelExpanded())
+    }
+    var workspacePanelWidth by remember {
+        mutableStateOf(ApplicationPreferences.getAgentWorkspacePanelWidth().dp)
+    }
+    var chatPanelWidth by remember {
+        mutableStateOf(ApplicationPreferences.getAgentChatPanelWidth().dp)
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val visibleWorkspaceWidth = if (isWorkspaceExpanded) workspacePanelWidth else 56.dp
+        val maxChatWidth = (maxWidth - visibleWorkspaceWidth - 284.dp).coerceAtLeast(320.dp)
+        val visibleChatWidth = if (isChatPanelExpanded) chatPanelWidth.coerceAtMost(maxChatWidth) else 56.dp
+
         if (currentWorkspace == null) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
+            agentViewLoadingSkeleton(
+                workspacePanelWidth = visibleWorkspaceWidth,
+                chatPanelWidth = visibleChatWidth,
+                isWorkspaceExpanded = isWorkspaceExpanded,
+                isChatPanelExpanded = isChatPanelExpanded,
+            )
             return@BoxWithConstraints
         }
 
@@ -88,7 +120,7 @@ fun agentsView(
             onDispose { vcs.close() }
         }
         val runViewModel = remember(currentWorkspace.id) {
-            AgentRunManager.getOrCreateAgentRunViewModel(currentWorkspace, skills)
+            AgentRunManager.getOrCreateAgentRunViewModel(currentWorkspace, skills, skillsLoaded)
         }
         val selectedAgent = runViewModel.selectedAgentRaw
         val agentRunStatus = AgentFooterRunStatus(
@@ -116,18 +148,6 @@ fun agentsView(
         fun updateTabs(updated: AgentWorkspaceTabs) {
             tabs = updated
             AgentWorkspaceTabSessions.set(currentWorkspace.path, updated)
-        }
-        var isWorkspaceExpanded by remember {
-            mutableStateOf(ApplicationPreferences.getAgentWorkspacePanelExpanded())
-        }
-        var isChatPanelExpanded by remember {
-            mutableStateOf(ApplicationPreferences.getAgentChatPanelExpanded())
-        }
-        var workspacePanelWidth by remember {
-            mutableStateOf(ApplicationPreferences.getAgentWorkspacePanelWidth().dp)
-        }
-        var chatPanelWidth by remember {
-            mutableStateOf(ApplicationPreferences.getAgentChatPanelWidth().dp)
         }
         var newConversationRequestKey by remember(currentWorkspace.id, runViewModel) {
             mutableIntStateOf(runViewModel.lastHandledConversationRequestKey)
@@ -316,10 +336,6 @@ fun agentsView(
             if (viewModel.pendingHistoryRecord != null) setChatPanelExpanded(true)
         }
 
-        val visibleWorkspaceWidth = if (isWorkspaceExpanded) workspacePanelWidth else 56.dp
-        val maxChatWidth = (maxWidth - visibleWorkspaceWidth - 284.dp).coerceAtLeast(320.dp)
-        val visibleChatWidth = if (isChatPanelExpanded) chatPanelWidth.coerceAtMost(maxChatWidth) else 56.dp
-
         val agentViewBorderColor = AppColors.codeBlockBorderColor()
         Box(
             modifier = Modifier
@@ -411,6 +427,17 @@ fun agentsView(
                                     focusAgentInputRequestKey++
                                 }
                             },
+                            onAddFileToAgent = { file ->
+                                if ((!attachments.isFull || attachments.contains(file)) && toAgentAttachment(workDir, file) != null) {
+                                    attachments = attachments.addAll(listOf(file))
+                                    if (excludedActiveFilePath == file.path) excludedActiveFilePath = null
+                                    setChatPanelExpanded(true)
+                                    focusAgentInputRequestKey++
+                                }
+                            },
+                            canAddFileToAgent = !attachments.isFull ||
+                                tabs.activePath?.let { attachments.contains(File(it)) } == true,
+                            onOpenTerminal = onOpenTerminal,
                             onRunInTerminal = onRunInTerminal,
                         )
                     }
@@ -418,6 +445,7 @@ fun agentsView(
                         isExpanded = isChatPanelExpanded,
                         panelWidth = visibleChatWidth,
                         skills = skills,
+                        skillsLoaded = skillsLoaded,
                         workspace = currentWorkspace,
                         viewModel = runViewModel,
                         preloadRecord = viewModel.pendingHistoryRecord,
@@ -488,6 +516,219 @@ fun agentsView(
             }
         }
     }
+}
+
+@Composable
+private fun agentViewLoadingSkeleton(
+    workspacePanelWidth: Dp,
+    chatPanelWidth: Dp,
+    isWorkspaceExpanded: Boolean,
+    isChatPanelExpanded: Boolean,
+) {
+    val borderColor = AppColors.codeBlockBorderColor()
+    provideFooterContent(
+        start = { agentSkeletonLine(Modifier.width(72.dp).height(10.dp)) },
+        center = {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
+                agentSkeletonLine(Modifier.width(84.dp).height(10.dp))
+                agentSkeletonLine(Modifier.width(52.dp).height(10.dp))
+            }
+        },
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawWithContent {
+                drawContent()
+                val strokeWidth = 1.dp.toPx()
+                drawLine(
+                    color = borderColor,
+                    start = Offset(strokeWidth / 2, 0f),
+                    end = Offset(strokeWidth / 2, size.height),
+                    strokeWidth = strokeWidth,
+                )
+            },
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(appShellHeaderHeight())
+                    .background(AppColors.sidebarHeaderColor())
+                    .padding(horizontal = Spacing.large),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                agentSkeletonLine(Modifier.width(220.dp).height(20.dp))
+            }
+            HorizontalDivider(color = borderColor)
+            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                agentWorkspacePanelSkeleton(workspacePanelWidth, isWorkspaceExpanded)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.surface),
+                ) {
+                    agentEditorSkeleton()
+                }
+                agentRunPanelSkeleton(chatPanelWidth, isChatPanelExpanded)
+            }
+        }
+    }
+}
+
+@Composable
+private fun agentWorkspacePanelSkeleton(width: Dp, isExpanded: Boolean) {
+    Box(
+        modifier = Modifier
+            .width(width)
+            .fillMaxHeight()
+            .background(AppColors.sidebarSurfaceColor()),
+    ) {
+        Row(modifier = Modifier.fillMaxSize()) {
+            if (isExpanded) {
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .padding(horizontal = Spacing.small),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        agentSkeletonLine(Modifier.width(96.dp).height(12.dp))
+                    }
+                    HorizontalDivider(color = AppColors.codeBlockBorderColor())
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(Spacing.small),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.medium),
+                    ) {
+                        repeat(10) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                agentSkeletonLine(Modifier.size(14.dp))
+                                agentSkeletonLine(Modifier.weight(1f).height(10.dp))
+                            }
+                        }
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxHeight().padding(top = Spacing.large),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    agentSkeletonLine(Modifier.size(20.dp))
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.outlineVariant),
+            )
+        }
+    }
+}
+
+@Composable
+private fun agentEditorSkeleton() {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .background(AppColors.sidebarSurfaceColor())
+                .padding(horizontal = Spacing.medium),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            agentSkeletonLine(Modifier.width(84.dp).height(12.dp))
+            agentSkeletonLine(Modifier.width(68.dp).height(12.dp))
+        }
+        HorizontalDivider(color = AppColors.codeBlockBorderColor())
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(Spacing.large),
+            verticalArrangement = Arrangement.spacedBy(Spacing.large),
+        ) {
+            agentSkeletonLine(Modifier.fillMaxWidth(0.52f).height(14.dp))
+            agentSkeletonLine(Modifier.fillMaxWidth(0.78f).height(12.dp))
+            agentSkeletonLine(Modifier.fillMaxWidth(0.63f).height(12.dp))
+            Spacer(modifier = Modifier.height(Spacing.small))
+            agentSkeletonLine(Modifier.fillMaxWidth(0.42f).height(14.dp))
+            agentSkeletonLine(Modifier.fillMaxWidth(0.72f).height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun agentRunPanelSkeleton(width: Dp, isExpanded: Boolean) {
+    Row(modifier = Modifier.fillMaxHeight()) {
+        if (isExpanded) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.outlineVariant),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .width(width)
+                .fillMaxHeight()
+                .background(AppColors.sidebarSurfaceColor()),
+        ) {
+            if (isExpanded) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .padding(horizontal = Spacing.small),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        agentSkeletonLine(Modifier.width(88.dp).height(12.dp))
+                    }
+                    HorizontalDivider(color = AppColors.codeBlockBorderColor())
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(Spacing.medium),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.large),
+                    ) {
+                        agentSkeletonLine(Modifier.fillMaxWidth(0.72f).height(40.dp))
+                        agentSkeletonLine(Modifier.fillMaxWidth(0.58f).height(40.dp))
+                        Spacer(modifier = Modifier.weight(1f))
+                        agentSkeletonLine(Modifier.fillMaxWidth().height(38.dp))
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(top = Spacing.large),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    agentSkeletonLine(Modifier.size(20.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun agentSkeletonLine(modifier: Modifier) {
+    Box(
+        modifier = modifier.background(
+            color = AppColors.skeletonPlaceholderColor(),
+            shape = RoundedCornerShape(4.dp),
+        ),
+    )
 }
 
 @Composable

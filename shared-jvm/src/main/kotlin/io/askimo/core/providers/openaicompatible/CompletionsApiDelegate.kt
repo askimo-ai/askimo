@@ -36,8 +36,6 @@ class CompletionsApiDelegate : OpenAiApiDelegate {
         .baseUrl(baseUrl)
         .apiKey(apiKey)
         .modelName(modelName)
-        // Explicit — otherwise langchain4j defaults its own internal timeout to 60s,
-        // silently overriding httpClientBuilder's configured readTimeout.
         .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds))
         .listeners(listOf(listener))
         .build()
@@ -53,7 +51,6 @@ class CompletionsApiDelegate : OpenAiApiDelegate {
         .baseUrl(baseUrl)
         .apiKey(apiKey)
         .modelName(modelName)
-        // See createStreamingModel's comment for why this must be explicit.
         .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds))
         .listeners(listOf(listener))
         .build()

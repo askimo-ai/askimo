@@ -59,9 +59,10 @@ object AgentRunManager {
     internal fun getOrCreateAgentRunViewModel(
         workspace: Workspace,
         skills: List<SkillDefinition>,
+        skillsLoaded: Boolean = true,
     ): AgentRunViewModel {
         agentRunViewModels[workspace.id]?.let {
-            it.updateSkills(skills)
+            if (skillsLoaded) it.updateSkills(skills)
             activeWorkspaceId = workspace.id
             return it
         }
@@ -76,6 +77,7 @@ object AgentRunManager {
             skills = skills,
             historyRepo = historyRepo,
             onRunCompleted = { publishRunCompleted(workspace.id) },
+            initialSkillsLoaded = skillsLoaded,
         )
 
         agentRunViewModels[workspace.id] = viewModel

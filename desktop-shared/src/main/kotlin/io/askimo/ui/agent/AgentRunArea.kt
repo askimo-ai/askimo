@@ -132,6 +132,7 @@ internal fun agentReadinessDotColor(state: AgentReadiness?): Color = when (state
 @Composable
 internal fun agenticRunArea(
     skills: List<SkillDefinition>,
+    skillsLoaded: Boolean = true,
     workspace: Workspace,
     viewModel: AgentRunViewModel,
     preloadRecord: AgentRunRecord? = null,
@@ -145,7 +146,8 @@ internal fun agenticRunArea(
     attachmentContext: AgentAttachmentContext,
     homeHeader: (@Composable () -> Unit)? = null,
 ) {
-    LaunchedEffect(viewModel, skills, viewModel.selectedAgentId) {
+    LaunchedEffect(viewModel, skills, skillsLoaded, viewModel.selectedAgentId) {
+        if (!skillsLoaded) return@LaunchedEffect
         viewModel.updateSkills(skills)
         viewModel.refreshSlashEntries()
     }
@@ -386,7 +388,7 @@ internal fun agenticRunArea(
             .fillMaxSize()
             .background(AppColors.sidebarSurfaceColor()),
     ) {
-        val nonBlockingWarning = viewModel.selectedAgentRaw?.nonBlockingWarning
+        val nonBlockingWarning = viewModel.selectedAgentWarning
         if (nonBlockingWarning != null) {
             val warningText = stringResource(nonBlockingWarning.messageKey, *nonBlockingWarning.args.toTypedArray())
             Surface(
@@ -505,6 +507,15 @@ internal fun agenticRunArea(
                                     style = AppTextStyles.caption,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                TextButton(
+                                    onClick = {
+                                        viewModel.selectedAgentRaw?.id?.let { agentId ->
+                                            viewModel.refreshAgentStates(recheckAgentId = agentId)
+                                        }
+                                    },
+                                ) {
+                                    Text(stringResource("agents.footer.check.again"), style = AppTextStyles.caption)
+                                }
                             }
                         }
                     }
@@ -824,7 +835,7 @@ internal fun agenticRunArea(
                             }
                             dropdownMenu(expanded = agentDropdownExpanded, onDismissRequest = { agentDropdownExpanded = false }) {
                                 viewModel.allAgents.forEach { agent ->
-                                    val agentState = viewModel.agentStateMap[agent.id] ?: AgentReadiness.NOT_INSTALLED
+                                    val agentState = viewModel.agentStateMap[agent.id]
                                     DropdownMenuItem(
                                         text = {
                                             Row(
@@ -847,6 +858,7 @@ internal fun agenticRunArea(
                                                     AgentReadiness.NOT_INSTALLED -> stringResource("agents.view.agent.not.installed")
                                                     AgentReadiness.NEEDS_SETUP -> stringResource("agents.footer.needs.setup")
                                                     AgentReadiness.READY -> null
+                                                    null -> stringResource("agents.footer.checking")
                                                 }
                                                 readinessLabel?.let { label ->
                                                     Text(
