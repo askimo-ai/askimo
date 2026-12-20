@@ -4,6 +4,7 @@
  */
 package io.askimo.core.agent
 
+import io.askimo.core.agent.domain.AgentKind
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.context.AppContext
 import io.askimo.core.logging.logger
@@ -37,6 +38,10 @@ import java.io.File
  *                                                   human-readable transcript Codex otherwise prints.
  * - `-`                                            Read prompt from stdin.
  *
+ * Modes: Codex `exec` has no way to ask Askimo for approval, so only Ask and Plan (read-only
+ * sandbox, no approvals: `-c sandbox_mode="read-only" -c approval_policy="never"` instead of the
+ * bypass flag) and Autopilot (the bypass flag above) are supported.
+ *
  * Session files are persisted on disk (no `--ephemeral`) so a follow-up turn can be
  * continued via `codex exec resume <THREAD_ID>` instead of Askimo replaying prior turns —
  * `THREAD_ID` is the id captured from this agent's `thread.started` event (see
@@ -46,7 +51,7 @@ class CodexAgent : ExternalAgentTemplate() {
 
     override val log = logger<CodexAgent>()
 
-    override val id = "codex"
+    override val kind = AgentKind.CODEX
     override val name = "Codex"
     override val installUrl = "https://github.com/openai/codex"
     override val requiresApiKey = true
@@ -68,6 +73,8 @@ class CodexAgent : ExternalAgentTemplate() {
     // catalog/content directly into the prompt sent to Codex, so it works regardless of
     // whether the workspace is a git repo or which Codex version is installed.
     override val supportsNativeSkillDiscovery = false
+
+    override val supportedModes: Set<AgentMode> = setOf(AgentMode.ASK, AgentMode.PLAN, AgentMode.AUTOPILOT)
 
     /**
      * Materializes [skill] into `<workDir>/.agents/skills/<folder-name>/` — the REPO-scoped
@@ -133,8 +140,17 @@ class CodexAgent : ExternalAgentTemplate() {
         userInput: String,
         effectiveWorkDir: File,
         resumeSessionId: String?,
+        options: AgentRunOptions,
     ): List<String> = buildList {
         add(agentPath)
+        val readOnly = options.mode.isReadOnly
+        if (readOnly) {
+            // Global config overrides — like `-C`, they must precede `exec`.
+            add("-c")
+            add("sandbox_mode=\"read-only\"")
+            add("-c")
+            add("approval_policy=\"never\"")
+        }
         // `-C`/`--cd` is a *global* flag — Codex's clap-based arg parser rejects it if placed
         // after the `exec` subcommand ("unexpected argument '-C' found"), so it must come
         // before `exec` here, not alongside the other `exec`-specific flags below.
@@ -145,7 +161,7 @@ class CodexAgent : ExternalAgentTemplate() {
             add("resume")
             add(resumeSessionId)
         }
-        add("--dangerously-bypass-approvals-and-sandbox")
+        if (!readOnly) add("--dangerously-bypass-approvals-and-sandbox")
         add("--skip-git-repo-check")
         // Emits structured JSONL events on stdout — `thread.started`/`turn.*` lifecycle events
         // plus `item.started`/`item.completed` (wrapping an `agent_message`, `command_execution`,

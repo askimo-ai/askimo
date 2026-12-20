@@ -4,6 +4,7 @@
  */
 package io.askimo.core.agent
 
+import io.askimo.core.agent.domain.AgentKind
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.context.AppContext
 import io.askimo.core.logging.logger
@@ -18,17 +19,23 @@ import java.io.File
 
 /**
  * External agent implementation for the
- * [Antigravity CLI](https://antigravity.google) (`agy`)
+ * [Antigravity CLI](https://antigravity.google) (`agy`), driven over the Agent Client Protocol
+ * (`agy acp`) so tool permissions can be answered by Askimo during a turn.
+ *
+ * Modes: Ask and Plan use agy's `plan` session mode, Agent uses `default` (agy applies file edits
+ * itself and asks before commands), Autopilot launches with `--dangerously-skip-permissions`.
  */
-class AntigravityAgent : ExternalAgentTemplate() {
+class AntigravityAgent : AcpExternalAgent() {
 
     override val log = logger<AntigravityAgent>()
 
-    override val id = "antigravity"
+    override val kind = AgentKind.ANTIGRAVITY
     override val name = "Antigravity CLI"
     override val installUrl = "https://antigravity.google"
 
     override val supportsNativeSkillDiscovery = true
+
+    override val supportedModes: Set<AgentMode> = AgentMode.entries.toSet()
 
     /**
      * Materializes [skill] into `<workDir>/.agents/skills/<folder-name>/` via a symbolic
@@ -160,191 +167,34 @@ class AntigravityAgent : ExternalAgentTemplate() {
         log.debug("Gemini API key saved and synced to provider settings")
     }
 
-    override fun buildCommand(
-        agentPath: String,
-        systemPrompt: String,
-        userInput: String,
-        effectiveWorkDir: File,
-        resumeSessionId: String?,
-    ): List<String> {
-        val prompt = buildString {
-            if (systemPrompt.isNotBlank()) {
-                append(systemPrompt.trim())
-                append("\n\n---\n\n")
-            }
-            append(userInput.trim())
-        }.let(::sanitizePromptArg)
-
-        return buildList {
-            add(agentPath)
-            add("--output-format")
-            add("stream-json")
-            add("--dangerously-skip-permissions")
-            add("--add-dir")
-            add(effectiveWorkDir.absolutePath)
-            if (!resumeSessionId.isNullOrBlank()) {
-                add("--conversation")
-                add(resumeSessionId)
-            }
-            add("--print")
-            add(prompt)
-        }
+    override fun launchCommand(agentPath: String, options: AgentRunOptions, workDir: File): List<String> = buildList {
+        add(agentPath)
+        add("acp")
+        if (options.mode == AgentMode.AUTOPILOT) add("--dangerously-skip-permissions")
     }
 
-    /**
-     * Works around a Windows-only argument-corruption bug where a single CLI argument
-     * containing an embedded, unescaped double quote (e.g. `with content "Hello world"`) gets
-     * split into multiple unrelated positional arguments at the OS command-line boundary
-     * (Java's argument quoting for `ProcessBuilder`/`CreateProcessW`, and/or `agy`'s own
-     * Rust argv parsing, mishandles the internal quote) — observed as `agy` reporting
-     * `unexpected argument "world"` for a prompt ending in `"Hello world"`. Neither the JDK
-     * nor the CLI expose a way to escape this correctly from our side, so straight double
-     * quotes are replaced with single quotes before the prompt ever reaches argv. Only applied
-     * on Windows; Unix `ProcessBuilder` passes argv directly with no such corruption.
-     */
-    private fun sanitizePromptArg(text: String): String = if (ProcessBuilderExt.isWindows()) text.replace('"', '\'') else text
+    override fun acpProfile(options: AgentRunOptions, workDir: File): AcpAgentProfile = AcpAgentProfile(
+        agentName = name,
+        authMethodIds = if (resolveApiKey().isNullOrBlank()) listOf(AUTH_OAUTH) else listOf(AUTH_API_KEY, AUTH_OAUTH),
+        nativeModes = mapOf(
+            AgentMode.ASK to "plan",
+            AgentMode.PLAN to "plan",
+            AgentMode.AGENT to "default",
+            AgentMode.AUTOPILOT to "default",
+        ),
+        // Conversation ids from the earlier print-mode integration may not load over ACP.
+        newSessionWhenLoadFails = true,
+    )
 
-    override fun configureProcess(
-        builder: ProcessBuilderExt,
-        requestedWorkDir: File?,
-        effectiveWorkDir: File,
-        systemPrompt: String,
-        userInput: String,
-    ) {
-        loadDotEnv(requestedWorkDir)?.forEach { (k, v) -> builder.environment()[k] = v }
+    override fun configureAcpProcess(builder: ProcessBuilder, workDir: File) {
+        loadDotEnv(workDir)?.forEach { (k, v) -> builder.environment()[k] = v }
         resolveApiKey()?.takeIf { it.isNotBlank() }?.let { key ->
             log.debug("Injecting GEMINI_API_KEY from Askimo provider settings")
             builder.environment()["GEMINI_API_KEY"] = key
         }
     }
 
-    override fun filterErrorStderr(stderr: String): String = stderr
-        .lines()
-        .filter { line -> STDERR_NOISE_PATTERNS.none { line.contains(it) } }
-        .joinToString("\n")
-        .trim()
-
-    override fun parseStdoutLine(
-        line: String,
-        onToken: (String) -> Unit,
-        onToolCall: (toolName: String, detail: String?) -> Unit,
-        onStatus: (String) -> Unit,
-        onThinking: (String) -> Unit,
-        output: StringBuilder,
-    ) {
-        val event = AntigravityStreamJsonEventParser.parse(line)
-        if (event == null) {
-            log.debug("antigravity unparseable line: {}", line)
-            return
-        }
-        log.debug("antigravity event: type={}, line {}", event.type, line)
-        when (event.type) {
-            "init" -> {
-                // Session metadata (cwd, available tools, permission mode) — capture the
-                // conversation id for history/session tracking; nothing to show the user.
-                val conversationId = event.fields["conversation_id"] as? String
-                if (conversationId != null) updateExecutionMetadata(sessionId = conversationId)
-            }
-
-            "step_update" -> {
-                val stepType = event.fields["step_type"] as? String
-                val state = event.fields["state"] as? String
-                // Some `agy` versions stream incremental text under `text_delta`; others emit
-                // the full text for the step in one shot under `text` or `response` once
-                // `state == DONE`. Check all known variants so we don't drop content.
-                val textDelta = event.fields["text_delta"] as? String
-                    ?: event.fields["text"] as? String
-                    ?: event.fields["response"] as? String
-
-                when {
-                    !textDelta.isNullOrEmpty() -> {
-                        output.append(textDelta)
-                        onToken(textDelta)
-                    }
-
-                    // "user_input DONE" is just an ack of our own prompt — nothing to surface.
-                    stepType == "user_input" -> Unit
-
-                    // Lifecycle updates for the final answer step with no text yet — the "DONE"
-                    // variant is just an ack (the reply was already streamed via text_delta, or
-                    // will be surfaced by the final "result" event) so it's pure noise in the UI.
-                    stepType == "agent_response" -> Unit
-
-                    // Actual tool invocations. `agy` reports the generic `step_type == "tool"` for
-                    // every tool call, with the real tool identity in the `tool_name` field and its
-                    // arguments nested under `tool_info.parameters`, e.g.:
-                    // {"step_type":"tool","tool_name":"view_file","tool_info":{"name":"view_file","parameters":{"AbsolutePath":"..."}}}
-                    stepType == "tool" -> {
-                        val toolInfo = event.fields["tool_info"] as? Map<*, *>
-
-                        @Suppress("UNCHECKED_CAST")
-                        val toolParams = toolInfo?.get("parameters") as? Map<String, Any>
-                        val toolName = event.fields["tool_name"] as? String ?: "tool"
-                        val detail = toolParams?.let { formatToolArgs(it) }
-                        onToolCall(toolName, detail?.ifBlank { null })
-                    }
-
-                    // Any other step type's "DONE" state is just a lifecycle ack — like
-                    // "user_input"/"agent_response" above, it carries no new information (the
-                    // actual content already streamed via text_delta or will arrive in the
-                    // final "result" event), so showing it as a status line is pure noise that
-                    // flashes in the UI and then vanishes once the real message renders.
-                    state.equals("DONE", ignoreCase = true) -> Unit
-
-                    state != null -> onStatus(state)
-                }
-            }
-
-            "result" -> {
-                val status = event.fields["status"] as? String ?: "done"
-                val response = event.fields["response"] as? String
-                val errorMessage = event.fields["error"] as? String
-
-                @Suppress("UNCHECKED_CAST")
-                val usage = event.fields["usage"] as? Map<String, Any>
-                updateExecutionUsage(AgentUsageExtractor.extract(event.fields, usage))
-
-                // An ERROR result (e.g. quota exceeded, auth failure) carries the actual
-                // failure reason in `error` — report it via reportResultError so run() prefers
-                // it over the generic "exited with code N" message once the process exits
-                // (agy also exits non-zero on these application-level failures, and without
-                // this the specific reason — e.g. "Individual quota reached..." — was silently
-                // discarded and only the generic exit-code message reached the UI).
-                if (status.equals("ERROR", ignoreCase = true) && !errorMessage.isNullOrBlank()) {
-                    reportResultError(errorMessage)
-                }
-
-                // `agy` doesn't always stream the answer via `step_update.text_delta` — when
-                // no step_update carried any text, the full answer is only delivered here in
-                // `result.response`. Surface it as the final token so the reply isn't dropped.
-                if (!response.isNullOrEmpty() && output.isEmpty()) {
-                    output.append(response)
-                    onToken(response)
-                }
-            }
-
-            else -> onStatus(AntigravityStreamJsonEventParser.render(event))
-        }
-    }
-
     // ── Helpers ───────────────────────────────────────────────────────────────
-
-    /**
-     * Renders a tool call's `args`/`arguments` payload (per the Antigravity hooks doc,
-     * `toolCall.args` is a JSON object keyed by tool-specific parameter names such as
-     * `CommandLine`, `TargetFile`, `Query`, etc.) into a compact single-line summary for
-     * display next to the tool name.
-     */
-    private fun formatToolArgs(args: Any): String = when (args) {
-        is Map<*, *> -> args.entries.joinToString(", ") { (k, v) ->
-            val display = v?.toString()?.replace('\n', ' ')?.let {
-                if (it.length > 80) it.take(77) + "…" else it
-            } ?: "null"
-            "$k=$display"
-        }
-
-        else -> args.toString()
-    }
 
     /**
      * Reads key=value pairs from the first `.env` file found in:
@@ -371,15 +221,8 @@ class AntigravityAgent : ExternalAgentTemplate() {
             }
     }
 
-    companion object {
-        /**
-         * Stderr lines containing these substrings are noise emitted by the Antigravity CLI
-         * regardless of the actual response — filtered out when reporting errors.
-         */
-        private val STDERR_NOISE_PATTERNS = listOf(
-            "256-color support not detected",
-            "Ripgrep is not available",
-            "Falling back to GrepTool",
-        )
+    private companion object {
+        const val AUTH_API_KEY = "gemini-api-key"
+        const val AUTH_OAUTH = "oauth-personal"
     }
 }

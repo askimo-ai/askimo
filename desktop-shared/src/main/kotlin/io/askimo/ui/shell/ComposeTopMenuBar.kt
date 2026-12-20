@@ -174,20 +174,7 @@ fun composeTopMenuBar(
                     ThemePreferences.setThemeMode(ThemeMode.DARK)
                 }
                 menuDivider()
-                onNavigateToChat?.let { navigate ->
-                    menuAction("menu.view.chat", shortcut = "Ctrl+1") {
-                        expandedMenu = null
-                        navigate()
-                    }
-                }
-                if (FeatureFlags.agentsEnabled) {
-                    onNavigateToAgents?.let { navigate ->
-                        menuAction("agents.nav.title", shortcut = "Ctrl+2") {
-                            expandedMenu = null
-                            navigate()
-                        }
-                    }
-                }
+
                 menuAction("menu.view.discover", shortcut = "Ctrl+D") {
                     expandedMenu = null
                     onNavigateToDiscover()

@@ -283,26 +283,6 @@ object NativeMenuBar {
             // Separator after Appearance group
             viewMenu.addSeparator()
 
-            onNavigateToChat?.let { navigate ->
-                val chatItem = MenuItem(
-                    menuLabel("menu.view.chat"),
-                    MenuShortcut(KeyEvent.VK_1),
-                )
-                chatItem.addActionListener { navigate() }
-                viewMenu.add(chatItem)
-            }
-
-            if (FeatureFlags.agentsEnabled) {
-                onNavigateToAgents?.let { navigate ->
-                    val agentsItem = MenuItem(
-                        menuLabel("agents.nav.title"),
-                        MenuShortcut(KeyEvent.VK_2),
-                    )
-                    agentsItem.addActionListener { navigate() }
-                    viewMenu.add(agentsItem)
-                }
-            }
-
             // Discover — standalone menu item
             val discoverItemGo = MenuItem(
                 menuLabel("menu.view.discover"),

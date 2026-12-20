@@ -4,27 +4,23 @@
  */
 package io.askimo.core.agent
 
+import io.askimo.core.agent.domain.AgentKind
 import io.askimo.core.logging.logger
 
 /**
  * Discovers which external agents are installed on the current machine.
  *
- * Agents are registered in a fixed list. Only agents whose [ExternalAgent.readiness]
+ * Agents are registered by [AgentKind]. Only agents whose [ExternalAgent.readiness]
  * equals [AgentReadiness.READY] are returned from [available].
  *
- * To add a new agent in the future, register it in [ALL] and implement [ExternalAgent].
+ * To add a new agent in the future, add an [AgentKind] entry and implement [ExternalAgent].
  */
 object ExternalAgentLoader {
 
     private val log = logger<ExternalAgentLoader>()
 
     /** All known agent implementations, in preferred display order. */
-    private val ALL: List<ExternalAgent> = listOf(
-        ClaudeAgent(),
-        AntigravityAgent(),
-        CodexAgent(),
-        CopilotAgent(),
-    )
+    private val ALL: List<ExternalAgent> = AgentKind.entries.map { it.create() }
 
     /**
      * Returns the display names of all known agents in preferred display order.

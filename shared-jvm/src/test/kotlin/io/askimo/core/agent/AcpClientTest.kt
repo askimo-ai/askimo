@@ -24,7 +24,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
-class CopilotAcpClientTest {
+class AcpClientTest {
 
     @Test
     fun `new session streams content and maps an allow action back to ACP`() {
@@ -79,10 +79,11 @@ class CopilotAcpClientTest {
         val serverOutput = PipedWriter(clientInput)
         val serverReader = BufferedReader(serverInput)
         val serverWriter = BufferedWriter(serverOutput)
-        val client = CopilotAcpClient(
+        val client = AcpClient(
             reader = BufferedReader(clientInput),
             writer = BufferedWriter(clientOutput),
             cwd = "/tmp/acp-discovery-test",
+            profile = CopilotAgent.ACP_PROFILE,
             onToken = {},
             onToolCall = { _, _ -> },
             onStatus = {},
@@ -147,6 +148,226 @@ class CopilotAcpClientTest {
         }
     }
 
+    @Test
+    fun `plan mode switches the session mode and denies a command without asking`() {
+        val cards = mutableListOf<AgentApprovalRequest>()
+        val probe = runScripted(
+            options = AgentRunOptions(mode = AgentMode.PLAN),
+            onApprovalRequest = cards::add,
+            sessionResult = """{"sessionId":"s1","modes":{"currentModeId":"$MODE_URL#agent",""" +
+                """"availableModes":[{"id":"$MODE_URL#agent"},{"id":"$MODE_URL#plan"}]},$ALLOW_ALL_OFF}""",
+        ) { reader, writer ->
+            val setMode = readRequest(reader, "session/set_mode")
+            assertEquals("$MODE_URL#plan", setMode.param("modeId"))
+            respond(writer, setMode["id"]!!, "{}")
+
+            val prompt = readRequest(reader, "session/prompt")
+            sendPermissionRequest(writer, kind = "execute", command = "npm test")
+            assertEquals("reject_once", selectedOption(readMessage(reader)))
+            respond(writer, prompt["id"]!!, """{"stopReason":"end_turn"}""")
+        }
+
+        assertTrue(probe.result.isSuccess, probe.result.exceptionOrNull()?.message)
+        assertTrue(cards.isEmpty())
+        assertEquals(1, probe.statuses.size)
+    }
+
+    @Test
+    fun `autopilot falls back to agent mode when the agent refuses it`() {
+        val probe = runScripted(
+            options = AgentRunOptions(mode = AgentMode.AUTOPILOT),
+            sessionResult = """{"sessionId":"s1","configOptions":[{"id":"allow_all","currentValue":"off"},""" +
+                """{"id":"mode","currentValue":"$MODE_URL#agent","options":[{"value":"$MODE_URL#agent"},{"value":"$MODE_URL#autopilot"}]}]}""",
+        ) { reader, writer ->
+            val setOption = readRequest(reader, "session/set_config_option")
+            assertEquals("mode", setOption.param("configId"))
+            assertEquals("$MODE_URL#autopilot", setOption.param("value"))
+            writer.write("""{"jsonrpc":"2.0","id":${setOption["id"]},"error":{"code":-32603,"message":"disabled by policy"}}""")
+            writer.newLine()
+            writer.flush()
+
+            val prompt = readRequest(reader, "session/prompt")
+            respond(writer, prompt["id"]!!, """{"stopReason":"end_turn"}""")
+        }
+
+        assertTrue(probe.result.isSuccess, probe.result.exceptionOrNull()?.message)
+        assertEquals(AgentMode.AGENT, probe.modeChanges.single().first)
+        assertTrue(probe.modeChanges.single().second != null)
+        assertTrue(probe.errors.isEmpty(), probe.errors.toString())
+    }
+
+    @Test
+    fun `read-only mode fails instead of running when the agent has no matching mode`() {
+        val probe = runScripted(
+            options = AgentRunOptions(mode = AgentMode.ASK),
+            sessionResult = """{"sessionId":"s1",$ALLOW_ALL_OFF}""",
+        ) { _, _ -> }
+
+        assertTrue(probe.result.isFailure)
+        assertFalse(probe.promptSent)
+    }
+
+    @Test
+    fun `authenticates with the first advertised method and starts a new session when load fails`() {
+        val profile = AcpAgentProfile(
+            agentName = "Test agent",
+            authMethodIds = listOf("gemini-api-key", "oauth-personal"),
+            nativeModes = mapOf(AgentMode.AGENT to "default"),
+            newSessionWhenLoadFails = true,
+        )
+        val probe = runScripted(
+            options = AgentRunOptions(),
+            profile = profile,
+            resumeSessionId = "old-session",
+            authMethods = """[{"id":"oauth-personal"}]""",
+            sessionResult = """{"sessionId":"new-session","modes":{"currentModeId":"default","availableModes":[{"id":"default"},{"id":"plan"}]}}""",
+            beforeSession = { reader, writer ->
+                val authenticate = readRequest(reader, "authenticate")
+                assertEquals("oauth-personal", authenticate.param("methodId"))
+                respond(writer, authenticate["id"]!!, "{}")
+                val load = readRequest(reader, "session/load")
+                writer.write("""{"jsonrpc":"2.0","id":${load["id"]},"error":{"code":-32603,"message":"unknown conversation"}}""")
+                writer.newLine()
+                writer.flush()
+            },
+        ) { reader, writer ->
+            val prompt = readRequest(reader, "session/prompt")
+            respond(writer, prompt["id"]!!, """{"stopReason":"end_turn"}""")
+        }
+
+        assertTrue(probe.result.isSuccess, probe.result.exceptionOrNull()?.message)
+        assertEquals("new-session", probe.sessionId)
+    }
+
+    @Test
+    fun `ignores the conversation replayed while loading a session`() {
+        val probe = runScripted(
+            options = AgentRunOptions(),
+            sessionResult = "{}",
+            resumeSessionId = "prior-session",
+            expectNewSession = false,
+            beforeSession = { reader, writer ->
+                val load = readRequest(reader, "session/load")
+                sendTextUpdate(writer, "old answer")
+                writer.write(
+                    """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"prior-session",""" +
+                        """"update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"echo old","kind":"execute"}}}""",
+                )
+                writer.newLine()
+                writer.flush()
+                respond(writer, load["id"]!!, """{$ALLOW_ALL_OFF}""")
+            },
+        ) { reader, writer ->
+            val prompt = readRequest(reader, "session/prompt")
+            sendTextUpdate(writer, "new answer")
+            respond(writer, prompt["id"]!!, """{"stopReason":"end_turn"}""")
+        }
+
+        assertEquals("new answer", probe.result.getOrThrow())
+        assertTrue(probe.toolCalls.isEmpty())
+    }
+
+    /**
+     * Runs one turn against a scripted ACP server: `initialize`, optional [beforeSession] steps,
+     * `session/new` answered with [sessionResult], then [script].
+     */
+    private fun runScripted(
+        options: AgentRunOptions,
+        sessionResult: String,
+        profile: AcpAgentProfile = CopilotAgent.ACP_PROFILE,
+        resumeSessionId: String? = null,
+        authMethods: String = "[]",
+        onApprovalRequest: ((AgentApprovalRequest) -> Unit)? = null,
+        expectNewSession: Boolean = true,
+        beforeSession: (BufferedReader, BufferedWriter) -> Unit = { _, _ -> },
+        script: (BufferedReader, BufferedWriter) -> Unit,
+    ): ScriptedResult {
+        val serverInput = PipedReader(32_768)
+        val clientOutput = PipedWriter(serverInput)
+        val clientInput = PipedReader(32_768)
+        val serverOutput = PipedWriter(clientInput)
+        val serverReader = BufferedReader(serverInput)
+        val serverWriter = BufferedWriter(serverOutput)
+        val statuses = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val toolCalls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val errors = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val modeChanges = java.util.concurrent.CopyOnWriteArrayList<Pair<AgentMode, String?>>()
+        val sessionId = AtomicReference<String?>()
+        val promptSent = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        val client = AcpClient(
+            reader = BufferedReader(clientInput),
+            writer = BufferedWriter(clientOutput),
+            cwd = "/tmp/acp-test",
+            profile = profile,
+            onToken = {},
+            onToolCall = { name, _ -> toolCalls += name },
+            onStatus = statuses::add,
+            onThinking = {},
+            onApprovalRequest = onApprovalRequest,
+            onSessionId = sessionId::set,
+            onUsage = {},
+            onError = errors::add,
+            options = options,
+            onModeChanged = { mode, reason -> modeChanges += mode to reason },
+        )
+        val server = CompletableFuture.runAsync {
+            val initialize = readRequest(serverReader, "initialize")
+            respond(serverWriter, initialize["id"]!!, """{"protocolVersion":1,"authMethods":$authMethods}""")
+            readNotification(serverReader, "initialized")
+            beforeSession(serverReader, serverWriter)
+            if (expectNewSession) {
+                val newSession = readRequest(serverReader, "session/new")
+                respond(serverWriter, newSession["id"]!!, sessionResult)
+            }
+            script(serverReader, serverWriter)
+        }
+        val run = CompletableFuture.supplyAsync {
+            runCatching { client.run("system", "goal", resumeSessionId) }
+        }
+        try {
+            val result = run.get(10, TimeUnit.SECONDS)
+            server.get(10, TimeUnit.SECONDS)
+            clientOutput.close()
+            while (true) {
+                val line = runCatching { serverReader.readLine() }.getOrNull() ?: break
+                if (line.contains("\"session/prompt\"")) promptSent.set(true)
+            }
+            return ScriptedResult(result, statuses, modeChanges, sessionId.get(), promptSent.get(), toolCalls, errors)
+        } finally {
+            run.cancel(true)
+            server.cancel(true)
+            serverReader.close()
+            serverWriter.close()
+            clientInput.close()
+            clientOutput.close()
+        }
+    }
+
+    private fun sendPermissionRequest(writer: BufferedWriter, kind: String, command: String) {
+        writer.write(
+            """{"jsonrpc":"2.0","id":"permission-1","method":"session/request_permission","params":{"sessionId":"s1",""" +
+                """"toolCall":{"kind":"$kind","toolCallId":"call-1","title":"$command","rawInput":{"command":"$command"}},""" +
+                """"options":[{"optionId":"allow_once","kind":"allow_once","name":"Allow once"},{"optionId":"reject_once","kind":"reject_once","name":"Deny"}]}}""",
+        )
+        writer.newLine()
+        writer.flush()
+    }
+
+    private fun selectedOption(response: JsonObject): String = response["result"]!!.jsonObject()["outcome"]!!.jsonObject()["optionId"]!!.jsonPrimitiveContent()
+
+    private fun JsonObject.param(name: String): String = this["params"]!!.jsonObject()[name]!!.jsonPrimitiveContent()
+
+    private data class ScriptedResult(
+        val result: Result<String>,
+        val statuses: List<String>,
+        val modeChanges: List<Pair<AgentMode, String?>>,
+        val sessionId: String?,
+        val promptSent: Boolean,
+        val toolCalls: List<String>,
+        val errors: List<String>,
+    )
+
     private fun exercisePrompt(
         approve: Boolean,
         resumeSessionId: String? = null,
@@ -169,10 +390,11 @@ class CopilotAcpClientTest {
         val sessionId = AtomicReference<String?>()
         val usage = AtomicReference<AgentUsage?>()
 
-        val client = CopilotAcpClient(
+        val client = AcpClient(
             reader = BufferedReader(clientInput),
             writer = BufferedWriter(clientOutput),
             cwd = "/tmp/acp-test",
+            profile = CopilotAgent.ACP_PROFILE,
             onToken = tokens::add,
             onToolCall = { name, _ -> toolNames += name },
             onStatus = {},
@@ -224,7 +446,7 @@ class CopilotAcpClientTest {
             serverWriter.flush()
 
             val permissionResponse = readMessage(serverReader)
-            selectedOptionId.set(permissionResponse["result"]!!.jsonObject()["optionId"]!!.jsonPrimitiveContent())
+            selectedOptionId.set(selectedOption(permissionResponse))
             if (allowAllAfterPrompt) {
                 serverWriter.write(
                     """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{"sessionUpdate":"config_option_update","configOptions":[{"id":"allow_all","currentValue":"on"}]}}}""",
@@ -343,6 +565,11 @@ class CopilotAcpClientTest {
 
     private fun kotlinx.serialization.json.JsonElement.jsonPrimitiveContent(): String = (this as? kotlinx.serialization.json.JsonPrimitive)?.content
         ?: error("Expected JSON primitive: $this")
+
+    private companion object {
+        const val MODE_URL = "https://agentclientprotocol.com/protocol/session-modes"
+        const val ALLOW_ALL_OFF = "\"configOptions\":[{\"id\":\"allow_all\",\"currentValue\":\"off\"}]"
+    }
 
     private data class ProbeResult(
         val output: String,

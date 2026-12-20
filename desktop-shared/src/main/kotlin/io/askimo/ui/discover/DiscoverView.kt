@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Token
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Workspaces
@@ -302,7 +303,7 @@ private fun statCardsSection(
         statCard(
             label = stringResource("discover.stat.chats"),
             value = totalChats?.let { LocalizationManager.formatNumber(it) } ?: "—",
-            icon = { Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+            feature = DiscoverFeature.CHATS,
             onClick = onNavigateToSessions,
             modifier = Modifier.weight(1f),
         )
@@ -311,7 +312,7 @@ private fun statCardsSection(
             statCard(
                 label = stringResource("discover.stat.projects"),
                 value = totalProjects?.let { LocalizationManager.formatNumber(it) } ?: "—",
-                icon = { Icon(Icons.Default.Workspaces, contentDescription = null, modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                feature = DiscoverFeature.PROJECTS,
                 onClick = onNavigateToProjects,
                 modifier = Modifier.weight(1f),
             )
@@ -321,7 +322,7 @@ private fun statCardsSection(
             statCard(
                 label = stringResource("discover.stat.resource_collections"),
                 value = totalResourceCollections?.let { LocalizationManager.formatNumber(it) } ?: "—",
-                icon = { Icon(Icons.AutoMirrored.Filled.LibraryBooks, contentDescription = null, modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                feature = DiscoverFeature.RESOURCE_COLLECTIONS,
                 onClick = onNavigateToResourceCollections,
                 modifier = Modifier.weight(1f),
             )
@@ -331,7 +332,7 @@ private fun statCardsSection(
             statCard(
                 label = stringResource("discover.stat.plans"),
                 value = totalPlans?.let { LocalizationManager.formatNumber(it) } ?: "—",
-                icon = { Icon(Icons.Default.PlayCircle, contentDescription = null, modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                feature = DiscoverFeature.PLANS,
                 onClick = onNavigateToPlans,
                 modifier = Modifier.weight(1f),
             )
@@ -341,7 +342,7 @@ private fun statCardsSection(
             statCard(
                 label = stringResource("discover.stat.agent_runs"),
                 value = totalJobRuns?.let { LocalizationManager.formatNumber(it) } ?: "—",
-                icon = { Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                feature = DiscoverFeature.AGENTS,
                 onClick = onNavigateToAgents,
                 modifier = Modifier.weight(1f),
             )
@@ -353,7 +354,7 @@ private fun statCardsSection(
 private fun statCard(
     label: String,
     value: String,
-    icon: @Composable () -> Unit,
+    feature: DiscoverFeature,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
 ) {
@@ -362,7 +363,7 @@ private fun statCard(
             modifier = Modifier.fillMaxWidth().padding(Spacing.large),
             verticalArrangement = Arrangement.spacedBy(Spacing.medium),
         ) {
-            Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) { icon() }
+            discoverFeatureIcon(feature)
             Text(
                 text = value,
                 style = AppTextStyles.pageTitle,
@@ -743,6 +744,7 @@ fun tokenUsageChartCard(
                     val model = displayModelName(stat.model.ifBlank { provider })
                     val fraction = stat.tokens.toFloat() / totalTokens.toFloat()
                     val pctFormatted = LocalizationManager.formatNumber((fraction * 100).toInt()) + "%"
+                    val barColor = AppColors.categoricalColors(AppColors.CategoricalHue.at(index)).fill
 
                     Box(modifier = Modifier.padding(horizontal = Spacing.large)) {
                         tokenBarRow(
@@ -752,6 +754,7 @@ fun tokenUsageChartCard(
                             fraction = fraction,
                             pctFormatted = pctFormatted,
                             calls = stat.calls,
+                            barColor = barColor,
                         )
                     }
 
@@ -810,6 +813,7 @@ private fun tokenBarRow(
     fraction: Float,
     pctFormatted: String,
     calls: Int,
+    barColor: Color,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.extraSmall),
@@ -839,13 +843,13 @@ private fun tokenBarRow(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp)),
+                    .background(AppColors.chartBarTrackColor(barColor), RoundedCornerShape(4.dp)),
             )
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
                     .fillMaxWidth(fraction.coerceAtLeast(0.02f))
-                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)),
+                    .background(barColor, RoundedCornerShape(4.dp)),
             )
         }
 
@@ -879,15 +883,45 @@ private fun tokenBarRow(
 
 // ── Explore features ──────────────────────────────────────────────────────────
 
-private data class ExploreCardData(val icon: ImageVector, val titleKey: String, val descKey: String, val url: String)
+private enum class DiscoverFeature(
+    val icon: ImageVector,
+    val hue: AppColors.CategoricalHue,
+) {
+    CHATS(Icons.Default.History, AppColors.CategoricalHue.BLUE),
+    PROJECTS(Icons.Default.Workspaces, AppColors.CategoricalHue.GREEN),
+    RESOURCE_COLLECTIONS(Icons.AutoMirrored.Filled.LibraryBooks, AppColors.CategoricalHue.TEAL),
+    PLANS(Icons.Default.PlayCircle, AppColors.CategoricalHue.AMBER),
+    AGENTS(Icons.Default.SmartToy, AppColors.CategoricalHue.VIOLET),
+    MCP(Icons.Default.Extension, AppColors.CategoricalHue.ROSE),
+}
+
+private data class ExploreCardData(val feature: DiscoverFeature, val titleKey: String, val descKey: String, val url: String)
+
+@Composable
+private fun discoverFeatureIcon(feature: DiscoverFeature) {
+    val colors = AppColors.categoricalColors(feature.hue)
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .background(colors.softContainer, RoundedCornerShape(12.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = feature.icon,
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+            tint = colors.onSoftContainer,
+        )
+    }
+}
 
 @Composable
 private fun exploreFeaturesSection() {
     val enabledCards = buildList {
-        if (FeatureFlags.mcpIntegrationEnabled) add(ExploreCardData(Icons.Default.Extension, "discover.explore.mcp.title", "discover.explore.mcp.desc", "https://$DOMAIN/docs/desktop/mcp-integration/"))
-        if (FeatureFlags.ragEnabled) add(ExploreCardData(Icons.AutoMirrored.Filled.LibraryBooks, "discover.explore.rag.title", "discover.explore.rag.desc", "https://$DOMAIN/docs/desktop/rag/"))
-        if (FeatureFlags.plansEnabled) add(ExploreCardData(Icons.Default.PlayCircle, "discover.explore.plans.title", "discover.explore.plans.desc", "https://$DOMAIN/docs/desktop/plans/"))
-        if (FeatureFlags.agentsEnabled) add(ExploreCardData(Icons.Default.Extension, "discover.explore.agents.title", "discover.explore.agents.desc", "https://$DOMAIN/docs/desktop/skills/"))
+        if (FeatureFlags.mcpIntegrationEnabled) add(ExploreCardData(DiscoverFeature.MCP, "discover.explore.mcp.title", "discover.explore.mcp.desc", "https://$DOMAIN/docs/desktop/mcp-integration/"))
+        if (FeatureFlags.ragEnabled) add(ExploreCardData(DiscoverFeature.RESOURCE_COLLECTIONS, "discover.explore.rag.title", "discover.explore.rag.desc", "https://$DOMAIN/docs/desktop/rag/"))
+        if (FeatureFlags.plansEnabled) add(ExploreCardData(DiscoverFeature.PLANS, "discover.explore.plans.title", "discover.explore.plans.desc", "https://$DOMAIN/docs/desktop/plans/"))
+        if (FeatureFlags.agentsEnabled) add(ExploreCardData(DiscoverFeature.AGENTS, "discover.explore.agents.title", "discover.explore.agents.desc", "https://$DOMAIN/docs/desktop/skills/"))
     }
     if (enabledCards.isEmpty()) return
 
@@ -902,7 +936,7 @@ private fun exploreFeaturesSection() {
         ) {
             enabledCards.forEach { card ->
                 exploreCard(
-                    icon = { Icon(card.icon, contentDescription = null, modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    feature = card.feature,
                     title = stringResource(card.titleKey),
                     description = stringResource(card.descKey),
                     url = card.url,
@@ -915,7 +949,7 @@ private fun exploreFeaturesSection() {
 
 @Composable
 private fun exploreCard(
-    icon: @Composable () -> Unit,
+    feature: DiscoverFeature,
     title: String,
     description: String,
     url: String,
@@ -935,7 +969,7 @@ private fun exploreCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top,
             ) {
-                icon()
+                discoverFeatureIcon(feature)
                 Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(14.dp), tint = AppColors.tertiaryIconColor())
             }
             Text(text = title, style = AppTextStyles.itemTitle)

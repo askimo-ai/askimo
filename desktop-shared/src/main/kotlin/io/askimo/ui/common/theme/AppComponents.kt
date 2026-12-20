@@ -260,6 +260,10 @@ object AppComponents {
      * single border ourselves — same approach as [clickableCard]. [Modifier.selectable] (not
      * plain `clickable`) preserves selected-state semantics for accessibility, and the border
      * widens on keyboard focus to replace the suppressed default focus ring.
+     *
+     * @param hue Optional identity color for chips that stand for distinct peers (e.g. catalog
+     *            categories). Unselected chips use the hue's soft style and the selected chip its
+     *            solid style. Leave `null` for neutral filters such as "All" or "Pinned".
      */
     @Composable
     fun filterChip(
@@ -267,27 +271,30 @@ object AppComponents {
         selected: Boolean,
         onClick: () -> Unit,
         modifier: Modifier = Modifier,
+        hue: AppColors.CategoricalHue? = null,
         shape: Shape = RoundedCornerShape(8.dp),
     ) {
         val interactionSource = remember { MutableInteractionSource() }
         val isHovered by interactionSource.collectIsHoveredAsState()
         val isFocused by interactionSource.collectIsFocusedAsState()
         val isEmphasized = selected || isHovered
+        val categorical = hue?.let { AppColors.categoricalColors(it) }
 
-        val containerColor = if (isEmphasized) {
-            AppColors.surfaceColor(AppColors.Elevation.SELECTED)
-        } else {
-            AppColors.surfaceColor(AppColors.Elevation.RAISED)
+        val containerColor = when {
+            categorical != null -> if (selected) categorical.fill else categorical.softContainer
+            isEmphasized -> AppColors.surfaceColor(AppColors.Elevation.SELECTED)
+            else -> AppColors.surfaceColor(AppColors.Elevation.RAISED)
         }
-        val contentColor = if (isEmphasized) {
-            AppColors.contentColorFor(AppColors.Elevation.SELECTED)
-        } else {
-            AppColors.contentColorFor(AppColors.Elevation.RAISED)
+        val contentColor = when {
+            categorical != null -> if (selected) categorical.onFill else categorical.onSoftContainer
+            isEmphasized -> AppColors.contentColorFor(AppColors.Elevation.SELECTED)
+            else -> AppColors.contentColorFor(AppColors.Elevation.RAISED)
         }
+        val accentColor = categorical?.fill ?: MaterialTheme.colorScheme.primary
         val borderColor = if (selected) {
-            MaterialTheme.colorScheme.primary
+            accentColor
         } else if (isHovered) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+            accentColor.copy(alpha = 0.4f)
         } else {
             AppColors.codeBlockBorderColor()
         }

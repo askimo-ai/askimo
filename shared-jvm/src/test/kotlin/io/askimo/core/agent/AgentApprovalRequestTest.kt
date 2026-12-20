@@ -4,6 +4,7 @@
  */
 package io.askimo.core.agent
 
+import io.askimo.core.agent.domain.AgentKind
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -70,9 +71,10 @@ class AgentApprovalRequestTest {
     }
 
     private class FakeExternalAgent : ExternalAgent {
-        override val id = "fake"
+        override val kind = AgentKind.CLAUDE
         override val name = "Fake CLI"
         override val installUrl = "https://example.test"
+        override val supportedModes = AgentMode.entries.toSet()
 
         override fun isBinaryAvailable(): Boolean = true
 
@@ -86,6 +88,8 @@ class AgentApprovalRequestTest {
             onStatus: (String) -> Unit,
             onThinking: (String) -> Unit,
             onApprovalRequest: ((AgentApprovalRequest) -> Unit)?,
+            options: AgentRunOptions,
+            onModeChanged: (AgentMode, String?) -> Unit,
         ): Result<String> {
             onApprovalRequest?.invoke(
                 AgentApprovalRequest(

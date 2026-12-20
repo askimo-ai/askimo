@@ -4,6 +4,7 @@
  */
 package io.askimo.core.agent
 
+import io.askimo.core.agent.domain.AgentKind
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.analytics.Analytics
 import io.askimo.core.analytics.AnalyticsEvent
@@ -56,8 +57,11 @@ enum class AgentReadiness {
  */
 interface ExternalAgent {
 
-    /** Stable identifier, e.g. `"claude"` or `"antigravity"`. */
-    val id: String
+    /** Closed identity for this supported agent. */
+    val kind: AgentKind
+
+    /** Stable identifier derived from [kind], retained for persisted and external boundaries. */
+    val id: String get() = kind.id
 
     /** Human-readable display name shown in the UI. */
     val name: String
@@ -123,6 +127,13 @@ interface ExternalAgent {
      * structured usage (e.g. Codex today) — the UI hides the metadata row in that case.
      */
     val lastExecutionUsage: AgentUsage? get() = null
+
+    /**
+     * Modes this agent can enforce. Callers pick the effective mode with [resolveEffectiveMode]
+     * so an unsupported request falls back to a *safer* mode, never a more permissive one.
+     * Defaults to Autopilot only — the historical "run without prompts" behavior.
+     */
+    val supportedModes: Set<AgentMode> get() = setOf(AgentMode.AUTOPILOT)
 
     /**
      * Returns `true` if the agent binary is installed and reachable on `PATH`.
@@ -259,6 +270,11 @@ interface ExternalAgent {
      *                        Providers map their available choices into the provider-neutral
      *                        [AgentApprovalRequest] model. Agents that do not request approval
      *                        ignore this callback.
+     * @param options         Mode and permission gate for this turn. [options] must use a mode
+     *                        from [supportedModes]; [runTracked] guarantees that.
+     * @param onModeChanged   Called when the agent had to run in a different (always safer) mode
+     *                        than requested, e.g. Autopilot disabled by an organization policy,
+     *                        with a localized reason for the user.
      * @return The complete stdout output, or a [Result.failure] on error.
      */
     fun run(
@@ -271,11 +287,14 @@ interface ExternalAgent {
         onStatus: (String) -> Unit = {},
         onThinking: (String) -> Unit = {},
         onApprovalRequest: ((AgentApprovalRequest) -> Unit)? = null,
+        options: AgentRunOptions = AgentRunOptions(),
+        onModeChanged: (mode: AgentMode, reason: String?) -> Unit = { _, _ -> },
     ): Result<String>
 
     /**
-     * Wraps [run] with automatic timing and analytics tracking.
-     * All new agents automatically get tracking without any extra code.
+     * Wraps [run] with automatic timing and analytics tracking, resolves the effective mode
+     * (never more permissive than requested) and adds the mode's model guidance to the
+     * system prompt. All new agents automatically get this without any extra code.
      */
     fun runTracked(
         systemPrompt: String,
@@ -287,10 +306,15 @@ interface ExternalAgent {
         onStatus: (String) -> Unit = {},
         onThinking: (String) -> Unit = {},
         onApprovalRequest: ((AgentApprovalRequest) -> Unit)? = null,
+        options: AgentRunOptions = AgentRunOptions(),
+        onModeChanged: (mode: AgentMode, reason: String?) -> Unit = { _, _ -> },
     ): Result<String> {
+        val mode = resolveEffectiveMode(options.mode, supportedModes)
+            ?: return Result.failure(IllegalStateException("$name does not support ${options.mode} mode or any safer mode."))
+        if (mode != options.mode) onModeChanged(mode, null)
         val startMs = System.currentTimeMillis()
         val result = run(
-            systemPrompt = systemPrompt,
+            systemPrompt = AgentModeInstructions.appendTo(systemPrompt, mode),
             userInput = userInput,
             workDir = workDir,
             resumeSessionId = resumeSessionId,
@@ -299,12 +323,15 @@ interface ExternalAgent {
             onStatus = onStatus,
             onThinking = onThinking,
             onApprovalRequest = onApprovalRequest,
+            options = options.copy(mode = mode),
+            onModeChanged = onModeChanged,
         )
         val durationMs = System.currentTimeMillis() - startMs
         Analytics.track(
             AnalyticsEvent.SKILL_AGENT_RUN,
             mapOf(
                 "agent" to id,
+                "mode" to mode.name.lowercase(),
                 "has_user_input" to (userInput.isNotBlank()).toString(),
                 "success" to result.isSuccess.toString(),
                 "duration_bucket" to when {

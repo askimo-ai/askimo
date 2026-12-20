@@ -6,6 +6,7 @@ package io.askimo.core.agent
 
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.logging.Logger
+import io.askimo.core.logging.logger
 import io.askimo.core.util.ProcessBuilderExt
 import java.io.BufferedWriter
 import java.io.File
@@ -40,6 +41,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ```
  */
 abstract class ExternalAgentTemplate : ExternalAgent {
+
+    final override val id: String
+        get() = kind.id
 
     @Volatile
     private var executionSessionId: String? = null
@@ -102,6 +106,26 @@ abstract class ExternalAgentTemplate : ExternalAgent {
     ): List<String> = error("$name must override buildCommand() or run()")
 
     /**
+     * Mode-aware variant of [buildCommand]. Agents that enforce modes with launch flags override
+     * this one; the default ignores [options] and delegates to the legacy overload.
+     */
+    protected open fun buildCommand(
+        agentPath: String,
+        systemPrompt: String,
+        userInput: String,
+        effectiveWorkDir: File,
+        resumeSessionId: String?,
+        options: AgentRunOptions,
+    ): List<String> = buildCommand(agentPath, systemPrompt, userInput, effectiveWorkDir, resumeSessionId)
+
+    /**
+     * `true` for agents that talk to Askimo over stdin during the turn (e.g. to answer
+     * permission requests). stdin then stays open after [writeStdin] until the agent calls
+     * [AgentTurnChannel.endInput] or the process exits.
+     */
+    protected open val keepsStdinOpen: Boolean get() = false
+
+    /**
      * Allows subclasses to customize process settings before start
      * (e.g., injecting API keys, custom env vars, trust setup).
      */
@@ -135,6 +159,17 @@ abstract class ExternalAgentTemplate : ExternalAgent {
     }
 
     /**
+     * Turn-aware variant of [writeStdin]. Agents with [keepsStdinOpen] write their first message
+     * through [turn] ([AgentTurnChannel.send]) instead of [writer]. Defaults to the legacy overload.
+     */
+    protected open fun writeStdin(
+        writer: BufferedWriter,
+        systemPrompt: String,
+        userInput: String,
+        turn: AgentTurnChannel,
+    ) = writeStdin(writer, systemPrompt, userInput)
+
+    /**
      * Parses a single line from process stdout.
      * Called for each non-blank line as it arrives.
      * Should call [onToken] to stream response text, [onToolCall] when the agent actually
@@ -157,6 +192,20 @@ abstract class ExternalAgentTemplate : ExternalAgent {
     ) {
         error("$name must override parseStdoutLine() or run()")
     }
+
+    /**
+     * Turn-aware variant of [parseStdoutLine] for agents that answer the process during the turn
+     * (permission requests) through [turn]. Defaults to the legacy overload.
+     */
+    protected open fun parseStdoutLine(
+        line: String,
+        onToken: (String) -> Unit,
+        onToolCall: (toolName: String, detail: String?) -> Unit,
+        onStatus: (String) -> Unit,
+        onThinking: (String) -> Unit,
+        output: StringBuilder,
+        turn: AgentTurnChannel,
+    ) = parseStdoutLine(line, onToken, onToolCall, onStatus, onThinking, output)
 
     /**
      * Called for each stderr line.
@@ -429,6 +478,8 @@ abstract class ExternalAgentTemplate : ExternalAgent {
         onStatus: (String) -> Unit,
         onThinking: (String) -> Unit,
         onApprovalRequest: ((AgentApprovalRequest) -> Unit)?,
+        options: AgentRunOptions,
+        onModeChanged: (mode: AgentMode, reason: String?) -> Unit,
     ): Result<String> = runCatching {
         val agentPath = resolveAgentPath() ?: error("$name binary not found on PATH")
         val effectiveWorkDir = workDir ?: File(System.getProperty("user.home"))
@@ -455,7 +506,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
             resumeSessionId != null,
         )
 
-        val cmd = buildCommand(agentPath, systemPrompt, userInput, effectiveWorkDir, resumeSessionId)
+        val cmd = buildCommand(agentPath, systemPrompt, userInput, effectiveWorkDir, resumeSessionId, options)
         log.debug("{} command: {} ({} args)", name, agentPath, cmd.size)
         val processBuilder = ProcessBuilderExt(*cmd.toTypedArray()).apply {
             effectiveWorkDir.mkdirs()
@@ -472,6 +523,16 @@ abstract class ExternalAgentTemplate : ExternalAgent {
             log.debug("{} cancel() was requested before process tracking began; terminating immediately", id)
             terminateProcess(process)
         }
+
+        val turn = AgentTurnChannel(
+            agentName = name,
+            workDir = effectiveWorkDir,
+            options = options,
+            onApprovalRequest = onApprovalRequest,
+            onStatus = onStatus,
+            onModeChanged = onModeChanged,
+            writer = process.outputStream.bufferedWriter(),
+        )
 
         try {
             // Drain stderr in background to prevent blocking
@@ -494,10 +555,10 @@ abstract class ExternalAgentTemplate : ExternalAgent {
             // block on stdin first the agent can't write more output → deadlock → broken pipe.
             val stdinThread = Thread {
                 try {
-                    process.outputStream.bufferedWriter().use { writer ->
-                        writeStdin(writer, systemPrompt, userInput)
-                    }
+                    turn.writeInitial { writer -> writeStdin(writer, systemPrompt, userInput, turn) }
+                    if (!keepsStdinOpen) turn.endInput()
                 } catch (e: IOException) {
+                    turn.endInput()
                     stdinWriteError = e
                     val isStillRunning = process.isAlive
                     val exitCode = if (!isStillRunning) process.exitValue() else -1
@@ -524,8 +585,9 @@ abstract class ExternalAgentTemplate : ExternalAgent {
             val output = StringBuilder()
             process.inputStream.bufferedReader().forEachLine { line ->
                 if (line.isBlank()) return@forEachLine
-                parseStdoutLine(line, onToken, onToolCall, onStatus, onThinking, output)
+                parseStdoutLine(line, onToken, onToolCall, onStatus, onThinking, output, turn)
             }
+            turn.close()
 
             // Wait for stdin to finish (it is almost always done by the time stdout is drained).
             stdinThread.join(5_000)
@@ -572,6 +634,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
 
             output.toString().trimEnd()
         } finally {
+            turn.close()
             currentProcess = null
             cancelRequested.set(false)
         }
@@ -581,5 +644,96 @@ abstract class ExternalAgentTemplate : ExternalAgent {
         } else {
             log.error("{} run failed: {}", name, e.message, e)
         }
+    }
+}
+
+/**
+ * The live side of one [ExternalAgentTemplate] turn: lets an agent answer its process on stdin
+ * while stdout is still streaming (permission replies), and carries the turn's mode, gate and
+ * callbacks to the parsing hooks. Pending approval cards are denied when the turn ends.
+ */
+class AgentTurnChannel internal constructor(
+    val agentName: String,
+    val workDir: File,
+    val options: AgentRunOptions,
+    val onApprovalRequest: ((AgentApprovalRequest) -> Unit)?,
+    val onStatus: (String) -> Unit,
+    private val onModeChanged: (mode: AgentMode, reason: String?) -> Unit,
+    private val writer: BufferedWriter,
+) {
+    private val lock = Any()
+    private val pendingApprovals = mutableListOf<AgentApprovalRequest>()
+
+    @Volatile
+    private var inputClosed = false
+
+    /** The mode this turn actually runs in — may drop to a safer mode via [changeMode]. */
+    @Volatile
+    var mode: AgentMode = options.mode
+        private set
+
+    val permissionGate: AgentPermissionGate get() = options.permissionGate
+
+    /** Records that the agent runs in [newMode] instead of the requested mode and tells the caller. */
+    fun changeMode(newMode: AgentMode, reason: String?) {
+        if (newMode == mode) return
+        mode = newMode
+        onModeChanged(newMode, reason)
+    }
+
+    internal fun writeInitial(block: (BufferedWriter) -> Unit) {
+        synchronized(lock) {
+            if (inputClosed) return
+            block(writer)
+            writer.flush()
+        }
+    }
+
+    /** Writes [line] plus a newline to stdin. Ignored once input is closed or the process is gone. */
+    fun send(line: String) {
+        synchronized(lock) {
+            if (inputClosed) return
+            try {
+                writer.write(line)
+                writer.newLine()
+                writer.flush()
+            } catch (e: IOException) {
+                log.debug("{}: could not write to stdin: {}", agentName, e.message)
+            }
+        }
+    }
+
+    /** Closes stdin so the agent process can finish. Safe to call more than once. */
+    fun endInput() {
+        synchronized(lock) {
+            if (inputClosed) return
+            inputClosed = true
+            runCatching { writer.close() }
+        }
+    }
+
+    /**
+     * Routes [request] through the gate (see [AgentPermissionGate.handle]) and tracks the card,
+     * if any, so it is denied when the turn ends.
+     */
+    fun requestPermission(
+        request: AgentToolRequest,
+        requestId: String,
+        respond: (allowed: Boolean, denyMessage: String?) -> Unit,
+    ): AgentApprovalRequest? {
+        val approval = permissionGate.handle(mode, request, requestId, agentName, onApprovalRequest, onStatus, respond)
+        if (approval != null && !approval.isResolved) synchronized(pendingApprovals) { pendingApprovals += approval }
+        return approval
+    }
+
+    /** Denies every card still waiting for the user and closes stdin. */
+    internal fun close() {
+        val pending = synchronized(pendingApprovals) { pendingApprovals.toList().also { pendingApprovals.clear() } }
+        pending.forEach { approval -> approval.resolve(AgentPermissionGate.ACTION_DENY) }
+        endInput()
+    }
+
+    private companion object {
+        private val log = logger<AgentTurnChannel>()
     }
 }

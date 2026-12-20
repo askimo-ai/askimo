@@ -5,6 +5,7 @@
 package io.askimo.ui.mcp
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -579,66 +580,41 @@ private fun approvalPolicyButton(
 @Composable
 private fun toolCategoryChip(category: ToolCategory) {
     val label = stringResource("mcp.tool.category.${category.name}.desc")
-    val (bg, fg) = when (category) {
-        ToolCategory.DATABASE -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
-        ToolCategory.NETWORK -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
-        ToolCategory.FILE_READ -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
-        ToolCategory.FILE_WRITE -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
-        ToolCategory.SEARCH -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
-        ToolCategory.VERSION_CONTROL -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
-        else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val chipColors = AppColors.categoricalColors(AppColors.CategoricalHue.at(category.ordinal))
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(4.dp))
-            .background(bg)
+            .background(chipColors.softContainer)
             .padding(horizontal = Spacing.extraSmall, vertical = Spacing.micro),
     ) {
         Text(
             text = label,
             style = AppTextStyles.hint,
-            color = fg,
+            color = chipColors.onSoftContainer,
         )
     }
 }
 
 @Composable
 private fun toolStrategyChip(strategy: Int) {
-    val (label, bg, fg) = when (strategy) {
-        ToolStrategy.INTENT_BASED -> Triple(
-            stringResource("mcp.instance.tool.strategy.intent"),
-            MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.onPrimaryContainer,
-        )
-
-        ToolStrategy.FOLLOW_UP_BASED -> Triple(
-            stringResource("mcp.instance.tool.strategy.followup"),
-            MaterialTheme.colorScheme.secondaryContainer,
-            MaterialTheme.colorScheme.onSecondaryContainer,
-        )
-
-        ToolStrategy.BOTH -> Triple(
-            stringResource("mcp.instance.tool.strategy.both"),
-            MaterialTheme.colorScheme.tertiaryContainer,
-            MaterialTheme.colorScheme.onTertiaryContainer,
-        )
-
-        else -> Triple(
-            stringResource("mcp.instance.tool.strategy.unknown"),
-            MaterialTheme.colorScheme.surfaceVariant,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    val label = when (strategy) {
+        ToolStrategy.INTENT_BASED -> stringResource("mcp.instance.tool.strategy.intent")
+        ToolStrategy.FOLLOW_UP_BASED -> stringResource("mcp.instance.tool.strategy.followup")
+        ToolStrategy.BOTH -> stringResource("mcp.instance.tool.strategy.both")
+        else -> stringResource("mcp.instance.tool.strategy.unknown")
     }
+    val shape = RoundedCornerShape(4.dp)
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(bg)
+            .clip(shape)
+            .background(AppColors.surfaceColor(AppColors.Elevation.RAISED))
+            .border(1.dp, AppColors.neutralChipBorderColor(), shape)
             .padding(horizontal = Spacing.extraSmall, vertical = Spacing.micro),
     ) {
         Text(
             text = label,
             style = AppTextStyles.hint,
-            color = fg,
+            color = AppTextStyles.secondaryContent,
         )
     }
 }

@@ -22,6 +22,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
@@ -69,12 +70,16 @@ import io.askimo.core.event.EventSeverity
  * | Background-image / thumbnail picker tile scrim            | [imageThumbnailScrimColor] |
  * | Code block background                                     | [codeBlockBackground] / [codeBlockContentColor] |
  * | Secondary/tertiary icon or text (non-interactive)         | [secondaryIconColor] / [tertiaryIconColor] |
- * | Inline bar-chart track / value label (pass the bar's own series color) | [chartBarTrackColor] / [chartValueLabelColor] |
+ * | Color telling peers apart (agent, workspace, chart series, tool category) | [categoricalColors] with [CategoricalHue.at] (enum ordinal / rank) or [CategoricalHue.forKey] (open-ended id); for filter chips pass the hue to `AppComponents.filterChip(hue = ...)` |
+ * | Uncolored tag chip beside a categorical chip              | [surfaceColor] with [Elevation.RAISED] + [neutralChipBorderColor] |
+ * | Inline bar-chart track / value label (pass the bar's series color, e.g. `categoricalColors(...).fill`) | [chartBarTrackColor] / [chartValueLabelColor] |
  * | Loading-skeleton placeholder box                          | [skeletonPlaceholderColor] |
  * | Text/badge tint derived from a card's own contentColor (pass the card's `contentColor`) | [cardBadgeContainerColor] / [cardSecondaryContentColor] / [cardMonospaceDetailColor] |
  */
 object AppColors {
     private const val EVENT_SEVERITY_TINT_ALPHA = 0.07f
+    private const val CATEGORICAL_SOFT_ALPHA = 0.16f
+    private val CATEGORICAL_DARK_CONTENT = Color(0xFF111111)
 
     /** Contrast measurements and foreground-color selection shared by color roles. */
     object Contrast {
@@ -474,6 +479,77 @@ object AppColors {
         val background = fileTypeBadgeColor(tone)
         return listOf(Color.White, Color(0xFF111111)).maxBy { contrastRatio(background, it) }
     }
+
+    // ── Categorical (identity) colors ─────────────────────────────────────────
+
+    /**
+     * Ordered, accent-independent hues for telling peers apart when the color carries no
+     * meaning of its own — agent badges, workspace avatars, chart series, MCP tool categories.
+     * Every hue keeps at least 4.5:1 contrast on light and dark surfaces, so peers stay distinct
+     * in neutral/white accent themes where Material container roles collapse to grey.
+     *
+     * The first 8 hues are the most distinct; prefer them for short lists. Append only, never
+     * reorder: callers map ordinals, ranks, and hashes onto this order.
+     */
+    enum class CategoricalHue(internal val light: Color, internal val dark: Color) {
+        BLUE(Color(0xFF145DA0), Color(0xFF75B7FF)),
+        AMBER(Color(0xFF8F5200), Color(0xFFFFB74D)),
+        GREEN(Color(0xFF2D6A3F), Color(0xFF8FE19E)),
+        VIOLET(Color(0xFF6435B8), Color(0xFFB39DFF)),
+        ROSE(Color(0xFFA51D38), Color(0xFFFF9AAF)),
+        TEAL(Color(0xFF006B7A), Color(0xFF75D9E8)),
+        MAGENTA(Color(0xFF9A2C8E), Color(0xFFF29AE6)),
+        OLIVE(Color(0xFF556300), Color(0xFFC8DD6A)),
+        INDIGO(Color(0xFF3043A1), Color(0xFF9AA9FF)),
+        RUST(Color(0xFFA63820), Color(0xFFFF8A65)),
+        LIME(Color(0xFF3A6800), Color(0xFFA8E06B)),
+        PINK(Color(0xFFA82D64), Color(0xFFFF8FC8)),
+        BROWN(Color(0xFF7A4A2A), Color(0xFFD9A07A)),
+        GOLD(Color(0xFF735600), Color(0xFFF4D36D)),
+        SAND(Color(0xFF6E6040), Color(0xFFD8C9A0)),
+        SLATE(Color(0xFF4A5A6A), Color(0xFFAEBFCF)),
+        ;
+
+        /** Resolved colors for this hue on a light ([isDark] = false) or dark surface. */
+        fun colors(isDark: Boolean): CategoricalColors {
+            val fill = if (isDark) dark else light
+            return CategoricalColors(
+                fill = fill,
+                onFill = Contrast.contentColor(fill, listOf(Color.White, CATEGORICAL_DARK_CONTENT)),
+                softContainer = fill.copy(alpha = CATEGORICAL_SOFT_ALPHA),
+                onSoftContainer = fill,
+            )
+        }
+
+        companion object {
+            /** Hue for an enum ordinal or a rank; wraps past the palette size (negative-safe). */
+            fun at(index: Int): CategoricalHue = entries[Math.floorMod(index, entries.size)]
+
+            /** Hue for an open-ended identity; the same key always gets the same hue. */
+            fun forKey(key: String): CategoricalHue = at(key.hashCode())
+        }
+    }
+
+    /**
+     * Two styles derived from one [CategoricalHue]: solid ([fill] + [onFill]) for letter badges,
+     * avatars, bars, and legend dots; soft ([softContainer] + [onSoftContainer]) for text chips,
+     * where many solid colored chips in a list would be loud.
+     */
+    @Immutable
+    data class CategoricalColors(
+        val fill: Color,
+        val onFill: Color,
+        val softContainer: Color,
+        val onSoftContainer: Color,
+    )
+
+    /** [CategoricalHue.colors] resolved for the current theme's surface. */
+    @Composable
+    fun categoricalColors(hue: CategoricalHue): CategoricalColors = hue.colors(isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f)
+
+    /** Border for an uncolored tag chip sitting beside a categorical chip. */
+    @Composable
+    fun neutralChipBorderColor(): Color = MaterialTheme.colorScheme.outlineVariant
 
     /**
      * Background tint for a small colored badge/chip distinguishing a category or variant

@@ -723,23 +723,18 @@ private fun workspaceAddCard(onClick: () -> Unit) {
 
 @Composable
 private fun workspaceAvatar(workspace: Workspace, size: androidx.compose.ui.unit.Dp = 22.dp) {
-    val colors = listOf(
-        MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer,
-        MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer,
-        MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer,
-    )
-    val (containerColor, contentColor) = colors[(workspace.id.hashCode() and Int.MAX_VALUE) % colors.size]
+    val avatarColors = AppColors.categoricalColors(AppColors.CategoricalHue.forKey(workspace.id))
     Surface(
         modifier = Modifier.size(size),
         shape = CircleShape,
-        color = containerColor,
+        color = avatarColors.fill,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
                 workspace.name.firstOrNull()?.uppercase() ?: "W",
                 style = AppTextStyles.hint,
                 fontWeight = FontWeight.SemiBold,
-                color = contentColor,
+                color = avatarColors.onFill,
                 maxLines = 1,
             )
         }
