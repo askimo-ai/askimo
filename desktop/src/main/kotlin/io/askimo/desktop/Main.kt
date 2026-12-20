@@ -1383,8 +1383,19 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                             terminalDirectoryRequest = TerminalDirectoryRequest(directory)
                                                             showTerminalPanel = true
                                                         },
+                                                        onRunInTerminal = { directory, command, title ->
+                                                            if (!showTerminalPanel) {
+                                                                Analytics.track(AnalyticsEvent.TERMINAL_OPENED, mapOf("source" to "git_blame"))
+                                                            }
+                                                            terminalDirectoryRequest = TerminalDirectoryRequest(
+                                                                directory = directory,
+                                                                initialCommand = command,
+                                                                title = title,
+                                                            )
+                                                            showTerminalPanel = true
+                                                        },
                                                         onNavigateToSkillsSettings = {
-                                                            settingsSection = SettingsSection.AGENTS
+                                                            settingsSection = SettingsSection.SKILLS
                                                             previousView = currentView
                                                             currentView = View.SETTINGS
                                                         },
@@ -2339,6 +2350,7 @@ fun mainContent(
     externalNewConversationRequestKey: Int = 0,
     consumeExternalNewConversationRequest: (Int) -> Boolean = { it > 0 },
     onOpenTerminal: (File) -> Unit = {},
+    onRunInTerminal: (directory: File, command: String, title: String) -> Unit = { _, _, _ -> },
     onNavigateToSkillsSettings: () -> Unit = {},
     onNavigateToPlanDetail: () -> Unit = {},
     onNavigateToPlanEditor: () -> Unit = {},
@@ -2567,6 +2579,7 @@ fun mainContent(
             View.AGENTS -> agentsView(
                 onNavigateToSkillsSettings = onNavigateToSkillsSettings,
                 onOpenTerminal = onOpenTerminal,
+                onRunInTerminal = onRunInTerminal,
                 externalNewConversationRequestKey = externalNewConversationRequestKey,
                 consumeExternalNewConversationRequest = consumeExternalNewConversationRequest,
             )

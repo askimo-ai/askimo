@@ -10,7 +10,10 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import io.askimo.core.vcs.VcsBlame
+import io.askimo.core.vcs.diff.LineChange
 import java.io.File
+import java.nio.file.Path
 
 internal enum class AgentDocumentEditorMode(
     val labelKey: String,
@@ -30,6 +33,11 @@ internal data class AgentDocumentEditorContext(
     val onOpenSearch: () -> Unit,
     val onCursorChange: (AgentEditorCursor?) -> Unit,
     val onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)? = null,
+    val lineChanges: List<LineChange> = emptyList(),
+    val gitBlameEnabled: Boolean = false,
+    val gitBlame: VcsBlame? = null,
+    val onToggleGitBlame: (() -> Unit)? = null,
+    val onOpenGitCommit: (Path, String) -> Unit = { _, _ -> },
 )
 
 internal interface AgentDocumentEditor {

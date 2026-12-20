@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +49,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.agent.repository.SkillRepository
+import io.askimo.core.vcs.WorkspaceVcsStatus
 import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.preferences.ApplicationPreferences
 import io.askimo.ui.common.theme.AppColors
@@ -60,6 +63,7 @@ import java.io.File
 fun agentsView(
     onNavigateToSkillsSettings: () -> Unit = {},
     onOpenTerminal: (File) -> Unit = {},
+    onRunInTerminal: (directory: File, command: String, title: String) -> Unit = { _, _, _ -> },
     externalNewConversationRequestKey: Int = 0,
     consumeExternalNewConversationRequest: (Int) -> Boolean = { it > 0 },
 ) {
@@ -78,6 +82,11 @@ fun agentsView(
         }
 
         val workDir = remember(currentWorkspace.path) { File(currentWorkspace.path) }
+        val gitStatusEnabled by WorkspaceVcsStatus.enabled.collectAsState()
+        val vcs = remember(workDir, gitStatusEnabled) { WorkspaceVcsStatus.create(workDir.toPath()) }
+        DisposableEffect(vcs) {
+            onDispose { vcs.close() }
+        }
         val runViewModel = remember(currentWorkspace.id) {
             AgentRunManager.getOrCreateAgentRunViewModel(currentWorkspace, skills)
         }
@@ -97,6 +106,12 @@ fun agentsView(
         }
         var tabs by remember(currentWorkspace.path) {
             mutableStateOf(AgentWorkspaceTabSessions.get(currentWorkspace.path))
+        }
+        LaunchedEffect(vcs, tabs.paths, tabs.activePath) {
+            vcs.setOpenFiles(
+                paths = tabs.paths.map { File(it).toPath() },
+                active = tabs.activePath?.let { File(it).toPath() },
+            )
         }
         fun updateTabs(updated: AgentWorkspaceTabs) {
             tabs = updated
@@ -344,6 +359,7 @@ fun agentsView(
                 Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     agenticWorkspacePanel(
                         workDir = workDir,
+                        vcs = vcs,
                         workDirRefreshKey = viewModel.historyRefreshKey,
                         panelWidth = workspacePanelWidth,
                         isExpanded = isWorkspaceExpanded,
@@ -380,6 +396,7 @@ fun agentsView(
                     ) {
                         agentWorkspaceEditor(
                             workDir = workDir,
+                            vcs = vcs,
                             tabs = tabs,
                             onSelectTab = { updateTabs(tabs.select(it)) },
                             onCloseTab = { updateTabs(tabs.close(it)) },
@@ -394,6 +411,7 @@ fun agentsView(
                                     focusAgentInputRequestKey++
                                 }
                             },
+                            onRunInTerminal = onRunInTerminal,
                         )
                     }
                     agentRunPanel(

@@ -61,6 +61,7 @@ import com.jediterm.terminal.ui.settings.DefaultSettingsProvider
 import com.pty4j.PtyProcess
 import com.pty4j.PtyProcessBuilder
 import com.pty4j.WinSize
+import io.askimo.core.logging.currentFileLogger
 import io.askimo.core.util.AskimoHome
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
@@ -68,6 +69,7 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
@@ -82,6 +84,9 @@ import javax.swing.UIManager
 import javax.swing.plaf.basic.BasicScrollBarUI
 import kotlin.ranges.coerceIn
 import kotlin.time.Duration.Companion.milliseconds
+
+private const val TERMINAL_CONNECTOR_START_TIMEOUT_MILLIS = 15_000L
+private val log = currentFileLogger()
 
 /**
  * Terminal panel component with tabbed interface using JediTerm.
@@ -118,7 +123,7 @@ fun terminalPanel(
         val initialDirectory = openDirectoryRequest?.directory?.absolutePath ?: workspaceDir
         val initialTab = TerminalTab(
             id = UUID.randomUUID().toString(),
-            title = openDirectoryRequest?.directory?.let(::terminalTitle) ?: "Terminal 1",
+            title = openDirectoryRequest?.let(::terminalTitle) ?: "Terminal 1",
             widget = createTerminalWidget(
                 backgroundColor = Color(backgroundColor.toArgb()),
                 foregroundColor = Color(foregroundColor.toArgb()),
@@ -131,20 +136,40 @@ fun terminalPanel(
 
     LaunchedEffect(openDirectoryRequest?.id) {
         val request = openDirectoryRequest ?: return@LaunchedEffect
-        if (request.id == lastHandledDirectoryRequestId) return@LaunchedEffect
+        val targetTab = if (request.id == lastHandledDirectoryRequestId) {
+            terminalTabs.firstOrNull() ?: return@LaunchedEffect
+        } else {
+            TerminalTab(
+                id = UUID.randomUUID().toString(),
+                title = terminalTitle(request),
+                widget = createTerminalWidget(
+                    backgroundColor = Color(backgroundColor.toArgb()),
+                    foregroundColor = Color(foregroundColor.toArgb()),
+                    workDir = request.directory.absolutePath,
+                ),
+            ).also {
+                terminalTabs.add(it)
+                selectedTabId = it.id
+                lastHandledDirectoryRequestId = request.id
+            }
+        }
 
-        val newTab = TerminalTab(
-            id = UUID.randomUUID().toString(),
-            title = terminalTitle(request.directory),
-            widget = createTerminalWidget(
-                backgroundColor = Color(backgroundColor.toArgb()),
-                foregroundColor = Color(foregroundColor.toArgb()),
-                workDir = request.directory.absolutePath,
-            ),
-        )
-        terminalTabs.add(newTab)
-        selectedTabId = newTab.id
-        lastHandledDirectoryRequestId = request.id
+        request.initialCommand?.takeIf(String::isNotBlank)?.let { command ->
+            val connector = withTimeoutOrNull(TERMINAL_CONNECTOR_START_TIMEOUT_MILLIS.milliseconds) {
+                while (true) {
+                    val candidate = targetTab.widget.ttyConnector
+                    if (candidate != null && candidate.isConnected && candidate.ready()) return@withTimeoutOrNull candidate
+                    delay(50.milliseconds)
+                }
+                error("Unreachable")
+            }
+            if (connector == null) {
+                log.error("[terminal] connector did not become ready for {}", request.directory)
+            } else {
+                connector.write(command)
+                connector.write("\n")
+            }
+        }
     }
 
     // Ensure selectedTabId is valid
@@ -810,9 +835,13 @@ data class PendingTerminalCommand(
 data class TerminalDirectoryRequest(
     val directory: File,
     val id: String = UUID.randomUUID().toString(),
+    val initialCommand: String? = null,
+    val title: String? = null,
 )
 
 private fun terminalTitle(directory: File): String = "Terminal: ${directory.name.ifBlank { directory.absolutePath }}"
+
+private fun terminalTitle(request: TerminalDirectoryRequest): String = request.title?.takeIf(String::isNotBlank) ?: terminalTitle(request.directory)
 
 /**
  * Wrapper for PtyProcess to implement TtyConnector interface.

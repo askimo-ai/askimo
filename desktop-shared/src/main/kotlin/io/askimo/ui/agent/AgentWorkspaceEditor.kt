@@ -53,6 +53,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,6 +75,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.askimo.core.i18n.LocalizationManager
+import io.askimo.core.vcs.NoOpWorkspaceVcsStatusProvider
+import io.askimo.core.vcs.WorkspaceVcsStatusProvider
 import io.askimo.ui.common.components.fileTypeIcon
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
@@ -90,6 +94,7 @@ import java.io.File
 @Composable
 internal fun agentWorkspaceEditor(
     workDir: File,
+    vcs: WorkspaceVcsStatusProvider,
     tabs: AgentWorkspaceTabs,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
@@ -98,11 +103,14 @@ internal fun agentWorkspaceEditor(
     onCloseAll: () -> Unit,
     onCursorChange: (AgentEditorCursor?) -> Unit = {},
     onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)? = null,
+    onRunInTerminal: (directory: File, command: String, title: String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
+    val vcsSnapshot by vcs.snapshot.collectAsState()
     val stateHolder = rememberSaveableStateHolder()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val gitBlameEnabledPaths = remember { mutableStateMapOf<String, Boolean>() }
     var contextMenuPath by remember { mutableStateOf<String?>(null) }
     var isOpenTabsMenuExpanded by remember { mutableStateOf(false) }
     var openTabsFilter by remember { mutableStateOf("") }
@@ -122,6 +130,7 @@ internal fun agentWorkspaceEditor(
         val currentPaths = tabs.paths.toSet()
         (knownTabPaths - currentPaths).forEach(stateHolder::removeState)
         editorModes = editorModes.filterKeys { it in currentPaths }
+        (gitBlameEnabledPaths.keys - currentPaths).forEach(gitBlameEnabledPaths::remove)
         knownTabPaths = currentPaths
     }
 
@@ -238,6 +247,7 @@ internal fun agentWorkspaceEditor(
                                 file.name
                             }
                             val isActive = path == activePath
+                            val gitStatus = vcsSnapshot.statusOf(file.toPath().toAbsolutePath().normalize())
                             val interactionSource = remember(path) { MutableInteractionSource() }
                             val isHovered by interactionSource.collectIsHoveredAsState()
 
@@ -283,7 +293,7 @@ internal fun agentWorkspaceEditor(
                                         Text(
                                             text = title,
                                             style = AppTextStyles.caption,
-                                            color = if (isActive) {
+                                            color = gitStatusColor(gitStatus) ?: if (isActive) {
                                                 MaterialTheme.colorScheme.onSurface
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -293,6 +303,7 @@ internal fun agentWorkspaceEditor(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f),
                                         )
+                                        if (gitStatus != null) workspaceGitStatusBadge(gitStatus)
                                         if (document.isDirty || document.isSaving) {
                                             themedTooltip(text = stringResource("agents.editor.unsaved")) {
                                                 Box(
@@ -476,6 +487,7 @@ internal fun agentWorkspaceEditor(
                                                     }
                                                     val document by documentSession.state.collectAsState()
                                                     val isActive = path == activePath
+                                                    val gitStatus = vcsSnapshot.statusOf(file.toPath().toAbsolutePath().normalize())
                                                     Row(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
@@ -500,6 +512,7 @@ internal fun agentWorkspaceEditor(
                                                             Text(
                                                                 text = file.name,
                                                                 style = AppTextStyles.caption,
+                                                                color = gitStatusColor(gitStatus) ?: MaterialTheme.colorScheme.onSurface,
                                                                 fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                                                                 maxLines = 1,
                                                                 overflow = TextOverflow.Ellipsis,
@@ -512,6 +525,7 @@ internal fun agentWorkspaceEditor(
                                                                 overflow = TextOverflow.Ellipsis,
                                                             )
                                                         }
+                                                        if (gitStatus != null) workspaceGitStatusBadge(gitStatus)
                                                         when {
                                                             document.isDirty || document.isSaving -> Box(
                                                                 modifier = Modifier
@@ -582,6 +596,27 @@ internal fun agentWorkspaceEditor(
         } else {
             val activeFile = File(activePath)
             val documentSession = remember(activePath) { AgentWorkspaceDocumentSessions.get(activePath) }
+            val activeDocument by documentSession.state.collectAsState()
+            LaunchedEffect(vcs, activePath, activeDocument.text, activeDocument.isLoaded, activeDocument.isDirty, activeDocument.isSaving) {
+                if (activeDocument.isLoaded && !activeDocument.isDirty && !activeDocument.isSaving) {
+                    vcs.markStale(listOf(activeFile.toPath()))
+                }
+            }
+            val lineChanges = rememberGitLineChanges(
+                vcs = vcs,
+                snapshot = vcsSnapshot,
+                path = activePath,
+                text = activeDocument.text,
+                isDirty = activeDocument.isDirty || activeDocument.isSaving,
+            )
+            val gitBlameEnabled = gitBlameEnabledPaths[activePath] == true
+            val gitBlame = rememberGitBlame(
+                vcs = vcs,
+                snapshot = vcsSnapshot,
+                path = activePath,
+                contents = activeDocument.text,
+                enabled = gitBlameEnabled,
+            )
             val editor = activeEditor ?: error("No document editor registered for ${activeFile.extension}")
             stateHolder.SaveableStateProvider(activePath) {
                 editor.content(
@@ -594,6 +629,26 @@ internal fun agentWorkspaceEditor(
                         onSearchRequestHandled = { searchRequestId = 0 },
                         onCursorChange = onCursorChange,
                         onAddSelectionToAgent = onAddSelectionToAgent,
+                        lineChanges = lineChanges,
+                        gitBlameEnabled = gitBlameEnabled,
+                        gitBlame = gitBlame,
+                        onToggleGitBlame = if (vcs === NoOpWorkspaceVcsStatusProvider) {
+                            null
+                        } else {
+                            { gitBlameEnabledPaths[activePath] = !gitBlameEnabled }
+                        },
+                        onOpenGitCommit = { repoRoot, commitId ->
+                            if (GIT_COMMIT_ID.matches(commitId)) {
+                                onRunInTerminal(
+                                    repoRoot.toFile(),
+                                    "git show --format=fuller --no-renames $commitId",
+                                    LocalizationManager.getString(
+                                        "agents.editor.gitBlame.terminalTitle",
+                                        commitId.take(8),
+                                    ),
+                                )
+                            }
+                        },
                         onOpenSearch = {
                             editorModes = editorModes + (activePath to AgentDocumentEditorMode.EDIT)
                             searchRequestId += 1
@@ -605,6 +660,8 @@ internal fun agentWorkspaceEditor(
         }
     }
 }
+
+private val GIT_COMMIT_ID = Regex("(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 @Composable
 private fun editorModeButton(

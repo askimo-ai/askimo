@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.askimo.core.vcs.WorkspaceVcsStatusProvider
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppTextStyles
@@ -49,6 +50,7 @@ import java.io.File
 @Composable
 internal fun agenticWorkspacePanel(
     workDir: File,
+    vcs: WorkspaceVcsStatusProvider,
     workDirRefreshKey: Int,
     panelWidth: Dp,
     isExpanded: Boolean,
@@ -114,6 +116,7 @@ internal fun agenticWorkspacePanel(
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         workspaceFilesPanel(
                             workDir = workDir,
+                            vcs = vcs,
                             refreshKey = workDirRefreshKey,
                             onOpenFile = onOpenFile,
                             onOpenTerminal = onOpenTerminal,

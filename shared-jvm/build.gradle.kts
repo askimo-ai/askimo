@@ -49,6 +49,7 @@ dependencies {
     // of the model-call HttpClientPlatform abstraction (e.g. TelemetryChatModelListener's
     // usage-sync POST).
     implementation(libs.okhttp)
+    implementation(libs.java.diff.utils)
 
     // Compose Runtime (NOT `compose.desktop.currentOs`/Material/Foundation — those pull in AWT
     // and desktop-only rendering). `ChatViewModel`/`SessionManager` use `mutableStateOf` for

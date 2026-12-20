@@ -279,11 +279,13 @@ enum class AnalyticsEvent(
 
     /**
      * A categorised error occurred.
-     * Properties: `error_type=provider_timeout|rate_limit|auth_error|context_length|connection_refused|model_not_found|server_error|local_server_error|insufficient_credits|unsupported_sampling|malformed_tool_call|max_tool_calling_round_trips|invalid_request|system_error|provider_error`,
+     * Properties: `error_type=provider_timeout|rate_limit|auth_error|context_length|connection_refused|model_not_found|server_error|local_server_error|insufficient_credits|unsupported_sampling|malformed_tool_call|max_tool_calling_round_trips|invalid_request|system_error|provider_error|git_status_failed`,
      * `provider` (when relevant), `message_key` (fixed i18n key, e.g. "error.local_server" —
      * zero leak risk, defined entirely in our own codebase), `error_excerpt` (REDACTED
      * root-cause text via [io.askimo.core.util.redactErrorText], max 500 chars —
-     * emails/URLs/API keys/file paths/long IDs are scrubbed before this ever leaves the client).
+     * emails/URLs/API keys/file paths/long IDs are scrubbed before this ever leaves the client),
+     * and `error_class` (fixed failure category; used by `git_status_failed`, which has no provider
+     * or message_key).
      *
      * `error_type` and `message_key` are both derived from
      * [io.askimo.core.exception.ExceptionMapper] (the same classifier that powers user-facing

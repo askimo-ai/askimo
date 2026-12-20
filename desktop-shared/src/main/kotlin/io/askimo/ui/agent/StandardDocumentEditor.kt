@@ -27,6 +27,11 @@ internal object StandardDocumentEditor : AgentDocumentEditor {
             onSearchRequestHandled = context.onSearchRequestHandled,
             onCursorChange = context.onCursorChange,
             onAddSelectionToAgent = context.onAddSelectionToAgent,
+            lineChanges = context.lineChanges,
+            gitBlameEnabled = context.gitBlameEnabled,
+            gitBlame = context.gitBlame,
+            onToggleGitBlame = context.onToggleGitBlame,
+            onOpenGitCommit = context.onOpenGitCommit,
             modifier = modifier,
         )
     }
