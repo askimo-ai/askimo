@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.Info
@@ -50,7 +49,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,6 +58,8 @@ import io.askimo.core.providers.ProviderConfigField
 import io.askimo.core.providers.ProviderEntry
 import io.askimo.core.providers.ProviderRegistry
 import io.askimo.core.providers.filterChatModels
+import io.askimo.desktop.shell.providerBadgeIdentity
+import io.askimo.desktop.shell.providerIdentityBadge
 import io.askimo.ui.common.components.linkButton
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
@@ -400,35 +400,7 @@ private fun providerTypePickerScreen(viewModel: ProviderWizardViewModel) {
 
 @Composable
 private fun entryBadge(entry: ProviderEntry) {
-    val bg = when (entry) {
-        is ProviderEntry.Native -> MaterialTheme.colorScheme.secondaryContainer
-        is ProviderEntry.Template -> MaterialTheme.colorScheme.tertiaryContainer
-        is ProviderEntry.Custom -> MaterialTheme.colorScheme.surfaceVariant
-    }
-    val fg = when (entry) {
-        is ProviderEntry.Native -> MaterialTheme.colorScheme.onSecondaryContainer
-        is ProviderEntry.Template -> MaterialTheme.colorScheme.onTertiaryContainer
-        is ProviderEntry.Custom -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val initials = when (entry) {
-        is ProviderEntry.Native -> entry.provider.initials
-        is ProviderEntry.Template -> entry.template.initials
-        is ProviderEntry.Custom -> "+"
-    }
-    Box(
-        modifier = Modifier
-            .size(26.dp)
-            .background(bg, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = initials,
-            style = AppTextStyles.hint,
-            fontWeight = FontWeight.Bold,
-            color = fg,
-            maxLines = 1,
-        )
-    }
+    providerIdentityBadge(providerBadgeIdentity(entry))
 }
 
 // ── Provider picker — left-column row ─────────────────────────────────────────────────────

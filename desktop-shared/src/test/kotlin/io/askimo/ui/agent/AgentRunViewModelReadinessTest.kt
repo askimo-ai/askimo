@@ -5,8 +5,11 @@
 package io.askimo.ui.agent
 
 import io.askimo.core.agent.AgentApprovalRequest
+import io.askimo.core.agent.AgentMode
 import io.askimo.core.agent.AgentReadiness
+import io.askimo.core.agent.AgentRunOptions
 import io.askimo.core.agent.ExternalAgent
+import io.askimo.core.agent.domain.AgentKind
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.db.DatabaseManager
 import java.io.File
@@ -29,7 +32,7 @@ class AgentRunViewModelReadinessTest {
         var future: Future<AgentRunViewModel>? = null
         var viewModel: AgentRunViewModel? = null
         val blockingAgent = object : ExternalAgent {
-            override val id = "blocking"
+            override val kind = AgentKind.CLAUDE
             override val name = "Blocking"
             override val installUrl = ""
 
@@ -49,6 +52,8 @@ class AgentRunViewModelReadinessTest {
                 onStatus: (String) -> Unit,
                 onThinking: (String) -> Unit,
                 onApprovalRequest: ((AgentApprovalRequest) -> Unit)?,
+                options: AgentRunOptions,
+                onModeChanged: (AgentMode, String?) -> Unit,
             ): Result<String> = Result.success("")
         }
 
@@ -67,10 +72,10 @@ class AgentRunViewModelReadinessTest {
 
             releaseProbe.countDown()
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-            while (viewModel.agentStateMap["blocking"] == null && System.nanoTime() < deadline) {
+            while (viewModel.agentStateMap[AgentKind.CLAUDE.id] == null && System.nanoTime() < deadline) {
                 Thread.sleep(10)
             }
-            assertEquals(AgentReadiness.NOT_INSTALLED, viewModel.agentStateMap["blocking"])
+            assertEquals(AgentReadiness.NOT_INSTALLED, viewModel.agentStateMap[AgentKind.CLAUDE.id])
         } finally {
             releaseProbe.countDown()
             if (viewModel == null) {

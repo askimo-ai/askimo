@@ -156,11 +156,14 @@ fun mcpServerCatalogDialog(
                 verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                 modifier = Modifier.selectableGroup(),
             ) {
-                categories.forEach { cat ->
+                // "All" (index 0) stays neutral; sections take hues by position so every chip
+                // in the row is distinct, even when a client prepends its own section.
+                categories.forEachIndexed { index, cat ->
                     AppComponents.filterChip(
                         label = cat,
                         selected = cat == selectedCategory,
                         onClick = { selectedCategory = cat },
+                        hue = if (index == 0) null else AppColors.CategoricalHue.at(index - 1),
                     )
                 }
             }

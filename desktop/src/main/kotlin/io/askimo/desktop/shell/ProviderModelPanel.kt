@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -65,7 +64,6 @@ import androidx.compose.ui.unit.dp
 import io.askimo.core.providers.HasApiKey
 import io.askimo.core.providers.HasBaseUrl
 import io.askimo.core.providers.ModelDTO
-import io.askimo.core.providers.ModelProvider
 import io.askimo.core.providers.ProviderConfigField
 import io.askimo.core.providers.ProviderInstance
 import io.askimo.core.providers.ProviderRegistry
@@ -90,26 +88,6 @@ internal val MODEL_PANEL_WIDTH = 800.dp
 // each side; the right header has no such fixed-size child, so without an explicit height
 // it measures shorter. Pin both headers to this shared height instead of relying on content.
 private val PANEL_HEADER_HEIGHT = 36.dp
-
-// ── Provider badge ─────────────────────────────────────────────────────────────────────────
-
-@Composable
-private fun providerBadge(provider: ModelProvider, size: Int = 26) {
-    Box(
-        modifier = Modifier
-            .size(size.dp)
-            .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = provider.initials,
-            style = AppTextStyles.hint,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-            maxLines = 1,
-        )
-    }
-}
 
 // ── Two-column provider + model panel ─────────────────────────────────────────────────────
 
@@ -305,7 +283,7 @@ internal fun providerModelPanel(
                                     horizontalArrangement = Arrangement.spacedBy(Spacing.small),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    providerBadge(pendingInstance.providerType, size = 22)
+                                    providerIdentityBadge(providerBadgeIdentity(pendingInstance), size = 22)
                                     Text(
                                         text = pendingInstance.displayName,
                                         style = AppTextStyles.body,
@@ -874,7 +852,7 @@ internal fun instanceRow(
             horizontalArrangement = Arrangement.spacedBy(Spacing.small),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            providerBadge(instance.providerType)
+            providerIdentityBadge(providerBadgeIdentity(instance))
 
             Text(
                 text = instance.displayName,

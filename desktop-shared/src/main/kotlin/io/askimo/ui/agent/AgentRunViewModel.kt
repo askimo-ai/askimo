@@ -13,7 +13,10 @@ import io.askimo.core.agent.AgentApprovalRequest
 import io.askimo.core.agent.AgentAttachmentPrompt
 import io.askimo.core.agent.AgentAuthenticationRequiredException
 import io.askimo.core.agent.AgentCancelledException
+import io.askimo.core.agent.AgentMode
+import io.askimo.core.agent.AgentPermissionGate
 import io.askimo.core.agent.AgentReadiness
+import io.askimo.core.agent.AgentRunOptions
 import io.askimo.core.agent.AgentSlashEntry
 import io.askimo.core.agent.AgentSlashSource
 import io.askimo.core.agent.AgentUsage
@@ -27,6 +30,7 @@ import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.agent.dto.AgentTurnMessageDTO
 import io.askimo.core.agent.normalizeAgentSlashName
 import io.askimo.core.agent.repository.AgentRunHistoryRepository
+import io.askimo.core.agent.resolveEffectiveMode
 import io.askimo.core.chat.TitleGenerator
 import io.askimo.core.chat.domain.SESSION_TITLE_MAX_LENGTH
 import io.askimo.core.chat.dto.ToolCallInfo
@@ -43,6 +47,7 @@ import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.AgentRunTitleUpdatedEvent
 import io.askimo.core.event.user.AgentFailureEvent
 import io.askimo.core.event.user.AgentFailureOperation
+import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.currentFileLogger
 import io.askimo.ui.common.OrderedEventQueue
 import io.askimo.ui.common.preferences.ApplicationPreferences
@@ -101,6 +106,10 @@ private fun List<AgentTurnMessageDTO>.finalizeStreamingAiMessage(
  * Drops attachments whose file was deleted or renamed since it was attached, so the agent is
  * never pointed at a path that no longer exists.
  */
+internal fun agentModeLabelKey(mode: AgentMode): String = "agents.mode.${mode.name.lowercase()}"
+
+internal fun agentModeDescriptionKey(mode: AgentMode): String = "${agentModeLabelKey(mode)}.description"
+
 internal fun resolveSendableAttachments(workDir: File, attachments: List<AgentAttachment>): List<AgentAttachment> = attachments.filter { attachment ->
     File(workDir, attachment.relativePath).isFile.also { exists ->
         if (!exists) log.warn("Skipping attachment {}: file no longer exists", attachment.relativePath)
@@ -241,6 +250,72 @@ internal class AgentRunViewModel(
         slashEntries = emptyList()
         slashEntriesAgentId = null
         refreshAgentStates(recheckAgentId = agentId)
+    }
+
+    // ── Agent mode ───────────────────────────────────────────────────────────
+
+    /** The mode the user picked; remembered across conversations and restarts. */
+    var selectedMode by mutableStateOf(ApplicationPreferences.getAgentMode())
+        private set
+
+    /** The mode [selectedAgent] actually runs in — never more permissive than [selectedMode]. */
+    val effectiveMode: AgentMode?
+        get() = selectedAgent?.let { resolveEffectiveMode(selectedMode, it.supportedModes) }
+
+    /** Explains why the last turn ran in another mode than selected; null when there is nothing to say. */
+    var modeNotice by mutableStateOf<String?>(null)
+        private set
+
+    /** Autopilot is confirmed once per conversation; reset by [startNewConversation] and [preload]. */
+    var autopilotConfirmed by mutableStateOf(false)
+        private set
+
+    val needsAutopilotConfirmation: Boolean
+        get() = effectiveMode == AgentMode.AUTOPILOT && !autopilotConfirmed
+
+    /** Mode of the last turn that finished successfully; drives [canImplementPlan]. */
+    private var lastSuccessfulTurnMode by mutableStateOf<AgentMode?>(null)
+
+    val canImplementPlan: Boolean
+        get() = !isRunning &&
+            lastSuccessfulTurnMode == AgentMode.PLAN &&
+            selectedAgent?.supportedModes?.contains(AgentMode.AGENT) == true
+
+    /** Per-conversation permission decisions, including "Approve for this session" rules. */
+    @Volatile
+    private var permissionGate = AgentPermissionGate(workDir)
+
+    fun selectMode(mode: AgentMode, confirmed: Boolean = false) {
+        if (isRunning) return
+        selectedMode = mode
+        ApplicationPreferences.setAgentMode(mode)
+        if (mode == AgentMode.AUTOPILOT && confirmed) autopilotConfirmed = true
+        modeNotice = null
+    }
+
+    fun confirmAutopilot() {
+        autopilotConfirmed = true
+    }
+
+    fun dismissModeNotice() {
+        modeNotice = null
+    }
+
+    /** Switches to Agent mode and asks the agent to carry out the plan from the last turn. */
+    fun implementPlan() {
+        val agent = selectedAgent ?: return
+        if (!canImplementPlan) return
+        selectMode(AgentMode.AGENT)
+        sendMessage(agent, LocalizationManager.getString("agents.plan.implement.prompt"))
+    }
+
+    private fun modeLabel(mode: AgentMode): String = LocalizationManager.getString(agentModeLabelKey(mode))
+
+    private fun resetConversationPermissions() {
+        permissionGate = AgentPermissionGate(workDir)
+        autopilotConfirmed = false
+        lastSuccessfulTurnMode = null
+        modeNotice = null
     }
 
     fun updateSkills(updatedSkills: List<SkillDefinition>) {
@@ -604,7 +679,8 @@ internal class AgentRunViewModel(
                     log.error("Failed to resolve agent approval request {}: {}", requestId, e.message, e)
                     request.isResolved
                 }
-                if (resolved) removeAgentApproval(request)
+                // Also drop cards the agent already withdrew, so they don't linger until the turn ends.
+                if (resolved || request.isResolved) removeAgentApproval(request)
             }
         }
     }
@@ -760,6 +836,7 @@ internal class AgentRunViewModel(
         activeConversationId = UUID.randomUUID().toString()
         conversationTitle = null
         isAgentSelectionLocked = false
+        resetConversationPermissions()
         // Bumped synchronously (not suspend) so any callback still in flight from a
         // superseded turn is rejected by appendTimelineEntry's turnId check even before this
         // instance's own coroutine below actually clears the list.
@@ -811,6 +888,7 @@ internal class AgentRunViewModel(
         // with, then lock the picker — a history conversation must keep using that agent.
         restoreAgentForPreload(turns.lastOrNull()?.agentId ?: turns.firstOrNull()?.agentId)
         isAgentSelectionLocked = true
+        resetConversationPermissions()
         isRunning = false
         isWaitingForFirstEvent = false
     }
@@ -838,6 +916,12 @@ internal class AgentRunViewModel(
         // below already makes every skill discoverable via the agent's own Skill tool, right
         // alongside its own pre-installed skills — no catalog/content duplication needed.
         val systemPrompt = buildAgenticSystemPrompt(turnSkills, agentHasNativeSkillDiscovery = agent.supportsNativeSkillDiscovery)
+        val requestedMode = selectedMode
+        val runOptions = AgentRunOptions(mode = requestedMode, permissionGate = permissionGate)
+        // runTracked may still lower the mode (see onModeChanged below); this tracks the mode the turn really ran in.
+        var turnMode = resolveEffectiveMode(requestedMode, agent.supportedModes)
+        modeNotice = null
+        lastSuccessfulTurnMode = null
         isRunning = true
         isWaitingForFirstEvent = true
         currentTurnResponse = ""
@@ -906,6 +990,7 @@ internal class AgentRunViewModel(
                     agent.runTracked(
                         systemPrompt = systemPrompt,
                         userInput = agentInput,
+                        workDir = workDir,
                         resumeSessionId = resumeSessionId,
                         onToken = { token ->
                             // turnResponseBuilder is local to this turn's own closure — always
@@ -952,6 +1037,24 @@ internal class AgentRunViewModel(
                         onApprovalRequest = { request ->
                             enqueueAgentApproval(turnId, request)
                         },
+                        options = runOptions,
+                        onModeChanged = { mode, reason ->
+                            turnMode = mode
+                            val notice = reason ?: LocalizationManager.getString(
+                                "agents.mode.downgraded",
+                                agent.name,
+                                modeLabel(requestedMode),
+                                modeLabel(mode),
+                            )
+                            turnTimelineQueue.enqueue {
+                                if (turnId != currentTurnId.get()) return@enqueue
+                                modeNotice = notice
+                                // A policy refusal (reason given) applies to later turns too, so show the
+                                // mode the agent can really use instead of retrying every turn.
+                                if (reason != null) selectedMode = mode
+                                appendTimelineEntry(turnId, TurnTimelineEntry.Status(notice))
+                            }
+                        },
                     )
                 } finally {
                     // Cleanup runs regardless of whether the turn completed, failed, or was
@@ -969,6 +1072,7 @@ internal class AgentRunViewModel(
             } else if (result.isSuccess) {
                 markAgentReady(agent)
             }
+            if (result.isSuccess && turnId == currentTurnId.get()) lastSuccessfulTurnMode = turnMode
             // A cancellation is a deliberate user action, not a failure — never surface it via
             // the same error path a genuine failure would take.
             val errorText = exception?.message?.takeIf { !isCancelled }

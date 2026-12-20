@@ -14,9 +14,9 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -69,8 +69,11 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,9 +86,11 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import io.askimo.core.agent.AgentApprovalEffect
+import io.askimo.core.agent.AgentMode
 import io.askimo.core.agent.AgentReadiness
 import io.askimo.core.agent.AgentSlashEntry
 import io.askimo.core.agent.AgentSlashSource
+import io.askimo.core.agent.domain.AgentKind
 import io.askimo.core.agent.domain.AgentRunRecord
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.Workspace
@@ -214,6 +219,8 @@ internal fun agenticRunArea(
     // (Kotlin doesn't support forward-referencing a local val/fun from an earlier lambda).
     var cancelVoiceRecordingOnSend: () -> Unit = {}
 
+    var autopilotConfirmReason by remember { mutableStateOf<AutopilotConfirmReason?>(null) }
+
     // sendMessage() is also invoked from the voice controller's remembered callback, so read the
     // attachments through a snapshot-backed holder instead of capturing a stale composition value.
     val currentAttachmentContext by rememberUpdatedState(attachmentContext)
@@ -227,6 +234,10 @@ internal fun agenticRunArea(
         val agent = viewModel.selectedAgent ?: return
         val text = inputText.text.trim()
         if (text.isBlank() || !viewModel.selectedAgentReady || viewModel.isRunning) return
+        if (viewModel.needsAutopilotConfirmation) {
+            autopilotConfirmReason = AutopilotConfirmReason.SEND
+            return
+        }
         // Starting a run means the user is done dictating — cancel any in-progress recording or
         // in-flight transcription now, while the mic button/shortcut can still reach it. Once
         // viewModel.isRunning flips true below, `busy = true` makes toggle() (button + shortcut)
@@ -476,6 +487,27 @@ internal fun agenticRunArea(
                         )
                     }
                 }
+                viewModel.selectedAgentRaw?.let { agent ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 36.dp, top = Spacing.extraSmall),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                    ) {
+                        agentIdentityBadge(
+                            kind = agent.kind,
+                            readiness = viewModel.agentStateMap[agent.id],
+                        )
+                        Text(
+                            text = agent.name,
+                            style = AppTextStyles.caption,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
 
@@ -612,8 +644,9 @@ internal fun agenticRunArea(
                                 .sortedBy { action ->
                                     when (action.effect) {
                                         AgentApprovalEffect.DENY -> 0
-                                        AgentApprovalEffect.ALLOW -> 1
-                                        AgentApprovalEffect.OTHER -> 2
+                                        AgentApprovalEffect.ALLOW_SESSION -> 1
+                                        AgentApprovalEffect.ALLOW -> 2
+                                        AgentApprovalEffect.OTHER -> 3
                                     }
                                 }
                                 .forEach { action ->
@@ -636,6 +669,24 @@ internal fun agenticRunArea(
             }
         }
 
+        autopilotConfirmReason?.let { reason ->
+            autopilotConfirmDialog(
+                agentName = viewModel.selectedAgent?.name.orEmpty(),
+                onConfirm = {
+                    autopilotConfirmReason = null
+                    when (reason) {
+                        AutopilotConfirmReason.SELECT -> viewModel.selectMode(AgentMode.AUTOPILOT, confirmed = true)
+
+                        AutopilotConfirmReason.SEND -> {
+                            viewModel.confirmAutopilot()
+                            sendMessage()
+                        }
+                    }
+                },
+                onDismiss = { autopilotConfirmReason = null },
+            )
+        }
+
         // ── Persistent chat input — pinned to the bottom ────────────────────────
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Column(
@@ -644,6 +695,12 @@ internal fun agenticRunArea(
                     .fillMaxWidth()
                     .padding(start = Spacing.extraLarge, end = Spacing.scrollbarGutter, top = Spacing.small, bottom = Spacing.large),
             ) {
+                agentModeStatusBar(
+                    notice = viewModel.modeNotice,
+                    canImplementPlan = viewModel.canImplementPlan,
+                    onDismissNotice = viewModel::dismissModeNotice,
+                    onImplementPlan = viewModel::implementPlan,
+                )
                 val agentInputInteractionSource = remember { MutableInteractionSource() }
                 val agentInputFocused by agentInputInteractionSource.collectIsFocusedAsState()
                 val agentInputBorderColor = if (agentInputFocused) {
@@ -748,7 +805,7 @@ internal fun agenticRunArea(
                                     selectedIndex = slashPickerSelectedIndex,
                                     isLoading = viewModel.isLoadingSlashEntries,
                                     discoveryError = viewModel.slashDiscoveryError,
-                                    showCopilotManagementHint = viewModel.selectedAgentRaw?.id == "copilot",
+                                    showCopilotManagementHint = viewModel.selectedAgentRaw?.kind == AgentKind.COPILOT,
                                     onSelect = { index, entry ->
                                         slashPickerSelectedIndex = index
                                         insertSlashEntry(entry)
@@ -759,156 +816,183 @@ internal fun agenticRunArea(
                         }
                     }
 
-                    // ── Agent picker + Send — a separate controls bar below the text, not
-                    // an overlay on top of it (see the comment above) ──
-                    Row(
+                    // ── Controls bar: [attach] [mode] [agent] <spacer> [voice] [send] — a
+                    // separate bar below the text, not an overlay on top of it (see above) ──
+                    agentInputControlsBar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = Spacing.small, end = Spacing.small, bottom = Spacing.extraSmall),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                    ) {
-                        agentAttachButton(
-                            context = attachmentContext,
-                            enabled = !viewModel.isRunning,
-                        )
-
-                        Spacer(modifier = Modifier.weight(1f))
-
-                        // ── Voice input (🎤) — hidden entirely when disabled in Settings > Voice ──
-                        // Live captions (when supported — see StreamingSpeechToTextService) are
-                        // written directly into the input field itself, not shown separately here.
-                        if (voiceInputEnabled) {
-                            voiceRecordingControls(
-                                controller = voiceRecordingController,
+                        leading = {
+                            agentAttachButton(
+                                context = attachmentContext,
                                 enabled = !viewModel.isRunning,
                             )
-                            Spacer(modifier = Modifier.width(Spacing.extraSmall))
-                        }
 
-                        // Agent picker pill — locked once the conversation has a turn in it
-                        // (fresh run or re-opened history), so it can't be switched mid-session.
-                        val agentPickerEnabled = viewModel.allAgents.isNotEmpty() &&
-                            !viewModel.isRunning &&
-                            !viewModel.isAgentSelectionLocked
-                        Box {
-                            themedTooltip(
-                                text = if (viewModel.isAgentSelectionLocked) stringResource("agents.view.agent.locked") else "",
-                            ) {
-                                Surface(
-                                    shape = MaterialTheme.shapes.small,
-                                    color = AppColors.surfaceColor(AppColors.Elevation.EMPHASIS),
-                                    border = BorderStroke(1.dp, AppColors.codeBlockBorderColor()),
-                                    modifier = Modifier
-                                        .clickableRounded(
-                                            shape = MaterialTheme.shapes.small,
-                                            enabled = agentPickerEnabled,
-                                            onClick = { agentDropdownExpanded = true },
-                                        )
-                                        .pointerHoverIcon(if (agentPickerEnabled) PointerIcon.Hand else PointerIcon.Default),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                            agentModePicker(
+                                selectedMode = viewModel.selectedMode,
+                                effectiveMode = viewModel.effectiveMode,
+                                agent = viewModel.selectedAgent,
+                                enabled = !viewModel.isRunning,
+                                onSelect = { mode ->
+                                    if (mode == AgentMode.AUTOPILOT && !viewModel.autopilotConfirmed) {
+                                        autopilotConfirmReason = AutopilotConfirmReason.SELECT
+                                    } else {
+                                        viewModel.selectMode(mode)
+                                    }
+                                },
+                            )
+
+                            // Compact agent picker — locked once the conversation has a turn in it
+                            // (fresh run or re-opened history), so it can't be switched mid-session.
+                            val agentPickerEnabled = viewModel.allAgents.isNotEmpty() &&
+                                !viewModel.isRunning &&
+                                !viewModel.isAgentSelectionLocked
+                            val selectedAgent = viewModel.selectedAgentRaw
+                            val selectedAgentReadiness = selectedAgent?.id?.let(viewModel.agentStateMap::get)
+                            val selectedAgentStatus = when (selectedAgentReadiness) {
+                                AgentReadiness.NOT_INSTALLED -> stringResource("agents.view.agent.not.installed")
+                                AgentReadiness.NEEDS_SETUP -> stringResource("agents.footer.needs.setup")
+                                AgentReadiness.READY -> stringResource("agents.footer.ready")
+                                null -> stringResource("agents.footer.checking")
+                            }
+                            val agentPickerTooltip = buildString {
+                                append(selectedAgent?.name ?: stringResource("agents.view.no.agent"))
+                                append(" · ")
+                                append(selectedAgentStatus)
+                                if (viewModel.isAgentSelectionLocked) {
+                                    append("\n")
+                                    append(stringResource("agents.view.agent.locked"))
+                                }
+                            }
+                            Box {
+                                themedTooltip(text = agentPickerTooltip) {
+                                    Surface(
+                                        shape = MaterialTheme.shapes.small,
+                                        color = AppColors.surfaceColor(AppColors.Elevation.EMPHASIS),
+                                        border = BorderStroke(1.dp, AppColors.codeBlockBorderColor()),
+                                        modifier = Modifier
+                                            .semantics(mergeDescendants = true) {
+                                                contentDescription = agentPickerTooltip
+                                            }
+                                            .clickableRounded(
+                                                shape = MaterialTheme.shapes.small,
+                                                enabled = agentPickerEnabled,
+                                                onClick = { agentDropdownExpanded = true },
+                                            )
+                                            .pointerHoverIcon(if (agentPickerEnabled) PointerIcon.Hand else PointerIcon.Default),
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .background(
-                                                    color = agentReadinessDotColor(viewModel.agentStateMap[viewModel.selectedAgent?.id]),
-                                                    shape = MaterialTheme.shapes.extraSmall,
-                                                ),
-                                        )
-                                        Text(
-                                            text = viewModel.selectedAgent?.name ?: stringResource("agents.view.no.agent"),
-                                            style = AppTextStyles.hint,
-                                        )
-                                        Icon(
-                                            Icons.Default.ExpandMore,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(12.dp),
-                                            tint = AppColors.secondaryIconColor(),
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                                        ) {
+                                            if (selectedAgent != null) {
+                                                agentIdentityBadge(
+                                                    kind = selectedAgent.kind,
+                                                    readiness = selectedAgentReadiness,
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = "?",
+                                                    style = AppTextStyles.hint,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            if (agentPickerEnabled) {
+                                                Icon(
+                                                    Icons.Default.ExpandMore,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(12.dp),
+                                                    tint = AppColors.secondaryIconColor(),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                dropdownMenu(expanded = agentDropdownExpanded, onDismissRequest = { agentDropdownExpanded = false }) {
+                                    viewModel.allAgents.forEach { agent ->
+                                        val agentState = viewModel.agentStateMap[agent.id]
+                                        DropdownMenuItem(
+                                            text = {
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    agentIdentityBadge(
+                                                        kind = agent.kind,
+                                                        readiness = agentState,
+                                                    )
+                                                    Text(
+                                                        text = agent.name,
+                                                        style = AppTextStyles.body,
+                                                    )
+                                                    val readinessLabel = when (agentState) {
+                                                        AgentReadiness.NOT_INSTALLED -> stringResource("agents.view.agent.not.installed")
+                                                        AgentReadiness.NEEDS_SETUP -> stringResource("agents.footer.needs.setup")
+                                                        AgentReadiness.READY -> null
+                                                        null -> stringResource("agents.footer.checking")
+                                                    }
+                                                    readinessLabel?.let { label ->
+                                                        Text(
+                                                            text = label,
+                                                            style = AppTextStyles.hint,
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            onClick = {
+                                                if (agentPickerEnabled) {
+                                                    viewModel.selectAgent(agent.id)
+                                                }
+                                                agentDropdownExpanded = false
+                                            },
+                                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                                         )
                                     }
                                 }
                             }
-                            dropdownMenu(expanded = agentDropdownExpanded, onDismissRequest = { agentDropdownExpanded = false }) {
-                                viewModel.allAgents.forEach { agent ->
-                                    val agentState = viewModel.agentStateMap[agent.id]
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(7.dp)
-                                                        .background(
-                                                            color = agentReadinessDotColor(agentState),
-                                                            shape = MaterialTheme.shapes.extraSmall,
-                                                        ),
-                                                )
-                                                Text(
-                                                    text = agent.name,
-                                                    style = AppTextStyles.body,
-                                                )
-                                                val readinessLabel = when (agentState) {
-                                                    AgentReadiness.NOT_INSTALLED -> stringResource("agents.view.agent.not.installed")
-                                                    AgentReadiness.NEEDS_SETUP -> stringResource("agents.footer.needs.setup")
-                                                    AgentReadiness.READY -> null
-                                                    null -> stringResource("agents.footer.checking")
-                                                }
-                                                readinessLabel?.let { label ->
-                                                    Text(
-                                                        text = label,
-                                                        style = AppTextStyles.hint,
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        onClick = {
-                                            if (agentPickerEnabled) {
-                                                viewModel.selectAgent(agent.id)
-                                            }
-                                            agentDropdownExpanded = false
-                                        },
-                                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                    )
-                                }
+                        },
+                        trailing = {
+                            // ── Voice input (🎤) — hidden entirely when disabled in Settings > Voice ──
+                            // Placed right beside Send. Live captions (when supported —
+                            // see StreamingSpeechToTextService) are written directly into the input field.
+                            if (voiceInputEnabled) {
+                                voiceRecordingControls(
+                                    controller = voiceRecordingController,
+                                    enabled = !viewModel.isRunning,
+                                )
                             }
-                        }
 
-                        // Send / Stop button — while a turn is running this becomes an active
-                        // "Stop" control (previously just a disabled decorative Refresh icon)
-                        // so the user can interrupt a long-running/stuck agent process.
-                        IconButton(
-                            onClick = {
-                                if (viewModel.isRunning) {
-                                    viewModel.cancelRun()
-                                } else {
-                                    sendMessage()
-                                }
-                            },
-                            enabled = viewModel.isRunning ||
-                                (viewModel.selectedAgentReady && inputText.text.isNotBlank()),
-                            colors = AppColors.primaryIconButtonColors(),
-                            modifier = Modifier
-                                .size(36.dp)
-                                .pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(
-                                imageVector = if (viewModel.isRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
-                                contentDescription = if (viewModel.isRunning) {
-                                    stringResource("agents.view.stop")
-                                } else {
-                                    stringResource("agents.agentic.run")
+                            // Send / Stop button — while a turn is running this becomes an active
+                            // "Stop" control (previously just a disabled decorative Refresh icon)
+                            // so the user can interrupt a long-running/stuck agent process.
+                            IconButton(
+                                onClick = {
+                                    if (viewModel.isRunning) {
+                                        viewModel.cancelRun()
+                                    } else {
+                                        sendMessage()
+                                    }
                                 },
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
+                                enabled = viewModel.isRunning ||
+                                    (viewModel.selectedAgentReady && inputText.text.isNotBlank()),
+                                colors = AppColors.primaryIconButtonColors(),
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .pointerHoverIcon(PointerIcon.Hand),
+                            ) {
+                                Icon(
+                                    imageVector = if (viewModel.isRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                    contentDescription = if (viewModel.isRunning) {
+                                        stringResource("agents.view.stop")
+                                    } else {
+                                        stringResource("agents.agentic.run")
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -919,6 +1003,66 @@ internal fun agenticRunArea(
     // starting a recording when the configured STT provider needs a one-time model download.
     if (voiceRecordingController.modelDownloadPromptRequested) {
         voiceModelRequiredDialog(onDismiss = voiceRecordingController::dismissModelDownloadPrompt)
+    }
+}
+
+/**
+ * Keeps input controls visible at narrow widths. When both groups fit, they share one row with
+ * the leading controls on the left and the trailing controls on the right. Otherwise, the
+ * trailing group moves to a second, right-aligned row; either group can wrap its own contents.
+ */
+@Composable
+private fun agentInputControlsBar(
+    modifier: Modifier = Modifier,
+    leading: @Composable () -> Unit,
+    trailing: @Composable () -> Unit,
+) {
+    val gapDp = Spacing.extraSmall
+    Layout(
+        content = {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(gapDp),
+                verticalArrangement = Arrangement.spacedBy(gapDp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+                content = { leading() },
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(gapDp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(gapDp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+                content = { trailing() },
+            )
+        },
+        modifier = modifier,
+    ) { measurables, constraints ->
+        val gap = gapDp.roundToPx()
+        val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val leadingPlaceable = measurables[0].measure(childConstraints)
+        val trailingPlaceable = measurables[1].measure(childConstraints)
+        val oneLineWidth = leadingPlaceable.width + gap + trailingPlaceable.width
+        val width = if (constraints.hasBoundedWidth) {
+            constraints.maxWidth
+        } else {
+            oneLineWidth.coerceAtLeast(constraints.minWidth)
+        }
+        val oneLine = oneLineWidth <= width
+        val height = if (oneLine) {
+            maxOf(leadingPlaceable.height, trailingPlaceable.height)
+        } else {
+            leadingPlaceable.height + gap + trailingPlaceable.height
+        }
+        val constrainedHeight = height.coerceIn(constraints.minHeight, constraints.maxHeight)
+
+        layout(width, constrainedHeight) {
+            val trailingX = width - trailingPlaceable.width
+            if (oneLine) {
+                leadingPlaceable.placeRelative(0, (constrainedHeight - leadingPlaceable.height) / 2)
+                trailingPlaceable.placeRelative(trailingX, (constrainedHeight - trailingPlaceable.height) / 2)
+            } else {
+                leadingPlaceable.placeRelative(0, 0)
+                trailingPlaceable.placeRelative(trailingX, leadingPlaceable.height + gap)
+            }
+        }
     }
 }
 
@@ -1395,3 +1539,5 @@ internal fun buildAgenticSystemPrompt(skills: List<SkillDefinition>, agentHasNat
         appendLine()
     }
 }
+
+private enum class AutopilotConfirmReason { SELECT, SEND }

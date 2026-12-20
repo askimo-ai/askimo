@@ -5,9 +5,8 @@
 package io.askimo.core.agent
 
 /**
- * Parsed representation of a single `stream-json` event line, shared by the
- * [AntigravityStreamJsonEventParser] and [ClaudeStreamJsonEventParser] parsers
- * (both agents' envelopes flatten down to the same shape).
+ * Parsed representation of a single `stream-json` event line, produced by
+ * [ClaudeStreamJsonEventParser].
  *
  * @property type   The event name — from `type` (Claude-style envelopes) or `event`
  *                   (agy's envelope), e.g. `"init"`, `"step_update"`, `"result"`.

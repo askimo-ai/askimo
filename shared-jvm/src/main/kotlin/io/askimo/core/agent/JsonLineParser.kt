@@ -14,7 +14,7 @@ import kotlinx.serialization.json.booleanOrNull
 
 /**
  * Parses a single `stream-json` event line into the flat `Map<String, Any>` shape expected by
- * the various agent event parsers ([AntigravityStreamJsonEventParser], [ClaudeStreamJsonEventParser],
+ * the various agent event parsers ([ClaudeStreamJsonEventParser],
  * [CursorStreamJsonEventParser]).
  *
  * Backed by `kotlinx.serialization.json` (already a `shared` dependency) instead of a hand-rolled

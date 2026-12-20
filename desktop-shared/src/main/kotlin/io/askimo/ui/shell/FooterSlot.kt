@@ -19,6 +19,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 class FooterContent(
     val start: @Composable () -> Unit = {},
     val center: @Composable () -> Unit = {},
+    val end: @Composable () -> Unit = {},
 )
 
 @Stable
@@ -44,14 +45,17 @@ fun rememberFooterSlot(): FooterSlot = remember { FooterSlot() }
 fun provideFooterContent(
     start: @Composable () -> Unit = {},
     center: @Composable () -> Unit = {},
+    end: @Composable () -> Unit = {},
 ) {
     val slot = LocalFooterSlot.current ?: return
     val currentStart by rememberUpdatedState(start)
     val currentCenter by rememberUpdatedState(center)
+    val currentEnd by rememberUpdatedState(end)
     val content = remember {
         FooterContent(
             start = { currentStart() },
             center = { currentCenter() },
+            end = { currentEnd() },
         )
     }
 

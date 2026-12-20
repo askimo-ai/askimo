@@ -5,6 +5,7 @@
 package io.askimo.core.skills
 
 import io.askimo.core.agent.ExternalAgentTemplate
+import io.askimo.core.agent.domain.AgentKind
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.logging.logger
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -27,7 +28,7 @@ class ExternalAgentTemplateMaterializeSkillTest {
     /** Minimal concrete agent exposing the protected materialize* methods for testing. */
     private class FakeAgent : ExternalAgentTemplate() {
         override val log = logger<FakeAgent>()
-        override val id = "fake"
+        override val kind = AgentKind.CLAUDE
         override val name = "Fake Agent"
         override val installUrl = ""
 

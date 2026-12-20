@@ -116,15 +116,7 @@ private fun localLlmStatusBadge(
     }
 }
 
-/**
- * Standalone "Local LLM" status pill shown in the footer next to the notification bell —
- * independent of which provider instance is currently active, since the `llama-server` engine
- * can be started/stopped from Settings (or right here) regardless of what's selected for chat
- * right now. Clicking it toggles the proxy: starts it when stopped, stops it when running.
- * Visibility is bound to [LlamaServerDownloader.binaryEnabled] (whether the engine binary is
- * downloaded) — reflects a Settings-page enable/disable toggle immediately in the same session,
- * and correctly shows/hides again after an app restart since that flag is re-seeded from disk.
- */
+/** Shows Local LLM engine status in the default chat footer when its binary is installed. */
 @Composable
 private fun localLlmEngineStatusPill() {
     val platform = remember { LlamaServerCatalog.detectCurrentPlatform() }
@@ -140,13 +132,17 @@ private fun localLlmEngineStatusPill() {
     val proxyStatus by LlamaServerProcessManager.proxyStatus.collectAsState()
     val llmStatus by LlamaServerProcessManager.status.collectAsState()
 
-    // Status color still reflects the 3-state reality (stopped/idle/ready); the icon now
-    // separately conveys the *action* a click will take (▶ to start, ■ to stop), so the
-    // affordance isn't just "a colored dot" — it's unambiguous even without reading the tooltip.
-    val (statusColor, tooltip) = when {
-        !proxyStatus.running -> MaterialTheme.colorScheme.error to stringResource("footer.local_llm.stopped")
-        !llmStatus.running -> AppColors.warningColor() to stringResource("footer.local_llm.idle", llmStatus.port ?: proxyStatus.port ?: 0)
-        else -> MaterialTheme.colorScheme.primary to stringResource("footer.local_llm.ready", llmStatus.port ?: proxyStatus.port ?: 0)
+    // Color indicates engine state; the icon indicates the available action.
+    val activePort = llmStatus.port ?: proxyStatus.port ?: 0
+    val statusColor = when {
+        !proxyStatus.running -> MaterialTheme.colorScheme.error
+        !llmStatus.running -> AppColors.warningColor()
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val tooltip = when {
+        !proxyStatus.running -> stringResource("footer.local_llm.stopped")
+        !llmStatus.running -> stringResource("footer.local_llm.idle", activePort)
+        else -> stringResource("footer.local_llm.ready", activePort)
     }
     val actionIcon = if (proxyStatus.running) Icons.Default.Stop else Icons.Default.PlayArrow
 
@@ -224,6 +220,13 @@ private fun aiConfigInfo(
     val localLlmBinaryInstalled by LlamaServerDownloader.binaryEnabled.collectAsState()
 
     val noProvider = configInfo.provider == ModelProvider.UNKNOWN
+    val providerIdentity = remember(configInfo.instanceId, configInfo.provider) {
+        appContext.getActiveInstance()?.let(::providerBadgeIdentity)
+            ?: providerBadgeIdentity(configInfo.provider)
+    }
+    val providerIconTint = providerIdentity.hue
+        ?.let { AppColors.categoricalColors(it).fill }
+        ?: MaterialTheme.colorScheme.onSurface
 
     // When no provider is configured, show a prominent "Add Provider" CTA so
     // users have an obvious entry point directly in the footer.
@@ -297,7 +300,7 @@ private fun aiConfigInfo(
                             imageVector = Icons.Default.AutoAwesome,
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSurface,
+                            tint = providerIconTint,
                         )
                         if (isLocalLlm && localLlmBinaryInstalled) {
                             Box(modifier = Modifier.align(Alignment.BottomEnd)) {
@@ -374,7 +377,10 @@ fun footerBar(
     onAddProvider: () -> Unit = {},
 ) {
     val content = LocalFooterSlot.current?.content
-        ?: FooterContent(center = { chatFooterContent(onAddProvider) })
+        ?: FooterContent(
+            center = { chatFooterContent(onAddProvider) },
+            end = { localLlmEngineStatusPill() },
+        )
 
     Column(
         modifier = Modifier
@@ -400,13 +406,13 @@ fun footerBar(
                 content.center()
             }
 
-            // Right — Local LLM engine status + notification bell
+            // Right — view-specific status (e.g. Local LLM engine in chat) + notification bell
             Row(
                 modifier = Modifier.align(Alignment.CenterEnd),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.small),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                localLlmEngineStatusPill()
+                content.end()
                 notificationIcon(onShowUpdateDetails = onShowUpdateDetails)
             }
         }

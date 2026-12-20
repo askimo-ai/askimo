@@ -4,6 +4,7 @@
  */
 package io.askimo.ui.common.preferences
 
+import io.askimo.core.agent.AgentMode
 import io.askimo.core.logging.logger
 import io.askimo.core.util.AskimoHome
 
@@ -130,6 +131,12 @@ object ApplicationPreferences {
 
     fun getSelectedAgentId(): String? = safeGet(SELECTED_AGENT_KEY, null)?.takeIf { it.isNotBlank() }
     fun setSelectedAgentId(agentId: String) = safePut(SELECTED_AGENT_KEY, agentId)
+
+    private const val AGENT_MODE_KEY = "ui.agent_mode"
+
+    /** Last agent mode the user picked; Agent (approvals required) when unset. */
+    fun getAgentMode(): AgentMode = AgentMode.fromName(safeGet(AGENT_MODE_KEY, null)) ?: AgentMode.AGENT
+    fun setAgentMode(mode: AgentMode) = safePut(AGENT_MODE_KEY, mode.name)
 
     fun getShowPlansInSidebar(): Boolean = safeGetBoolean(SHOW_PLANS_IN_SIDEBAR_KEY, true)
     fun setShowPlansInSidebar(show: Boolean) = safePutBoolean(SHOW_PLANS_IN_SIDEBAR_KEY, show)
