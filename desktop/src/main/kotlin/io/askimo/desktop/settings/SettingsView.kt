@@ -66,9 +66,9 @@ import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.LocalBackgroundActive
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
+import io.askimo.ui.settings.agentWorkspaceSettingsSection
 import io.askimo.ui.settings.agentsSettingsSection
 import io.askimo.ui.settings.appearanceSettingsSection
-import io.askimo.ui.settings.editorSettingsSection
 import io.askimo.ui.settings.networkSettingsSection
 import io.askimo.ui.settings.shortcutsSettingsSection
 import org.jetbrains.skia.Image
@@ -76,7 +76,7 @@ import java.awt.Cursor
 
 enum class SettingsSection {
     APPEARANCE,
-    EDITOR,
+    AGENT_WORKSPACE,
     AI_PROVIDER,
     NETWORK,
     WEB_SEARCH,
@@ -85,7 +85,7 @@ enum class SettingsSection {
     NOTIFICATIONS,
     SHORTCUTS,
     MCP_SERVERS,
-    AGENTS,
+    SKILLS,
     ADVANCED,
     ABOUT,
 }
@@ -248,14 +248,14 @@ fun settingsViewWithSidebar(
                         settingsSidebarItem(
                             title = stringResource("settings.agents"),
                             icon = Icons.Outlined.Extension,
-                            isSelected = selectedSection == SettingsSection.AGENTS,
-                            onClick = { onSectionChange(SettingsSection.AGENTS) },
+                            isSelected = selectedSection == SettingsSection.SKILLS,
+                            onClick = { onSectionChange(SettingsSection.SKILLS) },
                         )
                         settingsSidebarItem(
                             title = stringResource("settings.editor"),
                             icon = Icons.Outlined.Description,
-                            isSelected = selectedSection == SettingsSection.EDITOR,
-                            onClick = { onSectionChange(SettingsSection.EDITOR) },
+                            isSelected = selectedSection == SettingsSection.AGENT_WORKSPACE,
+                            onClick = { onSectionChange(SettingsSection.AGENT_WORKSPACE) },
                         )
                         settingsSidebarItem(
                             title = stringResource("settings.advanced"),
@@ -330,7 +330,7 @@ fun settingsViewWithSidebar(
                     when (selectedSection) {
                         SettingsSection.AI_PROVIDER -> aiProviderSettingsSection(settingsViewModel)
                         SettingsSection.APPEARANCE -> appearanceSettingsSection()
-                        SettingsSection.EDITOR -> editorSettingsSection()
+                        SettingsSection.AGENT_WORKSPACE -> agentWorkspaceSettingsSection()
                         SettingsSection.NETWORK -> networkSettingsSection()
                         SettingsSection.WEB_SEARCH -> webSearchSettingsSection()
                         SettingsSection.VOICE -> voiceSettingsSection()
@@ -338,7 +338,7 @@ fun settingsViewWithSidebar(
                         SettingsSection.NOTIFICATIONS -> notificationsSettingsSection()
                         SettingsSection.SHORTCUTS -> shortcutsSettingsSection()
                         SettingsSection.MCP_SERVERS -> mcpServerTemplatesSection()
-                        SettingsSection.AGENTS -> agentsSettingsSection()
+                        SettingsSection.SKILLS -> agentsSettingsSection()
                         SettingsSection.ADVANCED -> advancedSettingsSection()
                         SettingsSection.ABOUT -> aboutSettingsSection()
                     }

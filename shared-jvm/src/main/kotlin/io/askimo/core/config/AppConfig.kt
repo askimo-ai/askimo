@@ -989,6 +989,28 @@ data class EditorConfig(
     }
 }
 
+/**
+ * Configuration for the Git status decorations shown in the Agents workspace file tree.
+ * Lives under the `git_status:` key in askimo.yml.
+ *
+ * The feature is an add-on: when [enabled] is false no `git` process is started, no extra
+ * file watches are registered and the tree renders without decorations. Status is computed
+ * on demand for visible / open files only, so [maxConcurrentProcesses] and
+ * [commandTimeoutMillis] bound the worst-case load on slower machines.
+ */
+data class GitStatusConfig(
+    val enabled: Boolean = true,
+    val maxConcurrentProcesses: Int = 2,
+    val commandTimeoutMillis: Int = 5_000,
+) {
+    companion object {
+        const val MIN_CONCURRENT_PROCESSES = 1
+        const val MAX_CONCURRENT_PROCESSES = 8
+        const val MIN_COMMAND_TIMEOUT_MILLIS = 500
+        const val MAX_COMMAND_TIMEOUT_MILLIS = 60_000
+    }
+}
+
 data class AppConfigData(
     val embedding: EmbeddingConfig = EmbeddingConfig(),
     val retry: RetryConfig = RetryConfig(),
@@ -1007,6 +1029,7 @@ data class AppConfigData(
     val notifications: NotificationsConfig = NotificationsConfig(),
     val suggestions: SuggestionsConfig = SuggestionsConfig(),
     val editor: EditorConfig = EditorConfig(),
+    val gitStatus: GitStatusConfig = GitStatusConfig(),
     val context: AppContextParams = AppContextParams.noOp(),
     val currentLocale: String? = null,
 )
@@ -1024,6 +1047,9 @@ object AppConfig {
     val context: AppContextParams get() = delegate.context
     val analytics: AnalyticsConfig get() = delegate.analytics
     val editor: EditorConfig get() = delegate.editor
+
+    /** Git status decorations in the workspace file tree. See [GitStatusConfig]. */
+    val gitStatus: GitStatusConfig get() = delegate.gitStatus
 
     /**
      * Raw web search configuration **without** keychain lookup.
@@ -1330,6 +1356,11 @@ object AppConfig {
         suggestions:
           ai_extraction_enabled: false
 
+        git_status:
+          enabled: true
+          max_concurrent_processes: 2
+          command_timeout_millis: 5000
+
         context:
           current_instance_id: ""
           provider_instances: []
@@ -1370,6 +1401,7 @@ object AppConfig {
                 val normalized = loaded.copy(
                     memory = normalizeMemoryConfig(loaded.memory),
                     editor = normalizeEditorConfig(loaded.editor),
+                    gitStatus = normalizeGitStatusConfig(loaded.gitStatus),
                 )
 
                 if (migratedProviders || migratedLocalLlm || migratedVoice) {
@@ -1745,6 +1777,8 @@ object AppConfig {
                 "suggestions" -> current.copy(suggestions = updateSuggestionsField(current.suggestions, field, value))
 
                 "editor" -> current.copy(editor = updateEditorField(current.editor, field, value))
+
+                "gitStatus" -> current.copy(gitStatus = updateGitStatusField(current.gitStatus, field, value))
 
                 else -> {
                     log.error("Unknown config section: $section", null)
@@ -2366,6 +2400,31 @@ object AppConfig {
 
         else -> {
             log.error("Unknown suggestions field: $field", null)
+            config
+        }
+    }
+
+    private fun normalizeGitStatusConfig(config: GitStatusConfig): GitStatusConfig = config.copy(
+        maxConcurrentProcesses = config.maxConcurrentProcesses.coerceIn(
+            GitStatusConfig.MIN_CONCURRENT_PROCESSES,
+            GitStatusConfig.MAX_CONCURRENT_PROCESSES,
+        ),
+        commandTimeoutMillis = config.commandTimeoutMillis.coerceIn(
+            GitStatusConfig.MIN_COMMAND_TIMEOUT_MILLIS,
+            GitStatusConfig.MAX_COMMAND_TIMEOUT_MILLIS,
+        ),
+    )
+
+    /** Updates a single [GitStatusConfig] field by name; unknown fields are ignored. */
+    private fun updateGitStatusField(config: GitStatusConfig, field: String, value: Any): GitStatusConfig = when (field) {
+        "enabled" -> config.copy(enabled = value as Boolean)
+
+        "maxConcurrentProcesses" -> normalizeGitStatusConfig(config.copy(maxConcurrentProcesses = (value as Number).toInt()))
+
+        "commandTimeoutMillis" -> normalizeGitStatusConfig(config.copy(commandTimeoutMillis = (value as Number).toInt()))
+
+        else -> {
+            log.error("Unknown gitStatus field: $field", null)
             config
         }
     }

@@ -41,6 +41,7 @@ materialKolor = "5.0.1"
 mp3spi = "1.9.5.4"
 jna = "5.19.1"
 okhttp = "5.5.1"
+java-diff-utils = "4.18"
 
 [libraries]
 # JLine
@@ -85,6 +86,7 @@ compose-material-icons-extended = { module = "org.jetbrains.compose.material:mat
 # agnostic fire-and-forget HTTP calls in shared-jvm (e.g. TelemetryChatModelListener's usage
 # sync). Model-call HTTP traffic goes through the separate HttpClientPlatform abstraction.
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+java-diff-utils = { module = "io.github.java-diff-utils:java-diff-utils", version.ref = "java-diff-utils" }
 
 # Jackson
 jackson-module-kotlin = { module = "com.fasterxml.jackson.module:jackson-module-kotlin", version.ref = "jackson" }

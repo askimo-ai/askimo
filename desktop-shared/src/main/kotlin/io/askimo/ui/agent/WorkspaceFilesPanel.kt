@@ -52,13 +52,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,11 +78,15 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import io.askimo.core.logging.currentFileLogger
+import io.askimo.core.vcs.VcsFileStatus
+import io.askimo.core.vcs.VcsStatusSnapshot
+import io.askimo.core.vcs.WorkspaceVcsStatusProvider
 import io.askimo.ui.common.components.dangerButton
 import io.askimo.ui.common.components.fileTypeIcon
 import io.askimo.ui.common.components.secondaryButton
@@ -95,6 +102,8 @@ import io.askimo.ui.common.ui.themedTooltip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -143,6 +152,7 @@ private data class WorkspaceRenderItem(val node: WorkspaceNode, val depth: Int)
 @Composable
 internal fun workspaceFilesPanel(
     workDir: File,
+    vcs: WorkspaceVcsStatusProvider,
     refreshKey: Int = 0,
     onOpenFile: ((File) -> Unit)? = null,
     onQuickOpenFile: (() -> Unit)? = null,
@@ -160,6 +170,18 @@ internal fun workspaceFilesPanel(
     val workspaceWatcher = remember(workDir) { WorkspaceWatcher(workDir) }
     DisposableEffect(workspaceWatcher) {
         onDispose { workspaceWatcher.close() }
+    }
+
+    // The provider is owned by agentsView so its snapshot remains available while this tree is collapsed.
+    DisposableEffect(vcs) {
+        onDispose { vcs.setVisible(emptyList(), emptyList()) }
+    }
+    val vcsSnapshot by vcs.snapshot.collectAsState()
+    val currentVcs by rememberUpdatedState(vcs)
+    val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(vcs, isWindowFocused, refreshKey) {
+        // Catch changes made while the window was in the background, or by a finished agent run.
+        if (isWindowFocused) vcs.invalidateVisible()
     }
     var selectedFile by remember { mutableStateOf<File?>(null) }
     var internalRefreshKey by remember { mutableStateOf(0) }
@@ -199,21 +221,23 @@ internal fun workspaceFilesPanel(
 
     // ── Auto-refresh on filesystem changes (e.g. agent writing files) ─────────
     LaunchedEffect(workspaceWatcher) {
-        val changeEvents = Channel<Unit>(Channel.CONFLATED)
+        val changeEvents = Channel<List<Path>>(Channel.UNLIMITED)
         val watcherJob = launch(Dispatchers.IO) {
             runCatching {
                 runInterruptible(Dispatchers.IO) {
-                    workspaceWatcher.run { changeEvents.trySend(Unit) }
+                    workspaceWatcher.run { paths -> changeEvents.trySend(paths) }
                 }
             }
         }
         try {
-            for (unused in changeEvents) {
+            for (first in changeEvents) {
                 // Debounce bursts of events (e.g. an agent writing many files at once).
                 delay(400.milliseconds)
-                while (changeEvents.tryReceive().isSuccess) {
-                    // Drain any additional pending signals accumulated during the debounce.
+                val changed = LinkedHashSet(first)
+                while (true) {
+                    changed += changeEvents.tryReceive().getOrNull() ?: break
                 }
+                currentVcs.markStale(changed)
                 internalRefreshKey++
             }
         } finally {
@@ -224,6 +248,7 @@ internal fun workspaceFilesPanel(
     // ── Mutation helpers ──────────────────────────────────────────────────────
 
     fun refresh() {
+        vcs.invalidateVisible()
         internalRefreshKey++
     }
 
@@ -649,6 +674,40 @@ internal fun workspaceFilesPanel(
                     val renderItems = remember(rootChildren, expandedPaths.keys.toSet(), expandedPaths.values.toList()) {
                         buildWorkspaceRenderList(rootChildren, depth = 0, expandedPaths = expandedPaths)
                     }
+                    // Tell the git provider which rows are on screen; collapsed or scrolled-away rows are never queried.
+                    LaunchedEffect(vcs, renderItems) {
+                        val nodesByPath = renderItems.associate { it.node.file.absolutePath to it.node }
+                        snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String } }
+                            .distinctUntilChanged()
+                            .collectLatest { keys ->
+                                delay(150.milliseconds)
+                                val visible = keys.mapNotNull { nodesByPath[it] }
+                                vcs.setVisible(
+                                    files = visible.filterIsInstance<WorkspaceFileNode>().map { it.file.toPath() },
+                                    folders = visible.filterIsInstance<WorkspaceFolderNode>().map { it.file.toPath() },
+                                )
+                            }
+                    }
+                    // Debug bridge between the git snapshot and the rows: shows whether status paths match tree paths.
+                    LaunchedEffect(vcsSnapshot, renderItems) {
+                        if (vcsSnapshot === VcsStatusSnapshot.EMPTY) return@LaunchedEffect
+                        val decorated = renderItems.count { !vcsSnapshot.decorationFor(it.node).isEmpty }
+                        log.debug(
+                            "[git-status] tree: {} of {} rendered row(s) decorated (snapshot: {} changed file(s), {} dirty folder(s), {} repo(s))",
+                            decorated,
+                            renderItems.size,
+                            vcsSnapshot.files.size,
+                            vcsSnapshot.dirtyFolders.size,
+                            vcsSnapshot.repos.size,
+                        )
+                        if (decorated == 0 && vcsSnapshot.files.isNotEmpty()) {
+                            log.debug(
+                                "[git-status] tree: no row matched; snapshot paths e.g. {}, row paths e.g. {}",
+                                vcsSnapshot.files.keys.take(3),
+                                renderItems.take(3).map { it.node.file.toPath().toAbsolutePath().normalize() },
+                            )
+                        }
+                    }
                     Box(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(vertical = Spacing.extraSmall)) {
                             items(renderItems, key = { it.node.file.absolutePath }) { item ->
@@ -709,6 +768,7 @@ internal fun workspaceFilesPanel(
                                         newItemName = ""
                                     },
                                     onOpenTerminal = onOpenTerminal,
+                                    gitDecoration = vcsSnapshot.decorationFor(item.node),
                                 )
                             }
                         }
@@ -760,6 +820,7 @@ private fun workspaceNodeRow(
     onNewFileHere: (File) -> Unit = {},
     onNewSubfolderHere: (File) -> Unit = {},
     onOpenTerminal: (File) -> Unit = {},
+    gitDecoration: WorkspaceGitDecoration = WorkspaceGitDecoration.NONE,
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
     val renameFocusRequester = remember { FocusRequester() }
@@ -919,15 +980,20 @@ private fun workspaceNodeRow(
                     )
                 }
             } else {
-                Text(
-                    text = node.displayName,
-                    style = AppTextStyles.caption,
-                    fontWeight = if (node is WorkspaceFolderNode) FontWeight.SemiBold else FontWeight.Normal,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                workspaceGitRowLabel(
+                    decoration = gitDecoration,
                     modifier = Modifier.weight(1f),
-                )
+                ) {
+                    Text(
+                        text = node.displayName,
+                        style = AppTextStyles.caption,
+                        fontWeight = if (node is WorkspaceFolderNode) FontWeight.SemiBold else FontWeight.Normal,
+                        color = gitStatusColor(gitDecoration.status) ?: MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
 
@@ -1217,18 +1283,23 @@ private class WorkspaceWatcher(root: File) {
     }
 
     /**
-     * Blocks the calling thread, invoking [onChange] whenever a create/modify/delete event
-     * arrives for any currently-registered directory. Intended to be called via
+     * Blocks the calling thread, invoking [onChange] with the changed paths whenever events
+     * arrive for any currently-registered directory (the directory itself after an overflow). Intended to be called via
      * `runInterruptible` on an IO dispatcher so cancellation interrupts the blocking
      * [java.nio.file.WatchService.take] call and stops watching cleanly.
      */
-    fun run(onChange: () -> Unit) {
+    fun run(onChange: (List<Path>) -> Unit) {
         try {
             while (true) {
                 val key = watchService.take()
-                if (pathsByKey.containsKey(key)) {
-                    val hasRealEvent = key.pollEvents().any { it.kind() != StandardWatchEventKinds.OVERFLOW }
-                    if (hasRealEvent) onChange()
+                val folder = pathsByKey[key]
+                val events = key.pollEvents()
+                if (folder != null) {
+                    val changed = events.mapNotNull { event ->
+                        // On overflow the individual events are lost, so report the whole folder.
+                        if (event.kind() == StandardWatchEventKinds.OVERFLOW) folder else (event.context() as? Path)?.let(folder::resolve)
+                    }
+                    if (changed.isNotEmpty()) onChange(changed)
                 }
                 if (!key.reset()) {
                     pathsByKey.remove(key)?.let { keysByPath.remove(it) }
@@ -1251,4 +1322,18 @@ private class WorkspaceWatcher(root: File) {
 
 private fun workspaceCopyToClipboard(text: String) {
     runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) }
+}
+
+private fun VcsStatusSnapshot.decorationFor(node: WorkspaceNode): WorkspaceGitDecoration {
+    if (this === VcsStatusSnapshot.EMPTY) return WorkspaceGitDecoration.NONE
+    val path = node.file.toPath().toAbsolutePath().normalize()
+    return when (node) {
+        is WorkspaceFileNode -> statusOf(path)?.let { WorkspaceGitDecoration(status = it) } ?: WorkspaceGitDecoration.NONE
+
+        is WorkspaceFolderNode -> WorkspaceGitDecoration(
+            status = statusOf(path)?.takeIf { it == VcsFileStatus.UNTRACKED },
+            folderHasChanges = isDirtyFolder(path),
+            repo = repos[path],
+        )
+    }
 }

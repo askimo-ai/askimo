@@ -6,9 +6,11 @@ package io.askimo.ui.agent
 
 import androidx.compose.foundation.ContextMenuDataProvider
 import androidx.compose.foundation.ContextMenuItem
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,8 +22,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.text.BasicTextField
@@ -32,10 +37,13 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,7 +63,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.luminance
@@ -67,6 +77,13 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -77,13 +94,24 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import io.askimo.core.config.AppConfig
+import io.askimo.core.event.EventSeverity
+import io.askimo.core.vcs.VcsBlame
+import io.askimo.core.vcs.VcsBlameLine
+import io.askimo.core.vcs.diff.LineChange
+import io.askimo.core.vcs.diff.LineChangeType
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.theme.AppColors
@@ -99,12 +127,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.charset.StandardCharsets
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
+import java.nio.file.Path as NioPath
 
 private const val LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_MILLIS = 100L
 private const val LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_CHARS = 32 * 1024
 private val EDITOR_VERTICAL_PADDING = 8.dp
 private val SEARCH_HIGHLIGHT_COLOR = Color(0xFFFFD54F)
 private val ACTIVE_SEARCH_HIGHLIGHT_COLOR = Color(0xFFFF8F00)
+private val GIT_BLAME_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault())
+private val GIT_BLAME_TOOLTIP_DATE_FORMAT =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
+private const val GIT_BLAME_TOOLTIP_DELAY_MILLIS = 400L
 
 @Composable
 internal fun agentCodeEditor(
@@ -115,6 +153,11 @@ internal fun agentCodeEditor(
     onSearchRequestHandled: () -> Unit = {},
     onCursorChange: (AgentEditorCursor?) -> Unit = {},
     onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)? = null,
+    lineChanges: List<LineChange> = emptyList(),
+    gitBlameEnabled: Boolean = false,
+    gitBlame: VcsBlame? = null,
+    onToggleGitBlame: (() -> Unit)? = null,
+    onOpenGitCommit: (NioPath, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val document by session.state.collectAsState()
@@ -142,6 +185,11 @@ internal fun agentCodeEditor(
             onSearchRequestHandled = onSearchRequestHandled,
             onCursorChange = onCursorChange,
             onAddSelectionToAgent = onAddSelectionToAgent,
+            lineChanges = lineChanges,
+            gitBlameEnabled = gitBlameEnabled,
+            gitBlame = gitBlame,
+            onToggleGitBlame = onToggleGitBlame,
+            onOpenGitCommit = onOpenGitCommit,
             modifier = modifier,
         )
     }
@@ -159,6 +207,7 @@ private fun List<String>.appendSnapshot(snapshot: String, limit: Int, maxChars: 
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun editableDocument(
     path: String,
     session: AgentWorkspaceDocumentSession,
@@ -167,6 +216,11 @@ private fun editableDocument(
     onSearchRequestHandled: () -> Unit,
     onCursorChange: (AgentEditorCursor?) -> Unit,
     onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)?,
+    lineChanges: List<LineChange>,
+    gitBlameEnabled: Boolean,
+    gitBlame: VcsBlame?,
+    onToggleGitBlame: (() -> Unit)?,
+    onOpenGitCommit: (NioPath, String) -> Unit,
     modifier: Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -181,6 +235,11 @@ private fun editableDocument(
     var currentSearchMatchIndex by rememberSaveable(path) { mutableStateOf(0) }
     var lastEditTime by remember(path) { mutableLongStateOf(0L) }
     val editorFocusRequester = remember { FocusRequester() }
+    var isGitBlameMenuExpanded by remember(path) { mutableStateOf(false) }
+    var gitBlameMenuPosition by remember(path) { mutableStateOf(IntOffset.Zero) }
+    var hoveredBlameLine by remember(path) { mutableStateOf<Int?>(null) }
+    var hoveredBlamePosition by remember(path) { mutableStateOf(IntOffset.Zero) }
+    var isBlameTooltipVisible by remember(path) { mutableStateOf(false) }
     val editorConfig = AppConfig.editor
     val searchFocusRequester = remember { FocusRequester() }
     var isSearchFieldFocused by remember { mutableStateOf(false) }
@@ -585,16 +644,133 @@ private fun editableDocument(
         val lineNumberColor = contentColor.copy(alpha = 0.4f)
         val activeLineNumberColor = contentColor.copy(alpha = 0.85f)
         val dividerColor = contentColor.copy(alpha = 0.15f)
+        val addedLineColor = AppColors.eventSeverityAccentColor(EventSeverity.SUCCESS)
+        val modifiedLineColor = AppColors.eventSeverityAccentColor(EventSeverity.WARNING)
+        val deletedLineColor = AppColors.eventSeverityAccentColor(EventSeverity.ERROR)
         val lineStarts = remember(editorValue.text) { lineStartOffsets(editorValue.text) }
+        val lineMarkers = remember(lineChanges, lineStarts.size) {
+            buildMap {
+                lineChanges.forEach { change ->
+                    when (change.type) {
+                        LineChangeType.ADDED, LineChangeType.MODIFIED -> {
+                            for (line in change.startLine until change.endLine) put(line, change.type)
+                        }
+
+                        LineChangeType.DELETED -> {
+                            put(change.startLine.coerceAtMost(lineStarts.size - 1).coerceAtLeast(0), change.type)
+                        }
+                    }
+                }
+            }
+        }
+        val blameLines = remember(gitBlame, lineStarts.size) {
+            when (gitBlame) {
+                is VcsBlame.Lines -> gitBlame.lines.associateBy { it.lineNumber - 1 }
+
+                VcsBlame.NotTracked -> lineStarts.indices.associateWith {
+                    VcsBlameLine(it + 1, null, "Not Committed Yet", 0L, "", uncommitted = true)
+                }
+
+                VcsBlame.TooLarge, VcsBlame.Unavailable, null -> emptyMap()
+            }
+        }
+        val blameStatusText = when (gitBlame) {
+            VcsBlame.TooLarge -> stringResource("agents.editor.gitBlame.tooLarge")
+            VcsBlame.Unavailable -> stringResource("agents.editor.gitBlame.unavailable")
+            null -> if (gitBlameEnabled) stringResource("agents.editor.gitBlame.loading") else null
+            else -> null
+        }
         val lineNumberStyle = AppTextStyles.body.copy(fontFamily = codeFontFamily)
+        val blameTextStyle = AppTextStyles.caption.copy(fontFamily = codeFontFamily)
+        val blameTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+        val uncommittedBlameLabel = stringResource("agents.editor.gitBlame.uncommitted")
+        val blameDisplayTexts = remember(blameLines, uncommittedBlameLabel) {
+            blameLines.mapValues { (_, annotation) ->
+                if (annotation.uncommitted) {
+                    uncommittedBlameLabel
+                } else {
+                    "${GIT_BLAME_DATE_FORMAT.format(Instant.ofEpochSecond(annotation.authorTime))} ${annotation.author}"
+                }
+            }
+        }
         val gutterHorizontalPadding = Spacing.medium + Spacing.small
         val gutterRightPaddingPx = with(density) { Spacing.small.toPx() }
-        val gutterWidth = remember(lineStarts.size, lineNumberStyle, density) {
+        val blameColumnWidth = if (gitBlameEnabled) 160.dp else 0.dp
+        val blameColumnWidthPx = with(density) { blameColumnWidth.toPx() }
+        val blameLeftPaddingPx = with(density) { Spacing.small.toPx() }
+        val blameTextMaxWidthPx = with(density) { (blameColumnWidth - Spacing.medium).toPx().toInt().coerceAtLeast(0) }
+        val editorVerticalPaddingPx = with(density) { EDITOR_VERTICAL_PADDING.toPx() }
+        val numberGutterWidth = remember(lineStarts.size, lineNumberStyle, density) {
             val label = "8".repeat(lineStarts.size.toString().length)
             with(density) {
                 (textMeasurer.measure(label, lineNumberStyle).size.width.toDp() + gutterHorizontalPadding)
                     .coerceAtLeast(32.dp)
             }
+        }
+        val gutterWidth = blameColumnWidth + numberGutterWidth
+        val blameMenuLabel = stringResource(
+            if (gitBlameEnabled) "agents.editor.gitBlame.hide" else "agents.editor.gitBlame.annotate",
+        )
+        fun gutterLogicalLineAt(y: Float): Int? {
+            val layout = textLayout ?: return null
+            val textY = (y + scrollState.value - editorVerticalPaddingPx).coerceIn(0f, layout.size.height.toFloat())
+            val lineOffset = layout.getLineStart(layout.getLineForVerticalPosition(textY))
+            val logicalLine = logicalLineAt(lineStarts, lineOffset)
+            return logicalLine.takeIf { lineStarts.getOrNull(it) == lineOffset }
+        }
+        LaunchedEffect(hoveredBlameLine, gitBlameEnabled) {
+            isBlameTooltipVisible = false
+            if (gitBlameEnabled && hoveredBlameLine != null) {
+                delay(GIT_BLAME_TOOLTIP_DELAY_MILLIS.milliseconds)
+                isBlameTooltipVisible = true
+            }
+        }
+        val blameClickModifier = if (gitBlameEnabled && blameLines.isNotEmpty()) {
+            Modifier
+                .pointerHoverIcon(PointerIcon.Hand)
+                .pointerInput(blameLines, textLayout, lineStarts, blameColumnWidthPx, gitBlame, onOpenGitCommit) {
+                    awaitEachGesture {
+                        var event = awaitPointerEvent(PointerEventPass.Initial)
+                        while (event.type != PointerEventType.Press) {
+                            event = awaitPointerEvent(PointerEventPass.Initial)
+                        }
+                        if (!event.buttons.isPrimaryPressed) return@awaitEachGesture
+                        val down = event.changes.firstOrNull() ?: return@awaitEachGesture
+                        var upEvent = awaitPointerEvent(PointerEventPass.Initial)
+                        while (
+                            upEvent.type != PointerEventType.Release &&
+                            upEvent.changes.any { it.id == down.id && it.pressed }
+                        ) {
+                            upEvent = awaitPointerEvent(PointerEventPass.Initial)
+                        }
+                        if (upEvent.type != PointerEventType.Release) return@awaitEachGesture
+                        val up = upEvent.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                        if (up.position.x >= blameColumnWidthPx) return@awaitEachGesture
+                        if ((up.position - down.position).getDistance() > viewConfiguration.touchSlop) return@awaitEachGesture
+                        val logicalLine = gutterLogicalLineAt(up.position.y) ?: return@awaitEachGesture
+                        val annotation = blameLines[logicalLine] ?: return@awaitEachGesture
+                        val repoRoot = (gitBlame as? VcsBlame.Lines)?.repoRoot ?: return@awaitEachGesture
+                        val commitId = annotation.commitId ?: return@awaitEachGesture
+                        isBlameTooltipVisible = false
+                        onOpenGitCommit(repoRoot, commitId)
+                    }
+                }
+                .pointerInput(blameColumnWidthPx) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val position = event.changes.firstOrNull()?.position ?: continue
+                            hoveredBlameLine = if (event.type == PointerEventType.Exit || position.x >= blameColumnWidthPx) {
+                                null
+                            } else {
+                                gutterLogicalLineAt(position.y)
+                            }
+                            hoveredBlamePosition = IntOffset(position.x.roundToInt(), position.y.roundToInt())
+                        }
+                    }
+                }
+        } else {
+            Modifier
         }
 
         BoxWithConstraints(
@@ -614,6 +790,29 @@ private fun editableDocument(
                             modifier = Modifier
                                 .width(gutterWidth)
                                 .fillMaxHeight()
+                                .then(
+                                    if (onToggleGitBlame != null) {
+                                        Modifier.pointerInput(Unit) {
+                                            awaitEachGesture {
+                                                var event = awaitPointerEvent(PointerEventPass.Initial)
+                                                while (event.type != PointerEventType.Press) {
+                                                    event = awaitPointerEvent(PointerEventPass.Initial)
+                                                }
+                                                if (!event.buttons.isSecondaryPressed) return@awaitEachGesture
+                                                val change = event.changes.firstOrNull() ?: return@awaitEachGesture
+                                                gitBlameMenuPosition = IntOffset(
+                                                    change.position.x.roundToInt(),
+                                                    change.position.y.roundToInt(),
+                                                )
+                                                isGitBlameMenuExpanded = true
+                                                change.consume()
+                                            }
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .then(blameClickModifier)
                                 .drawBehind {
                                     val gutterPx = size.width
                                     drawLine(
@@ -634,8 +833,56 @@ private fun editableDocument(
                                     val labelRight = gutterPx - gutterRightPaddingPx
 
                                     for (visualLine in firstVisibleLine..lastVisibleLine) {
-                                        val logicalLine = lineStarts.binarySearch(layout.getLineStart(visualLine))
-                                        if (logicalLine < 0) continue
+                                        val lineOffset = layout.getLineStart(visualLine)
+                                        val logicalLine = logicalLineAt(lineStarts, lineOffset)
+                                        if (lineStarts.getOrNull(logicalLine) != lineOffset) continue
+                                        val lineTop = EDITOR_VERTICAL_PADDING.toPx() + layout.getLineTop(visualLine) -
+                                            scrollState.value
+                                        val marker = lineMarkers[logicalLine]
+                                        if (marker != null) {
+                                            val markerHeight = (layout.getLineBottom(visualLine) - layout.getLineTop(visualLine))
+                                                .coerceAtLeast(2.dp.toPx())
+                                            val markerWidth = 3.dp.toPx()
+                                            val color = when (marker) {
+                                                LineChangeType.ADDED -> addedLineColor
+                                                LineChangeType.MODIFIED -> modifiedLineColor
+                                                LineChangeType.DELETED -> deletedLineColor
+                                            }
+                                            if (marker == LineChangeType.DELETED) {
+                                                val triangle = Path().apply {
+                                                    moveTo(blameColumnWidthPx, lineTop)
+                                                    lineTo(blameColumnWidthPx + markerWidth, lineTop + markerHeight / 2)
+                                                    lineTo(blameColumnWidthPx, lineTop + markerHeight)
+                                                    close()
+                                                }
+                                                drawPath(triangle, color)
+                                            } else {
+                                                drawRect(
+                                                    color = color,
+                                                    topLeft = Offset(blameColumnWidthPx, lineTop),
+                                                    size = Size(markerWidth, markerHeight),
+                                                )
+                                            }
+                                        }
+
+                                        (blameDisplayTexts[logicalLine] ?: blameStatusText.takeIf { logicalLine == 0 })?.let { text ->
+                                            val blameLayout = textMeasurer.measure(
+                                                text = text,
+                                                style = blameTextStyle,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                constraints = Constraints(maxWidth = blameTextMaxWidthPx),
+                                            )
+                                            translate(
+                                                left = blameLeftPaddingPx,
+                                                top = lineTop,
+                                            ) {
+                                                blameLayout.multiParagraph.paint(
+                                                    drawContext.canvas,
+                                                    blameTextColor,
+                                                )
+                                            }
+                                        }
 
                                         val labelLayout = textMeasurer.measure(
                                             text = "${logicalLine + 1}",
@@ -652,7 +899,39 @@ private fun editableDocument(
                                         }
                                     }
                                 },
-                        )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .offset { gitBlameMenuPosition }
+                                    .size(0.dp),
+                            ) {
+                                DropdownMenu(
+                                    expanded = isGitBlameMenuExpanded,
+                                    onDismissRequest = { isGitBlameMenuExpanded = false },
+                                ) {
+                                    onToggleGitBlame?.let { toggle ->
+                                        DropdownMenuItem(
+                                            text = { Text(blameMenuLabel) },
+                                            onClick = {
+                                                isGitBlameMenuExpanded = false
+                                                toggle()
+                                            },
+                                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                                        )
+                                    }
+                                }
+                            }
+
+                            val hoveredAnnotation = hoveredBlameLine
+                                ?.let(blameLines::get)
+                                ?.takeIf { !it.uncommitted && it.commitId != null }
+                            if (gitBlameEnabled && isBlameTooltipVisible && !isGitBlameMenuExpanded && hoveredAnnotation != null) {
+                                gitBlameTooltip(
+                                    annotation = hoveredAnnotation,
+                                    offset = hoveredBlamePosition,
+                                )
+                            }
+                        }
 
                         ContextMenuDataProvider(
                             items = {
@@ -777,6 +1056,47 @@ internal fun lineStartOffsets(text: String): IntArray {
         if (char == '\n') starts += index + 1
     }
     return starts.toIntArray()
+}
+
+@Composable
+private fun gitBlameTooltip(annotation: VcsBlameLine, offset: IntOffset) {
+    val density = LocalDensity.current
+    val cursorGapPx = with(density) { 16.dp.roundToPx() }
+    Popup(
+        offset = offset + IntOffset(cursorGapPx, cursorGapPx),
+        properties = PopupProperties(focusable = false),
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = MaterialTheme.shapes.small,
+            shadowElevation = 4.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 420.dp)
+                    .padding(Spacing.small),
+                verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+            ) {
+                Text(
+                    text = "${annotation.commitId.orEmpty().take(8)}  ${annotation.author}",
+                    style = AppTextStyles.caption.copy(fontWeight = FontWeight.SemiBold),
+                )
+                Text(
+                    text = GIT_BLAME_TOOLTIP_DATE_FORMAT.format(Instant.ofEpochSecond(annotation.authorTime)),
+                    style = AppTextStyles.caption,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (annotation.summary.isNotBlank()) {
+                    Text(text = annotation.summary, style = AppTextStyles.caption)
+                }
+                Text(
+                    text = stringResource("agents.editor.gitBlame.openCommitHint"),
+                    style = AppTextStyles.caption,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
 }
 
 internal fun logicalLineAt(lineStarts: IntArray, offset: Int): Int {
