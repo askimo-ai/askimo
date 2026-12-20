@@ -153,6 +153,7 @@ internal class AgentRunViewModel(
 
     @Volatile
     private var skills: List<SkillDefinition> = skills
+
     @Volatile
     private var skillsLoaded = initialSkillsLoaded
 

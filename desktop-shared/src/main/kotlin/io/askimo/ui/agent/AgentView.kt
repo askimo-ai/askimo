@@ -137,7 +137,7 @@ fun agentsView(
             }
         }
         var tabs by remember(currentWorkspace.path) {
-            mutableStateOf(AgentWorkspaceTabSessions.get(currentWorkspace.path))
+            mutableStateOf(AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path))
         }
         LaunchedEffect(vcs, tabs.paths, tabs.activePath) {
             vcs.setOpenFiles(
@@ -147,7 +147,7 @@ fun agentsView(
         }
         fun updateTabs(updated: AgentWorkspaceTabs) {
             tabs = updated
-            AgentWorkspaceTabSessions.set(currentWorkspace.path, updated)
+            AgentWorkspaceTabSessions.set(currentWorkspace.id, currentWorkspace.path, updated)
         }
         var newConversationRequestKey by remember(currentWorkspace.id, runViewModel) {
             mutableIntStateOf(runViewModel.lastHandledConversationRequestKey)
@@ -191,13 +191,13 @@ fun agentsView(
 
         fun selectAgentTab(path: String) {
             scope.launch {
-                val activePath = AgentWorkspaceTabSessions.get(currentWorkspace.path).activePath
+                val activePath = AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path).activePath
                 if (activePath != null && activePath != path) {
                     if (AgentWorkspaceDocumentSessions.get(activePath).saveNow() != AgentWorkspaceSaveResult.SAVED) {
                         return@launch
                     }
                 }
-                updateTabs(AgentWorkspaceTabSessions.get(currentWorkspace.path).select(path))
+                updateTabs(AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path).select(path))
             }
         }
 
@@ -208,18 +208,18 @@ fun agentsView(
                     return@launch
                 }
                 AgentWorkspaceDocumentSessions.remove(path)
-                updateTabs(AgentWorkspaceTabSessions.get(currentWorkspace.path).close(path))
+                updateTabs(AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path).close(path))
             }
         }
 
         fun reopenClosedAgentTab() {
             val path = tabs.closedPaths.firstOrNull() ?: return
             scope.launch {
-                val activePath = AgentWorkspaceTabSessions.get(currentWorkspace.path).activePath
+                val activePath = AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path).activePath
                 if (activePath != null && AgentWorkspaceDocumentSessions.get(activePath).saveNow() != AgentWorkspaceSaveResult.SAVED) {
                     return@launch
                 }
-                updateTabs(AgentWorkspaceTabSessions.get(currentWorkspace.path).reopenLastClosed())
+                updateTabs(AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path).reopenLastClosed())
             }
         }
 

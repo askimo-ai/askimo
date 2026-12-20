@@ -4,6 +4,8 @@
  */
 package io.askimo.ui.agent
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import io.askimo.ui.common.ui.CodeHighlighter
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -14,6 +16,34 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class AgentCodeEditorTest {
+
+    @Test
+    fun `undo and redo restore the selection around the edit`() {
+        val beforeEdit = EditorHistoryEntry("val name = foo", TextRange(11, 14))
+        val afterEdit = EditorHistoryEntry("val name = bar", TextRange(14))
+
+        val undone = undoEditorHistory(
+            current = afterEdit,
+            undoHistory = listOf(beforeEdit),
+            redoHistory = emptyList(),
+            limit = 10,
+            maxChars = 1_000,
+        )
+
+        assertEquals(TextFieldValue("val name = foo", TextRange(11, 14)), undone?.value)
+        assertEquals(listOf(afterEdit), undone?.redoHistory)
+
+        val redone = redoEditorHistory(
+            current = beforeEdit,
+            undoHistory = undone!!.undoHistory,
+            redoHistory = undone.redoHistory,
+            limit = 10,
+            maxChars = 1_000,
+        )
+
+        assertEquals(TextFieldValue("val name = bar", TextRange(14)), redone?.value)
+        assertEquals(listOf(beforeEdit), redone?.undoHistory)
+    }
 
     @Test
     fun `highlighting supports documents larger than the previous cutoff`() = runBlocking {

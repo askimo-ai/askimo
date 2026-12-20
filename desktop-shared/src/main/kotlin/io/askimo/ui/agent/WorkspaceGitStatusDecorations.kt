@@ -6,15 +6,12 @@ package io.askimo.ui.agent
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,6 +53,11 @@ internal fun gitStatusColor(status: VcsFileStatus?): Color? = when (status) {
     VcsFileStatus.DELETED, VcsFileStatus.CONFLICTED -> AppColors.eventSeverityAccentColor(EventSeverity.ERROR)
 }
 
+/** Color for a tree entry's name, including folders containing changed files. */
+@Composable
+internal fun gitNameColor(decoration: WorkspaceGitDecoration): Color? = gitStatusColor(decoration.status)
+    ?: if (decoration.folderHasChanges) gitStatusColor(VcsFileStatus.MODIFIED) else null
+
 /** Keep Git metadata secondary to the file or folder name when the row is narrow. */
 @Composable
 internal fun workspaceGitRowLabel(
@@ -74,7 +76,7 @@ internal fun workspaceGitRowLabel(
             decoration.repo?.takeIf { hasRoomForBranch }?.let { gitBranchChip(it) }
             when {
                 decoration.status != null -> workspaceGitStatusBadge(decoration.status)
-                decoration.folderHasChanges -> gitChangesDot()
+                decoration.folderHasChanges -> workspaceGitFolderChangesBadge()
             }
         }
     }
@@ -85,28 +87,29 @@ private val MIN_BRANCH_CHIP_WIDTH_FOR_NAME = 220.dp
 @Composable
 internal fun workspaceGitStatusBadge(status: VcsFileStatus) {
     val color = gitStatusColor(status) ?: return
-    themedTooltip(text = stringResource(status.labelKey())) {
+    gitBadge(letter = status.gitLetter(), color = color, tooltip = stringResource(status.labelKey()))
+}
+
+/** Badge for a folder whose own status is clean but which contains changed files. */
+@Composable
+private fun workspaceGitFolderChangesBadge() {
+    val color = gitStatusColor(VcsFileStatus.MODIFIED) ?: return
+    gitBadge(
+        letter = VcsFileStatus.MODIFIED.gitLetter(),
+        color = color,
+        tooltip = stringResource("agents.workspace.git.folder.changes"),
+    )
+}
+
+@Composable
+private fun gitBadge(letter: String, color: Color, tooltip: String) {
+    themedTooltip(text = tooltip) {
         Text(
-            text = status.gitLetter(),
+            text = letter,
             style = AppTextStyles.caption,
             fontWeight = FontWeight.SemiBold,
             color = color,
             modifier = Modifier.padding(horizontal = Spacing.micro),
-        )
-    }
-}
-
-@Composable
-private fun gitChangesDot() {
-    themedTooltip(text = stringResource("agents.workspace.git.folder.changes")) {
-        Box(
-            modifier = Modifier
-                .padding(horizontal = Spacing.extraSmall)
-                .size(6.dp)
-                .background(
-                    AppColors.eventSeverityAccentColor(EventSeverity.WARNING).copy(alpha = 0.8f),
-                    CircleShape,
-                ),
         )
     }
 }

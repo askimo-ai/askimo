@@ -166,7 +166,9 @@ internal fun workspaceFilesPanel(
     val scope = rememberCoroutineScope()
     var rootChildren by remember(workDir, refreshKey) { mutableStateOf<List<WorkspaceNode>>(emptyList()) }
     var isLoading by remember(workDir, refreshKey) { mutableStateOf(true) }
-    val expandedPaths = remember(workDir) { mutableStateMapOf<String, Boolean>() }
+    val expandedPaths = remember(workDir) { mutableStateMapOf(workDir.absolutePath to true) }
+    val rootNode = remember(workDir) { WorkspaceFolderNode(workDir) }
+    val rootPath = rootNode.file.absolutePath
     val workspaceWatcher = remember(workDir) { WorkspaceWatcher(workDir) }
     DisposableEffect(workspaceWatcher) {
         onDispose { workspaceWatcher.close() }
@@ -256,7 +258,11 @@ internal fun workspaceFilesPanel(
         val expanding = !(expandedPaths[path] ?: false)
         expandedPaths[path] = expanding
         val nioPath = File(path).toPath()
-        if (expanding) workspaceWatcher.register(nioPath) else workspaceWatcher.unregister(nioPath)
+        if (expanding) {
+            workspaceWatcher.register(nioPath)
+        } else if (path != rootPath) {
+            workspaceWatcher.unregister(nioPath)
+        }
     }
 
     fun startRename(node: WorkspaceNode) {
@@ -282,7 +288,7 @@ internal fun workspaceFilesPanel(
     }
 
     fun deleteNodes(nodes: List<WorkspaceNode>) {
-        nodes.forEach { node ->
+        nodes.filterNot { it.file.absolutePath == rootPath }.forEach { node ->
             if (selectedFile?.absolutePath == node.file.absolutePath ||
                 selectedFile?.absolutePath?.startsWith(node.file.absolutePath + File.separator) == true
             ) {
@@ -342,6 +348,7 @@ internal fun workspaceFilesPanel(
         val targetPath = normalizedOpenFilePath ?: return@LaunchedEffect
         if (!canRevealOpenFile) return@LaunchedEffect
 
+        expandedPaths[rootPath] = true
         val parentPaths = mutableListOf<File>()
         var parent = targetPath.parent?.toFile()
         while (parent != null && parent.toPath().toAbsolutePath().normalize() != normalizedWorkDirPath) {
@@ -358,7 +365,7 @@ internal fun workspaceFilesPanel(
         }
         withFrameNanos { }
 
-        val renderItems = buildWorkspaceRenderList(rootChildren, depth = 0, expandedPaths = expandedPaths)
+        val renderItems = buildWorkspaceTree(rootNode, rootChildren, expandedPaths)
         val targetIndex = renderItems.indexOfFirst { item ->
             item.node is WorkspaceFileNode &&
                 item.node.file.toPath().toAbsolutePath().normalize() == targetPath
@@ -490,10 +497,9 @@ internal fun workspaceFilesPanel(
                     themedTooltip(text = stringResource("action.delete")) {
                         IconButton(
                             onClick = {
-                                deleteConfirmNodes = rootChildren
-                                    .flatMap { buildWorkspaceRenderList(listOf(it), 0, expandedPaths) }
+                                deleteConfirmNodes = buildWorkspaceTree(rootNode, rootChildren, expandedPaths)
                                     .map { it.node }
-                                    .filter { selectedPaths[it.file.absolutePath] == true }
+                                    .filter { it != rootNode && selectedPaths[it.file.absolutePath] == true }
                                     .takeIf { it.isNotEmpty() }
                             },
                             modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
@@ -661,18 +667,9 @@ internal fun workspaceFilesPanel(
                     )
                 }
 
-                rootChildren.isEmpty() -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        stringResource("agents.view.workspace.empty"),
-                        style = AppTextStyles.caption,
-                        color = AppColors.tertiaryIconColor(),
-                        modifier = Modifier.padding(Spacing.large),
-                    )
-                }
-
                 else -> {
-                    val renderItems = remember(rootChildren, expandedPaths.keys.toSet(), expandedPaths.values.toList()) {
-                        buildWorkspaceRenderList(rootChildren, depth = 0, expandedPaths = expandedPaths)
+                    val renderItems = remember(rootNode, rootChildren, expandedPaths.keys.toSet(), expandedPaths.values.toList()) {
+                        buildWorkspaceTree(rootNode, rootChildren, expandedPaths)
                     }
                     // Tell the git provider which rows are on screen; collapsed or scrolled-away rows are never queried.
                     LaunchedEffect(vcs, renderItems) {
@@ -716,6 +713,7 @@ internal fun workspaceFilesPanel(
                                     node = item.node,
                                     depth = item.depth,
                                     isExpanded = expandedPaths[path] ?: false,
+                                    isWorkspaceRoot = item.node == rootNode,
                                     isSelected = (
                                         openFilePath?.let { File(it).absoluteFile.normalize().path }
                                             ?: selectedFile?.absolutePath
@@ -743,6 +741,7 @@ internal fun workspaceFilesPanel(
                                                 }
                                             },
                                         )
+                                        selectedPaths.remove(rootPath)
                                     },
                                     onStartRename = ::startRename,
                                     onConfirmRename = ::confirmRename,
@@ -770,6 +769,20 @@ internal fun workspaceFilesPanel(
                                     onOpenTerminal = onOpenTerminal,
                                     gitDecoration = vcsSnapshot.decorationFor(item.node),
                                 )
+                            }
+                            if (rootChildren.isEmpty() && expandedPaths[rootPath] == true) {
+                                item(key = "workspace-empty") {
+                                    Text(
+                                        stringResource("agents.view.workspace.empty"),
+                                        style = AppTextStyles.caption,
+                                        color = AppColors.tertiaryIconColor(),
+                                        modifier = Modifier.padding(
+                                            start = 36.dp,
+                                            top = Spacing.extraSmall,
+                                            bottom = Spacing.extraSmall,
+                                        ),
+                                    )
+                                }
                             }
                         }
                         VerticalScrollbar(
@@ -804,6 +817,7 @@ private fun workspaceNodeRow(
     node: WorkspaceNode,
     depth: Int,
     isExpanded: Boolean,
+    isWorkspaceRoot: Boolean = false,
     isSelected: Boolean = false,
     isMultiSelected: Boolean = false,
     selectedCount: Int = 0,
@@ -988,7 +1002,7 @@ private fun workspaceNodeRow(
                         text = node.displayName,
                         style = AppTextStyles.caption,
                         fontWeight = if (node is WorkspaceFolderNode) FontWeight.SemiBold else FontWeight.Normal,
-                        color = gitStatusColor(gitDecoration.status) ?: MaterialTheme.colorScheme.onSurface,
+                        color = gitNameColor(gitDecoration) ?: MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -1037,15 +1051,17 @@ private fun workspaceNodeRow(
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                     )
                     HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text(stringResource("action.rename")) },
-                        leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null, modifier = Modifier.size(16.dp)) },
-                        onClick = {
-                            onStartRename(node)
-                            showContextMenu = false
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
+                    if (!isWorkspaceRoot) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource("action.rename")) },
+                            leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                onStartRename(node)
+                                showContextMenu = false
+                            },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text(stringResource("agents.view.workdir.open")) },
                         leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp)) },
@@ -1073,16 +1089,18 @@ private fun workspaceNodeRow(
                         },
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                     )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
-                        leadingIcon = { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
-                        onClick = {
-                            onRequestDelete(node)
-                            showContextMenu = false
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
+                    if (!isWorkspaceRoot) {
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
+                            onClick = {
+                                onRequestDelete(node)
+                                showContextMenu = false
+                            },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        )
+                    }
                 }
 
                 is WorkspaceFileNode -> {
@@ -1226,6 +1244,18 @@ private fun buildWorkspaceRenderList(
         }
     }
     return result
+}
+
+/** Adds the workspace folder itself as the top row, with its contents nested underneath. */
+private fun buildWorkspaceTree(
+    root: WorkspaceFolderNode,
+    rootChildren: List<WorkspaceNode>,
+    expandedPaths: Map<String, Boolean>,
+): List<WorkspaceRenderItem> = buildList {
+    add(WorkspaceRenderItem(root, depth = 0))
+    if (expandedPaths[root.file.absolutePath] == true) {
+        addAll(buildWorkspaceRenderList(rootChildren, depth = 1, expandedPaths = expandedPaths))
+    }
 }
 
 // ── File system helpers ───────────────────────────────────────────────────────

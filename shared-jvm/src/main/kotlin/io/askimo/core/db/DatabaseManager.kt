@@ -8,6 +8,7 @@ import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import io.askimo.core.agent.repository.AgentRunHistoryRepository
+import io.askimo.core.agent.repository.AgentWorkspaceTabRepository
 import io.askimo.core.agent.repository.WorkspaceRepository
 import io.askimo.core.chat.repository.ChatDirectiveRepository
 import io.askimo.core.chat.repository.ChatMessageAttachmentRepository
@@ -320,6 +321,12 @@ class DatabaseManager private constructor(
     }
 
     fun getAgentRunHistoryRepository(): AgentRunHistoryRepository = _agentRunHistoryRepository
+
+    private val _agentWorkspaceTabRepository: AgentWorkspaceTabRepository by lazy {
+        AgentWorkspaceTabRepository(this)
+    }
+
+    fun getAgentWorkspaceTabRepository(): AgentWorkspaceTabRepository = _agentWorkspaceTabRepository
 
     private val _workspaceRepository: WorkspaceRepository by lazy {
         WorkspaceRepository(this)

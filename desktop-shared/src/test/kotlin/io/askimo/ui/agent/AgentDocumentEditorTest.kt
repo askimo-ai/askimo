@@ -27,4 +27,16 @@ class AgentDocumentEditorTest {
     fun `other files use standard editor`() {
         assertSame(StandardDocumentEditor, AgentDocumentEditorRegistry.forFile(File("notes.txt")))
     }
+
+    @Test
+    fun `git history command safely quotes file names for each shell`() {
+        assertEquals(
+            "git log --follow --stat --format=fuller -- 'it'\\''s \$(x).kt'",
+            gitFileHistoryCommand("it's \$(x).kt", isWindows = false),
+        )
+        assertEquals(
+            "git log --follow --stat --format=fuller -- 'it''s \$(x).kt'",
+            gitFileHistoryCommand("it's \$(x).kt", isWindows = true),
+        )
+    }
 }

@@ -485,6 +485,7 @@ internal fun agentWorkspaceSwitcher(
                     onClick = {
                         scope.launch {
                             withContext(Dispatchers.IO) { workspaceRepository.deleteWithHistory(target.id) }
+                            AgentWorkspaceTabSessions.forget(target.id)
                             AgentRunManager.closeAgentRun(target.id)
                             removeTarget = null
                             refreshKey++
