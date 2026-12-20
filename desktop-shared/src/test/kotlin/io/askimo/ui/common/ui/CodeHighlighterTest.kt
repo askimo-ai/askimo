@@ -4,7 +4,10 @@
  */
 package io.askimo.ui.common.ui
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class CodeHighlighterTest {
@@ -17,10 +20,97 @@ class CodeHighlighterTest {
             "typescript" to "const value: number = 42;",
             "json" to """{"name":"Askimo","enabled":true}""",
             "xml" to """<item name="value">text</item>""",
+            "yaml" to "a: 1\r\nb: [x, 'y'] # c",
+            "properties" to "a.b=c\r\n# note\r\nd: e \\\r\n  f",
+            "batch" to "@echo off\r\nset X=%~dp0",
         )
 
         samples.forEach { (language, source) ->
             assertEquals(source, CodeHighlighter.highlight(source, language, CodeHighlighter.darkTheme()).text)
         }
+    }
+
+    @Test
+    fun `yaml highlights keys, scalars, comments, and block scalars`() {
+        val theme = CodeHighlighter.darkTheme()
+        val source = """
+            server:
+              port: 8080 # local only
+              enabled: true
+              title: "a # b"
+              banner: |
+                note: plain text
+            items:
+              - name: api
+        """.trimIndent()
+        val result = CodeHighlighter.highlight(source, "yml", theme)
+
+        assertEquals(source, result.text)
+        assertEquals(theme.function, result.colorAt("server"))
+        assertEquals(theme.number, result.colorAt("8080"))
+        assertEquals(theme.comment, result.colorAt("# local"))
+        assertEquals(theme.keyword, result.colorAt("true"))
+        assertEquals(theme.string, result.colorAt("\"a # b\""))
+        assertEquals(theme.string, result.colorAt("note: plain"))
+        assertEquals(theme.function, result.colorAt("name"))
+        assertEquals(theme.string, result.colorAt("api"))
+    }
+
+    @Test
+    fun `properties highlights keys, values, comments, placeholders, and continuations`() {
+        val theme = CodeHighlighter.darkTheme()
+        val source = listOf(
+            "# database",
+            "db.url = jdbc:postgresql://\${DB_HOST}/app",
+            "greeting: hello \\",
+            "    world",
+            "! legacy comment",
+        ).joinToString("\n")
+        val result = CodeHighlighter.highlight(source, "properties", theme)
+
+        assertEquals(source, result.text)
+        assertEquals(theme.comment, result.colorAt("# database"))
+        assertEquals(theme.function, result.colorAt("db.url"))
+        assertEquals(theme.string, result.colorAt("jdbc"))
+        assertEquals(theme.type, result.colorAt("\${DB_HOST}"))
+        assertEquals(theme.function, result.colorAt("greeting"))
+        assertEquals(theme.string, result.colorAt("world"))
+        assertEquals(theme.comment, result.colorAt("! legacy"))
+    }
+
+    @Test
+    fun `batch highlights comments, labels, keywords, variables, and strings`() {
+        val theme = CodeHighlighter.darkTheme()
+        val source = listOf(
+            "@echo off",
+            "REM build script",
+            ":: another comment",
+            ":build",
+            "set NAME=\"Askimo App\"",
+            "if exist %~dp0dist goto :done",
+            "for %%f in (*.txt) do echo !COUNT! %%~nxf",
+        ).joinToString("\r\n")
+        val result = CodeHighlighter.highlight(source, "bat", theme)
+
+        assertEquals(source, result.text)
+        assertEquals(theme.keyword, result.colorAt("echo"))
+        assertEquals(theme.comment, result.colorAt("REM build"))
+        assertEquals(theme.comment, result.colorAt(":: another"))
+        assertEquals(theme.function, result.colorAt(":build"))
+        assertEquals(theme.string, result.colorAt("\"Askimo App\""))
+        assertEquals(theme.type, result.colorAt("%~dp0"))
+        assertEquals(theme.function, result.colorAt(":done"))
+        assertEquals(theme.type, result.colorAt("%%f"))
+        assertEquals(theme.type, result.colorAt("!COUNT!"))
+        assertEquals(theme.type, result.colorAt("%%~nxf"))
+    }
+
+    private fun AnnotatedString.colorAt(fragment: String): Color? {
+        val index = text.indexOf(fragment)
+        assertTrue(index >= 0, "Missing fragment: $fragment")
+        return spanStyles
+            .lastOrNull { index >= it.start && index < it.end && it.item.color != Color.Unspecified }
+            ?.item
+            ?.color
     }
 }

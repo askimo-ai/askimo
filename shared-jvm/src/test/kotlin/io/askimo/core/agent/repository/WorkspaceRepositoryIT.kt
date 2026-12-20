@@ -36,6 +36,7 @@ class WorkspaceRepositoryIT {
         private lateinit var databaseManager: DatabaseManager
         private lateinit var repository: WorkspaceRepository
         private lateinit var historyRepository: AgentRunHistoryRepository
+        private lateinit var tabRepository: AgentWorkspaceTabRepository
 
         @JvmStatic
         @BeforeAll
@@ -46,6 +47,7 @@ class WorkspaceRepositoryIT {
 
             repository = databaseManager.getWorkspaceRepository()
             historyRepository = databaseManager.getAgentRunHistoryRepository()
+            tabRepository = databaseManager.getAgentWorkspaceTabRepository()
         }
 
         @JvmStatic
@@ -260,6 +262,20 @@ class WorkspaceRepositoryIT {
 
         assertNull(repository.findById(workspace.id))
         assertTrue(historyRepository.findByWorkspaceId(workspace.id).isEmpty())
+    }
+
+    @Test
+    fun `should cascade delete workspace tab state`(@TempDir dir: Path) {
+        val workspace = track(repository.upsertByPath(dir.resolve("workspace-with-tabs").toFile().apply { mkdirs() }))
+        val tabState = """{"paths":["/tmp/file.txt"],"activePath":"/tmp/file.txt","recentPaths":["/tmp/file.txt"],"closedPaths":[]}"""
+        tabRepository.saveState(workspace.id, tabState)
+
+        assertEquals(tabState, tabRepository.findStateByWorkspaceId(workspace.id))
+
+        repository.deleteWithHistory(workspace.id)
+        createdIds.remove(workspace.id)
+
+        assertNull(tabRepository.findStateByWorkspaceId(workspace.id))
     }
 
     @Test

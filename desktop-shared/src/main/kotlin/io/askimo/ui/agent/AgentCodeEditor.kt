@@ -49,14 +49,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -161,6 +164,7 @@ internal fun agentCodeEditor(
     gitBlame: VcsBlame? = null,
     onToggleGitBlame: (() -> Unit)? = null,
     onOpenGitCommit: (NioPath, String) -> Unit = { _, _ -> },
+    onShowGitHistory: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val document by session.state.collectAsState()
@@ -196,20 +200,92 @@ internal fun agentCodeEditor(
             gitBlame = gitBlame,
             onToggleGitBlame = onToggleGitBlame,
             onOpenGitCommit = onOpenGitCommit,
+            onShowGitHistory = onShowGitHistory,
             modifier = modifier,
         )
     }
 }
 
-private fun List<String>.appendSnapshot(snapshot: String, limit: Int, maxChars: Int): List<String> {
-    val retained = mutableListOf<String>()
+internal data class EditorHistoryEntry(
+    val text: String,
+    val selection: TextRange,
+)
+
+internal data class EditorHistoryStep(
+    val value: TextFieldValue,
+    val undoHistory: List<EditorHistoryEntry>,
+    val redoHistory: List<EditorHistoryEntry>,
+)
+
+private val EDITOR_HISTORY_SAVER = listSaver<List<EditorHistoryEntry>, Any>(
+    save = { entries -> entries.flatMap { listOf(it.text, it.selection.start, it.selection.end) } },
+    restore = { values ->
+        if (values.size % 3 != 0) {
+            emptyList()
+        } else {
+            values.chunked(3).mapNotNull { entry ->
+                val text = entry.getOrNull(0) as? String ?: return@mapNotNull null
+                val start = entry.getOrNull(1) as? Int ?: return@mapNotNull null
+                val end = entry.getOrNull(2) as? Int ?: return@mapNotNull null
+                EditorHistoryEntry(text, TextRange(start, end))
+            }
+        }
+    },
+)
+
+private fun TextFieldValue.toHistoryEntry() = EditorHistoryEntry(text, selection)
+
+private fun EditorHistoryEntry.toTextFieldValue() = TextFieldValue(
+    text = text,
+    selection = TextRange(
+        selection.start.coerceIn(0, text.length),
+        selection.end.coerceIn(0, text.length),
+    ),
+)
+
+private fun List<EditorHistoryEntry>.appendSnapshot(
+    snapshot: EditorHistoryEntry,
+    limit: Int,
+    maxChars: Int,
+): List<EditorHistoryEntry> {
+    val retained = mutableListOf<EditorHistoryEntry>()
     var totalChars = 0
     for (entry in (this + snapshot).asReversed()) {
-        if (retained.size == limit || totalChars + entry.length > maxChars) break
+        if (retained.size == limit || totalChars + entry.text.length > maxChars) break
         retained += entry
-        totalChars += entry.length
+        totalChars += entry.text.length
     }
     return retained.asReversed()
+}
+
+internal fun undoEditorHistory(
+    current: EditorHistoryEntry,
+    undoHistory: List<EditorHistoryEntry>,
+    redoHistory: List<EditorHistoryEntry>,
+    limit: Int,
+    maxChars: Int,
+): EditorHistoryStep? {
+    val restored = undoHistory.lastOrNull() ?: return null
+    return EditorHistoryStep(
+        value = restored.toTextFieldValue(),
+        undoHistory = undoHistory.dropLast(1),
+        redoHistory = redoHistory.appendSnapshot(current, limit, maxChars),
+    )
+}
+
+internal fun redoEditorHistory(
+    current: EditorHistoryEntry,
+    undoHistory: List<EditorHistoryEntry>,
+    redoHistory: List<EditorHistoryEntry>,
+    limit: Int,
+    maxChars: Int,
+): EditorHistoryStep? {
+    val restored = redoHistory.lastOrNull() ?: return null
+    return EditorHistoryStep(
+        value = restored.toTextFieldValue(),
+        undoHistory = undoHistory.appendSnapshot(current, limit, maxChars),
+        redoHistory = redoHistory.dropLast(1),
+    )
 }
 
 @Composable
@@ -230,19 +306,25 @@ private fun editableDocument(
     gitBlame: VcsBlame?,
     onToggleGitBlame: (() -> Unit)?,
     onOpenGitCommit: (NioPath, String) -> Unit,
+    onShowGitHistory: (() -> Unit)?,
     modifier: Modifier,
 ) {
     val scope = rememberCoroutineScope()
     var editorValue by rememberSaveable(path, stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(document.text))
     }
-    var undoHistory by rememberSaveable(path) { mutableStateOf(emptyList<String>()) }
-    var redoHistory by rememberSaveable(path) { mutableStateOf(emptyList<String>()) }
+    var undoHistory by rememberSaveable(path, stateSaver = EDITOR_HISTORY_SAVER) {
+        mutableStateOf(emptyList<EditorHistoryEntry>())
+    }
+    var redoHistory by rememberSaveable(path, stateSaver = EDITOR_HISTORY_SAVER) {
+        mutableStateOf(emptyList<EditorHistoryEntry>())
+    }
     var isSearchVisible by rememberSaveable(path) { mutableStateOf(false) }
     var searchQuery by rememberSaveable(path) { mutableStateOf("") }
     var isSearchCaseSensitive by rememberSaveable(path) { mutableStateOf(false) }
     var currentSearchMatchIndex by rememberSaveable(path) { mutableStateOf(0) }
     var lastEditTime by remember(path) { mutableLongStateOf(0L) }
+    var lastChangeSelection by remember(path) { mutableStateOf(editorValue.selection) }
     val editorFocusRequester = remember { FocusRequester() }
     var isGitBlameMenuExpanded by remember(path) { mutableStateOf(false) }
     var gitBlameMenuPosition by remember(path) { mutableStateOf(IntOffset.Zero) }
@@ -272,6 +354,9 @@ private fun editableDocument(
         onAddFileToAgent = onAddFileToAgent,
         canAddFileToAgent = canAddFileToAgent,
         onOpenTerminal = onOpenTerminal,
+        onShowGitHistory = onShowGitHistory,
+        gitBlameEnabled = gitBlameEnabled,
+        onToggleGitBlame = onToggleGitBlame,
     )
 
     fun addSelectionToAgent(): Boolean {
@@ -298,41 +383,46 @@ private fun editableDocument(
     LaunchedEffect(document.text, document.isLoaded) {
         if (document.isLoaded && editorValue.text != document.text) {
             editorValue = TextFieldValue(document.text, TextRange(document.text.length))
+            lastChangeSelection = editorValue.selection
             undoHistory = emptyList()
             redoHistory = emptyList()
         }
     }
 
-    fun applyHistory(text: String) {
-        editorValue = TextFieldValue(text, TextRange(text.length))
-        session.updateText(text)
+    var caretRevealRequest by remember(path) { mutableIntStateOf(0) }
+    var handledCaretRevealRequest by remember(path) { mutableIntStateOf(0) }
+
+    fun applyHistory(step: EditorHistoryStep?) {
+        if (step == null) return
+        undoHistory = step.undoHistory
+        redoHistory = step.redoHistory
+        editorValue = step.value
+        lastChangeSelection = step.value.selection
+        session.updateText(step.value.text)
         currentSearchMatchIndex = 0
         lastEditTime = 0L
+        caretRevealRequest++
     }
 
-    fun undo() {
-        if (undoHistory.isEmpty()) return
-        val restored = undoHistory.last()
-        undoHistory = undoHistory.dropLast(1)
-        redoHistory = redoHistory.appendSnapshot(
-            editorValue.text,
-            editorConfig.undoHistoryLimit,
-            editorConfig.undoHistoryMaxChars,
-        )
-        applyHistory(restored)
-    }
+    fun undo() = applyHistory(
+        undoEditorHistory(
+            current = EditorHistoryEntry(editorValue.text, lastChangeSelection),
+            undoHistory = undoHistory,
+            redoHistory = redoHistory,
+            limit = editorConfig.undoHistoryLimit,
+            maxChars = editorConfig.undoHistoryMaxChars,
+        ),
+    )
 
-    fun redo() {
-        if (redoHistory.isEmpty()) return
-        val restored = redoHistory.last()
-        redoHistory = redoHistory.dropLast(1)
-        undoHistory = undoHistory.appendSnapshot(
-            editorValue.text,
-            editorConfig.undoHistoryLimit,
-            editorConfig.undoHistoryMaxChars,
-        )
-        applyHistory(restored)
-    }
+    fun redo() = applyHistory(
+        redoEditorHistory(
+            current = EditorHistoryEntry(editorValue.text, lastChangeSelection),
+            undoHistory = undoHistory,
+            redoHistory = redoHistory,
+            limit = editorConfig.undoHistoryLimit,
+            maxChars = editorConfig.undoHistoryMaxChars,
+        ),
+    )
 
     val isDark = AppColors.isCodeBlockDark()
     val highlightTheme = if (isDark) CodeHighlighter.darkTheme() else CodeHighlighter.lightTheme()
@@ -474,6 +564,26 @@ private fun editableDocument(
             else -> return@LaunchedEffect
         }
         horizontalScrollState.animateScrollTo(targetScroll.toInt().coerceAtLeast(0))
+    }
+
+    LaunchedEffect(caretRevealRequest, textLayout, scrollState.viewportSize) {
+        if (caretRevealRequest == handledCaretRevealRequest) return@LaunchedEffect
+        val layout = textLayout ?: return@LaunchedEffect
+        val viewportHeight = scrollState.viewportSize
+        if (viewportHeight <= 0 || layout.layoutInput.text.text != editorValue.text) return@LaunchedEffect
+        handledCaretRevealRequest = caretRevealRequest
+
+        val verticalPaddingPx = with(density) { EDITOR_VERTICAL_PADDING.toPx() }
+        val cursorRect = layout.getCursorRect(editorValue.selection.end)
+        val cursorTop = cursorRect.top + verticalPaddingPx
+        val cursorBottom = cursorRect.bottom + verticalPaddingPx
+        val currentScroll = scrollState.value.toFloat()
+        val targetScroll = when {
+            cursorTop < currentScroll -> cursorTop
+            cursorBottom > currentScroll + viewportHeight -> cursorBottom - viewportHeight
+            else -> return@LaunchedEffect
+        }
+        scrollState.scrollTo(targetScroll.toInt().coerceAtLeast(0))
     }
 
     Column(
@@ -792,7 +902,7 @@ private fun editableDocument(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(start = Spacing.small, top = Spacing.small, bottom = Spacing.small),
+                .padding(start = Spacing.small),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Box(
@@ -829,13 +939,16 @@ private fun editableDocument(
                                 )
                                 .then(blameClickModifier)
                                 .drawBehind {
-                                    val gutterPx = size.width
                                     drawLine(
                                         color = dividerColor,
-                                        start = Offset(gutterPx, 0f),
-                                        end = Offset(gutterPx, size.height),
+                                        start = Offset(size.width, 0f),
+                                        end = Offset(size.width, size.height),
                                         strokeWidth = 1.dp.toPx(),
                                     )
+                                }
+                                .clipToBounds()
+                                .drawBehind {
+                                    val gutterPx = size.width
 
                                     val layout = textLayout ?: return@drawBehind
                                     val visibleTop = (scrollState.value - EDITOR_VERTICAL_PADDING.toPx())
@@ -972,12 +1085,13 @@ private fun editableDocument(
                                         val now = System.currentTimeMillis()
                                         if (now - lastEditTime > editorConfig.undoGroupingMillis.toLong()) {
                                             undoHistory = undoHistory.appendSnapshot(
-                                                editorValue.text,
+                                                editorValue.toHistoryEntry(),
                                                 editorConfig.undoHistoryLimit,
                                                 editorConfig.undoHistoryMaxChars,
                                             )
                                         }
                                         lastEditTime = now
+                                        lastChangeSelection = value.selection
                                         redoHistory = emptyList()
                                         currentSearchMatchIndex = 0
                                     }

@@ -77,6 +77,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.vcs.NoOpWorkspaceVcsStatusProvider
+import io.askimo.core.vcs.VcsFileStatus
+import io.askimo.core.vcs.VcsStatusSnapshot
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
 import io.askimo.ui.common.components.fileTypeIcon
 import io.askimo.ui.common.i18n.stringResource
@@ -87,6 +89,7 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.themedTooltip
+import io.askimo.ui.util.Platform
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -663,6 +666,12 @@ internal fun agentWorkspaceEditor(
                                 )
                             }
                         },
+                        onShowGitHistory = gitHistoryCallback(
+                            file = activeFile,
+                            vcs = vcs,
+                            snapshot = vcsSnapshot,
+                            onRunInTerminal = onRunInTerminal,
+                        ),
                         onOpenSearch = {
                             editorModes = editorModes + (activePath to AgentDocumentEditorMode.EDIT)
                             searchRequestId += 1
@@ -676,6 +685,43 @@ internal fun agentWorkspaceEditor(
 }
 
 private val GIT_COMMIT_ID = Regex("(?:[0-9a-f]{40}|[0-9a-f]{64})")
+private val GIT_NO_HISTORY_STATUSES = setOf(VcsFileStatus.UNTRACKED, VcsFileStatus.ADDED)
+
+private fun gitHistoryCallback(
+    file: File,
+    vcs: WorkspaceVcsStatusProvider,
+    snapshot: VcsStatusSnapshot,
+    onRunInTerminal: (directory: File, command: String, title: String) -> Unit,
+): (() -> Unit)? {
+    if (vcs === NoOpWorkspaceVcsStatusProvider) return null
+
+    val path = file.toPath().toAbsolutePath().normalize()
+    if (snapshot.statusOf(path) in GIT_NO_HISTORY_STATUSES) return null
+    val repo = snapshot.repos.values
+        .filter { path.startsWith(it.root) }
+        .maxByOrNull { it.root.nameCount }
+        ?.takeIf { it.headOid != null } ?: return null
+
+    return {
+        onRunInTerminal(
+            file.parentFile ?: repo.root.toFile(),
+            gitFileHistoryCommand(file.name),
+            LocalizationManager.getString("agents.editor.gitHistory.terminalTitle", file.name),
+        )
+    }
+}
+
+internal fun gitFileHistoryCommand(
+    fileName: String,
+    isWindows: Boolean = Platform.isWindows,
+): String {
+    val quotedFileName = if (isWindows) {
+        "'${fileName.replace("'", "''")}'"
+    } else {
+        "'${fileName.replace("'", "'\\''")}'"
+    }
+    return "git log --follow --stat --format=fuller -- $quotedFileName"
+}
 
 @Composable
 private fun editorModeButton(

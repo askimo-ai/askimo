@@ -177,8 +177,34 @@ object CodeHighlighter {
         "self", "Self", "throw", "throws", "true", "try",
     )
 
-    private val yamlKeywords = setOf("true", "false", "null", "yes", "no", "on", "off")
+    private val yamlKeywords = setOf("true", "false", "null", "yes", "no", "on", "off", "~")
     private val tomlKeywords = setOf("true", "false")
+    private val yamlKeyPattern =
+        Regex("""^(\s*(?:-\s+)*)("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s#'"\[\]{},:](?:[^:#]|:(?=\S))*?)\s*:(?=\s|$)""")
+    private val yamlListMarkerPattern = Regex("""^\s*(?:-(?:\s+|$))+""")
+    private val yamlBlockScalarPattern = Regex("""[|>][-+1-9]*""")
+    private val yamlNumberPattern = Regex(
+        """[-+]?(?:\d[\d_]*(?:\.\d*)?(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?|0x[\da-f_]+|0o[0-7_]+|\.inf|\.nan)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val yamlFlowTokenPattern =
+        Regex(""""(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s\[\]{},:'"](?:[^\[\]{},:]*[^\s\[\]{},:])?""")
+
+    private const val PROPERTIES_KEY_TERMINATORS = "=: \t\u000C"
+    private val propertiesPlaceholderPattern = Regex("\\$\\{[^}]*\\}")
+
+    private val batchKeywords = setOf(
+        "echo", "set", "setlocal", "endlocal", "if", "else", "not", "exist", "defined", "errorlevel",
+        "equ", "neq", "lss", "leq", "gtr", "geq", "for", "in", "do", "goto", "call", "exit", "shift",
+        "pause", "cls", "cd", "chdir", "pushd", "popd", "start", "title", "choice", "type", "copy",
+        "del", "move", "mkdir", "md", "rmdir", "rd", "ren", "enabledelayedexpansion", "enableextensions",
+    )
+    private val batchCommentPattern = Regex("""^(?:@?rem(?:\s|$)|::)""", RegexOption.IGNORE_CASE)
+    private val batchStringPattern = Regex(""""[^"]*"?""")
+    private val batchVariablePattern =
+        Regex("""%%(?:~[fdpnxsatz]*[a-zA-Z]|[a-zA-Z])|%~[fdpnxsatz]*[0-9]|%[^%\s]+%|%[0-9*]|![^!\s]+!""")
+    private val batchLabelReferencePattern = Regex("""(?<=\s):[a-zA-Z_][\w.-]*""")
+    private val batchWordPattern = Regex("""\b\w+\b""")
 
     private val languageProfiles = mapOf(
         "kotlin" to LanguageProfile(kotlinKeywords, "//"),
@@ -196,19 +222,18 @@ object CodeHighlighter {
         "ruby" to LanguageProfile(rubyKeywords, "#"),
         "php" to LanguageProfile(phpKeywords, "//"),
         "swift" to LanguageProfile(swiftKeywords, "//"),
-        "yaml" to LanguageProfile(yamlKeywords, "#"),
         "toml" to LanguageProfile(tomlKeywords, "#"),
     )
 
     fun highlight(code: String, language: String?, theme: Theme, codeFontFamily: FontFamily = FontFamily.Monospace): AnnotatedString {
         val lang = normalizeLanguage(language)
 
-        languageProfiles[lang]?.let { profile ->
+        languageProfiles[lang]?.let { (keywords, commentPrefix) ->
             return highlightCode(
                 code = code,
-                keywords = profile.keywords,
+                keywords = keywords,
                 theme = theme,
-                commentPrefix = profile.commentPrefix,
+                commentPrefix = commentPrefix,
                 codeFontFamily = codeFontFamily,
             )
         }
@@ -217,6 +242,12 @@ object CodeHighlighter {
             lang in listOf("json") -> highlightJSON(code, theme, codeFontFamily)
 
             lang in listOf("xml", "html") -> highlightXML(code, theme, codeFontFamily)
+
+            lang == "yaml" -> highlightYaml(code, theme, codeFontFamily)
+
+            lang == "properties" -> highlightProperties(code, theme, codeFontFamily)
+
+            lang == "batch" -> highlightBatch(code, theme, codeFontFamily)
 
             else -> buildAnnotatedString {
                 withStyle(SpanStyle(fontFamily = codeFontFamily)) {
@@ -249,6 +280,7 @@ object CodeHighlighter {
             "c#", "cs" -> "csharp"
             "rb" -> "ruby"
             "yml" -> "yaml"
+            "bat", "cmd", "dos", "batchfile" -> "batch"
             else -> token
         }
     }
@@ -388,7 +420,9 @@ object CodeHighlighter {
 
         // Build annotated string
         var currentIndex = 0
-        nonOverlapping.forEach { (range, _, style) ->
+        for (token in nonOverlapping) {
+            val range = token.first
+            val style = token.third
             // Append text before token
             if (currentIndex < range.first) {
                 withStyle(SpanStyle(fontFamily = codeFontFamily)) {
@@ -450,6 +484,212 @@ object CodeHighlighter {
         appendStyledRanges(code, tokens, codeFontFamily)
     }
 
+    private class SyntaxTokens(theme: Theme, fontFamily: FontFamily) {
+        val ranges = mutableListOf<Pair<IntRange, SpanStyle>>()
+        val key = SpanStyle(color = theme.function, fontFamily = fontFamily)
+        val string = SpanStyle(color = theme.string, fontFamily = fontFamily)
+        val number = SpanStyle(color = theme.number, fontFamily = fontFamily)
+        val keyword = SpanStyle(color = theme.keyword, fontWeight = FontWeight.Bold, fontFamily = fontFamily)
+        val comment = SpanStyle(color = theme.comment, fontFamily = fontFamily)
+        val meta = SpanStyle(color = theme.type, fontFamily = fontFamily)
+
+        fun add(start: Int, end: Int, style: SpanStyle) {
+            if (end > start) ranges += (start until end) to style
+        }
+
+        fun add(offset: Int, range: IntRange, style: SpanStyle) = add(offset + range.first, offset + range.last + 1, style)
+    }
+
+    private fun String.indentWidth(): Int = indexOfFirst { !it.isWhitespace() }.let { if (it < 0) length else it }
+
+    private fun String.skipWhitespace(from: Int, to: Int): Int {
+        var index = from
+        while (index < to && this[index].isWhitespace()) index++
+        return index
+    }
+
+    private fun highlightYaml(code: String, theme: Theme, codeFontFamily: FontFamily): AnnotatedString = buildAnnotatedString {
+        val tokens = SyntaxTokens(theme, codeFontFamily)
+        var lineStart = 0
+        var blockScalarIndent: Int? = null
+        code.split("\n").forEach { rawLine ->
+            val line = rawLine.removeSuffix("\r")
+            val indent = line.indentWidth()
+            val blockIndent = blockScalarIndent
+            if (blockIndent != null && (line.isBlank() || indent > blockIndent)) {
+                tokens.add(lineStart + indent, lineStart + line.length, tokens.string)
+            } else {
+                blockScalarIndent = if (highlightYamlLine(tokens, line, lineStart, indent)) indent else null
+            }
+            lineStart += rawLine.length + 1
+        }
+        appendStyledRanges(code, tokens.ranges, codeFontFamily)
+    }
+
+    private fun highlightYamlLine(tokens: SyntaxTokens, line: String, lineStart: Int, indent: Int): Boolean {
+        val trimmed = line.trimEnd()
+        return when {
+            indent == line.length -> false
+
+            line[indent] == '#' -> {
+                tokens.add(lineStart + indent, lineStart + line.length, tokens.comment)
+                false
+            }
+
+            indent == 0 && (trimmed == "---" || trimmed == "..." || trimmed.startsWith("%")) -> {
+                tokens.add(lineStart, lineStart + trimmed.length, tokens.keyword)
+                false
+            }
+
+            else -> highlightYamlEntry(tokens, line, lineStart, indent)
+        }
+    }
+
+    private fun highlightYamlEntry(tokens: SyntaxTokens, line: String, lineStart: Int, indent: Int): Boolean {
+        val contentEnd = yamlCommentStart(line, indent) ?: line.length
+        tokens.add(lineStart + contentEnd, lineStart + line.length, tokens.comment)
+        val content = line.substring(0, contentEnd)
+        val keyMatch = yamlKeyPattern.find(content)
+        keyMatch?.groups?.get(2)?.range?.let { tokens.add(lineStart, it, tokens.key) }
+        val valueStart = keyMatch?.let { it.range.last + 1 }
+            ?: yamlListMarkerPattern.find(content)?.let { it.range.last + 1 }
+            ?: indent
+        return highlightYamlValue(tokens, line, lineStart, valueStart, contentEnd)
+    }
+
+    private fun highlightYamlValue(tokens: SyntaxTokens, line: String, lineStart: Int, from: Int, to: Int): Boolean {
+        var start = line.skipWhitespace(from, to)
+        var end = to
+        while (end > start && line[end - 1].isWhitespace()) end--
+        while (start < end && line[start] in "&*!") {
+            val tokenEnd = (start until end).firstOrNull { line[it].isWhitespace() } ?: end
+            tokens.add(lineStart + start, lineStart + tokenEnd, tokens.meta)
+            start = line.skipWhitespace(tokenEnd, end)
+        }
+        val value = line.substring(start, end)
+        val isBlockScalar = yamlBlockScalarPattern.matches(value)
+        when {
+            value.isEmpty() -> Unit
+            value[0] == '[' || value[0] == '{' -> addYamlFlowTokens(tokens, value, lineStart + start)
+            isBlockScalar -> tokens.add(lineStart + start, lineStart + end, tokens.keyword)
+            else -> tokens.add(lineStart + start, lineStart + end, yamlScalarStyle(tokens, value))
+        }
+        return isBlockScalar
+    }
+
+    private fun addYamlFlowTokens(tokens: SyntaxTokens, value: String, offset: Int) {
+        yamlFlowTokenPattern.findAll(value).forEach { match ->
+            tokens.add(offset, match.range, yamlScalarStyle(tokens, match.value))
+        }
+    }
+
+    private fun yamlScalarStyle(tokens: SyntaxTokens, value: String): SpanStyle = when {
+        yamlNumberPattern.matches(value) -> tokens.number
+        value.lowercase() in yamlKeywords -> tokens.keyword
+        else -> tokens.string
+    }
+
+    private fun yamlCommentStart(line: String, from: Int): Int? {
+        var quote: Char? = null
+        var i = from
+        while (i < line.length) {
+            val c = line[i]
+            val previous = line.getOrNull(i - 1)
+            when {
+                quote == '"' && c == '\\' -> i++
+
+                quote != null && c == quote -> {
+                    if (quote == '\'' && line.getOrNull(i + 1) == '\'') {
+                        i++
+                    } else {
+                        quote = null
+                    }
+                }
+
+                quote == null && (c == '"' || c == '\'') &&
+                    (previous == null || previous.isWhitespace() || previous in "[{,") -> quote = c
+
+                quote == null && c == '#' && (previous == null || previous.isWhitespace()) -> return i
+            }
+            i++
+        }
+        return null
+    }
+
+    private fun highlightProperties(code: String, theme: Theme, codeFontFamily: FontFamily): AnnotatedString = buildAnnotatedString {
+        val tokens = SyntaxTokens(theme, codeFontFamily)
+        var lineStart = 0
+        var continuesValue = false
+        code.split("\n").forEach { rawLine ->
+            val line = rawLine.removeSuffix("\r")
+            val indent = line.indentWidth()
+            val isComment = !continuesValue && indent < line.length && line[indent] in "#!"
+            when {
+                isComment -> tokens.add(lineStart + indent, lineStart + line.length, tokens.comment)
+                continuesValue -> addPropertiesValue(tokens, line, lineStart, indent)
+                else -> highlightPropertiesEntry(tokens, line, lineStart, indent)
+            }
+            continuesValue = !isComment && line.takeLastWhile { it == '\\' }.length % 2 == 1
+            lineStart += rawLine.length + 1
+        }
+        appendStyledRanges(code, tokens.ranges, codeFontFamily)
+    }
+
+    private fun highlightPropertiesEntry(tokens: SyntaxTokens, line: String, lineStart: Int, indent: Int) {
+        var keyEnd = indent
+        while (keyEnd < line.length && line[keyEnd] !in PROPERTIES_KEY_TERMINATORS) {
+            keyEnd += if (line[keyEnd] == '\\') 2 else 1
+        }
+        keyEnd = minOf(keyEnd, line.length)
+        tokens.add(lineStart + indent, lineStart + keyEnd, tokens.key)
+        var valueStart = line.skipWhitespace(keyEnd, line.length)
+        if (valueStart < line.length && line[valueStart] in "=:") valueStart++
+        addPropertiesValue(tokens, line, lineStart, line.skipWhitespace(valueStart, line.length))
+    }
+
+    private fun addPropertiesValue(tokens: SyntaxTokens, line: String, lineStart: Int, from: Int) {
+        var cursor = from
+        propertiesPlaceholderPattern.findAll(line, from).forEach { match ->
+            tokens.add(lineStart + cursor, lineStart + match.range.first, tokens.string)
+            tokens.add(lineStart, match.range, tokens.meta)
+            cursor = match.range.last + 1
+        }
+        tokens.add(lineStart + cursor, lineStart + line.length, tokens.string)
+    }
+
+    private fun highlightBatch(code: String, theme: Theme, codeFontFamily: FontFamily): AnnotatedString = buildAnnotatedString {
+        val tokens = SyntaxTokens(theme, codeFontFamily)
+        var lineStart = 0
+        code.split("\n").forEach { rawLine ->
+            val line = rawLine.removeSuffix("\r")
+            val indent = line.indentWidth()
+            val command = line.substring(indent)
+            when {
+                batchCommentPattern.containsMatchIn(command) ->
+                    tokens.add(lineStart + indent, lineStart + line.length, tokens.comment)
+
+                command.startsWith(":") ->
+                    tokens.add(lineStart + indent, lineStart + line.trimEnd().length, tokens.key)
+
+                else -> addBatchTokens(tokens, line, lineStart)
+            }
+            lineStart += rawLine.length + 1
+        }
+        appendStyledRanges(code, tokens.ranges, codeFontFamily)
+    }
+
+    private fun addBatchTokens(tokens: SyntaxTokens, line: String, lineStart: Int) {
+        batchStringPattern.findAll(line).forEach { tokens.add(lineStart, it.range, tokens.string) }
+        batchVariablePattern.findAll(line).forEach { tokens.add(lineStart, it.range, tokens.meta) }
+        batchLabelReferencePattern.findAll(line).forEach { tokens.add(lineStart, it.range, tokens.key) }
+        batchWordPattern.findAll(line).forEach { match ->
+            when {
+                match.value.lowercase() in batchKeywords -> tokens.add(lineStart, match.range, tokens.keyword)
+                match.value.all(Char::isDigit) -> tokens.add(lineStart, match.range, tokens.number)
+            }
+        }
+    }
+
     /**
      * Appends [source] with syntax tokens applied, keeping only the first non-overlapping token
      * at each position and preserving plain text between token ranges.
@@ -471,7 +711,9 @@ object CodeHighlighter {
         }
 
         var currentIndex = 0
-        nonOverlapping.forEach { (range, style) ->
+        for (token in nonOverlapping) {
+            val range = token.first
+            val style = token.second
             if (currentIndex < range.first) {
                 withStyle(SpanStyle(fontFamily = defaultFontFamily)) {
                     append(source.substring(currentIndex, range.first))
@@ -504,7 +746,9 @@ object CodeHighlighter {
         source: String,
         vararg patternStyles: Pair<Regex, SpanStyle>,
     ): MutableList<Pair<IntRange, SpanStyle>> = mutableListOf<Pair<IntRange, SpanStyle>>().also { tokens ->
-        patternStyles.forEach { (pattern, style) ->
+        for (patternStyle in patternStyles) {
+            val pattern = patternStyle.first
+            val style = patternStyle.second
             tokens.addMatches(pattern, source, style)
         }
     }

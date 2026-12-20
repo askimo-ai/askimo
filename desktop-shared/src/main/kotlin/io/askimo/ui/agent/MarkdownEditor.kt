@@ -53,6 +53,7 @@ internal object MarkdownEditor : AgentDocumentEditor {
                 onAddFileToAgent = context.onAddFileToAgent,
                 canAddFileToAgent = context.canAddFileToAgent,
                 onOpenTerminal = context.onOpenTerminal,
+                onShowGitHistory = context.onShowGitHistory,
                 modifier = modifier,
             )
         }
@@ -66,12 +67,14 @@ private fun markdownPreview(
     onAddFileToAgent: (() -> Unit)?,
     canAddFileToAgent: Boolean,
     onOpenTerminal: (() -> Unit)?,
+    onShowGitHistory: (() -> Unit)?,
     modifier: Modifier,
 ) {
     val fileMenuItems = rememberAgentFileContextMenuItems(
         onAddFileToAgent = onAddFileToAgent,
         canAddFileToAgent = canAddFileToAgent,
         onOpenTerminal = onOpenTerminal,
+        onShowGitHistory = onShowGitHistory,
     )
     ContextMenuDataProvider(items = fileMenuItems) {
         ContextMenuArea(items = { emptyList() }) {

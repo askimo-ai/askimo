@@ -5,6 +5,7 @@
 package io.askimo.ui.agent
 
 import java.io.File
+import java.nio.file.Files
 
 internal data class AgentWorkspaceTabs(
     val paths: List<String> = emptyList(),
@@ -134,33 +135,35 @@ internal data class AgentWorkspaceTabs(
         )
     }
 
+    fun restoredIn(workspaceRoot: File): AgentWorkspaceTabs {
+        val root = workspaceRoot.toPath().toAbsolutePath().normalize()
+
+        fun validPath(path: String): String? {
+            val normalized = File(path).toPath().toAbsolutePath().normalize()
+            return normalized.toString().takeIf { normalized.startsWith(root) && Files.isRegularFile(normalized) }
+        }
+
+        val restoredPaths = paths.mapNotNull(::validPath).distinct()
+        val restoredPathSet = restoredPaths.toSet()
+        val restoredRecentPaths = recentPaths.mapNotNull(::validPath).filter { it in restoredPathSet }.distinct()
+        val restoredClosedPaths = closedPaths.mapNotNull(::validPath).distinct()
+        val restoredActivePath = activePath?.let(::validPath)?.takeIf { it in restoredPathSet }
+
+        return copy(
+            paths = restoredPaths,
+            activePath = restoredActivePath
+                ?: restoredRecentPaths.firstOrNull()
+                ?: restoredPaths.lastOrNull(),
+            recentPaths = restoredRecentPaths,
+            closedPaths = restoredClosedPaths,
+        )
+    }
+
     private fun rememberClosed(newlyClosed: List<String>): List<String> = (newlyClosed + closedPaths.filterNot { it in newlyClosed }).take(MAX_CLOSED_PATHS)
 
     private fun File.normalizedPath(): String = absoluteFile.normalize().path
 
     private companion object {
         const val MAX_CLOSED_PATHS = 20
-    }
-}
-
-internal object AgentWorkspaceTabSessions {
-    private var workspacePath: String? = null
-    private var tabs = AgentWorkspaceTabs()
-
-    @Synchronized
-    fun get(workspacePath: String): AgentWorkspaceTabs {
-        if (this.workspacePath != workspacePath) {
-            this.workspacePath = workspacePath
-            tabs = AgentWorkspaceTabs()
-        }
-        return tabs
-    }
-
-    @Synchronized
-    fun set(workspacePath: String, tabs: AgentWorkspaceTabs) {
-        if (this.workspacePath != workspacePath) {
-            this.workspacePath = workspacePath
-        }
-        this.tabs = tabs
     }
 }

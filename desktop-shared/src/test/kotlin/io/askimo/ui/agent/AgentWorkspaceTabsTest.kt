@@ -4,10 +4,12 @@
  */
 package io.askimo.ui.agent
 
+import io.askimo.core.db.DatabaseManager
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.Path
 
 class AgentWorkspaceTabsTest {
 
@@ -96,14 +98,52 @@ class AgentWorkspaceTabsTest {
     }
 
     @Test
-    fun `session tabs survive reopening Agents but reset when workspace changes`() {
-        val file = File("/workspace/one.txt")
-        val tabs = AgentWorkspaceTabs().open(file)
+    fun `tab snapshots restore independently for each workspace after reopening`(@org.junit.jupiter.api.io.TempDir tempDir: Path) {
+        val databaseManager = DatabaseManager.getInMemoryTestInstance(this)
+        try {
+            val workspaceRepository = databaseManager.getWorkspaceRepository()
+            val store = AgentWorkspaceTabStore(databaseManager.getAgentWorkspaceTabRepository())
+            val rootA = Files.createDirectories(tempDir.resolve("workspace-a"))
+            val fileA = Files.writeString(rootA.resolve("one.txt"), "one")
+            val fileB = Files.writeString(rootA.resolve("two.txt"), "two")
+            val rootB = Files.createDirectories(tempDir.resolve("workspace-b"))
+            val fileC = Files.writeString(rootB.resolve("three.txt"), "three")
+            val workspaceA = workspaceRepository.upsertByPath(rootA.toFile())
+            val workspaceB = workspaceRepository.upsertByPath(rootB.toFile())
+            val tabsA = AgentWorkspaceTabs().open(fileA.toFile()).open(fileB.toFile()).close(fileB.toString())
+            val tabsB = AgentWorkspaceTabs().open(fileC.toFile())
 
-        AgentWorkspaceTabSessions.set("/workspace", tabs)
-        assertEquals(tabs, AgentWorkspaceTabSessions.get("/workspace"))
-        assertEquals(AgentWorkspaceTabs(), AgentWorkspaceTabSessions.get("/another-workspace"))
-        assertEquals(AgentWorkspaceTabs(), AgentWorkspaceTabSessions.get("/workspace"))
+            store.save(workspaceA.id, tabsA)
+            store.save(workspaceB.id, tabsB)
+
+            val reopenedStore = AgentWorkspaceTabStore(databaseManager.getAgentWorkspaceTabRepository())
+            assertEquals(tabsA, reopenedStore.load(workspaceA.id, rootA.toFile()))
+            assertEquals(tabsB, reopenedStore.load(workspaceB.id, rootB.toFile()))
+        } finally {
+            databaseManager.close()
+        }
+    }
+
+    @Test
+    fun `restored tabs discard missing and out of workspace paths and repair active tab`(@org.junit.jupiter.api.io.TempDir tempDir: Path) {
+        val root = Files.createDirectories(tempDir.resolve("workspace"))
+        val validFile = Files.writeString(root.resolve("valid.txt"), "valid")
+        val closedFile = Files.writeString(root.resolve("closed.txt"), "closed")
+        val outsideFile = Files.writeString(tempDir.resolve("outside.txt"), "outside")
+        val missingFile = root.resolve("missing.txt")
+        val tabs = AgentWorkspaceTabs(
+            paths = listOf(missingFile.toString(), outsideFile.toString(), validFile.toString()),
+            activePath = missingFile.toString(),
+            recentPaths = listOf(missingFile.toString(), validFile.toString()),
+            closedPaths = listOf(outsideFile.toString(), closedFile.toString()),
+        )
+
+        val restored = tabs.restoredIn(root.toFile())
+
+        assertEquals(listOf(validFile.toString()), restored.paths)
+        assertEquals(validFile.toString(), restored.activePath)
+        assertEquals(listOf(validFile.toString()), restored.recentPaths)
+        assertEquals(listOf(closedFile.toString()), restored.closedPaths)
     }
 
     @Test

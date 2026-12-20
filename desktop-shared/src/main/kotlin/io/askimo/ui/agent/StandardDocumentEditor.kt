@@ -35,6 +35,7 @@ internal object StandardDocumentEditor : AgentDocumentEditor {
             gitBlame = context.gitBlame,
             onToggleGitBlame = context.onToggleGitBlame,
             onOpenGitCommit = context.onOpenGitCommit,
+            onShowGitHistory = context.onShowGitHistory,
             modifier = modifier,
         )
     }

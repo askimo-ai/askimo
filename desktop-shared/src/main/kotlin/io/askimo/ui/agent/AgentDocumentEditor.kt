@@ -6,8 +6,10 @@ package io.askimo.ui.agent
 
 import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.runtime.Composable
@@ -20,6 +22,7 @@ import io.askimo.core.vcs.VcsBlame
 import io.askimo.core.vcs.diff.LineChange
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppContextMenuItem
+import io.askimo.ui.common.theme.AppContextSubmenuItem
 import java.io.File
 import java.nio.file.Path
 
@@ -49,6 +52,7 @@ internal data class AgentDocumentEditorContext(
     val gitBlame: VcsBlame? = null,
     val onToggleGitBlame: (() -> Unit)? = null,
     val onOpenGitCommit: (Path, String) -> Unit = { _, _ -> },
+    val onShowGitHistory: (() -> Unit)? = null,
 )
 
 internal interface AgentDocumentEditor {
@@ -71,12 +75,29 @@ internal fun rememberAgentFileContextMenuItems(
     onAddFileToAgent: (() -> Unit)?,
     canAddFileToAgent: Boolean,
     onOpenTerminal: (() -> Unit)?,
+    onShowGitHistory: (() -> Unit)? = null,
+    gitBlameEnabled: Boolean = false,
+    onToggleGitBlame: (() -> Unit)? = null,
 ): () -> List<ContextMenuItem> {
     val addFileLabel = stringResource("agents.attach.file.add")
     val openTerminalLabel = stringResource("agents.view.workspace.open.terminal")
+    val gitMenuLabel = stringResource("agents.editor.git.menu")
+    val annotateBlameLabel = stringResource("agents.editor.gitBlame.annotate")
+    val hideBlameLabel = stringResource("agents.editor.gitBlame.hide")
+    val showHistoryLabel = stringResource("agents.editor.gitHistory.show")
     val currentOnAddFileToAgent by rememberUpdatedState(onAddFileToAgent)
     val currentOnOpenTerminal by rememberUpdatedState(onOpenTerminal)
-    return remember(addFileLabel, openTerminalLabel) {
+    val currentOnShowGitHistory by rememberUpdatedState(onShowGitHistory)
+    val currentOnToggleGitBlame by rememberUpdatedState(onToggleGitBlame)
+    val currentGitBlameEnabled by rememberUpdatedState(gitBlameEnabled)
+    return remember(
+        addFileLabel,
+        openTerminalLabel,
+        gitMenuLabel,
+        annotateBlameLabel,
+        hideBlameLabel,
+        showHistoryLabel,
+    ) {
         {
             buildList {
                 currentOnAddFileToAgent?.let { onClick ->
@@ -97,6 +118,36 @@ internal fun rememberAgentFileContextMenuItems(
                             icon = Icons.Default.Terminal,
                             group = "file",
                             onClick = onClick,
+                        ),
+                    )
+                }
+                val gitItems = buildList {
+                    currentOnShowGitHistory?.let { onClick ->
+                        add(
+                            AppContextMenuItem(
+                                label = showHistoryLabel,
+                                icon = Icons.Default.History,
+                                onClick = onClick,
+                            ),
+                        )
+                    }
+                    currentOnToggleGitBlame?.let { onClick ->
+                        add(
+                            AppContextMenuItem(
+                                label = if (currentGitBlameEnabled) hideBlameLabel else annotateBlameLabel,
+                                icon = Icons.AutoMirrored.Filled.CallSplit,
+                                onClick = onClick,
+                            ),
+                        )
+                    }
+                }
+                if (gitItems.isNotEmpty()) {
+                    add(
+                        AppContextSubmenuItem(
+                            label = gitMenuLabel,
+                            items = gitItems,
+                            icon = Icons.AutoMirrored.Filled.CallSplit,
+                            group = "file",
                         ),
                     )
                 }
