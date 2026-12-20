@@ -140,6 +140,8 @@ private fun agentRunFooterStatus(runStatus: AgentFooterRunStatus?) {
             text = when {
                 runStatus.isRunning -> stringResource("agents.footer.running", elapsedTime(runStatus.elapsedSeconds))
 
+                runStatus.readiness == null -> stringResource("agents.footer.checking")
+
                 runStatus.readiness == AgentReadiness.NOT_INSTALLED || runStatus.agentName == null ->
                     stringResource("agents.view.agent.not.installed")
 

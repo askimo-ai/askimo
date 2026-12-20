@@ -4,6 +4,8 @@
  */
 package io.askimo.ui.agent
 
+import androidx.compose.foundation.ContextMenuArea
+import androidx.compose.foundation.ContextMenuDataProvider
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +50,9 @@ internal object MarkdownEditor : AgentDocumentEditor {
             else -> markdownPreview(
                 markdown = document.text,
                 onOpenSearch = context.onOpenSearch,
+                onAddFileToAgent = context.onAddFileToAgent,
+                canAddFileToAgent = context.canAddFileToAgent,
+                onOpenTerminal = context.onOpenTerminal,
                 modifier = modifier,
             )
         }
@@ -58,33 +63,45 @@ internal object MarkdownEditor : AgentDocumentEditor {
 private fun markdownPreview(
     markdown: String,
     onOpenSearch: () -> Unit,
+    onAddFileToAgent: (() -> Unit)?,
+    canAddFileToAgent: Boolean,
+    onOpenTerminal: (() -> Unit)?,
     modifier: Modifier,
 ) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .onPreviewKeyEvent { event ->
-                if (
-                    event.type == KeyEventType.KeyDown &&
-                    KeyMapManager.handleKeyEvent(event) == AppShortcut.SEARCH_IN_CHAT
+    val fileMenuItems = rememberAgentFileContextMenuItems(
+        onAddFileToAgent = onAddFileToAgent,
+        canAddFileToAgent = canAddFileToAgent,
+        onOpenTerminal = onOpenTerminal,
+    )
+    ContextMenuDataProvider(items = fileMenuItems) {
+        ContextMenuArea(items = { emptyList() }) {
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .onPreviewKeyEvent { event ->
+                        if (
+                            event.type == KeyEventType.KeyDown &&
+                            KeyMapManager.handleKeyEvent(event) == AppShortcut.SEARCH_IN_CHAT
+                        ) {
+                            onOpenSearch()
+                            true
+                        } else {
+                            false
+                        }
+                    },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(Spacing.medium),
                 ) {
-                    onOpenSearch()
-                    true
-                } else {
-                    false
+                    markdownText(
+                        markdown = markdown,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
-            },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(Spacing.medium),
-        ) {
-            markdownText(
-                markdown = markdown,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            }
         }
     }
 }

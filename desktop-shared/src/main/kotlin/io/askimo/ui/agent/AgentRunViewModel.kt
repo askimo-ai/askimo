@@ -17,6 +17,7 @@ import io.askimo.core.agent.AgentReadiness
 import io.askimo.core.agent.AgentSlashEntry
 import io.askimo.core.agent.AgentSlashSource
 import io.askimo.core.agent.AgentUsage
+import io.askimo.core.agent.AgentWarning
 import io.askimo.core.agent.ExternalAgent
 import io.askimo.core.agent.ExternalAgentLoader
 import io.askimo.core.agent.domain.AgentAttachment
@@ -144,12 +145,16 @@ internal class AgentRunViewModel(
     skills: List<SkillDefinition>,
     private val historyRepo: AgentRunHistoryRepository = DatabaseManager.getInstance().getAgentRunHistoryRepository(),
     private val onRunCompleted: () -> Unit = {},
+    val allAgents: List<ExternalAgent> = ExternalAgentLoader.all(),
+    initialSkillsLoaded: Boolean = true,
 ) {
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val workDir: File = File(workspace.path)
 
     @Volatile
     private var skills: List<SkillDefinition> = skills
+    @Volatile
+    private var skillsLoaded = initialSkillsLoaded
 
     var slashEntries by mutableStateOf<List<AgentSlashEntry>>(emptyList())
         private set
@@ -158,6 +163,9 @@ internal class AgentRunViewModel(
         private set
 
     var slashDiscoveryError by mutableStateOf<String?>(null)
+        private set
+
+    var selectedAgentWarning by mutableStateOf<AgentWarning?>(null)
         private set
 
     private var slashEntriesAgentId: String? = null
@@ -169,10 +177,9 @@ internal class AgentRunViewModel(
     private val slashDiscoveryGeneration = java.util.concurrent.atomic.AtomicLong()
 
     // ── Agent selection ──────────────────────────────────────────────────────
-    val allAgents: List<ExternalAgent> = ExternalAgentLoader.all()
-
-    var agentStateMap by mutableStateOf(allAgents.associate { agent -> agent.id to agent.readiness })
+    var agentStateMap by mutableStateOf<Map<String, AgentReadiness>>(emptyMap())
         private set
+    private val authRequiredAgentIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     var selectedAgentId by mutableStateOf(ApplicationPreferences.getSelectedAgentId())
         private set
@@ -201,28 +208,47 @@ internal class AgentRunViewModel(
         get() = agentStateMap[selectedAgent?.id] == AgentReadiness.READY
 
     /** Re-checks binary availability / auth for every known agent (off the UI thread). */
-    fun refreshAgentStates() {
+    fun refreshAgentStates(recheckAgentId: String? = null) {
+        recheckAgentId?.let(authRequiredAgentIds::remove)
         scope.launch {
-            agentStateMap = withContext(Dispatchers.IO) {
+            val probedStates = withContext(Dispatchers.IO) {
                 allAgents.associate { agent -> agent.id to agent.readiness }
             }
-            refreshSlashEntries(force = true)
+            agentStateMap = probedStates.mapValues { (agentId, readiness) ->
+                if (readiness == AgentReadiness.READY && agentId in authRequiredAgentIds) {
+                    AgentReadiness.NEEDS_SETUP
+                } else {
+                    readiness
+                }
+            }
+            if (skillsLoaded) refreshSlashEntries(force = true)
+            val warningAgentId = selectedAgentId
+            val warning = withContext(Dispatchers.IO) {
+                allAgents.firstOrNull { it.id == warningAgentId }?.nonBlockingWarning
+            }
+            if (selectedAgentId == warningAgentId) selectedAgentWarning = warning
         }
     }
 
     fun selectAgent(agentId: String) {
         if (isAgentSelectionLocked) return
         selectedAgentId = agentId
+        selectedAgentWarning = null
         ApplicationPreferences.setSelectedAgentId(agentId)
         // A resume/session id is only meaningful to the CLI that produced it.
         activeAgentSessionId = null
         slashEntries = emptyList()
         slashEntriesAgentId = null
-        refreshAgentStates()
+        refreshAgentStates(recheckAgentId = agentId)
     }
 
     fun updateSkills(updatedSkills: List<SkillDefinition>) {
-        if (skills == updatedSkills) return
+        val wasLoaded = skillsLoaded
+        skillsLoaded = true
+        if (skills == updatedSkills) {
+            if (!wasLoaded) refreshSlashEntries(force = true)
+            return
+        }
         skills = updatedSkills.toList()
         slashEntriesSkillsSignature = null
         refreshSlashEntries(force = true)
@@ -320,12 +346,14 @@ internal class AgentRunViewModel(
     }
 
     private fun markAgentReady(agent: ExternalAgent) {
-        agentStateMap = agentStateMap + (agent.id to agent.readiness)
+        authRequiredAgentIds.remove(agent.id)
+        agentStateMap = agentStateMap + (agent.id to AgentReadiness.READY)
     }
 
     private fun notifyAgentFailure(agent: ExternalAgent, operation: AgentFailureOperation, error: Throwable) {
         val authenticationRequired = error.isAuthenticationRequired()
         if (authenticationRequired) {
+            authRequiredAgentIds.add(agent.id)
             agentStateMap = agentStateMap + (agent.id to AgentReadiness.NEEDS_SETUP)
         }
         EventBus.post(

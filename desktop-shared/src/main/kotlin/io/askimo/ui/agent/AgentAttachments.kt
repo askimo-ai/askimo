@@ -58,9 +58,18 @@ internal data class AgentAttachmentSet(
  * Everything the run area needs to let the user attach files, owned by [agentsView] because it also
  * knows the editor tabs and requests the inline file search popup.
  *
- * @property openFilePaths normalized absolute paths of the open editor tabs, most recently used first
+ * @property attachments the explicitly pinned workspace attachments
+ * @property openFilePaths normalized absolute paths of open editor tabs, most recently used first
  * @property activeFilePath normalized absolute path of the focused editor tab
- * @property focusInputRequestKey bumped to ask the run area to put focus back in its input field
+ * @property isActiveFileSelected whether to include the active file or its live selection
+ * @property activeSelection the current text selection in the active editor, if any
+ * @property focusInputRequestKey bumped to ask the run area to focus its input field
+ * @property searchRequestKey bumped to ask the run area to open file search
+ * @property onAttachmentsChange called when the pinned attachment set changes
+ * @property onActiveFileToggle toggles whether to include the active file or selection
+ * @property onResetActiveFileSelection restores the active file to the selected state
+ * @property onSearchFiles opens the workspace file search
+ * @property onRequestInputFocus asks the run area to focus its input field
  */
 internal data class AgentAttachmentContext(
     val attachments: AgentAttachmentSet,
@@ -89,11 +98,14 @@ internal data class AgentAttachmentContext(
             return if (attachments.items.any { it.key == ranged.key }) file else ranged
         }
 
-    /** Attachments other than the active-file chip, in the order they were added. */
+    /**
+     * Attachments other than the active-file chip. A pinned whole file remains separate while the active chip is a
+     * live selection, so both can be included.
+     */
     val pinnedAttachments: List<AgentAttachment>
         get() {
-            val activePath = activeAttachment?.relativePath
-            return attachments.items.filterNot { !it.isRange && it.relativePath == activePath }
+            val activeWholeFile = activeAttachment?.takeUnless { it.isRange } ?: return attachments.items
+            return attachments.items.filterNot { !it.isRange && it.relativePath == activeWholeFile.relativePath }
         }
 
     val selectedAttachments: List<AgentAttachment>
@@ -108,10 +120,15 @@ internal data class AgentAttachmentContext(
 
     val selectedAbsolutePaths: Set<String>
         get() = buildSet {
-            val activePath = activeAttachment?.let {
+            val active = activeAttachment
+            val activePath = active?.let {
                 File(attachments.workDir, it.relativePath).absoluteFile.normalize().path
             }
-            addAll(attachments.absolutePaths.filterNot { !isActiveFileSelected && it == activePath })
+            addAll(
+                attachments.absolutePaths.filterNot {
+                    !isActiveFileSelected && active != null && !active.isRange && it == activePath
+                },
+            )
             if (isActiveFileSelected) {
                 activePath?.let(::add)
             }

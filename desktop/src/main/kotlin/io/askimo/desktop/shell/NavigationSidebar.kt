@@ -62,6 +62,7 @@ import io.askimo.ui.shell.navigationSidebar as sharedNavigationSidebar
 fun navigationSidebar(
     isExpanded: Boolean,
     width: Dp,
+    widthAnimationKey: Any? = null,
     currentView: View,
     isProjectsExpanded: Boolean,
     isSessionsExpanded: Boolean,
@@ -157,6 +158,7 @@ fun navigationSidebar(
     sharedNavigationSidebar(
         isExpanded = isExpanded,
         width = width,
+        widthAnimationKey = widthAnimationKey,
         navItems = navItems,
         isSessionsExpanded = isSessionsExpanded,
         isSessionsSelected = currentView == View.SESSIONS,

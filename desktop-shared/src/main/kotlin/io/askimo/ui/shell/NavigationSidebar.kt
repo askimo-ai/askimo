@@ -74,6 +74,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
@@ -185,6 +186,8 @@ fun appShellHeaderHeight(): Dp = maxOf(48.dp, (48f * LocalFontScale.current).dp)
 fun navigationSidebar(
     isExpanded: Boolean,
     width: Dp,
+    // Keep this stable for user toggles; change it on screen navigation to snap to the target.
+    widthAnimationKey: Any? = null,
     // Primary nav items — ordered, visibility-controlled, injected by caller
     navItems: List<SidebarNavItem>,
     // Session state
@@ -219,10 +222,12 @@ fun navigationSidebar(
     userProfileContent: @Composable () -> Unit,
 ) {
     val targetWidth = if (isExpanded) width else 72.dp
-    val animatedWidth by animateDpAsState(
-        targetValue = targetWidth,
-        animationSpec = tween(durationMillis = 300),
-    )
+    val animatedWidth by key(widthAnimationKey) {
+        animateDpAsState(
+            targetValue = targetWidth,
+            animationSpec = tween(durationMillis = 300),
+        )
+    }
 
     val scope = rememberCoroutineScope()
 

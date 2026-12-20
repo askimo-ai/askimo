@@ -276,9 +276,6 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
         .apiKey(resolveApiKey(settings))
         .modelName(settings.imageModel)
         .httpClientBuilder(createJdkHttpClientBuilder(settings.baseUrl, settings.httpVersion))
-        // Explicit — see CompletionsApiDelegate's doc: langchain4j defaults its own internal
-        // timeout to 15s/60s whenever this isn't set, silently overriding httpClientBuilder's
-        // configured readTimeout.
         .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds))
         .build()
 
@@ -303,7 +300,6 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
                 .baseUrl(baseUrl)
                 .httpClientBuilder(createJdkHttpClientBuilder(baseUrl, settings.httpVersion))
                 .modelName(modelName)
-                // See createImageModel's doc for why this must be explicit.
                 .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds)),
         ).build()
     }

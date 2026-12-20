@@ -211,4 +211,22 @@ class AgentAttachmentsTest {
         assertEquals(listOf("src/Main.kt:2"), pinned.pinnedAttachments.map { it.key })
         assertFalse(pinned.attachments.contains(file))
     }
+
+    @Test
+    fun `a pinned whole file stays attached while its tab has a live selection`() {
+        val file = file("src/Main.kt", "one\ntwo\n")
+        val selection = editorSelectionOf(file.path, "one\ntwo\n", start = 4, end = 7)!!
+        val context = AgentAttachmentContext(
+            attachments = AgentAttachmentSet(root).addAll(listOf(file)),
+            activeFilePath = file.path,
+            activeSelection = selection,
+        )
+
+        assertEquals(listOf("src/Main.kt"), context.pinnedAttachments.map { it.key })
+        assertEquals(listOf("src/Main.kt:2", "src/Main.kt"), context.selectedAttachments.map { it.key })
+
+        val selectionToggledOff = context.copy(isActiveFileSelected = false)
+        assertEquals(listOf("src/Main.kt"), selectionToggledOff.selectedAttachments.map { it.key })
+        assertTrue(file.absoluteFile.normalize().path in selectionToggledOff.selectedAbsolutePaths)
+    }
 }

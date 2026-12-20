@@ -66,6 +66,7 @@ internal fun agentRunPanel(
     isExpanded: Boolean,
     panelWidth: Dp,
     skills: List<SkillDefinition>,
+    skillsLoaded: Boolean = true,
     workspace: Workspace,
     viewModel: AgentRunViewModel,
     preloadRecord: AgentRunRecord?,
@@ -99,6 +100,7 @@ internal fun agentRunPanel(
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         agenticRunArea(
                             skills = skills,
+                            skillsLoaded = skillsLoaded,
                             workspace = workspace,
                             viewModel = viewModel,
                             preloadRecord = preloadRecord,
