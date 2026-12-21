@@ -605,7 +605,7 @@ private fun editableDocument(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(AppColors.sidebarSurfaceColor())
+            .background(AppColors.contentSurfaceColor())
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 

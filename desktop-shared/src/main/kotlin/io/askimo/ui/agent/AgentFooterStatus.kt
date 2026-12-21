@@ -4,15 +4,9 @@
  */
 package io.askimo.ui.agent
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,19 +17,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.askimo.core.agent.AgentReadiness
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.shell.provideFooterContent
 import java.io.File
-
-internal data class AgentFooterRunStatus(
-    val agentName: String?,
-    val readiness: AgentReadiness?,
-    val isRunning: Boolean,
-    val elapsedSeconds: Int,
-)
 
 internal data class AgentEditorCursor(
     val path: String,
@@ -46,15 +32,26 @@ internal data class AgentEditorCursor(
 
 @Composable
 internal fun agentFooterContent(
+    workspaceRoot: File,
     activePath: String?,
     cursor: AgentEditorCursor?,
-    runStatus: AgentFooterRunStatus?,
+    onOpenFile: (File) -> Unit,
+    onRevealFile: () -> Unit,
 ) {
     provideFooterContent(
-        start = { agentEditorFooterStatus(activePath, cursor) },
-        center = { agentRunFooterStatus(runStatus) },
+        start = {
+            agentWorkspaceBreadcrumb(
+                workspaceRoot = workspaceRoot,
+                activePath = activePath,
+                onOpenFile = onOpenFile,
+                onRevealFile = onRevealFile,
+            )
+        },
+        end = { agentEditorFooterStatus(activePath, cursor) },
     )
 }
+
+internal fun formatAgentElapsedTime(seconds: Int): String = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
 
 @Composable
 private fun agentEditorFooterStatus(
@@ -113,48 +110,3 @@ private fun agentEditorFooterStatus(
         }
     }
 }
-
-@Composable
-private fun agentRunFooterStatus(runStatus: AgentFooterRunStatus?) {
-    if (runStatus == null) return
-
-    Row(
-        modifier = Modifier.widthIn(max = 320.dp),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .background(agentReadinessDotColor(runStatus.readiness), CircleShape)
-                .size(6.dp),
-        )
-        Spacer(modifier = Modifier.width(Spacing.micro))
-        Text(
-            text = runStatus.agentName ?: stringResource("agents.view.no.agent"),
-            style = AppTextStyles.caption,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = when {
-                runStatus.isRunning -> stringResource("agents.footer.running", elapsedTime(runStatus.elapsedSeconds))
-
-                runStatus.readiness == null -> stringResource("agents.footer.checking")
-
-                runStatus.readiness == AgentReadiness.NOT_INSTALLED || runStatus.agentName == null ->
-                    stringResource("agents.view.agent.not.installed")
-
-                runStatus.readiness == AgentReadiness.NEEDS_SETUP -> stringResource("agents.footer.needs.setup")
-
-                else -> stringResource("agents.footer.ready")
-            },
-            style = AppTextStyles.caption,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-private fun elapsedTime(seconds: Int): String = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"

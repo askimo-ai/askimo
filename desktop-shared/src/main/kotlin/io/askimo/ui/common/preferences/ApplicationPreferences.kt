@@ -74,6 +74,8 @@ object ApplicationPreferences {
     private const val SKILLS_SIDE_PANEL_EXPANDED_KEY = "ui.skills_side_panel_expanded"
     private const val AGENT_WORKSPACE_PANEL_WIDTH_KEY = "ui.agent_workspace_panel_width"
     private const val DEFAULT_AGENT_WORKSPACE_PANEL_WIDTH = 280
+    const val MIN_AGENT_WORKSPACE_PANEL_WIDTH = 180
+    const val MIN_AGENT_CHAT_PANEL_WIDTH = 320
     private const val AGENT_WORKSPACE_PANEL_EXPANDED_KEY = "ui.agent_workspace_panel_expanded"
     private const val DEFAULT_AGENT_WORKSPACE_PANEL_EXPANDED = true
     private const val AGENT_CHAT_PANEL_WIDTH_KEY = "ui.agent_chat_panel_width"
@@ -111,17 +113,18 @@ object ApplicationPreferences {
     fun getSkillsSidePanelExpanded(): Boolean = safeGetBoolean(SKILLS_SIDE_PANEL_EXPANDED_KEY, true)
     fun setSkillsSidePanelExpanded(expanded: Boolean) = safePutBoolean(SKILLS_SIDE_PANEL_EXPANDED_KEY, expanded)
 
-    fun getAgentWorkspacePanelWidth(): Int = safeGetInt(AGENT_WORKSPACE_PANEL_WIDTH_KEY, DEFAULT_AGENT_WORKSPACE_PANEL_WIDTH).coerceIn(180, 480)
+    // Agent panels only have a minimum; the maximum depends on the window width.
+    fun getAgentWorkspacePanelWidth(): Int = safeGetInt(AGENT_WORKSPACE_PANEL_WIDTH_KEY, DEFAULT_AGENT_WORKSPACE_PANEL_WIDTH).coerceAtLeast(MIN_AGENT_WORKSPACE_PANEL_WIDTH)
 
-    fun setAgentWorkspacePanelWidth(width: Int) = safePutInt(AGENT_WORKSPACE_PANEL_WIDTH_KEY, width.coerceIn(180, 480))
+    fun setAgentWorkspacePanelWidth(width: Int) = safePutInt(AGENT_WORKSPACE_PANEL_WIDTH_KEY, width.coerceAtLeast(MIN_AGENT_WORKSPACE_PANEL_WIDTH))
 
     fun getAgentWorkspacePanelExpanded(): Boolean = safeGetBoolean(AGENT_WORKSPACE_PANEL_EXPANDED_KEY, DEFAULT_AGENT_WORKSPACE_PANEL_EXPANDED)
 
     fun setAgentWorkspacePanelExpanded(expanded: Boolean) = safePutBoolean(AGENT_WORKSPACE_PANEL_EXPANDED_KEY, expanded)
 
-    fun getAgentChatPanelWidth(): Int = safeGetInt(AGENT_CHAT_PANEL_WIDTH_KEY, DEFAULT_AGENT_CHAT_PANEL_WIDTH).coerceIn(320, 640)
+    fun getAgentChatPanelWidth(): Int = safeGetInt(AGENT_CHAT_PANEL_WIDTH_KEY, DEFAULT_AGENT_CHAT_PANEL_WIDTH).coerceAtLeast(MIN_AGENT_CHAT_PANEL_WIDTH)
 
-    fun setAgentChatPanelWidth(width: Int) = safePutInt(AGENT_CHAT_PANEL_WIDTH_KEY, width.coerceIn(320, 640))
+    fun setAgentChatPanelWidth(width: Int) = safePutInt(AGENT_CHAT_PANEL_WIDTH_KEY, width.coerceAtLeast(MIN_AGENT_CHAT_PANEL_WIDTH))
 
     fun getAgentChatPanelExpanded(): Boolean = safeGetBoolean(AGENT_CHAT_PANEL_EXPANDED_KEY, DEFAULT_AGENT_CHAT_PANEL_EXPANDED)
 

@@ -23,6 +23,18 @@ internal data class AgentWorkspaceTabs(
         )
     }
 
+    fun replaceActive(file: File): AgentWorkspaceTabs {
+        val path = file.normalizedPath()
+        val replacedPath = activePath?.takeIf { it in paths } ?: return open(file)
+        if (path in paths) return select(path)
+        return copy(
+            paths = paths.map { if (it == replacedPath) path else it },
+            activePath = path,
+            recentPaths = listOf(path) + recentPaths.filterNot { it == replacedPath || it == path },
+            closedPaths = rememberClosed(listOf(replacedPath)).filterNot { it == path },
+        )
+    }
+
     fun select(path: String): AgentWorkspaceTabs {
         val normalized = File(path).normalizedPath()
         return if (normalized in paths) {

@@ -4,6 +4,8 @@
  */
 package io.askimo.core.agent
 
+import io.askimo.core.agent.domain.SkillDefinition
+
 internal object CopilotSlashCommandPolicy {
     private val skillsListCommand = Regex("(?is)^/skills(?:\\s+list)?\\s*$")
     private val skillInfoCommand = Regex("(?is)^/skills\\s+info\\s+[\\w.-]+\\s*$")
@@ -25,6 +27,41 @@ internal object CopilotSlashCommandPolicy {
                 ) &&
                 normalizeAgentSlashName(entry.name) == normalizeAgentSlashName(commandName)
         }
+    }
+
+    fun withAskimoSkills(entries: List<AgentSlashEntry>, skills: List<SkillDefinition>): List<AgentSlashEntry> {
+        val skillsByName = skills.flatMap { skill ->
+            listOf(skill.name, skill.slug).map { normalizeAgentSlashName(it) to skill }
+        }.toMap()
+        val taggedEntries = entries.map { entry ->
+            val skill = skillsByName[normalizeAgentSlashName(entry.name)]
+            if (skill != null && entry.invocable) {
+                entry.copy(
+                    description = skill.description.ifBlank { entry.description },
+                    source = AgentSlashSource.ASKIMO,
+                    location = skill.absolutePath.parent?.toString(),
+                )
+            } else {
+                entry
+            }
+        }
+        val askimoNames = taggedEntries
+            .filter { it.source == AgentSlashSource.ASKIMO }
+            .mapTo(mutableSetOf()) { normalizeAgentSlashName(it.name) }
+        val missingSkills = skills
+            .filter { skill ->
+                listOf(skill.name, skill.slug).none { normalizeAgentSlashName(it) in askimoNames }
+            }
+            .map { skill ->
+                AgentSlashEntry(
+                    name = skill.slug,
+                    description = skill.description,
+                    source = AgentSlashSource.ASKIMO,
+                    invocable = true,
+                    location = skill.absolutePath.parent?.toString(),
+                )
+            }
+        return taggedEntries + missingSkills
     }
 
     fun errorMessage(input: String): String {

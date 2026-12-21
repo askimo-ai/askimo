@@ -36,6 +36,9 @@ dependencies {
     implementation(libs.commonmark.ext.autolink)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+    implementation(libs.coil.svg)
+    implementation(libs.jsoup)
+    implementation(libs.jsvg)
     implementation(libs.material.kolor)
     // MP3 decoding for OpenAI TTS playback (javax.sound.sampled SPI) — see AudioPlayer.kt
     implementation(libs.mp3spi) {

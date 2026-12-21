@@ -2,7 +2,7 @@ Askimo — Third-Party Software Notices
 This file lists every third-party dependency bundled in Askimo's distributed artifacts (CLI, desktop app) across all modules, deduplicated, along with its license.
 ================================================================================
 
-Total unique dependencies: 322
+Total unique dependencies: 325
 
 * androidx.annotation:annotation-jvm:1.11.0
   URL: https://developer.android.com/jetpack/androidx/releases/annotation#1.11.0
@@ -321,6 +321,10 @@ Total unique dependencies: 322
   URL: https://github.com/virtuald/curvesapi
   License(s): The 3-Clause BSD License
 
+* com.github.weisj:jsvg:2.2.0
+  URL: https://github.com/weisJ/jsvg
+  License(s): MIT License
+
 * com.google.api:api-common:2.45.0
   License(s): Apache License, Version 2.0 OR The 3-Clause BSD License
 
@@ -558,6 +562,14 @@ Total unique dependencies: 322
   License(s): Apache License, Version 2.0
 
 * io.coil-kt.coil3:coil-network-okhttp:3.7.0
+  URL: https://github.com/coil-kt/coil
+  License(s): Apache License, Version 2.0
+
+* io.coil-kt.coil3:coil-svg-jvm:3.7.0
+  URL: https://github.com/coil-kt/coil
+  License(s): Apache License, Version 2.0
+
+* io.coil-kt.coil3:coil-svg:3.7.0
   URL: https://github.com/coil-kt/coil
   License(s): Apache License, Version 2.0
 

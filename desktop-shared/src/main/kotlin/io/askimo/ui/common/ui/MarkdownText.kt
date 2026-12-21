@@ -8,8 +8,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,17 +48,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -75,10 +81,14 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.annotation.ExperimentalCoilApi
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import coil3.svg.SvgDecoder
 import io.askimo.core.executable.RunnableLanguage
 import io.askimo.core.logging.currentFileLogger
 import io.askimo.core.util.JsonUtils.json
@@ -109,6 +119,8 @@ import org.commonmark.node.Emphasis
 import org.commonmark.node.FencedCodeBlock
 import org.commonmark.node.HardLineBreak
 import org.commonmark.node.Heading
+import org.commonmark.node.HtmlBlock
+import org.commonmark.node.HtmlInline
 import org.commonmark.node.Image
 import org.commonmark.node.Link
 import org.commonmark.node.ListItem
@@ -118,14 +130,26 @@ import org.commonmark.node.Paragraph
 import org.commonmark.node.SoftLineBreak
 import org.commonmark.node.StrongEmphasis
 import org.commonmark.parser.Parser
+import org.jsoup.Jsoup
 import java.io.ByteArrayInputStream
 import java.net.URI
+import java.net.URLDecoder
+import java.nio.file.Path
 import java.util.Base64
 import javax.imageio.ImageIO
 import kotlin.time.Duration.Companion.milliseconds
+import coil3.size.Size as CoilSize
 import org.commonmark.node.Text as MarkdownText
+import org.jsoup.nodes.Element as HtmlElement
+import org.jsoup.nodes.Node as HtmlNode
+import org.jsoup.nodes.TextNode as HtmlTextNode
 
 private val log = currentFileLogger()
+
+/** Directory that relative image paths resolve against, e.g. the folder of the markdown file being previewed. */
+private val LocalMarkdownBaseDirectory = staticCompositionLocalOf<Path?> { null }
+
+private val URL_SCHEME = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]*):""")
 
 /**
  * Simple Markdown renderer for Compose.
@@ -136,6 +160,8 @@ private val log = currentFileLogger()
  * @param onLinkClick Called when any link is clicked. When null the default
  *   [LocalUriHandler] is used. Use this to intercept `file://` links and open
  *   them in the in-app viewer instead of the OS file browser.
+ * @param baseDirectory Directory that relative image paths (e.g. `public/logo.svg` in a README) resolve
+ *   against. When null, only absolute image URLs are loaded.
  */
 @Composable
 fun markdownText(
@@ -146,6 +172,7 @@ fun markdownText(
     onRunRequest: ((code: String, language: String) -> Unit)? = null,
     messageId: String? = null,
     onLinkClick: ((url: String) -> Unit)? = null,
+    baseDirectory: Path? = null,
 ) {
     // Re-parse only when content or streaming mode actually changes.
     val document = remember(markdown, isStreaming) {
@@ -161,7 +188,10 @@ fun markdownText(
     }
 
     val contentColor = MaterialTheme.colorScheme.onSurface
-    CompositionLocalProvider(LocalContentColor provides contentColor) {
+    CompositionLocalProvider(
+        LocalContentColor provides contentColor,
+        LocalMarkdownBaseDirectory provides baseDirectory,
+    ) {
         SelectionContainer(modifier = modifier) {
             Column {
                 renderNode(document, viewportTopY, isStreaming, onRunRequest, messageId, onLinkClick)
@@ -413,6 +443,8 @@ private fun renderSingleNode(node: Node, viewportTopY: Float? = null, isStreamin
 
         is TableBlock -> renderTable(node, onLinkClick)
 
+        is HtmlBlock -> renderHtmlBlock(node, onLinkClick)
+
         is Image -> {
             val destination = node.destination
             if (isVideoUrl(destination)) {
@@ -459,6 +491,268 @@ private fun renderParagraph(
             .padding(vertical = Spacing.extraSmall),
     )
 }
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalCoilApi::class)
+@Composable
+private fun renderHtmlBlock(
+    block: HtmlBlock,
+    onLinkClick: ((url: String) -> Unit)? = null,
+) {
+    val context = LocalPlatformContext.current
+    val density = LocalDensity.current.density
+    val imageLoader = remember(context, density) {
+        // Shares the singleton caches. Density makes SVGs loaded at their original size render sharply.
+        SingletonImageLoader.get(context).newBuilder()
+            .components { add(SvgDecoder.Factory(parser = JsvgSvgParser, density = { density })) }
+            .build()
+    }
+    val htmlNodes = remember(block.literal) { parseMarkdownHtml(block.literal) }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        htmlNodes.forEach { node ->
+            renderHtmlBlockNode(node, imageLoader, onLinkClick)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun renderHtmlBlockNode(
+    node: HtmlNode,
+    imageLoader: ImageLoader,
+    onLinkClick: ((url: String) -> Unit)?,
+) {
+    when (node) {
+        is HtmlTextNode -> {
+            val text = normalizeHtmlText(node.wholeText)
+            if (text.isNotBlank()) {
+                Text(text = text, style = AppTextStyles.body)
+            }
+        }
+
+        is HtmlElement -> when {
+            node.tagName() in setOf("script", "style", "iframe", "object", "embed") -> Unit
+
+            node.tagName() == "br" -> Text("\n", style = AppTextStyles.body)
+
+            node.tagName() == "img" -> renderHtmlImage(node, imageLoader)
+
+            node.tagName() == "picture" -> renderHtmlPicture(node, imageLoader)
+
+            node.tagName() == "a" -> renderHtmlInlineNode(node, imageLoader, onLinkClick)
+
+            node.tagName() in setOf("p", "h1", "h2", "h3", "h4", "h5", "h6", "li") -> {
+                val centered = node.attr("align").equals("center", ignoreCase = true) ||
+                    node.attr("style").contains("text-align: center", ignoreCase = true)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.extraSmall),
+                    horizontalArrangement = if (centered) {
+                        Arrangement.spacedBy(Spacing.small, Alignment.CenterHorizontally)
+                    } else {
+                        Arrangement.spacedBy(Spacing.small)
+                    },
+                    verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                ) {
+                    node.childNodes().forEach { child ->
+                        renderHtmlInlineNode(child, imageLoader, onLinkClick)
+                    }
+                }
+            }
+
+            else -> {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    node.childNodes().forEach { child ->
+                        renderHtmlBlockNode(child, imageLoader, onLinkClick)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun renderHtmlInlineNode(
+    node: HtmlNode,
+    imageLoader: ImageLoader,
+    onLinkClick: ((url: String) -> Unit)?,
+) {
+    when (node) {
+        is HtmlTextNode -> {
+            val text = normalizeHtmlText(node.wholeText)
+            if (text.isNotBlank()) {
+                Text(text = text, style = AppTextStyles.body)
+            }
+        }
+
+        is HtmlElement -> when {
+            node.tagName() in setOf("script", "style", "iframe", "object", "embed") -> Unit
+
+            node.tagName() == "br" -> Text("\n", style = AppTextStyles.body)
+
+            node.tagName() == "img" -> renderHtmlImage(node, imageLoader)
+
+            node.tagName() == "picture" -> renderHtmlPicture(node, imageLoader)
+
+            node.tagName() == "a" -> {
+                val href = node.attr("href").takeIf(::isSafeHtmlUrl)
+                val uriHandler = LocalUriHandler.current
+                val linkModifier = if (href != null) {
+                    Modifier
+                        .clickable {
+                            if (href.startsWith("file://") && onLinkClick != null) {
+                                onLinkClick(href)
+                            } else {
+                                uriHandler.openUri(href)
+                            }
+                        }
+                        .pointerHoverIcon(PointerIcon.Hand)
+                } else {
+                    Modifier
+                }
+                Row(modifier = linkModifier) {
+                    node.childNodes().forEach { child ->
+                        renderHtmlInlineNode(child, imageLoader, onLinkClick)
+                    }
+                }
+            }
+
+            node.tagName() in setOf("strong", "b", "em", "i", "code", "span") -> {
+                val style = when (node.tagName()) {
+                    "strong", "b" -> AppTextStyles.body.copy(fontWeight = FontWeight.Bold)
+                    "em", "i" -> AppTextStyles.body.copy(fontStyle = FontStyle.Italic)
+                    "code" -> AppTextStyles.body.copy(fontFamily = LocalCodeFontFamily.current)
+                    else -> AppTextStyles.body
+                }
+                Row {
+                    node.childNodes().forEach { child ->
+                        if (child is HtmlTextNode) {
+                            val text = normalizeHtmlText(child.wholeText)
+                            if (text.isNotBlank()) Text(text = text, style = style)
+                        } else {
+                            renderHtmlInlineNode(child, imageLoader, onLinkClick)
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                Row {
+                    node.childNodes().forEach { child ->
+                        renderHtmlInlineNode(child, imageLoader, onLinkClick)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Renders the `<picture>` candidate a browser would pick for the current theme, using its `<img>` for size and alt. */
+@Composable
+private fun renderHtmlPicture(picture: HtmlElement, imageLoader: ImageLoader) {
+    val image = picture.selectFirst("img") ?: return
+    val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    renderHtmlImage(image, imageLoader, source = selectPictureSource(picture, darkTheme) ?: image.attr("src"))
+}
+
+@Composable
+private fun renderHtmlImage(image: HtmlElement, imageLoader: ImageLoader, source: String = image.attr("src")) {
+    val resolvedSource = resolveMarkdownImageSource(source, LocalMarkdownBaseDirectory.current) ?: return
+    val context = LocalPlatformContext.current
+    val width = parseHtmlImageDimension(image.attr("width"))
+    val height = parseHtmlImageDimension(image.attr("height"))
+    val request = remember(resolvedSource, width, height) {
+        ImageRequest.Builder(context)
+            .data(resolvedSource)
+            .crossfade(true)
+            .apply {
+                // Without explicit dimensions, show the image at its natural size (like a browser) instead of
+                // letting Coil scale it to the available layout constraints.
+                if (width == null && height == null) size(CoilSize.ORIGINAL)
+            }
+            .build()
+    }
+    val sizeModifier = when {
+        width != null && height != null -> Modifier.size(width.dp, height.dp)
+        width != null -> Modifier.width(width.dp)
+        height != null -> Modifier.height(height.dp)
+        else -> Modifier
+    }
+
+    AsyncImage(
+        model = request,
+        imageLoader = imageLoader,
+        contentDescription = image.attr("alt").ifBlank { null },
+        contentScale = ContentScale.Fit,
+        modifier = sizeModifier,
+    )
+}
+
+/** Parses an HTML `width`/`height` attribute in CSS pixels, e.g. `120` or `120px`. */
+internal fun parseHtmlImageDimension(value: String): Float? = value.trim().removeSuffix("px").trim().toFloatOrNull()?.takeIf { it > 0f && it.isFinite() }
+
+internal fun parseMarkdownHtml(markdownHtml: String): List<HtmlNode> = Jsoup.parseBodyFragment(markdownHtml).body().childNodes()
+
+private fun normalizeHtmlText(text: String): String = text.replace(Regex("""\s+"""), " ")
+
+private fun isSafeHtmlUrl(url: String): Boolean {
+    val trimmed = url.trim()
+    val scheme = URL_SCHEME.find(trimmed)?.groupValues?.get(1)
+    return scheme == null || scheme.equals("http", ignoreCase = true) ||
+        scheme.equals("https", ignoreCase = true) || scheme.equals("mailto", ignoreCase = true) ||
+        scheme.equals("file", ignoreCase = true)
+}
+
+/**
+ * Returns a URL the image loader can fetch: http(s) and file URLs are kept, protocol-relative URLs use https, and
+ * relative paths resolve against [baseDirectory]. Returns null for other schemes or when a relative path has no base.
+ */
+internal fun resolveMarkdownImageSource(source: String, baseDirectory: Path?): String? {
+    val trimmed = source.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.startsWith("//")) return "https:$trimmed"
+
+    val scheme = URL_SCHEME.find(trimmed)?.groupValues?.get(1)?.lowercase()
+    if (scheme != null) return trimmed.takeIf { scheme in setOf("http", "https", "file") }
+    if (baseDirectory == null) return null
+
+    val path = trimmed.substringBefore('#').substringBefore('?')
+    val decodedPath = runCatching { URLDecoder.decode(path.replace("+", "%2B"), Charsets.UTF_8) }.getOrDefault(path)
+    return runCatching { baseDirectory.resolve(decodedPath).normalize().toUri().toString() }.getOrNull()
+}
+
+private val PICTURE_IMAGE_TYPES = setOf(
+    "image/svg+xml",
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/gif",
+    "image/webp",
+    "image/bmp",
+)
+
+/**
+ * Returns the URL of the first `<source>` in [picture] whose `media` and `type` match, like a browser would pick.
+ * Only `prefers-color-scheme` media queries are evaluated; sources with other queries are skipped.
+ */
+internal fun selectPictureSource(picture: HtmlElement, darkTheme: Boolean): String? = picture.children()
+    .filter { it.tagName() == "source" }
+    .firstOrNull { source ->
+        val type = source.attr("type").trim().lowercase()
+        val media = source.attr("media").lowercase().replace(Regex("""\s+"""), "")
+        val mediaMatches = when {
+            media.isEmpty() || media == "all" || media == "screen" -> true
+            media == "(prefers-color-scheme:dark)" -> darkTheme
+            media == "(prefers-color-scheme:light)" -> !darkTheme
+            else -> false
+        }
+        mediaMatches && (type.isEmpty() || type in PICTURE_IMAGE_TYPES)
+    }
+    ?.attr("srcset")
+    ?.split(',')
+    ?.firstOrNull()
+    ?.trim()
+    ?.substringBefore(' ')
+    ?.takeIf { it.isNotEmpty() }
 
 @Composable
 private fun renderHeading(
@@ -599,6 +893,11 @@ private fun renderListItem(
                 }
 
                 is FencedCodeBlock, is BlockQuote, is TableBlock -> {
+                    flushInline()
+                    renderSingleNode(child, viewportTopY, isStreaming, onRunRequest, messageId, onLinkClick)
+                }
+
+                is HtmlBlock -> {
                     flushInline()
                     renderSingleNode(child, viewportTopY, isStreaming, onRunRequest, messageId, onLinkClick)
                 }
@@ -991,7 +1290,8 @@ private fun renderImage(image: Image) {
                 },
             )
         } else {
-            // Regular URL - use AsyncImage
+            // Regular URL - use AsyncImage. Unresolvable sources keep the previous behaviour of loading as-is.
+            val source = resolveMarkdownImageSource(destination, LocalMarkdownBaseDirectory.current) ?: destination
             Box(
                 modifier = Modifier
                     .wrapContentSize(Alignment.TopStart)
@@ -1000,7 +1300,7 @@ private fun renderImage(image: Image) {
             ) {
                 AsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(destination)
+                        .data(source)
                         .crossfade(true)
                         .build(),
                     contentDescription = image.title ?: extractTextContent(image),
@@ -1009,7 +1309,7 @@ private fun renderImage(image: Image) {
 
                 imageDownloadButton(
                     isVisible = isHovered,
-                    onClick = { coroutineScope.launch { downloadImage(imageUrl = destination) } },
+                    onClick = { coroutineScope.launch { downloadImage(imageUrl = source) } },
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(start = Spacing.extraSmall, bottom = Spacing.extraSmall),
@@ -1435,6 +1735,17 @@ private fun buildInlineContent(
                 }
             }
 
+            is HtmlInline -> {
+                append(
+                    buildHtmlInlineContent(
+                        child.literal,
+                        linkColor,
+                        codeFontFamily,
+                        onLinkClick,
+                    ),
+                )
+            }
+
             is HardLineBreak, is SoftLineBreak -> append("\n")
 
             is Paragraph -> append(buildInlineContent(child, inlineCodeBg, linkColor, codeFontFamily, mathBg, onLinkClick))
@@ -1442,6 +1753,88 @@ private fun buildInlineContent(
             else -> append(buildInlineContent(child, inlineCodeBg, linkColor, codeFontFamily, mathBg, onLinkClick))
         }
         child = child.next
+    }
+}
+
+private fun buildHtmlInlineContent(
+    html: String,
+    linkColor: Color,
+    codeFontFamily: FontFamily,
+    onLinkClick: ((url: String) -> Unit)?,
+): AnnotatedString = buildAnnotatedString {
+    parseMarkdownHtml(html).forEach { node ->
+        appendHtmlInlineNode(node, linkColor, codeFontFamily, onLinkClick)
+    }
+}
+
+private fun AnnotatedString.Builder.appendHtmlInlineNode(
+    node: HtmlNode,
+    linkColor: Color,
+    codeFontFamily: FontFamily,
+    onLinkClick: ((url: String) -> Unit)?,
+) {
+    when (node) {
+        is HtmlTextNode -> append(normalizeHtmlText(node.wholeText))
+
+        is HtmlElement -> when {
+            node.tagName() in setOf("script", "style", "iframe", "object", "embed") -> Unit
+
+            node.tagName() == "br" -> append("\n")
+
+            node.tagName() == "img" -> append(node.attr("alt"))
+
+            node.tagName() == "a" -> {
+                val destination = node.attr("href").takeIf(::isSafeHtmlUrl)
+                if (destination == null) {
+                    node.childNodes().forEach { child ->
+                        appendHtmlInlineNode(child, linkColor, codeFontFamily, onLinkClick)
+                    }
+                } else {
+                    val linkStyle = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)
+                    val styles = TextLinkStyles(style = linkStyle)
+                    val linkContent: AnnotatedString = buildAnnotatedString {
+                        node.childNodes().forEach { child ->
+                            appendHtmlInlineNode(child, linkColor, codeFontFamily, onLinkClick)
+                        }
+                    }
+                    if (destination.startsWith("file://") && onLinkClick != null) {
+                        withLink(
+                            LinkAnnotation.Clickable(
+                                tag = destination,
+                                styles = styles,
+                                linkInteractionListener = { onLinkClick(destination) },
+                            ),
+                        ) {
+                            withStyle(linkStyle) { append(linkContent) }
+                        }
+                    } else {
+                        withLink(LinkAnnotation.Url(destination, styles)) {
+                            withStyle(linkStyle) { append(linkContent) }
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                val style = when (node.tagName()) {
+                    "strong", "b" -> SpanStyle(fontWeight = FontWeight.Bold)
+                    "em", "i" -> SpanStyle(fontStyle = FontStyle.Italic)
+                    "code" -> SpanStyle(fontFamily = codeFontFamily)
+                    else -> null
+                }
+                if (style == null) {
+                    node.childNodes().forEach { child ->
+                        appendHtmlInlineNode(child, linkColor, codeFontFamily, onLinkClick)
+                    }
+                } else {
+                    withStyle(style) {
+                        node.childNodes().forEach { child ->
+                            appendHtmlInlineNode(child, linkColor, codeFontFamily, onLinkClick)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

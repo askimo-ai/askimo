@@ -27,6 +27,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
@@ -69,6 +71,8 @@ internal fun agenticWorkspacePanel(
     LaunchedEffect(workDirRefreshKey) {
         if (workDirRefreshKey > 0 && !isExpanded) onExpandedChange(true)
     }
+    val currentOnPanelWidthChange by rememberUpdatedState(onPanelWidthChange)
+    val currentOnPanelWidthChangeEnd by rememberUpdatedState(onPanelWidthChangeEnd)
 
     val targetWidth = if (isExpanded) panelWidth else 56.dp
     Card(
@@ -139,9 +143,9 @@ internal fun agenticWorkspacePanel(
                             detectDragGestures(
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    onPanelWidthChange(dragAmount.x.toDp())
+                                    currentOnPanelWidthChange(dragAmount.x.toDp())
                                 },
-                                onDragEnd = onPanelWidthChangeEnd,
+                                onDragEnd = { currentOnPanelWidthChangeEnd() },
                             )
                         },
                 )

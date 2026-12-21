@@ -1,0 +1,10 @@
+DROP TABLE IF EXISTS agent_workspace_tabs;
+
+CREATE TABLE IF NOT EXISTS agent_workspace_state (
+    workspace_id TEXT    NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    section      TEXT    NOT NULL,
+    version      INTEGER NOT NULL,
+    state_json   TEXT    NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    PRIMARY KEY (workspace_id, section)
+);

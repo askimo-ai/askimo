@@ -25,6 +25,7 @@ import io.askimo.ui.common.keymap.KeyMapManager.AppShortcut
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.markdownText
 import java.io.File
+import java.nio.file.Path
 
 internal object MarkdownEditor : AgentDocumentEditor {
     override val modes = listOf(AgentDocumentEditorMode.PREVIEW, AgentDocumentEditorMode.EDIT)
@@ -49,6 +50,7 @@ internal object MarkdownEditor : AgentDocumentEditor {
 
             else -> markdownPreview(
                 markdown = document.text,
+                baseDirectory = File(context.path).absoluteFile.parentFile?.toPath(),
                 onOpenSearch = context.onOpenSearch,
                 onAddFileToAgent = context.onAddFileToAgent,
                 canAddFileToAgent = context.canAddFileToAgent,
@@ -67,6 +69,7 @@ internal object MarkdownEditor : AgentDocumentEditor {
 @Composable
 private fun markdownPreview(
     markdown: String,
+    baseDirectory: Path?,
     onOpenSearch: () -> Unit,
     onAddFileToAgent: (() -> Unit)?,
     canAddFileToAgent: Boolean,
@@ -114,6 +117,7 @@ private fun markdownPreview(
                     markdownText(
                         markdown = markdown,
                         modifier = Modifier.fillMaxWidth(),
+                        baseDirectory = baseDirectory,
                     )
                 }
             }

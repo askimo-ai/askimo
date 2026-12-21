@@ -77,6 +77,24 @@ class AgentSlashPickerModelTest {
         assertEquals(AgentSlashSource.AGENT_PROJECT, entries.last().source)
     }
 
+    @Test
+    fun `selects only skills explicitly invoked for a Copilot turn`() {
+        val selected = SkillDefinition(
+            relativePath = "reviews/code-reviewer.md",
+            name = "Code Reviewer",
+            content = "Review",
+            absolutePath = Path.of("/skills/reviews/code-reviewer/SKILL.md"),
+        )
+        val unused = selected.copy(relativePath = "docs/doc-writer.md", name = "Doc Writer")
+
+        assertEquals(
+            listOf(selected),
+            skillsExplicitlyInvoked("/code-reviewer review this", listOf(selected, unused)),
+        )
+        assertTrue(skillsExplicitlyInvoked("Please review this", listOf(selected, unused)).isEmpty())
+        assertTrue(skillsExplicitlyInvoked("/unknown do this", listOf(selected, unused)).isEmpty())
+    }
+
     private fun entry(name: String, description: String, source: AgentSlashSource) = AgentSlashEntry(
         name = name,
         description = description,

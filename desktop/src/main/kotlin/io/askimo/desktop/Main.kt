@@ -37,10 +37,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -55,6 +57,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
@@ -122,6 +125,7 @@ import io.askimo.desktop.shell.navigationSidebar
 import io.askimo.desktop.shell.telemetryPanel
 import io.askimo.desktop.user.userProfileDialog
 import io.askimo.ui.agent.agentsView
+import io.askimo.ui.agent.state.WorkspaceStateStore
 import io.askimo.ui.bookmarks.BookmarksViewModel
 import io.askimo.ui.bookmarks.bookmarksView
 import io.askimo.ui.chat.ChatViewModel
@@ -187,6 +191,8 @@ import io.askimo.ui.shell.globalSearchDialog
 import io.askimo.ui.shell.happinessGateDialog
 import io.askimo.ui.shell.isScreenshotMode
 import io.askimo.ui.shell.keyboardShortcutsDialog
+import io.askimo.ui.shell.navigationSidebarFractionAfterDrag
+import io.askimo.ui.shell.navigationSidebarWidth
 import io.askimo.ui.shell.quickSwitcherDialog
 import io.askimo.ui.shell.rememberAppShellNavigationState
 import io.askimo.ui.shell.rememberFooterSlot
@@ -199,6 +205,7 @@ import io.askimo.ui.shell.systemResourcesDialog
 import io.askimo.ui.shell.toastHost
 import io.askimo.ui.terminal.PendingTerminalCommand
 import io.askimo.ui.terminal.TerminalDirectoryRequest
+import io.askimo.ui.terminal.rememberTerminalPanelState
 import io.askimo.ui.terminal.terminalPanel
 import io.askimo.ui.util.Platform
 import kotlinx.coroutines.Dispatchers
@@ -345,6 +352,7 @@ fun main(args: Array<String>) {
                 } catch (e: Exception) {
                     log.warn("stopProxy() failed while quitting; exiting anyway", e)
                 } finally {
+                    WorkspaceStateStore.flushShared()
                     exitApplication()
                 }
             }
@@ -435,10 +443,13 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
     var showPreferencesClearedDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showSystemDiagnosticsDialog by remember { mutableStateOf(false) }
-    var showTerminalPanel by remember { mutableStateOf(false) }
-    var terminalPanelSize by remember { mutableStateOf(300.dp) } // Default size
+    val terminalPanelState = rememberTerminalPanelState(workspaceViewActive = currentView == View.AGENTS)
     var pendingTerminalCommand by remember { mutableStateOf<PendingTerminalCommand?>(null) }
     var terminalDirectoryRequest by remember { mutableStateOf<TerminalDirectoryRequest?>(null) }
+
+    LaunchedEffect(currentView) {
+        if (currentView != View.AGENTS) terminalDirectoryRequest = null
+    }
     var showStarPromptDialog by remember { mutableStateOf(false) }
     var starPromptOpenedFromMenu by remember { mutableStateOf(false) }
     var showSharePromptDialog by remember { mutableStateOf(false) }
@@ -496,8 +507,8 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
 
     LaunchedEffect(Unit) {
         EventBus.internalEvents.filterIsInstance<RunCodeEvent>().collect { event ->
-            if (!showTerminalPanel) Analytics.track(AnalyticsEvent.TERMINAL_OPENED, mapOf("source" to "run_code"))
-            showTerminalPanel = true
+            if (!terminalPanelState.isOpen) Analytics.track(AnalyticsEvent.TERMINAL_OPENED, mapOf("source" to "run_code"))
+            terminalPanelState.open()
             terminalDirectoryRequest = null
             pendingTerminalCommand = PendingTerminalCommand(
                 code = event.code,
@@ -846,11 +857,15 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
         showOnboardingWizard = true
     }
     val onOpenTerminalMenuAction = {
-        val opening = !showTerminalPanel
-        showTerminalPanel = opening
-        if (!opening) terminalDirectoryRequest = null
-        if (opening) Analytics.track(AnalyticsEvent.TERMINAL_OPENED, mapOf("source" to "toolbar"))
+        if (terminalPanelState.isOpen) {
+            terminalPanelState.close()
+            terminalDirectoryRequest = null
+        } else {
+            terminalPanelState.open()
+            Analytics.track(AnalyticsEvent.TERMINAL_OPENED, mapOf("source" to "toolbar"))
+        }
     }
+    val latestOnOpenTerminalMenuAction by rememberUpdatedState(onOpenTerminalMenuAction)
     val onClearPreferencesMenuAction = {
         showClearPreferencesDialog = true
     }
@@ -924,7 +939,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                 onExportBackup = onExportBackupMenuAction,
                 onImportBackup = onImportBackupMenuAction,
                 onShowGettingStarted = onShowGettingStartedMenuAction,
-                onOpenTerminal = onOpenTerminalMenuAction,
+                onOpenTerminal = { latestOnOpenTerminalMenuAction() },
                 onClearPreferences = onClearPreferencesMenuAction,
                 onTogglePlans = onTogglePlansMenuAction,
                 onToggleAgents = onToggleSkillsMenuAction,
@@ -1181,19 +1196,11 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                 .fillMaxWidth()
                                                 .weight(1f),
                                         ) {
-                                            Row(modifier = Modifier.fillMaxSize()) {
+                                            var shellWidthPx by remember { mutableIntStateOf(0) }
+                                            Row(modifier = Modifier.fillMaxSize().onSizeChanged { shellWidthPx = it.width }) {
                                                 BoxWithConstraints {
-                                                    // Calculate actual sidebar width from fraction
-                                                    // Min 200dp, max 35% of screen width, default ~20%
-                                                    val minSidebarWidth = 200.dp
-                                                    val maxSidebarWidthFraction = 0.35f
-                                                    // Guard: max must never be less than min (happens when
-                                                    // the window is resized smaller than ~571dp wide)
-                                                    val maxSidebarWidth = maxOf(maxWidth * maxSidebarWidthFraction, minSidebarWidth)
-                                                    val calculatedWidth = (maxWidth * sidebarWidthFraction).coerceIn(
-                                                        minSidebarWidth,
-                                                        maxSidebarWidth,
-                                                    )
+                                                    // Expanded width follows the saved fraction, capped only by the main content minimum.
+                                                    val calculatedWidth = navigationSidebarWidth(maxWidth, sidebarWidthFraction)
 
                                                     navigationSidebar(
                                                         isExpanded = effectiveSidebarExpanded,
@@ -1287,50 +1294,46 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
 
                                                 // Draggable divider
                                                 if (effectiveSidebarExpanded) {
-                                                    // Need to recalculate containerWidth for the divider
-                                                    BoxWithConstraints {
-                                                        val containerWidth = maxWidth
-
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .width(8.dp)
-                                                                .fillMaxHeight()
-                                                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                                                .pointerHoverIcon(PointerIcon(Cursor(Cursor.E_RESIZE_CURSOR)))
-                                                                .pointerInput(containerWidth) {
-                                                                    detectDragGestures { change, dragAmount ->
-                                                                        change.consume()
-                                                                        // Calculate new fraction based on drag
-                                                                        val dragWidthDp = (dragAmount.x / density).dp
-                                                                        val newFraction = sidebarWidthFraction + (dragWidthDp / containerWidth)
-                                                                        // Min 10%, max 35%
-                                                                        val coercedFraction = newFraction.coerceIn(0.10f, 0.35f)
-                                                                        sidebarWidthFraction = coercedFraction
-                                                                        // Save preference
-                                                                        ThemePreferences.setMainSidebarWidthFraction(coercedFraction)
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(8.dp)
+                                                            .fillMaxHeight()
+                                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                                            .pointerHoverIcon(PointerIcon(Cursor(Cursor.E_RESIZE_CURSOR)))
+                                                            .pointerInput(Unit) {
+                                                                detectDragGestures { change, dragAmount ->
+                                                                    change.consume()
+                                                                    val shellWidth = shellWidthPx.toDp()
+                                                                    if (shellWidth > 0.dp) {
+                                                                        sidebarWidthFraction = navigationSidebarFractionAfterDrag(
+                                                                            shellWidth = shellWidth,
+                                                                            fraction = sidebarWidthFraction,
+                                                                            delta = dragAmount.x.toDp(),
+                                                                        )
+                                                                        ThemePreferences.setMainSidebarWidthFraction(sidebarWidthFraction)
                                                                     }
-                                                                },
-                                                            contentAlignment = Alignment.Center,
-                                                        ) {
-                                                            Column(
-                                                                modifier = Modifier
-                                                                    .width(2.dp)
-                                                                    .fillMaxHeight(0.1f),
-                                                                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                                                            ) {
-                                                                repeat(3) {
-                                                                    Box(
-                                                                        modifier = Modifier
-                                                                            .size(2.dp)
-                                                                            .background(
-                                                                                AppColors.tertiaryIconColor(),
-                                                                                shape = CircleShape,
-                                                                            ),
-                                                                    )
                                                                 }
+                                                            },
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .width(2.dp)
+                                                                .fillMaxHeight(0.1f),
+                                                            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                                                        ) {
+                                                            repeat(3) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(2.dp)
+                                                                        .background(
+                                                                            AppColors.tertiaryIconColor(),
+                                                                            shape = CircleShape,
+                                                                        ),
+                                                                )
                                                             }
                                                         }
-                                                    } // End BoxWithConstraints for divider
+                                                    }
                                                 }
 
                                                 // Main content - only show when chatViewModel exists
@@ -1378,14 +1381,14 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                         consumeExternalNewConversationRequest =
                                                         appShellNavigationState::consumeNewAgentConversationRequest,
                                                         onOpenTerminal = { directory ->
-                                                            if (!showTerminalPanel) {
+                                                            if (!terminalPanelState.isOpen) {
                                                                 Analytics.track(AnalyticsEvent.TERMINAL_OPENED, mapOf("source" to "workspace"))
                                                             }
                                                             terminalDirectoryRequest = TerminalDirectoryRequest(directory)
-                                                            showTerminalPanel = true
+                                                            terminalPanelState.open()
                                                         },
                                                         onRunInTerminal = { directory, command, title ->
-                                                            if (!showTerminalPanel) {
+                                                            if (!terminalPanelState.isOpen) {
                                                                 Analytics.track(AnalyticsEvent.TERMINAL_OPENED, mapOf("source" to "git_blame"))
                                                             }
                                                             terminalDirectoryRequest = TerminalDirectoryRequest(
@@ -1393,7 +1396,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                                 initialCommand = command,
                                                                 title = title,
                                                             )
-                                                            showTerminalPanel = true
+                                                            terminalPanelState.open()
                                                         },
                                                         onNavigateToSkillsSettings = {
                                                             settingsSection = SettingsSection.SKILLS
@@ -1472,6 +1475,23 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                 } // End of if-else (Settings OR Chat/Sessions)
                             } // End of Row (Stack body)
 
+                            // Terminal Panel - above the footer
+                            if (terminalPanelState.isOpen) {
+                                terminalPanel(
+                                    state = terminalPanelState,
+                                    onClose = {
+                                        terminalPanelState.close()
+                                        terminalDirectoryRequest = null
+                                    },
+                                    pendingCommand = pendingTerminalCommand,
+                                    onPendingCommandConsumed = { requestId ->
+                                        if (pendingTerminalCommand?.id == requestId) pendingTerminalCommand = null
+                                    },
+                                    openDirectoryRequest = terminalDirectoryRequest.takeIf { currentView == View.AGENTS },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+
                             // Footer - Always visible at bottom
                             footerBar(
                                 onShowUpdateDetails = {
@@ -1481,24 +1501,6 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                     settingsViewModel.openAddProviderWizard()
                                 },
                             )
-
-                            // Terminal Panel - BOTTOM position
-                            if (showTerminalPanel) {
-                                terminalPanel(
-                                    onClose = {
-                                        showTerminalPanel = false
-                                        terminalDirectoryRequest = null
-                                    },
-                                    panelHeight = terminalPanelSize,
-                                    onHeightChange = { newSize -> terminalPanelSize = newSize },
-                                    pendingCommand = pendingTerminalCommand,
-                                    onPendingCommandConsumed = { requestId ->
-                                        if (pendingTerminalCommand?.id == requestId) pendingTerminalCommand = null
-                                    },
-                                    openDirectoryRequest = terminalDirectoryRequest,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
                         } // End of main Column
                         toastHost()
                     } // End appBackground

@@ -24,6 +24,7 @@ import io.askimo.core.agent.AgentWarning
 import io.askimo.core.agent.ExternalAgent
 import io.askimo.core.agent.ExternalAgentLoader
 import io.askimo.core.agent.domain.AgentAttachment
+import io.askimo.core.agent.domain.AgentKind
 import io.askimo.core.agent.domain.AgentRunRecord
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.Workspace
@@ -909,7 +910,11 @@ internal class AgentRunViewModel(
     ) {
         val resumeSessionId = if (isNewConversation) null else activeAgentSessionId
         val agentInput = AgentAttachmentPrompt.compose(input, attachments)
-        val turnSkills = skills
+        val turnSkills = if (agent.kind == AgentKind.COPILOT) {
+            skillsExplicitlyInvoked(input, skills)
+        } else {
+            skills
+        }
         // Built per-agent (not once for all agents): for agents with native skill discovery
         // (e.g. Claude Code) this collapses to a one-line instruction, since materializeSkill
         // below already makes every skill discoverable via the agent's own Skill tool, right

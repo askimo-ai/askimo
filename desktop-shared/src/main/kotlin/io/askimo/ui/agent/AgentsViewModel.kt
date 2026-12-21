@@ -15,6 +15,7 @@ import io.askimo.core.db.DatabaseManager
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.AgentRunCompletedEvent
 import io.askimo.core.event.internal.AgentRunTitleUpdatedEvent
+import io.askimo.ui.agent.state.ActiveWorkspace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterIsInstance
@@ -61,7 +62,9 @@ internal class AgentsViewModel(
 
     private fun resolveWorkspace() {
         scope.launch {
-            workspace = withContext(Dispatchers.IO) { workspaceService.resolveCurrent() }
+            val resolved = withContext(Dispatchers.IO) { workspaceService.resolveCurrent() }
+            workspace = resolved
+            ActiveWorkspace.update(resolved)
             refreshHistory()
         }
     }
@@ -115,7 +118,9 @@ internal class AgentsViewModel(
     fun selectWorkspace(dir: File) {
         // Old ViewModel stays cached so in-flight runs complete. Manager evicts inactive
         // ViewModels when capacity is reached.
-        workspace = workspaceService.select(dir)
+        val selected = workspaceService.select(dir)
+        workspace = selected
+        ActiveWorkspace.update(selected)
         historyRefreshKey++
         refreshHistory()
     }

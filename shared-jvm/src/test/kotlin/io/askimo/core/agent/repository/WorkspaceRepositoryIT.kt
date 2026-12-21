@@ -36,7 +36,7 @@ class WorkspaceRepositoryIT {
         private lateinit var databaseManager: DatabaseManager
         private lateinit var repository: WorkspaceRepository
         private lateinit var historyRepository: AgentRunHistoryRepository
-        private lateinit var tabRepository: AgentWorkspaceTabRepository
+        private lateinit var stateRepository: AgentWorkspaceStateRepository
 
         @JvmStatic
         @BeforeAll
@@ -47,7 +47,7 @@ class WorkspaceRepositoryIT {
 
             repository = databaseManager.getWorkspaceRepository()
             historyRepository = databaseManager.getAgentRunHistoryRepository()
-            tabRepository = databaseManager.getAgentWorkspaceTabRepository()
+            stateRepository = databaseManager.getAgentWorkspaceStateRepository()
         }
 
         @JvmStatic
@@ -265,17 +265,33 @@ class WorkspaceRepositoryIT {
     }
 
     @Test
-    fun `should cascade delete workspace tab state`(@TempDir dir: Path) {
-        val workspace = track(repository.upsertByPath(dir.resolve("workspace-with-tabs").toFile().apply { mkdirs() }))
-        val tabState = """{"paths":["/tmp/file.txt"],"activePath":"/tmp/file.txt","recentPaths":["/tmp/file.txt"],"closedPaths":[]}"""
-        tabRepository.saveState(workspace.id, tabState)
+    fun `should store workspace state sections independently`(@TempDir dir: Path) {
+        val workspace = track(repository.upsertByPath(dir.resolve("workspace-sections").toFile().apply { mkdirs() }))
 
-        assertEquals(tabState, tabRepository.findStateByWorkspaceId(workspace.id))
+        stateRepository.save(workspace.id, "editor.tabs", 1, """{"paths":[]}""")
+        stateRepository.save(workspace.id, "terminal", 2, """{"tabs":[]}""")
+        stateRepository.save(workspace.id, "terminal", 3, """{"tabs":["a"]}""")
+
+        assertEquals(StoredWorkspaceSection(1, """{"paths":[]}"""), stateRepository.find(workspace.id, "editor.tabs"))
+        assertEquals(StoredWorkspaceSection(3, """{"tabs":["a"]}"""), stateRepository.find(workspace.id, "terminal"))
+
+        stateRepository.delete(workspace.id, "terminal")
+
+        assertNull(stateRepository.find(workspace.id, "terminal"))
+        assertNotNull(stateRepository.find(workspace.id, "editor.tabs"))
+    }
+
+    @Test
+    fun `should cascade delete workspace state`(@TempDir dir: Path) {
+        val workspace = track(repository.upsertByPath(dir.resolve("workspace-with-tabs").toFile().apply { mkdirs() }))
+        stateRepository.save(workspace.id, "editor.tabs", 1, """{"paths":[]}""")
+        stateRepository.save(workspace.id, "terminal", 1, """{"tabs":[]}""")
 
         repository.deleteWithHistory(workspace.id)
         createdIds.remove(workspace.id)
 
-        assertNull(tabRepository.findStateByWorkspaceId(workspace.id))
+        assertNull(stateRepository.find(workspace.id, "editor.tabs"))
+        assertNull(stateRepository.find(workspace.id, "terminal"))
     }
 
     @Test

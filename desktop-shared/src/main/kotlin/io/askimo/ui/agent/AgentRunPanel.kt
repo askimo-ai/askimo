@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -141,7 +142,7 @@ private fun agentRunPanelHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(AppColors.sidebarSurfaceColor())
+            .background(AppColors.contentSurfaceColor())
             .padding(start = Spacing.small, end = Spacing.extraSmall, top = Spacing.extraSmall, bottom = Spacing.extraSmall),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
@@ -284,6 +285,8 @@ private fun agentRunPanelResizeHandle(
     onDrag: (Dp) -> Unit,
     onDragEnd: () -> Unit,
 ) {
+    val currentOnDrag by rememberUpdatedState(onDrag)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
     Box(
         modifier = Modifier
             .width(4.dp)
@@ -294,9 +297,9 @@ private fun agentRunPanelResizeHandle(
                 detectDragGestures(
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        onDrag(dragAmount.x.toDp())
+                        currentOnDrag(dragAmount.x.toDp())
                     },
-                    onDragEnd = onDragEnd,
+                    onDragEnd = { currentOnDragEnd() },
                 )
             },
         contentAlignment = Alignment.Center,
