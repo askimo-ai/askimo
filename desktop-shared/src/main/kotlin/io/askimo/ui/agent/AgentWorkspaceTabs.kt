@@ -167,3 +167,13 @@ internal data class AgentWorkspaceTabs(
         const val MAX_CLOSED_PATHS = 20
     }
 }
+
+internal fun workspaceFileFor(workDir: File, path: String): File? = runCatching {
+    val root = workDir.canonicalFile.toPath()
+    val target = File(path).canonicalFile.toPath()
+    if (target.startsWith(root) && Files.isRegularFile(target)) {
+        workDir.toPath().resolve(root.relativize(target)).toFile()
+    } else {
+        null
+    }
+}.getOrNull()

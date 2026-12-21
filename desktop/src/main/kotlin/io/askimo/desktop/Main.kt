@@ -85,6 +85,7 @@ import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.ChatCompletedEvent
 import io.askimo.core.event.internal.LanguageDirectiveChangedEvent
 import io.askimo.core.event.internal.NavigateToProviderSettingsEvent
+import io.askimo.core.event.internal.OpenFileInEditorEvent
 import io.askimo.core.event.internal.RunCodeEvent
 import io.askimo.core.event.system.InvalidateCacheEvent
 import io.askimo.core.i18n.LocalizationManager
@@ -502,6 +503,14 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                 code = event.code,
                 couldExecute = event.couldExecute,
             )
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        EventBus.internalEvents.filterIsInstance<OpenFileInEditorEvent>().collect { event ->
+            if (currentView != View.AGENTS) {
+                Platform.openWithDefaultApp(File(event.filePath))
+            }
         }
     }
 
