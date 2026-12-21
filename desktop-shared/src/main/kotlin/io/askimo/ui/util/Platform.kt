@@ -88,4 +88,21 @@ object Platform {
             log.error("Failed to open in file manager: ${file.absolutePath}", e)
         }
     }
+
+    /**
+     * Opens a file with its default application, or reveals it in the file manager if no
+     * application is available.
+     */
+    fun openWithDefaultApp(file: File) {
+        if (file.isDirectory || !Desktop.isDesktopSupported()) {
+            openInFileManager(file)
+            return
+        }
+        try {
+            Desktop.getDesktop().open(file)
+        } catch (e: Exception) {
+            log.warn("No default application for ${file.absolutePath}; revealing in file manager", e)
+            openInFileManager(file)
+        }
+    }
 }

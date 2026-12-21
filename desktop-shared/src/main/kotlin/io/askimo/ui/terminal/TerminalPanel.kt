@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.jediterm.terminal.TerminalColor
+import com.jediterm.terminal.HyperlinkStyle
+import com.jediterm.terminal.TextStyle
 import com.jediterm.terminal.TtyConnector
 import com.jediterm.terminal.ui.JediTermWidget
 import com.jediterm.terminal.ui.settings.DefaultSettingsProvider
@@ -608,6 +610,8 @@ private fun createTerminalWidget(
     workDir: String,
 ): JediTermWidget {
     val settingsProvider = object : DefaultSettingsProvider() {
+        private val hyperlinkColor = com.jediterm.core.Color(0x56, 0xA8, 0xFF)
+
         override fun getDefaultBackground(): TerminalColor = TerminalColor {
             com.jediterm.core.Color(backgroundColor.red, backgroundColor.green, backgroundColor.blue)
         }
@@ -615,6 +619,10 @@ private fun createTerminalWidget(
         override fun getDefaultForeground(): TerminalColor = TerminalColor {
             com.jediterm.core.Color(foregroundColor.red, foregroundColor.green, foregroundColor.blue)
         }
+
+        override fun getHyperlinkColor(): TextStyle = TextStyle(TerminalColor { hyperlinkColor }, null)
+
+        override fun getHyperlinkHighlightingMode(): HyperlinkStyle.HighlightMode = HyperlinkStyle.HighlightMode.HOVER
 
         // Enable antialiasing for better text rendering
         override fun useAntialiasing(): Boolean = true
@@ -635,6 +643,7 @@ private fun createTerminalWidget(
     return JediTermWidget(settingsProvider).apply {
         val ttyConnector = createTtyConnector(workDir)
         this.ttyConnector = ttyConnector
+        addHyperlinkFilter(TerminalLinkFilter(File(workDir), ttyConnector.pid))
 
         // Force initial size to prevent buffer errors
         // This ensures the terminal buffer is properly initialized before rendering
@@ -740,7 +749,7 @@ private fun applyThemeToScrollBar(panel: JComponent, bgColor: Color, fgColor: Co
  * Creates a PTY connector for the terminal.
  * Automatically detects the shell based on the operating system.
  */
-private fun createTtyConnector(workDir: String): TtyConnector {
+private fun createTtyConnector(workDir: String): PtyTtyConnector {
     val shell = getShellCommand()
 
     val envs = mutableMapOf<String, String>()
@@ -847,6 +856,7 @@ private fun terminalTitle(request: TerminalDirectoryRequest): String = request.t
  * Wrapper for PtyProcess to implement TtyConnector interface.
  */
 private class PtyTtyConnector(private val process: PtyProcess) : TtyConnector {
+    val pid: Long? get() = runCatching { process.pid() }.getOrNull()
 
     override fun read(buf: CharArray, offset: Int, length: Int): Int {
         val bytes = ByteArray(length)

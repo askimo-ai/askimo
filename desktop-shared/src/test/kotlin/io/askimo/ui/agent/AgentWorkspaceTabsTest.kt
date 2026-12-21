@@ -6,12 +6,27 @@ package io.askimo.ui.agent
 
 import io.askimo.core.db.DatabaseManager
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 
 class AgentWorkspaceTabsTest {
+
+    @Test
+    fun `workspace file lookup accepts files inside the workspace only`(@org.junit.jupiter.api.io.TempDir tempDir: Path) {
+        val workDir = tempDir.resolve("workspace").toFile().apply { mkdirs() }
+        val file = File(workDir, "src/Main.kt").apply {
+            parentFile.mkdirs()
+            writeText("")
+        }
+        val outside = tempDir.resolve("Outside.kt").toFile().apply { writeText("") }
+
+        assertEquals(file, workspaceFileFor(workDir, File(workDir, "src/../src/Main.kt").path))
+        assertNull(workspaceFileFor(workDir, outside.path))
+        assertNull(workspaceFileFor(workDir, File(workDir, "src").path))
+    }
 
     @Test
     fun `opening an existing path selects it instead of creating a duplicate`() {

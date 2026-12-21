@@ -55,6 +55,8 @@ import io.askimo.core.agent.domain.AgentAttachment
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.agent.repository.SkillRepository
+import io.askimo.core.event.EventBus
+import io.askimo.core.event.internal.OpenFileInEditorEvent
 import io.askimo.core.vcs.WorkspaceVcsStatus
 import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.preferences.ApplicationPreferences
@@ -63,7 +65,9 @@ import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.focusRequesterAutoFocus
 import io.askimo.ui.shell.appShellHeaderHeight
 import io.askimo.ui.shell.provideFooterContent
+import io.askimo.ui.util.Platform
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -149,6 +153,21 @@ fun agentsView(
         fun updateTabs(updated: AgentWorkspaceTabs) {
             tabs = updated
             AgentWorkspaceTabSessions.set(currentWorkspace.id, currentWorkspace.path, updated)
+        }
+        LaunchedEffect(currentWorkspace.id, workDir) {
+            EventBus.internalEvents
+                .filterIsInstance<OpenFileInEditorEvent>()
+                .collect { event ->
+                    val workspaceFile = withContext(Dispatchers.IO) {
+                        workspaceFileFor(workDir, event.filePath)
+                    }
+                    if (workspaceFile != null) {
+                        val currentTabs = AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path)
+                        updateTabs(currentTabs.open(workspaceFile))
+                    } else {
+                        Platform.openWithDefaultApp(File(event.filePath))
+                    }
+                }
         }
         var newConversationRequestKey by remember(currentWorkspace.id, runViewModel) {
             mutableIntStateOf(runViewModel.lastHandledConversationRequestKey)
