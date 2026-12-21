@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -422,6 +423,7 @@ internal fun agentAttachmentChips(
         verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
     ) {
         if (activeAttachment != null) {
+            val isSelected = isActiveAttachmentSelected
             themedTooltip(text = activeAttachment.displayPath) {
                 Surface(
                     shape = MaterialTheme.shapes.small,
@@ -432,25 +434,27 @@ internal fun agentAttachmentChips(
                         .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+                        modifier = Modifier
+                            .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall)
+                            .alpha(if (isSelected) 1f else 0.45f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                     ) {
                         Icon(
-                            imageVector = if (isActiveAttachmentSelected) {
+                            imageVector = if (isSelected) {
                                 Icons.Default.CheckBox
                             } else {
                                 Icons.Default.CheckBoxOutlineBlank
                             },
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
-                            tint = AppColors.secondaryIconColor(),
+                            tint = if (isSelected) MaterialTheme.colorScheme.primary else AppColors.secondaryIconColor(),
                         )
                         fileTypeIcon(fileName = activeAttachment.fileName, size = 14.dp)
                         Text(
                             text = activeAttachment.displayName,
                             style = AppTextStyles.caption,
-                            color = AppTextStyles.secondaryContent,
+                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else AppTextStyles.secondaryContent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.widthIn(max = 220.dp),
