@@ -460,7 +460,17 @@ internal fun agentAttachmentChips(
             }
         }
         attachments.forEach { attachment ->
-            themedTooltip(text = attachment.displayPath) {
+            val name = if (attachment.isPatch) {
+                stringResource("agents.attach.patch.label", attachment.fileName)
+            } else {
+                attachment.displayName
+            }
+            val path = if (attachment.isPatch) {
+                stringResource("agents.attach.patch.tooltip", attachment.relativePath)
+            } else {
+                attachment.displayPath
+            }
+            themedTooltip(text = path) {
                 Surface(
                     shape = MaterialTheme.shapes.small,
                     color = AppColors.surfaceColor(AppColors.Elevation.RAISED),
@@ -473,7 +483,7 @@ internal fun agentAttachmentChips(
                     ) {
                         fileTypeIcon(fileName = attachment.fileName, size = 14.dp)
                         Text(
-                            text = attachment.displayName,
+                            text = name,
                             style = AppTextStyles.caption,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

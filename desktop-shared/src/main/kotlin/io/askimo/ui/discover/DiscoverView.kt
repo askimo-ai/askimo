@@ -521,7 +521,7 @@ fun tokenUsageCustomDateDialog(
                     Text(
                         text = stringResource("discover.tokens.custom.from"),
                         modifier = Modifier.padding(start = Spacing.extraLarge, end = Spacing.medium, bottom = Spacing.medium),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = AppTextStyles.groupTitle,
                     )
                 },
                 showModeToggle = true,
@@ -565,7 +565,7 @@ fun tokenUsageCustomDateDialog(
                     Text(
                         text = stringResource("discover.tokens.custom.to"),
                         modifier = Modifier.padding(start = Spacing.extraLarge, end = Spacing.medium, bottom = Spacing.medium),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = AppTextStyles.groupTitle,
                     )
                 },
                 showModeToggle = true,

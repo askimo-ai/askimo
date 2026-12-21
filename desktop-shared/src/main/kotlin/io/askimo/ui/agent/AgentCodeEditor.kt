@@ -165,6 +165,10 @@ internal fun agentCodeEditor(
     onToggleGitBlame: (() -> Unit)? = null,
     onOpenGitCommit: (NioPath, String) -> Unit = { _, _ -> },
     onShowGitHistory: (() -> Unit)? = null,
+    onCompareWithHead: (() -> Unit)? = null,
+    onRevertToHead: (() -> Unit)? = null,
+    onAddDiffToAgent: (() -> Unit)? = null,
+    canAddDiffToAgent: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val document by session.state.collectAsState()
@@ -201,6 +205,10 @@ internal fun agentCodeEditor(
             onToggleGitBlame = onToggleGitBlame,
             onOpenGitCommit = onOpenGitCommit,
             onShowGitHistory = onShowGitHistory,
+            onCompareWithHead = onCompareWithHead,
+            onRevertToHead = onRevertToHead,
+            onAddDiffToAgent = onAddDiffToAgent,
+            canAddDiffToAgent = canAddDiffToAgent,
             modifier = modifier,
         )
     }
@@ -307,6 +315,10 @@ private fun editableDocument(
     onToggleGitBlame: (() -> Unit)?,
     onOpenGitCommit: (NioPath, String) -> Unit,
     onShowGitHistory: (() -> Unit)?,
+    onCompareWithHead: (() -> Unit)?,
+    onRevertToHead: (() -> Unit)?,
+    onAddDiffToAgent: (() -> Unit)?,
+    canAddDiffToAgent: Boolean,
     modifier: Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -357,6 +369,10 @@ private fun editableDocument(
         onShowGitHistory = onShowGitHistory,
         gitBlameEnabled = gitBlameEnabled,
         onToggleGitBlame = onToggleGitBlame,
+        onCompareWithHead = onCompareWithHead,
+        onRevertToHead = onRevertToHead,
+        onAddDiffToAgent = onAddDiffToAgent,
+        canAddDiffToAgent = canAddDiffToAgent,
     )
 
     fun addSelectionToAgent(): Boolean {
@@ -765,7 +781,7 @@ private fun editableDocument(
         }
 
         val contentColor = AppColors.codeBlockContentColor()
-        val editorTextStyle = AppTextStyles.body.copy(fontFamily = codeFontFamily, color = contentColor)
+        val editorTextStyle = AppTextStyles.editor.copy(color = contentColor)
         val lineNumberColor = contentColor.copy(alpha = 0.4f)
         val activeLineNumberColor = contentColor.copy(alpha = 0.85f)
         val dividerColor = contentColor.copy(alpha = 0.15f)
@@ -805,8 +821,8 @@ private fun editableDocument(
             null -> if (gitBlameEnabled) stringResource("agents.editor.gitBlame.loading") else null
             else -> null
         }
-        val lineNumberStyle = AppTextStyles.body.copy(fontFamily = codeFontFamily)
-        val blameTextStyle = AppTextStyles.caption.copy(fontFamily = codeFontFamily)
+        val lineNumberStyle = AppTextStyles.editor
+        val blameTextStyle = AppTextStyles.codeStyle(AppTextStyles.caption)
         val blameTextColor = MaterialTheme.colorScheme.onSurfaceVariant
         val uncommittedBlameLabel = stringResource("agents.editor.gitBlame.uncommitted")
         val blameDisplayTexts = remember(blameLines, uncommittedBlameLabel) {

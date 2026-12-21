@@ -203,7 +203,7 @@ fun userProfileDialog(
                             .ifBlank { "?" }
                         Text(
                             text = initials,
-                            style = MaterialTheme.typography.headlineLarge,
+                            style = AppTextStyles.avatarInitialsLarge,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
                     }

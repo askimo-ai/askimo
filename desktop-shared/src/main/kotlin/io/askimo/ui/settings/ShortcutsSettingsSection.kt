@@ -49,7 +49,6 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
@@ -207,8 +206,7 @@ fun keyboardShortcutsList(
                         ) {
                             Text(
                                 text = "${shortcuts.size}",
-                                style = AppTextStyles.hint,
-                                fontFamily = FontFamily.Monospace,
+                                style = AppTextStyles.code,
                                 modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.micro),
                             )
                         }
@@ -301,8 +299,7 @@ private fun keyChip(key: String) {
     ) {
         Text(
             text = key,
-            style = AppTextStyles.bodySecondary,
-            fontFamily = FontFamily.Monospace,
+            style = AppTextStyles.codeStyle(AppTextStyles.bodySecondary),
             modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
         )
     }

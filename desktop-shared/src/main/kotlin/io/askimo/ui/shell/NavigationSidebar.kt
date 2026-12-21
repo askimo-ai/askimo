@@ -2022,7 +2022,7 @@ private fun navigationItemLabelWithMenu(
 fun sidebarUserAvatar(
     profile: UserProfile?,
     avatarImage: ImageBitmap?,
-    textStyle: TextStyle = MaterialTheme.typography.titleMedium,
+    textStyle: TextStyle = AppTextStyles.avatarInitials,
 ) {
     if (avatarImage != null) {
         Image(

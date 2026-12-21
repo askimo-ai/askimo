@@ -5,8 +5,10 @@
 package io.askimo.core.vcs.diff
 
 import com.github.difflib.DiffUtils
+import com.github.difflib.UnifiedDiffUtils
 import com.github.difflib.algorithm.DiffAlgorithmListener
 import com.github.difflib.patch.DeltaType
+import com.github.difflib.patch.Patch
 
 enum class LineChangeType {
     ADDED,
@@ -25,10 +27,17 @@ data class LineChange(
     val endLine: Int,
 )
 
+data class UnifiedLineDiff(
+    val changes: List<LineChange>,
+    val patch: String,
+)
+
 /** Adapts java-diff-utils' Myers diff into the editor's simple gutter-marker model. */
 object LineDiff {
     const val DEFAULT_MAX_LINES = 20_000
     const val DEFAULT_MAX_EDITS = 2_000
+    const val DEFAULT_MAX_PATCH_CHARS = 200_000
+    private const val UNIFIED_CONTEXT_LINES = 3
 
     /**
      * Changes that turn [baseline] into [current], or null when either input exceeds [maxLines].
@@ -75,18 +84,41 @@ object LineDiff {
             return null
         }
 
-        return patch.deltas.map { delta ->
-            val start = prefix + delta.target.position
-            val end = start + delta.target.lines.size
-            val type = when (delta.type) {
-                DeltaType.INSERT -> LineChangeType.ADDED
-                DeltaType.CHANGE -> LineChangeType.MODIFIED
-                DeltaType.DELETE -> LineChangeType.DELETED
-                DeltaType.EQUAL -> error("DiffUtils does not include equal deltas")
-                null -> error("DiffUtils returned a delta without a type")
-            }
-            LineChange(type, start, end)
+        return lineChanges(patch, prefix)
+    }
+
+    /**
+     * Builds a unified patch and its line changes, or null when the input exceeds configured
+     * limits. File names are display labels, not paths used to access files.
+     */
+    fun computeUnified(
+        baseline: String,
+        current: String,
+        oldFileName: String,
+        newFileName: String = oldFileName,
+        maxLines: Int = DEFAULT_MAX_LINES,
+        maxPatchChars: Int = DEFAULT_MAX_PATCH_CHARS,
+    ): UnifiedLineDiff? {
+        val oldLines = splitLines(baseline)
+        val newLines = splitLines(current)
+        if (oldLines.size > maxLines || newLines.size > maxLines) return null
+        if (oldLines == newLines) return UnifiedLineDiff(emptyList(), "")
+
+        val patch = try {
+            DiffUtils.diff(oldLines, newLines, editLimitListener())
+        } catch (_: DiffLimitExceeded) {
+            return null
         }
+        val unifiedPatch = UnifiedDiffUtils.generateUnifiedDiff(
+            oldFileName.lineSafe(),
+            newFileName.lineSafe(),
+            oldLines,
+            patch,
+            UNIFIED_CONTEXT_LINES,
+        ).joinToString("\n", postfix = "\n")
+        if (unifiedPatch.length > maxPatchChars) return null
+
+        return UnifiedLineDiff(lineChanges(patch), unifiedPatch)
     }
 
     /** Every existing line in [text] is added when there is no committed version. */
@@ -100,6 +132,34 @@ object LineDiff {
         val lines = text.split('\n').map { it.removeSuffix("\r") }
         return if (text.endsWith('\n')) lines.dropLast(1) else lines
     }
+
+    private fun editLimitListener() = object : DiffAlgorithmListener {
+        override fun diffStart() = Unit
+
+        override fun diffStep(steps: Int, totalSteps: Int) {
+            if (steps > DEFAULT_MAX_EDITS) throw DiffLimitExceeded()
+        }
+
+        override fun diffEnd() = Unit
+    }
+
+    private fun lineChanges(
+        patch: Patch<String>,
+        lineOffset: Int = 0,
+    ): List<LineChange> = patch.deltas.map { delta ->
+        val start = lineOffset + delta.target.position
+        val end = start + delta.target.lines.size
+        val type = when (delta.type) {
+            DeltaType.INSERT -> LineChangeType.ADDED
+            DeltaType.CHANGE -> LineChangeType.MODIFIED
+            DeltaType.DELETE -> LineChangeType.DELETED
+            DeltaType.EQUAL -> error("DiffUtils does not include equal deltas")
+            null -> error("DiffUtils returned a delta without a type")
+        }
+        LineChange(type, start, end)
+    }
+
+    private fun String.lineSafe(): String = replace('\n', '_').replace('\r', '_')
 
     private class DiffLimitExceeded : RuntimeException(null, null, false, false)
 }

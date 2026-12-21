@@ -38,9 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.askimo.ui.common.i18n.stringResource
@@ -130,9 +128,7 @@ fun fileViewerDialog(
                                 .fillMaxWidth()
                                 .padding(Spacing.large)
                                 .verticalScroll(scrollState),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp,
+                            style = AppTextStyles.editor,
                         )
                     }
 

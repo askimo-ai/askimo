@@ -53,6 +53,10 @@ internal data class AgentDocumentEditorContext(
     val onToggleGitBlame: (() -> Unit)? = null,
     val onOpenGitCommit: (Path, String) -> Unit = { _, _ -> },
     val onShowGitHistory: (() -> Unit)? = null,
+    val onCompareWithHead: (() -> Unit)? = null,
+    val onRevertToHead: (() -> Unit)? = null,
+    val onAddDiffToAgent: (() -> Unit)? = null,
+    val canAddDiffToAgent: Boolean = true,
 )
 
 internal interface AgentDocumentEditor {
@@ -78,6 +82,10 @@ internal fun rememberAgentFileContextMenuItems(
     onShowGitHistory: (() -> Unit)? = null,
     gitBlameEnabled: Boolean = false,
     onToggleGitBlame: (() -> Unit)? = null,
+    onCompareWithHead: (() -> Unit)? = null,
+    onRevertToHead: (() -> Unit)? = null,
+    onAddDiffToAgent: (() -> Unit)? = null,
+    canAddDiffToAgent: Boolean = true,
 ): () -> List<ContextMenuItem> {
     val addFileLabel = stringResource("agents.attach.file.add")
     val openTerminalLabel = stringResource("agents.view.workspace.open.terminal")
@@ -85,11 +93,18 @@ internal fun rememberAgentFileContextMenuItems(
     val annotateBlameLabel = stringResource("agents.editor.gitBlame.annotate")
     val hideBlameLabel = stringResource("agents.editor.gitBlame.hide")
     val showHistoryLabel = stringResource("agents.editor.gitHistory.show")
+    val compareWithHeadLabel = stringResource("agents.editor.gitDiff.compare")
+    val revertToHeadLabel = stringResource("agents.editor.gitDiff.revert")
+    val addDiffToAgentLabel = stringResource("agents.editor.gitDiff.addToAgent")
     val currentOnAddFileToAgent by rememberUpdatedState(onAddFileToAgent)
     val currentOnOpenTerminal by rememberUpdatedState(onOpenTerminal)
     val currentOnShowGitHistory by rememberUpdatedState(onShowGitHistory)
     val currentOnToggleGitBlame by rememberUpdatedState(onToggleGitBlame)
     val currentGitBlameEnabled by rememberUpdatedState(gitBlameEnabled)
+    val currentOnCompareWithHead by rememberUpdatedState(onCompareWithHead)
+    val currentOnRevertToHead by rememberUpdatedState(onRevertToHead)
+    val currentOnAddDiffToAgent by rememberUpdatedState(onAddDiffToAgent)
+    val currentCanAddDiffToAgent by rememberUpdatedState(canAddDiffToAgent)
     return remember(
         addFileLabel,
         openTerminalLabel,
@@ -97,6 +112,9 @@ internal fun rememberAgentFileContextMenuItems(
         annotateBlameLabel,
         hideBlameLabel,
         showHistoryLabel,
+        compareWithHeadLabel,
+        revertToHeadLabel,
+        addDiffToAgentLabel,
     ) {
         {
             buildList {
@@ -122,6 +140,34 @@ internal fun rememberAgentFileContextMenuItems(
                     )
                 }
                 val gitItems = buildList {
+                    currentOnCompareWithHead?.let { onClick ->
+                        add(
+                            AppContextMenuItem(
+                                label = compareWithHeadLabel,
+                                icon = Icons.Default.Visibility,
+                                onClick = onClick,
+                            ),
+                        )
+                    }
+                    currentOnRevertToHead?.let { onClick ->
+                        add(
+                            AppContextMenuItem(
+                                label = revertToHeadLabel,
+                                icon = Icons.Default.History,
+                                onClick = onClick,
+                            ),
+                        )
+                    }
+                    currentOnAddDiffToAgent?.let { onClick ->
+                        add(
+                            AppContextMenuItem(
+                                label = addDiffToAgentLabel,
+                                icon = Icons.Default.AttachFile,
+                                enabled = currentCanAddDiffToAgent,
+                                onClick = onClick,
+                            ),
+                        )
+                    }
                     currentOnShowGitHistory?.let { onClick ->
                         add(
                             AppContextMenuItem(

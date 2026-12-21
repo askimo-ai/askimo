@@ -80,11 +80,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.askimo.core.AppConstants.DOMAIN
 import io.askimo.core.agent.ExternalAgentLoader
 import io.askimo.core.agent.PopularSkillRepos
@@ -965,22 +962,13 @@ private fun skillEditorContent(
                             value = body,
                             onValueChange = { body = it },
                             modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) autoSave() },
-                            textStyle = TextStyle(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                lineHeight = 21.sp,
-                            ),
+                            textStyle = AppTextStyles.editor.copy(color = MaterialTheme.colorScheme.onSurface),
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             decorationBox = { innerTextField ->
                                 if (body.isEmpty()) {
                                     Text(
                                         text = stringResource("settings.agents.editor.system.prompt.placeholder"),
-                                        style = TextStyle(
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 13.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        ),
+                                        style = AppTextStyles.editor.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
                                     )
                                 }
                                 innerTextField()
@@ -1150,12 +1138,7 @@ private fun fileEditorContent(
                         value = body,
                         onValueChange = { body = it },
                         modifier = Modifier.fillMaxSize().onFocusChanged { if (!it.isFocused) saveContent() },
-                        textStyle = TextStyle(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            lineHeight = 21.sp,
-                        ),
+                        textStyle = AppTextStyles.editor.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     )
                 }

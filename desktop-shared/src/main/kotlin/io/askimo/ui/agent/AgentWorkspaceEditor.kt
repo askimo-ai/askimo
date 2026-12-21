@@ -75,6 +75,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.askimo.core.agent.domain.AgentAttachment
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.vcs.NoOpWorkspaceVcsStatusProvider
 import io.askimo.core.vcs.VcsFileStatus
@@ -107,6 +108,8 @@ internal fun agentWorkspaceEditor(
     onCursorChange: (AgentEditorCursor?) -> Unit = {},
     onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)? = null,
     onAddFileToAgent: ((File) -> Unit)? = null,
+    onAddPatchToAgent: ((AgentAttachment) -> Boolean)? = null,
+    canAddPatchToAgent: (String) -> Boolean = { true },
     canAddFileToAgent: Boolean = true,
     onOpenTerminal: ((File) -> Unit)? = null,
     onRunInTerminal: (directory: File, command: String, title: String) -> Unit = { _, _, _ -> },
@@ -118,6 +121,8 @@ internal fun agentWorkspaceEditor(
     val scope = rememberCoroutineScope()
     val gitBlameEnabledPaths = remember { mutableStateMapOf<String, Boolean>() }
     var contextMenuPath by remember { mutableStateOf<String?>(null) }
+    var diffDialog by remember { mutableStateOf<AgentGitDiffDialogState?>(null) }
+    var pendingRevert by remember { mutableStateOf<AgentGitRevertRequest?>(null) }
     var isOpenTabsMenuExpanded by remember { mutableStateOf(false) }
     var openTabsFilter by remember { mutableStateOf("") }
     val activePath = tabs.activePath
@@ -601,6 +606,7 @@ internal fun agentWorkspaceEditor(
             }
         } else {
             val activeFile = File(activePath)
+            val displayPath = activeFile.relativeTo(workDir).invariantSeparatorsPath
             val documentSession = remember(activePath) { AgentWorkspaceDocumentSessions.get(activePath) }
             val activeDocument by documentSession.state.collectAsState()
             LaunchedEffect(vcs, activePath, activeDocument.text, activeDocument.isLoaded, activeDocument.isDirty, activeDocument.isSaving) {
@@ -608,13 +614,16 @@ internal fun agentWorkspaceEditor(
                     vcs.markStale(listOf(activeFile.toPath()))
                 }
             }
-            val lineChanges = rememberGitLineChanges(
+            val gitDiff = rememberGitFileDiff(
                 vcs = vcs,
                 snapshot = vcsSnapshot,
                 path = activePath,
+                displayPath = displayPath,
                 text = activeDocument.text,
                 isDirty = activeDocument.isDirty || activeDocument.isSaving,
             )
+            val readyDiff = (gitDiff as? AgentGitFileDiff.Ready)
+                ?.takeIf { it.result.patch.isNotEmpty() }
             val gitBlameEnabled = gitBlameEnabledPaths[activePath] == true
             val gitBlame = rememberGitBlame(
                 vcs = vcs,
@@ -628,7 +637,7 @@ internal fun agentWorkspaceEditor(
                 editor.content(
                     context = AgentDocumentEditorContext(
                         path = activePath,
-                        displayName = activeFile.relativeTo(workDir).invariantSeparatorsPath,
+                        displayName = displayPath,
                         session = documentSession,
                         mode = activeEditorMode ?: editor.defaultMode,
                         searchRequestId = searchRequestId,
@@ -646,7 +655,7 @@ internal fun agentWorkspaceEditor(
                         } else {
                             null
                         },
-                        lineChanges = lineChanges,
+                        lineChanges = gitDiff.lineChanges,
                         gitBlameEnabled = gitBlameEnabled,
                         gitBlame = gitBlame,
                         onToggleGitBlame = if (vcs === NoOpWorkspaceVcsStatusProvider) {
@@ -672,6 +681,33 @@ internal fun agentWorkspaceEditor(
                             snapshot = vcsSnapshot,
                             onRunInTerminal = onRunInTerminal,
                         ),
+                        onCompareWithHead = if (readyDiff != null) {
+                            {
+                                diffDialog = AgentGitDiffDialogState(
+                                    filePath = displayPath,
+                                    patch = readyDiff.result.patch,
+                                    baseline = readyDiff.baseline,
+                                    session = documentSession,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        onRevertToHead = if (readyDiff != null) {
+                            {
+                                pendingRevert = AgentGitRevertRequest(displayPath, documentSession, readyDiff.baseline)
+                            }
+                        } else {
+                            null
+                        },
+                        onAddDiffToAgent = if (readyDiff != null && onAddPatchToAgent != null) {
+                            {
+                                onAddPatchToAgent(AgentAttachment.patch(displayPath, readyDiff.result.patch))
+                            }
+                        } else {
+                            null
+                        },
+                        canAddDiffToAgent = canAddPatchToAgent(displayPath),
                         onOpenSearch = {
                             editorModes = editorModes + (activePath to AgentDocumentEditorMode.EDIT)
                             searchRequestId += 1
@@ -681,8 +717,59 @@ internal fun agentWorkspaceEditor(
                 )
             }
         }
+        diffDialog?.let { dialog ->
+            agentGitDiffDialog(
+                filePath = dialog.filePath,
+                patch = dialog.patch,
+                canAddToAgent = canAddPatchToAgent(dialog.filePath),
+                onAddToAgent = {
+                    val added = onAddPatchToAgent?.invoke(
+                        AgentAttachment.patch(dialog.filePath, dialog.patch),
+                    ) == true
+                    if (added) diffDialog = null
+                    added
+                },
+                onRequestRevert = {
+                    pendingRevert = AgentGitRevertRequest(dialog.filePath, dialog.session, dialog.baseline)
+                    diffDialog = null
+                },
+                onDismiss = { diffDialog = null },
+            )
+        }
+        pendingRevert?.let { request ->
+            val document by request.session.state.collectAsState()
+            val isConflict = document.hasExternalChanges || request.conflicted
+            agentGitRevertConfirmationDialog(
+                filePath = request.filePath,
+                isExternalChange = isConflict,
+                onConfirm = {
+                    if (isConflict) {
+                        pendingRevert = null
+                    } else if (request.session.replaceTextFromHead(request.baseline)) {
+                        pendingRevert = null
+                    } else {
+                        pendingRevert = request.copy(conflicted = true)
+                    }
+                },
+                onDismiss = { pendingRevert = null },
+            )
+        }
     }
 }
+
+private data class AgentGitDiffDialogState(
+    val filePath: String,
+    val patch: String,
+    val baseline: String,
+    val session: AgentWorkspaceDocumentSession,
+)
+
+private data class AgentGitRevertRequest(
+    val filePath: String,
+    val session: AgentWorkspaceDocumentSession,
+    val baseline: String,
+    val conflicted: Boolean = false,
+)
 
 private val GIT_COMMIT_ID = Regex("(?:[0-9a-f]{40}|[0-9a-f]{64})")
 private val GIT_NO_HISTORY_STATUSES = setOf(VcsFileStatus.UNTRACKED, VcsFileStatus.ADDED)

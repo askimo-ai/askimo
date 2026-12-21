@@ -64,7 +64,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -96,7 +95,6 @@ import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.chat.dto.grouped
 import io.askimo.core.config.AppConfig
-import io.askimo.core.user.repository.UserProfileRepository
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
@@ -108,9 +106,9 @@ import io.askimo.ui.common.theme.AppComponents.dropdownMenu
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
+import io.askimo.ui.common.theme.appPopupTheme
 import io.askimo.ui.common.theme.clickableRounded
 import io.askimo.ui.common.ui.themedTooltip
-import io.askimo.ui.service.AvatarService
 import io.askimo.ui.util.Platform
 import io.askimo.ui.voice.VoiceRecordingState
 import io.askimo.ui.voice.rememberVoiceRecordingController
@@ -119,7 +117,6 @@ import io.askimo.ui.voice.voiceRecordingControls
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.koin.core.context.GlobalContext
 import java.io.File
 
 @Composable
@@ -196,22 +193,7 @@ internal fun agenticRunArea(
         dismissedSlashToken = null
     }
 
-    val avatarService = remember { GlobalContext.get().get<AvatarService>() }
-    val userProfileRepository = remember { GlobalContext.get().get<UserProfileRepository>() }
     val coroutineScope = rememberCoroutineScope()
-    // Seed with whatever's already cached (or the built-in fallback) so the avatar never
-    // renders as an empty placeholder that pops in a frame later — see peekCachedAiAvatarPainter.
-    var aiAvatarPainter by remember { mutableStateOf(avatarService.peekCachedAiAvatarPainter()) }
-    var userAvatarPainter by remember { mutableStateOf<BitmapPainter?>(null) }
-
-    LaunchedEffect(Unit) {
-        val resolved = withContext(Dispatchers.IO) { avatarService.getAiAvatarPainter() }
-        if (resolved != null) aiAvatarPainter = resolved
-        userAvatarPainter = withContext(Dispatchers.IO) {
-            val avatarPath = runCatching { userProfileRepository.getProfile().preferences["avatarPath"] }.getOrNull()
-            avatarService.getUserAvatarPainter(avatarPath)
-        }
-    }
 
     // Reassigned once voiceRecordingController exists (declared below) — see sendMessage().
     // Kept as a mutable cell rather than reordering declarations because sendMessage() and
@@ -407,7 +389,7 @@ internal fun agenticRunArea(
                     .align(Alignment.CenterHorizontally)
                     .widthIn(max = ThemePreferences.CONTENT_MAX_WIDTH)
                     .fillMaxWidth()
-                    .padding(start = Spacing.extraLarge, end = Spacing.large, top = Spacing.small),
+                    .padding(start = Spacing.medium, end = Spacing.medium, top = Spacing.small),
                 color = AppColors.surfaceColor(AppColors.Elevation.RAISED),
                 shape = MaterialTheme.shapes.small,
             ) {
@@ -456,7 +438,7 @@ internal fun agenticRunArea(
                     .align(Alignment.CenterHorizontally)
                     .widthIn(max = ThemePreferences.CONTENT_MAX_WIDTH)
                     .fillMaxWidth()
-                    .padding(start = Spacing.extraLarge, end = Spacing.large, top = Spacing.small),
+                    .padding(start = Spacing.medium, end = Spacing.medium, top = Spacing.small),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -479,7 +461,7 @@ internal fun agenticRunArea(
                     themedTooltip(text = titleText, modifier = Modifier.weight(1f)) {
                         Text(
                             text = titleText,
-                            style = MaterialTheme.typography.titleLarge,
+                            style = AppTextStyles.viewTitle,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -523,7 +505,7 @@ internal fun agenticRunArea(
                     modifier = Modifier
                         .widthIn(max = ThemePreferences.CONTENT_MAX_WIDTH)
                         .fillMaxWidth()
-                        .padding(start = Spacing.extraLarge, end = Spacing.medium, top = Spacing.small, bottom = Spacing.large),
+                        .padding(start = Spacing.medium, end = Spacing.extraSmall, top = Spacing.small, bottom = Spacing.large),
                     verticalArrangement = Arrangement.spacedBy(Spacing.medium),
                 ) {
                     // ── Agent setup hint (needs auth) ────────────────────────────────────
@@ -559,11 +541,8 @@ internal fun agenticRunArea(
                         // calls, thinking, response text, and status, interleaved exactly as
                         // the agent's stream reported them, with consecutive same-kind items
                         // collapsed into one group — is rendered by agentMessageList itself
-                        // (liveTimelineGroups/isRunning below), inside the same avatar-wrapped
-                        // row used for finalized messages, so the AI avatar stays mounted
-                        // continuously from "thinking" through streaming through finalized
-                        // (no separate bare turnTimelineView call here — that previously caused
-                        // a one-frame avatar flicker; see AgentMessageList.kt's doc comment).
+                        // (liveTimelineGroups/isRunning below), keeping streaming content in
+                        // chronological order.
                         agentMessageList(
                             messages = viewModel.messages,
                             isRunning = viewModel.isRunning,
@@ -571,8 +550,6 @@ internal fun agenticRunArea(
                             thinkingElapsedSeconds = viewModel.elapsedSeconds,
                             liveTimelineGroups = viewModel.timeline.grouped(),
                             completedGroupsByMessageId = viewModel.completedGroups,
-                            userAvatarPainter = userAvatarPainter,
-                            aiAvatarPainter = aiAvatarPainter,
                         )
                     } else {
                         // ── Home screen: this workspace's run history — shown before the
@@ -693,7 +670,7 @@ internal fun agenticRunArea(
                 modifier = Modifier
                     .widthIn(max = ThemePreferences.CONTENT_MAX_WIDTH)
                     .fillMaxWidth()
-                    .padding(start = Spacing.extraLarge, end = Spacing.scrollbarGutter, top = Spacing.small, bottom = Spacing.large),
+                    .padding(start = Spacing.medium, end = Spacing.medium, top = Spacing.small, bottom = Spacing.large),
             ) {
                 agentModeStatusBar(
                     notice = viewModel.modeNotice,
@@ -731,7 +708,8 @@ internal fun agenticRunArea(
                         OutlinedTextField(
                             value = inputText,
                             onValueChange = { viewModel.draftInput = it },
-                            placeholder = { Text(stringResource("agents.agentic.goal.placeholder")) },
+                            placeholder = { Text(stringResource("agents.agentic.goal.placeholder"), style = AppTextStyles.input) },
+                            textStyle = AppTextStyles.input,
                             enabled = !viewModel.isRunning,
                             modifier = Modifier.fillMaxWidth()
                                 .focusRequester(inputFocusRequester)
@@ -1151,7 +1129,7 @@ internal fun skillsContextPill(
                     onDismissRequest = { skillsListExpanded = false },
                     properties = PopupProperties(focusable = true),
                 ) {
-                    MaterialTheme(colorScheme = AppColors.popupColorScheme()) {
+                    appPopupTheme {
                         Surface(
                             modifier = Modifier.width(380.dp),
                             color = AppColors.popupContainerColor(),

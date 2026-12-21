@@ -734,7 +734,7 @@ fun chatView(
                                     SelectionContainer {
                                         Text(
                                             text = sessionTitle,
-                                            style = MaterialTheme.typography.titleLarge,
+                                            style = AppTextStyles.viewTitle,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -1285,7 +1285,7 @@ fun chatView(
                             ) {
                                 Text(
                                     stringResource("chat.welcome"),
-                                    style = MaterialTheme.typography.bodyLarge,
+                                    style = AppTextStyles.body,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 memoryBanners()
@@ -1312,7 +1312,7 @@ fun chatView(
                                     isSearchMode && searchResults.isEmpty() && !isSearching -> {
                                         Text(
                                             stringResource("chat.search.not.found", searchQuery),
-                                            style = MaterialTheme.typography.bodyLarge,
+                                            style = AppTextStyles.body,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.align(Alignment.Center).padding(top = Spacing.extraLarge),
                                         )

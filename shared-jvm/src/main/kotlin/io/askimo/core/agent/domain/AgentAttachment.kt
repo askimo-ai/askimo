@@ -7,16 +7,15 @@ package io.askimo.core.agent.domain
 import kotlinx.serialization.Serializable
 
 /**
- * A workspace file, or a line range of one, attached to one agent turn. Whole files are delivered
- * by reference: the agent runs inside the workspace, so it reads [relativePath] itself. A line range
- * also carries the [selectedText] the user saw, so the agent gets the exact excerpt inline.
+ * A workspace file, a line range, or an inline Git patch attached to one agent turn.
  *
  * @param relativePath Path relative to the workspace root, always `/`-separated.
  * @param sizeBytes    File size when it was attached — display only.
  * @param startLine    First selected line (1-based), or null for the whole file.
  * @param endLine      Last selected line (1-based, inclusive), or null for the whole file.
  * @param selectedText Selected text, already clipped to the prompt limits.
- * @param isTruncated  Whether [selectedText] was clipped.
+ * @param isTruncated  Whether inline content was clipped.
+ * @param patchContent Unified diff content for a generated patch attachment.
  */
 @Serializable
 data class AgentAttachment(
@@ -26,10 +25,13 @@ data class AgentAttachment(
     val endLine: Int? = null,
     val selectedText: String? = null,
     val isTruncated: Boolean = false,
+    val patchContent: String? = null,
 ) {
     val fileName: String get() = relativePath.substringAfterLast('/')
 
     val isRange: Boolean get() = startLine != null && endLine != null
+
+    val isPatch: Boolean get() = patchContent != null
 
     /** `12` for a single line, `12-30` for a range, or null for a whole file. */
     val rangeLabel: String?
@@ -46,5 +48,13 @@ data class AgentAttachment(
     val displayPath: String get() = rangeLabel?.let { "$relativePath:$it" } ?: relativePath
 
     /** Identity used to de-duplicate attachments: the path plus the line range. */
-    val key: String get() = displayPath
+    val key: String get() = if (isPatch) "patch:$relativePath" else displayPath
+
+    companion object {
+        fun patch(relativePath: String, content: String): AgentAttachment = AgentAttachment(
+            relativePath = relativePath,
+            sizeBytes = content.toByteArray(Charsets.UTF_8).size.toLong(),
+            patchContent = content,
+        )
+    }
 }

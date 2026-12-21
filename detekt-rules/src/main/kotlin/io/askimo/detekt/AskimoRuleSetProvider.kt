@@ -16,6 +16,9 @@ class AskimoRuleSetProvider : RuleSetProvider {
     override fun instance(): RuleSet = RuleSet(
         id = ruleSetId,
         rules = mapOf(
+            RuleName("HardcodedTypography") to { config: Config ->
+                HardcodedTypography(config)
+            },
             RuleName("NestedScrollInScrollingWrapper") to { config: Config ->
                 NestedScrollInScrollingWrapper(config)
             },

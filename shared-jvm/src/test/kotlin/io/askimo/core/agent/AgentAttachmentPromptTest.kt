@@ -5,6 +5,7 @@
 package io.askimo.core.agent
 
 import io.askimo.core.agent.domain.AgentAttachment
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -97,5 +98,35 @@ class AgentAttachmentPromptTest {
         assertEquals("Main.kt:12-30", AgentAttachment("src/Main.kt", startLine = 12, endLine = 30).displayName)
         assertEquals("src/Main.kt:5", AgentAttachment("src/Main.kt", startLine = 5, endLine = 5).key)
         assertEquals("src/Main.kt", AgentAttachment("src/Main.kt").key)
+    }
+
+    @Test
+    fun `inlines a patch separately from workspace file attachments`() {
+        val patch = AgentAttachment.patch("src/Main.kt", "--- a/src/Main.kt\n+++ b/src/Main.kt\n@@ -1 +1 @@\n-old\n+new\n")
+        val prompt = AgentAttachmentPrompt.compose("review this", listOf(AgentAttachment("README.md"), patch))
+
+        assertTrue(prompt.contains("${AgentAttachmentPrompt.HEADER}\n- `README.md`"))
+        assertTrue(prompt.contains(AgentAttachmentPrompt.PATCHES_HEADER))
+        assertTrue(prompt.contains("`src/Main.kt` diff:\n```diff\n--- a/src/Main.kt"))
+        assertTrue(prompt.contains("-old\n+new\n```"))
+    }
+
+    @Test
+    fun `clips oversized patches and notes truncation`() {
+        val prompt = AgentAttachmentPrompt.compose(
+            "review",
+            listOf(AgentAttachment.patch("a.kt", "x".repeat(AgentAttachmentPrompt.MAX_PATCH_CHARS + 1))),
+        )
+
+        assertTrue(prompt.contains("x".repeat(AgentAttachmentPrompt.MAX_PATCH_CHARS)))
+        assertTrue(prompt.endsWith(AgentAttachmentPrompt.PATCH_TRUNCATED_NOTE))
+    }
+
+    @Test
+    fun `old serialized file attachments default to no patch`() {
+        val attachment = Json.decodeFromString<AgentAttachment>("""{"relativePath":"src/Main.kt"}""")
+
+        assertEquals(false, attachment.isPatch)
+        assertEquals(null, attachment.patchContent)
     }
 }

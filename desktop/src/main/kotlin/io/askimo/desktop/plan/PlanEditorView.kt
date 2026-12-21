@@ -37,7 +37,6 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.askimo.core.AppConstants.DOMAIN
 import io.askimo.ui.common.components.linkButton
 import io.askimo.ui.common.components.primaryButton
@@ -237,7 +236,7 @@ fun planEditorView(
                         value = viewModel.editorYaml,
                         onValueChange = { viewModel.updateEditorYaml(it) },
                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                        textStyle = AppTextStyles.code,
+                        textStyle = AppTextStyles.editor,
                         placeholder = {
                             Text(
                                 text = if (isNewPlan) YAML_HINT else stringResource("plans.editor.placeholder"),
@@ -290,17 +289,14 @@ fun planEditorView(
                     ) {
                         Text(
                             text = YAML_HINT,
-                            style = AppTextStyles.codeSecondary.copy(
-                                fontSize = 11.sp,
-                                lineHeight = 18.sp,
-                            ),
+                            style = AppTextStyles.codeSecondary,
                             modifier = Modifier.padding(Spacing.medium),
                         )
                     }
                     Spacer(modifier = Modifier.height(Spacing.medium))
                     Text(
                         text = stringResource("plans.editor.hint.fields"),
-                        style = AppTextStyles.caption.copy(lineHeight = 20.sp),
+                        style = AppTextStyles.caption,
                     )
                 }
             }

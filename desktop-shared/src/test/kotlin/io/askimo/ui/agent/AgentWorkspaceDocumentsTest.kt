@@ -69,6 +69,30 @@ class AgentWorkspaceDocumentsTest {
     }
 
     @Test
+    fun `replace from HEAD autosaves through the existing session`() = runBlocking {
+        val file = Files.createTempFile("agent-document", ".kt")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        Files.writeString(file, "head version\n")
+        val session = AgentWorkspaceDocumentSession(file.toString(), scope)
+
+        try {
+            session.state.first { it.isLoaded }
+            session.updateText("working version\n")
+            assertTrue(session.replaceTextFromHead("head version\n"))
+
+            withTimeout(5_000) {
+                session.state.first { !it.isDirty }
+            }
+
+            assertEquals("head version\n", Files.readString(file))
+        } finally {
+            session.dispose()
+            scope.cancel()
+            Files.deleteIfExists(file)
+        }
+    }
+
+    @Test
     fun `save before closing and handle external edits without overwriting them silently`() = runBlocking {
         val file = Files.createTempFile("agent-document", ".py")
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -82,7 +106,9 @@ class AgentWorkspaceDocumentsTest {
             session.checkForExternalChanges()
 
             assertTrue(session.state.value.hasExternalChanges)
+            assertFalse(session.replaceTextFromHead("committed = True\n"))
             assertEquals(AgentWorkspaceSaveResult.CONFLICT, session.saveNow())
+            assertEquals("external = True\r\n", Files.readString(file))
 
             session.keepLocalChanges()
             assertFalse(session.state.value.hasExternalChanges)

@@ -57,7 +57,6 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -493,8 +492,7 @@ fun mermaidChart(
                                 Box(modifier = Modifier.fillMaxWidth()) {
                                     Text(
                                         text = diagramSource,
-                                        style = AppTextStyles.hint,
-                                        fontFamily = FontFamily.Monospace,
+                                        style = AppTextStyles.codeStyle(AppTextStyles.hint),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(max = 200.dp)
@@ -728,8 +726,7 @@ private fun mermaidSetupInstructions(
                     }
                     Text(
                         text = installLog,
-                        style = AppTextStyles.caption,
-                        fontFamily = FontFamily.Monospace,
+                        style = AppTextStyles.codeStyle(AppTextStyles.caption),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 160.dp)

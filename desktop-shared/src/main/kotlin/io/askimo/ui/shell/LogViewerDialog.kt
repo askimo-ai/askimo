@@ -39,9 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.askimo.core.logging.LoggingService
 import io.askimo.core.logging.currentFileLogger
 import io.askimo.ui.common.components.primaryButton
@@ -144,8 +142,7 @@ fun logViewerDialog(
                     LoggingService.getLogFilePath()?.let { logPath ->
                         Text(
                             text = logPath.toString(),
-                            style = AppTextStyles.caption,
-                            fontFamily = FontFamily.Monospace,
+                            style = AppTextStyles.codeStyle(AppTextStyles.caption),
                         )
                     }
 
@@ -256,8 +253,7 @@ fun logViewerDialog(
                                     Spacer(modifier = Modifier.height(Spacing.small))
                                     Text(
                                         text = errorMessage ?: "",
-                                        style = AppTextStyles.caption,
-                                        fontFamily = FontFamily.Monospace,
+                                        style = AppTextStyles.codeStyle(AppTextStyles.caption),
                                     )
                                 }
                             }
@@ -285,10 +281,7 @@ fun logViewerDialog(
                                         modifier = Modifier
                                             .padding(Spacing.medium)
                                             .verticalScroll(scrollState),
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        style = AppTextStyles.caption,
-                                        lineHeight = 16.sp,
+                                        style = AppTextStyles.codeStyle(AppTextStyles.caption),
                                     )
                                 }
                             }

@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
@@ -37,8 +38,7 @@ import androidx.compose.ui.unit.sp
  * `color = ...` override needed.
  *
  * The "secondary/muted" tokens ([bodySecondary], [caption], [hint],
- * [sectionDescription], [codeSecondary],
- * [codeBlockPlaceholder], [emptyStateEmoji]) are the one place color still shows
+ * [sectionDescription], [codeSecondary], [emptyStateEmoji]) are the one place color still shows
  * up — as a partial-opacity tint of the *ambient* content color, so "more muted
  * than the primary text around it" holds true in any container.
  *
@@ -53,16 +53,32 @@ import androidx.compose.ui.unit.sp
  * groupTitle       ← labelLarge                         (H3 — sub-group inside a section)
  * fieldLabel       ← labelMedium                        (H4 — label above a single control)
  * body             ← bodyMedium                         (primary readable text)
+ * input            ← body                               (text typed into any text field)
  * bodySecondary    ← bodyMedium     + ambient @ 70 %    (supporting / description)
  * caption          ← bodySmall      + ambient @ 70 %    (helper text below a field)
  * hint             ← labelSmall     + ambient @ 60 %    (empty-state, metadata, micro-text)
  * errorText        ← bodySmall      + error (fixed)     (validation error)
  * emptyStateEmoji  ← displayMedium  + ambient @ 70 %    (large emoji in empty screens)
  * avatarLetter     ← displayLarge                       (initial letter inside avatar circles)
- * code             ← labelSmall     + monospace         (inline path / key snippet)
- * codeSecondary    ← bodySmall      + monospace + ambient @ 70 % (stack traces / detail output)
- * codeBlock        ← 13sp           + monospace         (multi-line editor body)
+ * code             ← labelSmall     + code font         (inline path / key snippet)
+ * codeSecondary    ← bodySmall      + code font + ambient @ 70 % (code blocks, stack traces)
+ * editor           ← body           + code font         (editable code / text-file body)
+ * heading(level)   ← headlineMedium … titleSmall        (markdown h1–h6)
  * ```
+ *
+ * ## Typography contract
+ *
+ * 1. **Row content.** Primary text in any list row, message or card is [body]; its
+ *    secondary line is [caption]. [hint] is only for non-essential decoration (badges,
+ *    counters), never for content the user reads to identify an item.
+ * 2. **Input equals body.** Typed text ([input]) renders at the same size as the messages
+ *    it produces, so the two never drift apart.
+ * 3. **Ambient default is [body].** [askimoTheme] and [appPopupTheme] provide it, and
+ *    `createCustomTypography` sizes `bodyLarge` like `bodyMedium`, so an unstyled `Text`,
+ *    a text field and its placeholder or label all match [body] instead of Material's 16sp.
+ * 4. **One font authority.** Only this package names a `FontFamily`, a `.sp` size or a
+ *    `MaterialTheme.typography` slot. The code font comes from [LocalCodeFontFamily] via
+ *    [codeStyle]. The `HardcodedTypography` detekt rule enforces this.
  *
  * ## Color tokens
  *
@@ -149,6 +165,15 @@ object AppTextStyles {
         )
 
     /**
+     * View or dialog title — names the view header (chat or agent run title) or a dialog
+     * headline. Smaller than [pageTitle], which is reserved for settings-style pages.
+     *
+     * Typography: `titleLarge`
+     */
+    val viewTitle: TextStyle
+        @Composable get() = MaterialTheme.typography.titleLarge
+
+    /**
      * Section description — a one-liner describing what a section does, placed directly
      * below a [sectionTitle].
      *
@@ -214,6 +239,13 @@ object AppTextStyles {
         @Composable get() = MaterialTheme.typography.bodyMedium
 
     /**
+     * Text typed into a text field (chat input, agent input, settings fields). Identical to
+     * [body] so what the user types matches what is rendered.
+     */
+    val input: TextStyle
+        @Composable get() = body
+
+    /**
      * Body text — secondary. Use for supporting descriptions or subtitles below a primary
      * body line.
      *
@@ -247,6 +279,24 @@ object AppTextStyles {
         )
 
     /**
+     * Label inside compact chips and small buttons. Unlike [hint] it keeps the ambient color,
+     * so it stays readable on filled backgrounds.
+     *
+     * Typography: `labelSmall`
+     */
+    val chipLabel: TextStyle
+        @Composable get() = MaterialTheme.typography.labelSmall
+
+    /**
+     * Digits or glyphs inside tiny counters and chips (unread count, "?" marker). Never use for
+     * words or sentences.
+     *
+     * Typography: `labelSmall` at 80 % size
+     */
+    val badge: TextStyle
+        @Composable get() = MaterialTheme.typography.labelSmall.let { it.copy(fontSize = it.fontSize * 0.8f) }
+
+    /**
      * Error text. Use exclusively for validation errors and destructive warnings — the one
      * deliberate exception to "don't bake in color", since the color itself is the meaning.
      *
@@ -277,6 +327,18 @@ object AppTextStyles {
     val avatarLetter: TextStyle
         @Composable get() = MaterialTheme.typography.displayLarge
 
+    /** Initials in a standard avatar circle (sidebar, lists). Typography: `titleMedium` */
+    val avatarInitials: TextStyle
+        @Composable get() = MaterialTheme.typography.titleMedium
+
+    /** Initials in a compact avatar circle (collapsed sidebar rail). Typography: `labelSmall` */
+    val avatarInitialsSmall: TextStyle
+        @Composable get() = MaterialTheme.typography.labelSmall
+
+    /** Initials in a large avatar circle (profile dialog). Typography: `headlineLarge` */
+    val avatarInitialsLarge: TextStyle
+        @Composable get() = MaterialTheme.typography.headlineLarge
+
     // ── Code / monospace styles ───────────────────────────────────────────────
 
     /**
@@ -286,8 +348,7 @@ object AppTextStyles {
      * Typography: `bodySmall` + current code font · Color: ambient @ 70 %
      */
     val codeSecondary: TextStyle
-        @Composable get() = MaterialTheme.typography.bodySmall.copy(
-            fontFamily = LocalCodeFontFamily.current,
+        @Composable get() = codeStyle(MaterialTheme.typography.bodySmall).copy(
             color = secondaryContent,
         )
 
@@ -298,7 +359,40 @@ object AppTextStyles {
      * Typography: `labelSmall` + current code font
      */
     val code: TextStyle
-        @Composable get() = MaterialTheme.typography.labelSmall.copy(
-            fontFamily = LocalCodeFontFamily.current,
-        )
+        @Composable get() = codeStyle(MaterialTheme.typography.labelSmall)
+
+    /**
+     * Editable code or text-file body (agent editor, file viewer, prompt editors). Same size
+     * as [body]/[input] so editing and chatting feel alike.
+     *
+     * Typography: `bodyMedium` + current code font
+     */
+    val editor: TextStyle
+        @Composable get() = codeStyle(body)
+
+    /**
+     * Applies the user's code font to [base]. Use for any code text that needs a size other
+     * than the code tokens (for example `codeStyle(caption)` for line numbers).
+     */
+    @Composable
+    fun codeStyle(base: TextStyle): TextStyle = base.copy(fontFamily = LocalCodeFontFamily.current)
+
+    /** Face for inline LaTeX math. Deliberately serif so formulas read apart from prose. */
+    val mathFontFamily: FontFamily
+        get() = FontFamily.Serif
+
+    /**
+     * Markdown heading style for [level] 1–6. Levels 5 and 6 share `titleSmall` so a deeper
+     * heading is never larger than a shallower one.
+     */
+    @Composable
+    fun heading(level: Int): TextStyle = with(MaterialTheme.typography) {
+        when (level) {
+            1 -> headlineMedium
+            2 -> headlineSmall
+            3 -> titleLarge
+            4 -> titleMedium
+            else -> titleSmall
+        }
+    }
 }

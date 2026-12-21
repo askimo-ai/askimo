@@ -542,9 +542,9 @@ private fun approvalPolicyButton(
 
     Box(modifier = Modifier.hoverable(interactionSource)) {
         if (isSelected) {
-            primaryButton(onClick = onClick) { Text(label, style = MaterialTheme.typography.labelSmall) }
+            primaryButton(onClick = onClick) { Text(label, style = AppTextStyles.chipLabel) }
         } else {
-            secondaryButton(onClick = onClick) { Text(label, style = MaterialTheme.typography.labelSmall) }
+            secondaryButton(onClick = onClick) { Text(label, style = AppTextStyles.chipLabel) }
         }
         if (isHovered) {
             AppComponents.anchoredPopup(

@@ -113,7 +113,7 @@ private fun skillRunHistoryPanelRow(
                 ) {
                     Text(
                         timeLabel,
-                        style = AppTextStyles.hint,
+                        style = AppTextStyles.caption,
                     )
                     // Which agent ran this turn (e.g. Claude Code, Antigravity) — surfaced so a
                     // workspace's history stays legible once multiple agents have been used
@@ -121,12 +121,12 @@ private fun skillRunHistoryPanelRow(
                     if (agentName != null) {
                         Text(
                             "·",
-                            style = AppTextStyles.hint,
+                            style = AppTextStyles.caption,
                             color = AppColors.tertiaryIconColor(),
                         )
                         Text(
                             agentName,
-                            style = AppTextStyles.hint,
+                            style = AppTextStyles.caption,
                             color = AppColors.tertiaryIconColor(),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -136,7 +136,7 @@ private fun skillRunHistoryPanelRow(
                 if (record.title.isNotBlank()) {
                     Text(
                         record.title,
-                        style = AppTextStyles.hint,
+                        style = AppTextStyles.body,
                         color = AppColors.secondaryIconColor(),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -210,7 +210,7 @@ internal fun agentRunHistoryList(
                 ) {
                     Text(
                         stringResource("agents.view.history.show.more", runHistory.size),
-                        style = AppTextStyles.hint,
+                        style = AppTextStyles.caption,
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }

@@ -482,6 +482,7 @@ tasks.register("detekt") {
         val hardStopRules = setOf(
             "UnsafeLaunchInStreamingCallback",
             "RememberCoroutineScopeInConditionalComposable",
+            "HardcodedTypography",
         )
 
         // ── 1. Collect findings from every subproject SARIF report ─────────

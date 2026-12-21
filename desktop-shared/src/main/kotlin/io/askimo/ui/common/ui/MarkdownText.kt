@@ -74,7 +74,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.em
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -470,14 +470,7 @@ private fun renderHeading(
     val linkColor = MaterialTheme.colorScheme.tertiary
     val mathBg = AppColors.surfaceColor(AppColors.Elevation.RECESSED)
 
-    val style = when (heading.level) {
-        1 -> MaterialTheme.typography.headlineMedium
-        2 -> MaterialTheme.typography.headlineSmall
-        3 -> MaterialTheme.typography.titleLarge
-        4 -> MaterialTheme.typography.titleMedium
-        5 -> MaterialTheme.typography.titleSmall
-        else -> MaterialTheme.typography.bodyLarge
-    }
+    val style = AppTextStyles.heading(heading.level)
 
     Text(
         text = buildInlineContent(heading, inlineCodeBg, linkColor, codeFontFamily, mathBg, onLinkClick),
@@ -1318,7 +1311,7 @@ private fun buildInlineContent(
                     if (content.isNotEmpty()) {
                         withStyle(
                             SpanStyle(
-                                fontFamily = FontFamily.Serif,
+                                fontFamily = AppTextStyles.mathFontFamily,
                                 fontStyle = FontStyle.Italic,
                                 background = mathBg,
                             ),
@@ -1499,7 +1492,7 @@ private fun parseLatexMath(latex: String): AnnotatedString = buildAnnotatedStrin
                 if (end != -1) {
                     withStyle(
                         SpanStyle(
-                            fontSize = 11.sp,
+                            fontSize = 0.75.em,
                             baselineShift = BaselineShift(0.5f),
                         ),
                     ) {
@@ -1518,7 +1511,7 @@ private fun parseLatexMath(latex: String): AnnotatedString = buildAnnotatedStrin
                 if (end != -1) {
                     withStyle(
                         SpanStyle(
-                            fontSize = 11.sp,
+                            fontSize = 0.75.em,
                             baselineShift = BaselineShift(-0.3f),
                         ),
                     ) {

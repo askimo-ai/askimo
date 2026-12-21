@@ -225,6 +225,7 @@ object CodeHighlighter {
         "toml" to LanguageProfile(tomlKeywords, "#"),
     )
 
+    @Suppress("HardcodedTypography") // Default for non-Compose callers such as tests; UI passes LocalCodeFontFamily.
     fun highlight(code: String, language: String?, theme: Theme, codeFontFamily: FontFamily = FontFamily.Monospace): AnnotatedString {
         val lang = normalizeLanguage(language)
 
@@ -290,7 +291,7 @@ object CodeHighlighter {
         keywords: Set<String>,
         theme: Theme,
         commentPrefix: String = "//",
-        codeFontFamily: FontFamily = FontFamily.Monospace,
+        codeFontFamily: FontFamily,
     ): AnnotatedString = buildAnnotatedString {
         val lines = code.split("\n")
         var inMultiLineComment = false
