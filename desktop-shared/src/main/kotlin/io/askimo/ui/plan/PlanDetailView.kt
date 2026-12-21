@@ -71,7 +71,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.plan.PlanStepEvent
 import io.askimo.core.plan.domain.PlanInput
@@ -337,7 +336,7 @@ fun planDetailView(
                                                     if (!step.system.isNullOrBlank()) {
                                                         Text(
                                                             text = step.system!!,
-                                                            style = AppTextStyles.codeSecondary.copy(fontSize = 11.sp),
+                                                            style = AppTextStyles.code.copy(color = AppTextStyles.secondaryContent),
                                                             modifier = Modifier.padding(top = Spacing.micro),
                                                         )
                                                     }

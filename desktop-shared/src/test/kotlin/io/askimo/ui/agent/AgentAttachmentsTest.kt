@@ -4,6 +4,8 @@
  */
 package io.askimo.ui.agent
 
+import io.askimo.core.agent.AgentAttachmentPrompt
+import io.askimo.core.agent.domain.AgentAttachment
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -72,6 +74,17 @@ class AgentAttachmentsTest {
     }
 
     @Test
+    fun `patch attachment is bounded removable and does not require a disk file`() {
+        val patch = AgentAttachment.patch("src/deleted.kt", "x".repeat(AgentAttachmentPrompt.MAX_PATCH_CHARS + 1))
+        val set = AgentAttachmentSet(root).addPatch(patch)
+
+        assertEquals(AgentAttachmentPrompt.MAX_PATCH_CHARS, set.items.single().patchContent?.length)
+        assertTrue(set.items.single().isTruncated)
+        assertEquals(set.items, resolveSendableAttachments(root, set.items))
+        assertTrue(set.remove(set.items.single()).isEmpty)
+    }
+
+    @Test
     fun `non-normalized paths resolve to the same attachment`() {
         val a = file("sub/a.txt")
 
@@ -122,6 +135,17 @@ class AgentAttachmentsTest {
         val sendable = resolveSendableAttachments(root, set.items)
 
         assertEquals(listOf("keep.txt"), sendable.map { it.relativePath })
+    }
+
+    @Test
+    fun `adding another patch for the same file replaces the pending patch`() {
+        val first = AgentAttachment.patch("src/Main.kt", "first")
+        val second = AgentAttachment.patch("src/Main.kt", "second")
+
+        val set = AgentAttachmentSet(root).addPatch(first).addPatch(second)
+
+        assertEquals(1, set.items.size)
+        assertEquals("second", set.items.single().patchContent)
     }
 
     @Test

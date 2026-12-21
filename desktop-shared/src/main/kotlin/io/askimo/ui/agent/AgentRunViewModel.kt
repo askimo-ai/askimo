@@ -103,15 +103,14 @@ private fun List<AgentTurnMessageDTO>.finalizeStreamingAiMessage(
 }
 
 /**
- * Drops attachments whose file was deleted or renamed since it was attached, so the agent is
- * never pointed at a path that no longer exists.
+ * Drops missing file attachments but keeps inline patches.
  */
 internal fun agentModeLabelKey(mode: AgentMode): String = "agents.mode.${mode.name.lowercase()}"
 
 internal fun agentModeDescriptionKey(mode: AgentMode): String = "${agentModeLabelKey(mode)}.description"
 
 internal fun resolveSendableAttachments(workDir: File, attachments: List<AgentAttachment>): List<AgentAttachment> = attachments.filter { attachment ->
-    File(workDir, attachment.relativePath).isFile.also { exists ->
+    attachment.isPatch || File(workDir, attachment.relativePath).isFile.also { exists ->
         if (!exists) log.warn("Skipping attachment {}: file no longer exists", attachment.relativePath)
     }
 }

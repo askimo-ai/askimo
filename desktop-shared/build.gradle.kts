@@ -53,6 +53,7 @@ dependencies {
     // FileKit — consistent native file/folder picker on all platforms
     implementation(libs.filekit.compose)
     testImplementation(kotlin("test"))
+    testImplementation(libs.compose.ui.test)
     testImplementation(testFixtures(project(":shared-jvm")))
     testImplementation(libs.lincheck)
 }

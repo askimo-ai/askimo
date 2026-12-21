@@ -572,7 +572,7 @@ object AppComponents {
         content: @Composable ColumnScope.() -> Unit,
     ) {
         val border = AppColors.popupBorderStroke()
-        MaterialTheme(colorScheme = AppColors.popupColorScheme()) {
+        appPopupTheme {
             DropdownMenu(
                 expanded = expanded,
                 onDismissRequest = onDismissRequest,
@@ -607,7 +607,7 @@ object AppComponents {
         properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
     ) {
         val border = AppColors.popupBorderStroke()
-        MaterialTheme(colorScheme = AppColors.popupColorScheme()) {
+        appPopupTheme {
             AlertDialog(
                 onDismissRequest = onDismissRequest,
                 confirmButton = confirmButton,
@@ -716,7 +716,7 @@ object AppComponents {
         )
         val border = AppColors.popupBorderStroke()
         Dialog(onDismissRequest = onDismissRequest, properties = resolvedProperties) {
-            MaterialTheme(colorScheme = AppColors.popupColorScheme()) {
+            appPopupTheme {
                 BoxWithConstraints {
                     Surface(
                         modifier = modifier
@@ -824,7 +824,7 @@ object AppComponents {
         )
         val border = AppColors.popupBorderStroke()
         Dialog(onDismissRequest = onDismissRequest, properties = resolvedProperties) {
-            MaterialTheme(colorScheme = AppColors.popupColorScheme()) {
+            appPopupTheme {
                 BoxWithConstraints {
                     Surface(
                         modifier = modifier
@@ -960,7 +960,7 @@ object AppComponents {
             onDismissRequest = onDismissRequest,
             properties = properties,
         ) {
-            MaterialTheme(colorScheme = AppColors.popupColorScheme()) {
+            appPopupTheme {
                 Surface(
                     modifier = modifier.border(border.width, border.brush, shape),
                     shape = shape,

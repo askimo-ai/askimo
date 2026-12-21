@@ -142,7 +142,7 @@ fun providerWizardDialog(viewModel: ProviderWizardViewModel) {
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(text = stringResource("settings.model.selected"), style = AppTextStyles.fieldLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(text = selectedModel, style = MaterialTheme.typography.bodyLarge)
+                                Text(text = selectedModel, style = AppTextStyles.body)
                             }
                         }
                     }

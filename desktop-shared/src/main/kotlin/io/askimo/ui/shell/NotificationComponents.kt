@@ -59,10 +59,8 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import io.askimo.core.event.Event
 import io.askimo.core.event.EventBus
@@ -370,8 +368,7 @@ fun notificationIcon(onShowUpdateDetails: () -> Unit) {
             ) {
                 Text(
                     text = if (unreadCount > 9) "9+" else unreadCount.toString(),
-                    style = AppTextStyles.hint,
-                    fontSize = 9.sp,
+                    style = AppTextStyles.badge,
                     color = MaterialTheme.colorScheme.onError,
                     maxLines = 1,
                 )
@@ -882,8 +879,7 @@ fun notificationEventCard(
                     SelectionContainer {
                         Text(
                             text = event.cause.stackTraceToString(),
-                            style = AppTextStyles.hint,
-                            fontFamily = FontFamily.Monospace,
+                            style = AppTextStyles.code,
                             color = AppColors.cardMonospaceDetailColor(contentColor),
                         )
                     }
@@ -898,8 +894,7 @@ fun notificationEventCard(
                     SelectionContainer {
                         Text(
                             text = event.errorMessage,
-                            style = AppTextStyles.hint,
-                            fontFamily = FontFamily.Monospace,
+                            style = AppTextStyles.code,
                             color = AppColors.cardMonospaceDetailColor(contentColor),
                         )
                     }

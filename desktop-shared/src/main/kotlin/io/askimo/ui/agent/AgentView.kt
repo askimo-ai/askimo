@@ -51,6 +51,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.askimo.core.agent.domain.AgentAttachment
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.agent.repository.SkillRepository
@@ -434,6 +435,20 @@ fun agentsView(
                                     setChatPanelExpanded(true)
                                     focusAgentInputRequestKey++
                                 }
+                            },
+                            onAddPatchToAgent = { patch ->
+                                if (attachments.isFull && attachments.items.none { it.key == patch.key }) {
+                                    false
+                                } else {
+                                    attachments = attachments.addPatch(patch)
+                                    setChatPanelExpanded(true)
+                                    focusAgentInputRequestKey++
+                                    true
+                                }
+                            },
+                            canAddPatchToAgent = { relativePath ->
+                                val patchKey = AgentAttachment.patch(relativePath, "").key
+                                !attachments.isFull || attachments.items.any { it.key == patchKey }
                             },
                             canAddFileToAgent = !attachments.isFull ||
                                 tabs.activePath?.let { attachments.contains(File(it)) } == true,

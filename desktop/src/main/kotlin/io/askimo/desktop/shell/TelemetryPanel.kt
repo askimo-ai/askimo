@@ -44,7 +44,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.askimo.core.context.AppContext
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.telemetry.LlmInstanceStats
@@ -412,8 +411,7 @@ private fun telemetryMetricCard(
             )
             Text(
                 text = subtitle,
-                style = AppTextStyles.caption,
-                fontSize = 10.sp,
+                style = AppTextStyles.hint,
                 color = AppColors.secondaryIconColor(),
             )
         }

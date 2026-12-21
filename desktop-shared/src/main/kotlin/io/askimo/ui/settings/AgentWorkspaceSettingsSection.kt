@@ -168,7 +168,7 @@ fun agentWorkspaceSettingsSection() {
                         ) {
                             Text(
                                 text = stringResource("settings.editor.git.status.label"),
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = AppTextStyles.body,
                             )
                             Text(
                                 text = stringResource("settings.editor.git.status.hint"),

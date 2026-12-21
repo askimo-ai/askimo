@@ -112,7 +112,9 @@ fun createCustomTypography(fontSettings: FontSettings): Typography {
         titleLarge = base.titleLarge.copy(fontFamily = fontFamily, fontSize = base.titleLarge.fontSize * scale, lineHeight = base.titleLarge.lineHeight * lh),
         titleMedium = base.titleMedium.copy(fontFamily = fontFamily, fontSize = base.titleMedium.fontSize * scale, lineHeight = base.titleMedium.lineHeight * lh),
         titleSmall = base.titleSmall.copy(fontFamily = fontFamily, fontSize = base.titleSmall.fontSize * scale, lineHeight = base.titleSmall.lineHeight * lh),
-        bodyLarge = base.bodyLarge.copy(fontFamily = fontFamily, fontSize = base.bodyLarge.fontSize * scale, lineHeight = base.bodyLarge.lineHeight * lh),
+        // Material internals (placeholders, unfocused labels, list items) hardcode bodyLarge,
+        // so it must match body or they render larger than the text around them.
+        bodyLarge = base.bodyMedium.copy(fontFamily = fontFamily, fontSize = base.bodyMedium.fontSize * scale, lineHeight = base.bodyMedium.lineHeight * lh),
         bodyMedium = base.bodyMedium.copy(fontFamily = fontFamily, fontSize = base.bodyMedium.fontSize * scale, lineHeight = base.bodyMedium.lineHeight * lh),
         bodySmall = base.bodySmall.copy(fontFamily = fontFamily, fontSize = base.bodySmall.fontSize * scale, lineHeight = base.bodySmall.lineHeight * lh),
         labelLarge = base.labelLarge.copy(fontFamily = fontFamily, fontSize = base.labelLarge.fontSize * scale, lineHeight = base.labelLarge.lineHeight * lh),

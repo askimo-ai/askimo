@@ -594,6 +594,12 @@ style:
 # are not active-by-default the way built-in rule sets are.
 askimo:
   active: true
+  HardcodedTypography:
+    active: true
+    # The theme package is the only place allowed to name fonts and text sizes.
+    excludes:
+      - '**/common/theme/**'
+      - '**/src/test/**'
   RememberCoroutineScopeInConditionalComposable:
     active: true
   UnsafeLaunchInStreamingCallback:

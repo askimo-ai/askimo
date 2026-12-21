@@ -93,7 +93,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
@@ -108,7 +107,6 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupPositionProvider
 import io.askimo.core.AppConstants.DOMAIN
 import io.askimo.core.chat.domain.ChatDirective
@@ -435,7 +433,7 @@ fun chatInputField(
     // State for resizable text field.
     val fontScale = LocalFontScale.current
     val inlineControlsBottomPadding = 44.dp
-    val lineHeight = 24.dp * fontScale
+    val lineHeight = 20.dp * fontScale
     val padding = 36.dp
     val defaultTextFieldHeight = (padding + lineHeight + inlineControlsBottomPadding)
         .coerceAtLeast(104.dp)
@@ -448,7 +446,7 @@ fun chatInputField(
     var textFieldWidthPx by remember { mutableStateOf(0f) }
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
-    val measurementTextStyle = MaterialTheme.typography.bodyLarge
+    val measurementTextStyle = AppTextStyles.input
     val measuredTextHeight = remember(inputText.text, textFieldWidthPx, measurementTextStyle) {
         if (inputText.text.isEmpty()) return@remember lineHeight
 
@@ -858,7 +856,8 @@ fun chatInputField(
                                     else -> false
                                 }
                             },
-                        placeholder = { Text(activePlaceholder) },
+                        textStyle = AppTextStyles.input,
+                        placeholder = { Text(activePlaceholder, style = AppTextStyles.input) },
                         maxLines = maxVisibleInputLines,
                         interactionSource = interactionSource,
                         visualTransformation = remember(inlineSuggestion, ghostTextColor) {
@@ -2032,8 +2031,7 @@ private fun fileAttachmentItem(
                                 SelectionContainer {
                                     Text(
                                         text = previewContent!!,
-                                        style = AppTextStyles.hint,
-                                        fontFamily = FontFamily.Monospace,
+                                        style = AppTextStyles.codeStyle(AppTextStyles.hint),
                                     )
                                 }
                             }
@@ -2798,8 +2796,7 @@ private fun memoryUsageChip(
                 }
                 Text(
                     text = "?",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 8.sp,
+                    style = AppTextStyles.badge.copy(
                         color = AppColors.contentColorFor(AppColors.Elevation.ACCENT),
                     ),
                 )

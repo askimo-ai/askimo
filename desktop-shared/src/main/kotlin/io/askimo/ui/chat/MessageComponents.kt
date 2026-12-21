@@ -369,6 +369,7 @@ fun messageBubble(
     voiceOutputEnabled: Boolean = false,
     onDeleteMessage: ((String) -> Unit)? = null,
     showAttachmentSize: Boolean = true,
+    showAvatars: Boolean = true,
 ) {
     Box(
         modifier = Modifier
@@ -389,6 +390,7 @@ fun messageBubble(
                 isBookmarked = message.id != null && message.id in bookmarkedMessageIds,
                 onToggleBookmark = if (message.id != null) onToggleBookmark else null,
                 onDeleteMessage = if (message.id != null) onDeleteMessage else null,
+                showAvatar = showAvatars,
             )
         } else {
             aiMessageBubble(
@@ -414,6 +416,7 @@ fun messageBubble(
                 onToggleBookmark = if (message.id != null) onToggleBookmark else null,
                 onForkFromMessage = if (message.id != null) onForkFromMessage else null,
                 voiceOutputEnabled = voiceOutputEnabled,
+                showAvatar = showAvatars,
             )
         }
     }
@@ -434,6 +437,7 @@ private fun userMessageBubble(
     onToggleBookmark: ((String) -> Unit)? = null,
     onDeleteMessage: ((String) -> Unit)? = null,
     showAttachmentSize: Boolean = true,
+    showAvatar: Boolean = true,
 ) {
     val clipboardManager = LocalClipboardManager.current
     var isHovered by remember { mutableStateOf(false) }
@@ -534,29 +538,31 @@ private fun userMessageBubble(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(Spacing.small))
+                if (showAvatar) {
+                    Spacer(modifier = Modifier.width(Spacing.small))
 
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .background(color = MaterialTheme.colorScheme.primary, shape = CircleShape)
-                        .border(width = 2.dp, color = AppColors.codeBlockBorderColor(), shape = CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (userAvatarPainter != null) {
-                        Image(
-                            painter = userAvatarPainter,
-                            contentDescription = "User",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(32.dp).clip(CircleShape),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = "User",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(20.dp),
-                        )
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .background(color = MaterialTheme.colorScheme.primary, shape = CircleShape)
+                            .border(width = 2.dp, color = AppColors.codeBlockBorderColor(), shape = CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (userAvatarPainter != null) {
+                            Image(
+                                painter = userAvatarPainter,
+                                contentDescription = "User",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(32.dp).clip(CircleShape),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Person,
+                                contentDescription = "User",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -674,7 +680,9 @@ private fun userMessageBubble(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(40.dp))
+                if (showAvatar) {
+                    Spacer(modifier = Modifier.width(40.dp))
+                }
             }
         }
     }
@@ -705,6 +713,7 @@ private fun aiMessageBubble(
     onForkFromMessage: ((String) -> Unit)? = null,
     voiceOutputEnabled: Boolean = false,
     showAttachmentSize: Boolean = true,
+    showAvatar: Boolean = true,
 ) {
     val clipboardManager = LocalClipboardManager.current
     var showCopyFeedback by remember { mutableStateOf(false) }
@@ -751,26 +760,27 @@ private fun aiMessageBubble(
             horizontalArrangement = Arrangement.Start,
             verticalAlignment = Alignment.Top,
         ) {
-            // AI avatar — top padding aligns the circle's vertical center with the first
-            // text line's center.
-            Box(
-                modifier = Modifier
-                    .padding(top = Spacing.large)
-                    .size(32.dp)
-                    .background(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape)
-                    .border(width = 2.dp, color = AppColors.codeBlockBorderColor(), shape = CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (aiAvatarPainter != null) {
-                    Icon(
-                        painter = aiAvatarPainter,
-                        contentDescription = "AI",
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(20.dp),
-                    )
+            if (showAvatar) {
+                // AI avatar — top padding aligns the circle with the first text line.
+                Box(
+                    modifier = Modifier
+                        .padding(top = Spacing.large)
+                        .size(32.dp)
+                        .background(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape)
+                        .border(width = 2.dp, color = AppColors.codeBlockBorderColor(), shape = CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (aiAvatarPainter != null) {
+                        Icon(
+                            painter = aiAvatarPainter,
+                            contentDescription = "AI",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
+                Spacer(modifier = Modifier.width(Spacing.small))
             }
-            Spacer(modifier = Modifier.width(Spacing.small))
 
             // AI message content
             Box {
@@ -933,7 +943,9 @@ private fun aiMessageBubble(
             horizontalArrangement = Arrangement.Start,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Spacer(modifier = Modifier.width(40.dp))
+            if (showAvatar) {
+                Spacer(modifier = Modifier.width(40.dp))
+            }
 
             Card(
                 colors = CardDefaults.cardColors(

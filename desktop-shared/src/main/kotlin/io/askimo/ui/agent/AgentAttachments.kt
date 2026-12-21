@@ -25,7 +25,8 @@ internal data class AgentAttachmentSet(
 
     /** Absolute normalized paths of the whole-file attachments, for matching against picker rows and tabs. */
     val absolutePaths: Set<String> by lazy {
-        items.filterNot { it.isRange }.mapTo(linkedSetOf()) { File(workDir, it.relativePath).absoluteFile.normalize().path }
+        items.filterNot { it.isRange || it.isPatch }
+            .mapTo(linkedSetOf()) { File(workDir, it.relativePath).absoluteFile.normalize().path }
     }
 
     fun contains(file: File): Boolean = file.absoluteFile.normalize().path in absolutePaths
@@ -46,6 +47,21 @@ internal data class AgentAttachmentSet(
 
     /** Pins a line-range attachment; a range that is already pinned is kept once. */
     fun addSelection(attachment: AgentAttachment): AgentAttachmentSet = if (items.any { it.key == attachment.key }) this else add(attachment)
+
+    fun addPatch(attachment: AgentAttachment): AgentAttachmentSet {
+        require(attachment.isPatch) { "Expected a patch attachment" }
+        val (content, truncated) = AgentAttachmentPrompt.clipPatch(attachment.patchContent.orEmpty())
+        val bounded = attachment.copy(
+            patchContent = content,
+            sizeBytes = content.toByteArray(Charsets.UTF_8).size.toLong(),
+            isTruncated = attachment.isTruncated || truncated,
+        )
+        val existingIndex = items.indexOfFirst { it.key == bounded.key }
+        if (existingIndex >= 0) {
+            return copy(items = items.toMutableList().also { it[existingIndex] = bounded })
+        }
+        return add(bounded)
+    }
 
     fun remove(attachment: AgentAttachment): AgentAttachmentSet = copy(items = items - attachment)
 
@@ -104,8 +120,10 @@ internal data class AgentAttachmentContext(
      */
     val pinnedAttachments: List<AgentAttachment>
         get() {
-            val activeWholeFile = activeAttachment?.takeUnless { it.isRange } ?: return attachments.items
-            return attachments.items.filterNot { !it.isRange && it.relativePath == activeWholeFile.relativePath }
+            val activeWholeFile = activeAttachment?.takeUnless { it.isRange || it.isPatch } ?: return attachments.items
+            return attachments.items.filterNot {
+                !it.isRange && !it.isPatch && it.relativePath == activeWholeFile.relativePath
+            }
         }
 
     val selectedAttachments: List<AgentAttachment>
@@ -126,7 +144,7 @@ internal data class AgentAttachmentContext(
             }
             addAll(
                 attachments.absolutePaths.filterNot {
-                    !isActiveFileSelected && active != null && !active.isRange && it == activePath
+                    !isActiveFileSelected && active != null && !active.isRange && !active.isPatch && it == activePath
                 },
             )
             if (isActiveFileSelected) {
@@ -136,7 +154,7 @@ internal data class AgentAttachmentContext(
 
     fun isFileSelected(file: File): Boolean {
         val attachment = toAgentAttachment(attachments.workDir, file) ?: return false
-        return selectedAttachments.any { !it.isRange && it.relativePath == attachment.relativePath } ||
+        return selectedAttachments.any { !it.isRange && !it.isPatch && it.relativePath == attachment.relativePath } ||
             (isActiveFileSelected && activeAttachment?.relativePath == attachment.relativePath)
     }
 
@@ -145,7 +163,11 @@ internal data class AgentAttachmentContext(
         if (attachment.relativePath == activeAttachment?.relativePath) {
             if (isActiveFileSelected) {
                 onAttachmentsChange(
-                    attachments.copy(items = attachments.items.filterNot { !it.isRange && it.relativePath == attachment.relativePath }),
+                    attachments.copy(
+                        items = attachments.items.filterNot {
+                            !it.isRange && !it.isPatch && it.relativePath == attachment.relativePath
+                        },
+                    ),
                 )
             }
             onActiveFileToggle()

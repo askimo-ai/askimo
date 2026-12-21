@@ -36,6 +36,10 @@ internal object StandardDocumentEditor : AgentDocumentEditor {
             onToggleGitBlame = context.onToggleGitBlame,
             onOpenGitCommit = context.onOpenGitCommit,
             onShowGitHistory = context.onShowGitHistory,
+            onCompareWithHead = context.onCompareWithHead,
+            onRevertToHead = context.onRevertToHead,
+            onAddDiffToAgent = context.onAddDiffToAgent,
+            canAddDiffToAgent = context.canAddDiffToAgent,
             modifier = modifier,
         )
     }

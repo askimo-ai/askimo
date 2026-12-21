@@ -60,6 +60,7 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
+import io.askimo.ui.common.theme.appPopupTheme
 import io.askimo.ui.common.ui.clickableCard
 import java.util.Locale
 
@@ -125,7 +126,7 @@ fun onboardingWizardDialog(
         onDismissRequest = { /* prevent accidental dismissal */ },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        MaterialTheme(colorScheme = AppColors.popupColorScheme()) {
+        appPopupTheme {
             val dialogShape = MaterialTheme.shapes.large
             val border = AppColors.popupBorderStroke()
             Surface(

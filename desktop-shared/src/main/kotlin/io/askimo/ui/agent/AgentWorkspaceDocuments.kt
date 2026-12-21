@@ -89,6 +89,15 @@ internal class AgentWorkspaceDocumentSession(
         scheduleAutosave()
     }
 
+    fun replaceTextFromHead(text: String): Boolean {
+        val current = mutableState.value
+        if (!current.isLoaded || !current.isEditable || current.hasExternalChanges) return false
+        if (current.text == text) return true
+        mutableState.value = current.copy(text = text, saveError = null)
+        scheduleAutosave()
+        return true
+    }
+
     suspend fun saveNow(): AgentWorkspaceSaveResult {
         synchronized(this) {
             saveJob?.cancel()

@@ -81,6 +81,7 @@ coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version
 # Compose Material
 compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "compose-material3" }
 compose-material-icons-extended = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "compose-material-icons" }
+compose-ui-test = { module = "org.jetbrains.compose.ui:ui-test", version.ref = "compose" }
 
 # OkHttp — used instead of java.net.http (unavailable on Android) for the small, platform-
 # agnostic fire-and-forget HTTP calls in shared-jvm (e.g. TelemetryChatModelListener's usage

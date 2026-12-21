@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -100,7 +99,7 @@ object AppContextMenuRepresentation : ContextMenuRepresentation {
         ) {
             keyNavigation.focusManager = LocalFocusManager.current
             keyNavigation.inputModeManager = LocalInputModeManager.current
-            MaterialTheme(colorScheme = AppColors.popupColorScheme()) {
+            appPopupTheme {
                 menuSurface {
                     contextMenuEntries(entries) { item ->
                         close()

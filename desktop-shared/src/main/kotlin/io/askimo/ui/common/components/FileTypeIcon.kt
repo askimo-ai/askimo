@@ -16,12 +16,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.askimo.ui.common.theme.AppColors
 
 internal data class FileTypeIconSpec(
@@ -111,7 +111,8 @@ internal fun fileTypeIcon(
     }
 
     val color = AppColors.fileTypeBadgeColor(spec.tone)
-    val fontSize = (size.value * 0.55f).coerceIn(5f, 8f).sp
+    // The label must fit the dp-sized badge, so it follows the badge size, not the user's font scale.
+    val fontSize = with(LocalDensity.current) { (size * 0.55f).coerceIn(5.dp, 8.dp).toSp() }
 
     Box(
         modifier = modifier

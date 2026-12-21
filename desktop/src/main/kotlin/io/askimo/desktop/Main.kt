@@ -146,8 +146,6 @@ import io.askimo.ui.common.theme.AppContextMenuRepresentation
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.BackgroundImage
 import io.askimo.ui.common.theme.LocalBackgroundActive
-import io.askimo.ui.common.theme.LocalCodeFontFamily
-import io.askimo.ui.common.theme.LocalFontScale
 import io.askimo.ui.common.theme.LocalLayoutDensity
 import io.askimo.ui.common.theme.LocalSpacing
 import io.askimo.ui.common.theme.Spacing
@@ -155,9 +153,8 @@ import io.askimo.ui.common.theme.SpacingValues
 import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.common.theme.appBackground
 import io.askimo.ui.common.theme.applyAccentToColorScheme
-import io.askimo.ui.common.theme.createCustomTypography
+import io.askimo.ui.common.theme.askimoTheme
 import io.askimo.ui.common.theme.generateAppColorScheme
-import io.askimo.ui.common.theme.loadCodeFontFamily
 import io.askimo.ui.common.theme.parseAccentColor
 import io.askimo.ui.common.ui.clickableCard
 import io.askimo.ui.common.ui.focusRequesterAutoFocus
@@ -955,13 +952,6 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
         baseColorScheme
     }
 
-    val customTypography = remember(fontSettings) {
-        createCustomTypography(fontSettings)
-    }
-    val customCodeFontFamily = remember(fontSettings.codeFontFamily) {
-        loadCodeFontFamily(fontSettings.codeFontFamily)
-    }
-
     val handleResumeSession: (String) -> Unit = { sessionId ->
         sessionManager.switchToSession(sessionId)
         selectedProjectId = null
@@ -971,8 +961,6 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
     provideLocalization(locale = locale) {
         CompositionLocalProvider(
             LocalContextMenuRepresentation provides AppContextMenuRepresentation,
-            LocalFontScale provides fontSettings.effectiveScale,
-            LocalCodeFontFamily provides customCodeFontFamily,
             LocalLayoutDensity provides layoutDensity,
             LocalSpacing provides SpacingValues(scale = layoutDensity.scale),
             LocalFooterSlot provides rememberFooterSlot(),
@@ -988,9 +976,9 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                 },
             ),
         ) {
-            MaterialTheme(
+            askimoTheme(
                 colorScheme = colorScheme,
-                typography = customTypography,
+                fontSettings = fontSettings,
             ) {
                 if (!isReady) {
                     splashScreen()
@@ -1903,7 +1891,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                         ) {
                                             Text(
                                                 text = stringResource("session.export.success.title"),
-                                                style = MaterialTheme.typography.titleLarge,
+                                                style = AppTextStyles.viewTitle,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                             )
                                             Text(
@@ -1952,7 +1940,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                         ) {
                                             Text(
                                                 text = stringResource("file.overwrite.title"),
-                                                style = MaterialTheme.typography.titleLarge,
+                                                style = AppTextStyles.viewTitle,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                             )
                                             Text(
@@ -2514,7 +2502,7 @@ fun mainContent(
                         ) {
                             Text(
                                 text = stringResource("project.not.found"),
-                                style = MaterialTheme.typography.bodyLarge,
+                                style = AppTextStyles.body,
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
@@ -2617,7 +2605,7 @@ fun mainContent(
                     ) {
                         Text(
                             text = "Resource Collections ViewModel not initialized",
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = AppTextStyles.body,
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
@@ -2639,7 +2627,7 @@ fun mainContent(
                     ) {
                         Text(
                             text = stringResource("resourcecollections.error.not.found"),
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = AppTextStyles.body,
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
