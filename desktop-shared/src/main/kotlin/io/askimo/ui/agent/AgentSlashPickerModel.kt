@@ -7,6 +7,8 @@ package io.askimo.ui.agent
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import io.askimo.core.agent.AgentSlashEntry
+import io.askimo.core.agent.domain.SkillDefinition
+import io.askimo.core.agent.normalizeAgentSlashName
 import java.util.Locale
 
 internal data class AgentSlashToken(
@@ -36,6 +38,20 @@ internal fun filterAgentSlashEntries(entries: List<AgentSlashEntry>, query: Stri
                 entry.description.lowercase(Locale.ROOT).contains(normalizedQuery)
         }
         .sortedWith(compareBy<AgentSlashEntry>({ it.source.ordinal }, { it.name.lowercase(Locale.ROOT) }))
+}
+
+internal fun skillsExplicitlyInvoked(input: String, skills: List<SkillDefinition>): List<SkillDefinition> {
+    val command = input.trimStart()
+        .takeIf { it.startsWith("/") }
+        ?.drop(1)
+        ?.takeWhile { !it.isWhitespace() }
+        ?.takeIf { it.isNotBlank() }
+        ?: return emptyList()
+    val normalizedCommand = normalizeAgentSlashName(command)
+    return skills.filter { skill ->
+        normalizedCommand == normalizeAgentSlashName(skill.name) ||
+            normalizedCommand == normalizeAgentSlashName(skill.slug)
+    }
 }
 
 internal fun replaceAgentSlashToken(value: TextFieldValue, token: AgentSlashToken, entry: AgentSlashEntry): TextFieldValue {

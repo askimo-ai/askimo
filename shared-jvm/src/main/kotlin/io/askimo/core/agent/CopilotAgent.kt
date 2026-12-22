@@ -37,6 +37,10 @@ class CopilotAgent : AcpExternalAgent() {
 
     override val supportedModes: Set<AgentMode> = AgentMode.entries.toSet()
 
+    override fun configureAcpProcess(builder: ProcessBuilder, workDir: File) {
+        applyDefaultSkillCharBudget(builder.environment())
+    }
+
     private val slashEntriesByWorkDir = ConcurrentHashMap<String, CachedSlashEntries>()
     private val discoveryLock = Any()
 
@@ -105,7 +109,7 @@ class CopilotAgent : AcpExternalAgent() {
             )
             currentClient = client
             try {
-                val entries = client.discover()
+                val entries = CopilotSlashCommandPolicy.withAskimoSkills(client.discover(), askimoSkills)
                 slashEntriesByWorkDir[key] = CachedSlashEntries(
                     expiresAtMillis = System.currentTimeMillis() + SLASH_ENTRIES_CACHE_MS,
                     skillsSignature = signature,
@@ -152,7 +156,7 @@ class CopilotAgent : AcpExternalAgent() {
                     inputHint = command.inputHint,
                 )
 
-                entry.source == AgentSlashSource.AGENT_BUILTIN -> entry
+                entry.source in setOf(AgentSlashSource.AGENT_BUILTIN, AgentSlashSource.ASKIMO) -> entry
 
                 else -> null
             }
@@ -162,6 +166,11 @@ class CopilotAgent : AcpExternalAgent() {
 
     internal companion object {
         private const val SLASH_ENTRIES_CACHE_MS = 60_000L
+        const val DEFAULT_SKILL_CHAR_BUDGET = "125000"
+
+        internal fun applyDefaultSkillCharBudget(environment: MutableMap<String, String>) {
+            environment.putIfAbsent("SKILL_CHAR_BUDGET", DEFAULT_SKILL_CHAR_BUDGET)
+        }
 
         val ACP_PROFILE = AcpAgentProfile(
             agentName = "GitHub Copilot CLI",

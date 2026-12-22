@@ -172,6 +172,22 @@ interface PinnedSidebarState {
 @Composable
 fun appShellHeaderHeight(): Dp = maxOf(48.dp, (48f * LocalFontScale.current).dp) + Spacing.large * 2
 
+private val NAVIGATION_SIDEBAR_MIN_WIDTH = 200.dp
+private val MAIN_CONTENT_MIN_WIDTH = 360.dp
+
+/** Widest the expanded sidebar can be in [shellWidth] while keeping the main content usable. */
+fun navigationSidebarMaxWidth(shellWidth: Dp): Dp = (shellWidth - MAIN_CONTENT_MIN_WIDTH).coerceAtLeast(NAVIGATION_SIDEBAR_MIN_WIDTH)
+
+/** Expanded sidebar width for the persisted [fraction] of [shellWidth]. */
+fun navigationSidebarWidth(shellWidth: Dp, fraction: Float): Dp = (shellWidth * fraction).coerceIn(NAVIGATION_SIDEBAR_MIN_WIDTH, navigationSidebarMaxWidth(shellWidth))
+
+/** Sidebar width fraction after dragging its divider by [delta]; [shellWidth] must be positive. */
+fun navigationSidebarFractionAfterDrag(shellWidth: Dp, fraction: Float, delta: Dp): Float {
+    val width = (navigationSidebarWidth(shellWidth, fraction) + delta)
+        .coerceIn(NAVIGATION_SIDEBAR_MIN_WIDTH, navigationSidebarMaxWidth(shellWidth))
+    return width / shellWidth
+}
+
 /**
  * Shared navigation sidebar component with collapsible/expandable functionality.
  *

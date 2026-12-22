@@ -10,10 +10,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
@@ -39,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -51,6 +54,7 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.LocalFontScale
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.ui.AboveAnchorPopupPositionProvider
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.session.SessionsViewModel
 import io.askimo.ui.shell.SidebarNavItem
@@ -315,33 +319,41 @@ private fun communityProfileMenu(
     onNavigateToSettings: () -> Unit,
     onNavigateToAbout: () -> Unit,
 ) {
-    AppComponents.dropdownMenu(expanded = showMenu, onDismissRequest = onDismiss) {
-        DropdownMenuItem(
-            text = { Text(stringResource("user.menu.edit_profile")) },
-            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
-            onClick = {
-                onDismiss()
-                onEditUserProfile()
-            },
-            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-        )
-        DropdownMenuItem(
-            text = { Text(stringResource("user.menu.settings")) },
-            leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
-            onClick = {
-                onDismiss()
-                onNavigateToSettings()
-            },
-            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-        )
-        DropdownMenuItem(
-            text = { Text(stringResource("user.menu.about")) },
-            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
-            onClick = {
-                onDismiss()
-                onNavigateToAbout()
-            },
-            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-        )
+    if (showMenu) {
+        val gapPx = with(LocalDensity.current) { Spacing.extraSmall.roundToPx() }
+        AppComponents.anchoredPopup(
+            positionProvider = remember(gapPx) { AboveAnchorPopupPositionProvider(gapPx) },
+            onDismissRequest = onDismiss,
+        ) {
+            Column(modifier = Modifier.width(IntrinsicSize.Max)) {
+                DropdownMenuItem(
+                    text = { Text(stringResource("user.menu.edit_profile")) },
+                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                    onClick = {
+                        onDismiss()
+                        onEditUserProfile()
+                    },
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource("user.menu.settings")) },
+                    leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                    onClick = {
+                        onDismiss()
+                        onNavigateToSettings()
+                    },
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource("user.menu.about")) },
+                    leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                    onClick = {
+                        onDismiss()
+                        onNavigateToAbout()
+                    },
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                )
+            }
+        }
     }
 }

@@ -201,7 +201,7 @@ internal fun agentWorkspaceEditor(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(AppColors.sidebarSurfaceColor())
+            .background(AppColors.contentSurfaceColor())
             .onPreviewKeyEvent { event ->
                 if (
                     event.type == KeyEventType.KeyDown &&
@@ -235,7 +235,7 @@ internal fun agentWorkspaceEditor(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(AppColors.surfaceColor(AppColors.Elevation.RAISED)),
+                    .background(AppColors.contentSurfaceColor()),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().height(38.dp),
@@ -247,7 +247,7 @@ internal fun agentWorkspaceEditor(
                         userScrollEnabled = false,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        itemsIndexed(tabs.paths, key = { _, path -> path }) { _, path ->
+                        itemsIndexed(tabs.paths, key = { _, path -> path }) { index, path ->
                             val file = File(path)
                             val documentSession = remember(path) { AgentWorkspaceDocumentSessions.get(path) }
                             val document by documentSession.state.collectAsState()
@@ -262,104 +262,114 @@ internal fun agentWorkspaceEditor(
                             val interactionSource = remember(path) { MutableInteractionSource() }
                             val isHovered by interactionSource.collectIsHoveredAsState()
 
-                            themedTooltip(text = file.absolutePath) {
-                                Column(
-                                    modifier = Modifier
-                                        .widthIn(min = 104.dp, max = 240.dp)
-                                        .height(38.dp)
-                                        .background(
-                                            if (isActive) {
-                                                AppColors.sidebarSurfaceColor()
-                                            } else {
-                                                AppColors.surfaceColor(AppColors.Elevation.RAISED)
-                                            },
-                                        )
-                                        .hoverable(interactionSource)
-                                        .onClick(
-                                            matcher = PointerMatcher.mouse(PointerButton.Primary),
-                                            onClick = { selectTab(path) },
-                                        )
-                                        .onClick(
-                                            matcher = PointerMatcher.mouse(PointerButton.Secondary),
-                                            onClick = { contextMenuPath = path },
-                                        )
-                                        .onClick(
-                                            matcher = PointerMatcher.mouse(PointerButton.Tertiary),
-                                            onClick = { closeTab(path) },
-                                        )
-                                        .pointerHoverIcon(PointerIcon.Hand),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Row(
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                themedTooltip(text = file.absolutePath) {
+                                    Column(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .padding(start = Spacing.small, end = Spacing.extraSmall),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                                            .widthIn(min = 104.dp, max = 240.dp)
+                                            .height(38.dp)
+                                            .background(
+                                                if (isActive) {
+                                                    AppColors.contentSurfaceColor()
+                                                } else {
+                                                    AppColors.surfaceColor(AppColors.Elevation.RAISED)
+                                                },
+                                            )
+                                            .hoverable(interactionSource)
+                                            .onClick(
+                                                matcher = PointerMatcher.mouse(PointerButton.Primary),
+                                                onClick = { selectTab(path) },
+                                            )
+                                            .onClick(
+                                                matcher = PointerMatcher.mouse(PointerButton.Secondary),
+                                                onClick = { contextMenuPath = path },
+                                            )
+                                            .onClick(
+                                                matcher = PointerMatcher.mouse(PointerButton.Tertiary),
+                                                onClick = { closeTab(path) },
+                                            )
+                                            .pointerHoverIcon(PointerIcon.Hand),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
-                                        fileTypeIcon(
-                                            fileName = file.name,
-                                            size = 14.dp,
-                                        )
-                                        Text(
-                                            text = title,
-                                            style = AppTextStyles.caption,
-                                            color = gitStatusColor(gitStatus) ?: if (isActive) {
-                                                MaterialTheme.colorScheme.onSurface
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        if (gitStatus != null) workspaceGitStatusBadge(gitStatus)
-                                        if (document.isDirty || document.isSaving) {
-                                            themedTooltip(text = stringResource("agents.editor.unsaved")) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(6.dp)
-                                                        .background(
-                                                            if (document.hasExternalChanges || document.saveError != null) {
-                                                                MaterialTheme.colorScheme.error
-                                                            } else {
-                                                                MaterialTheme.colorScheme.primary
-                                                            },
-                                                            CircleShape,
-                                                        ),
-                                                )
-                                            }
-                                        }
-                                        if (isActive || isHovered) {
-                                            themedTooltip(text = stringResource("action.close")) {
-                                                IconButton(
-                                                    onClick = { closeTab(path) },
-                                                    modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
-                                                ) {
-                                                    Icon(
-                                                        Icons.Default.Close,
-                                                        contentDescription = stringResource("action.close"),
-                                                        modifier = Modifier.size(14.dp),
-                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(start = Spacing.small, end = Spacing.extraSmall),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                                        ) {
+                                            fileTypeIcon(
+                                                fileName = file.name,
+                                                size = 14.dp,
+                                            )
+                                            Text(
+                                                text = title,
+                                                style = AppTextStyles.caption,
+                                                color = gitStatusColor(gitStatus) ?: if (isActive) {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (gitStatus != null) workspaceGitStatusBadge(gitStatus)
+                                            if (document.isDirty || document.isSaving) {
+                                                themedTooltip(text = stringResource("agents.editor.unsaved")) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(6.dp)
+                                                            .background(
+                                                                if (document.hasExternalChanges || document.saveError != null) {
+                                                                    MaterialTheme.colorScheme.error
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.primary
+                                                                },
+                                                                CircleShape,
+                                                            ),
                                                     )
                                                 }
                                             }
-                                        } else {
-                                            Spacer(Modifier.size(24.dp))
+                                            if (isActive || isHovered) {
+                                                themedTooltip(text = stringResource("action.close")) {
+                                                    IconButton(
+                                                        onClick = { closeTab(path) },
+                                                        modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.Close,
+                                                            contentDescription = stringResource("action.close"),
+                                                            modifier = Modifier.size(14.dp),
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                Spacer(Modifier.size(24.dp))
+                                            }
                                         }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(2.dp)
+                                                .background(
+                                                    if (isActive) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        Color.Transparent
+                                                    },
+                                                ),
+                                        )
                                     }
+                                }
+                                if (index < tabs.paths.lastIndex) {
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(2.dp)
-                                            .background(
-                                                if (isActive) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    Color.Transparent
-                                                },
-                                            ),
+                                            .width(1.dp)
+                                            .height(20.dp)
+                                            .background(MaterialTheme.colorScheme.outlineVariant),
                                     )
                                 }
                             }

@@ -31,6 +31,7 @@ tika = "4.3.0"
 lucene = "10.6.1"
 cache4k = "0.14.0"
 jsoup = "1.24.1"
+jsvg = "2.2.0"
 konform = "0.11.1"
 pty4j = "0.14.0"
 jediterm = "3.73"
@@ -77,6 +78,8 @@ jediterm-core = { module = "org.jetbrains.jediterm:jediterm-core", version.ref =
 # Image Loading (Coil)
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
+coil-svg = { module = "io.coil-kt.coil3:coil-svg", version.ref = "coil" }
+jsvg = { module = "com.github.weisj:jsvg", version.ref = "jsvg" }
 
 # Compose Material
 compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "compose-material3" }

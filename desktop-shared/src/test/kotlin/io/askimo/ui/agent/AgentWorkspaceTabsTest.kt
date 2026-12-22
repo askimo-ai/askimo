@@ -5,6 +5,8 @@
 package io.askimo.ui.agent
 
 import io.askimo.core.db.DatabaseManager
+import io.askimo.ui.agent.state.WorkspaceStateContext
+import io.askimo.ui.agent.state.WorkspaceStateStore
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -40,6 +42,35 @@ class AgentWorkspaceTabsTest {
 
         assertEquals(listOf(first.absoluteFile.normalize().path, second.absoluteFile.normalize().path), state.paths)
         assertEquals(first.absoluteFile.normalize().path, state.activePath)
+    }
+
+    @Test
+    fun `replacing the active tab remembers the replaced file`() {
+        val first = File("/workspace/one.txt").absoluteFile.normalize().path
+        val second = File("/workspace/two.txt").absoluteFile.normalize().path
+        val replacement = File("/workspace/three.txt").absoluteFile.normalize().path
+        val state = AgentWorkspaceTabs().open(File(first)).open(File(second)).select(first)
+
+        val replaced = state.replaceActive(File(replacement))
+
+        assertEquals(listOf(replacement, second), replaced.paths)
+        assertEquals(replacement, replaced.activePath)
+        assertEquals(listOf(replacement, second), replaced.recentFirstPaths())
+        assertEquals(first, replaced.closedPaths.first())
+    }
+
+    @Test
+    fun `replacing with an already open file selects its existing tab`() {
+        val first = File("/workspace/one.txt").absoluteFile.normalize().path
+        val second = File("/workspace/two.txt").absoluteFile.normalize().path
+        val state = AgentWorkspaceTabs().open(File(first)).open(File(second))
+
+        val replaced = state.replaceActive(File(first))
+
+        assertEquals(listOf(first, second), replaced.paths)
+        assertEquals(first, replaced.activePath)
+        assertEquals(listOf(first, second), replaced.recentFirstPaths())
+        assertEquals(emptyList<String>(), replaced.closedPaths)
     }
 
     @Test
@@ -117,7 +148,7 @@ class AgentWorkspaceTabsTest {
         val databaseManager = DatabaseManager.getInMemoryTestInstance(this)
         try {
             val workspaceRepository = databaseManager.getWorkspaceRepository()
-            val store = AgentWorkspaceTabStore(databaseManager.getAgentWorkspaceTabRepository())
+            val store = WorkspaceStateStore(databaseManager.getAgentWorkspaceStateRepository())
             val rootA = Files.createDirectories(tempDir.resolve("workspace-a"))
             val fileA = Files.writeString(rootA.resolve("one.txt"), "one")
             val fileB = Files.writeString(rootA.resolve("two.txt"), "two")
@@ -128,12 +159,13 @@ class AgentWorkspaceTabsTest {
             val tabsA = AgentWorkspaceTabs().open(fileA.toFile()).open(fileB.toFile()).close(fileB.toString())
             val tabsB = AgentWorkspaceTabs().open(fileC.toFile())
 
-            store.save(workspaceA.id, tabsA)
-            store.save(workspaceB.id, tabsB)
+            store.set(EditorTabsSection, WorkspaceStateContext(workspaceA), tabsA)
+            store.set(EditorTabsSection, WorkspaceStateContext(workspaceB), tabsB)
+            store.flush()
 
-            val reopenedStore = AgentWorkspaceTabStore(databaseManager.getAgentWorkspaceTabRepository())
-            assertEquals(tabsA, reopenedStore.load(workspaceA.id, rootA.toFile()))
-            assertEquals(tabsB, reopenedStore.load(workspaceB.id, rootB.toFile()))
+            val reopenedStore = WorkspaceStateStore(databaseManager.getAgentWorkspaceStateRepository())
+            assertEquals(tabsA, reopenedStore.get(EditorTabsSection, WorkspaceStateContext(workspaceA)))
+            assertEquals(tabsB, reopenedStore.get(EditorTabsSection, WorkspaceStateContext(workspaceB)))
         } finally {
             databaseManager.close()
         }

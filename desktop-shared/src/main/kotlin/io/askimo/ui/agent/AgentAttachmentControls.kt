@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -54,6 +55,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.askimo.core.agent.domain.AgentAttachment
@@ -61,9 +63,10 @@ import io.askimo.ui.common.components.fileTypeIcon
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.theme.AppColors
-import io.askimo.ui.common.theme.AppComponents.dropdownMenu
+import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.ui.AboveAnchorPopupPositionProvider
 import io.askimo.ui.common.ui.themedTooltip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -178,102 +181,192 @@ internal fun agentAttachButton(
             }
         }
 
-        dropdownMenu(
-            expanded = expanded,
-            onDismissRequest = ::closeMenu,
-        ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(min = 300.dp, max = 360.dp)
-                    .heightIn(max = 440.dp)
-                    .verticalScroll(rememberScrollState()),
+        if (expanded) {
+            val gapPx = with(LocalDensity.current) { Spacing.extraSmall.roundToPx() }
+            AppComponents.anchoredPopup(
+                positionProvider = remember(gapPx) { AboveAnchorPopupPositionProvider(gapPx) },
+                onDismissRequest = ::closeMenu,
             ) {
-                if (searchMode) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text(stringResource("agents.quick.open.placeholder")) },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        trailingIcon = {
-                            IconButton(
-                                onClick = {
-                                    searchMode = false
-                                    query = ""
-                                },
-                            ) {
-                                Icon(
-                                    Icons.Default.ArrowBack,
-                                    contentDescription = stringResource("agents.attach.open.files"),
-                                )
-                            }
-                        },
-                        singleLine = true,
-                        colors = AppColors.outlinedTextFieldColors(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(Spacing.small)
-                            .focusRequester(focusRequester)
-                            .onKeyEvent { event ->
-                                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                                when (event.key) {
-                                    Key.DirectionDown -> {
-                                        if (results.isNotEmpty()) {
-                                            selectedIndex = (selectedIndex + 1).coerceAtMost(results.lastIndex)
-                                        }
-                                        true
-                                    }
-
-                                    Key.DirectionUp -> {
-                                        if (results.isNotEmpty()) {
-                                            selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
-                                        }
-                                        true
-                                    }
-
-                                    Key.Enter -> {
-                                        results.getOrNull(selectedIndex)
-                                            ?.takeIf { it.file.path in attachedPaths || !attachments.isFull }
-                                            ?.let { pickFile(it.file) }
-                                        true
-                                    }
-
-                                    Key.Escape -> {
-                                        if (query.isNotEmpty()) {
-                                            query = ""
-                                        } else {
-                                            closeMenu()
-                                            context.onRequestInputFocus()
-                                        }
-                                        true
-                                    }
-
-                                    else -> false
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 300.dp, max = 360.dp)
+                        .heightIn(max = 440.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    if (searchMode) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = { Text(stringResource("agents.quick.open.placeholder")) },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        searchMode = false
+                                        query = ""
+                                    },
+                                ) {
+                                    Icon(
+                                        Icons.Default.ArrowBack,
+                                        contentDescription = stringResource("agents.attach.open.files"),
+                                    )
                                 }
                             },
-                    )
+                            singleLine = true,
+                            colors = AppColors.outlinedTextFieldColors(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(Spacing.small)
+                                .focusRequester(focusRequester)
+                                .onKeyEvent { event ->
+                                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                                    when (event.key) {
+                                        Key.DirectionDown -> {
+                                            if (results.isNotEmpty()) {
+                                                selectedIndex = (selectedIndex + 1).coerceAtMost(results.lastIndex)
+                                            }
+                                            true
+                                        }
 
-                    HorizontalDivider()
-                    when {
-                        isLoading -> attachSearchMessage(stringResource("agents.quick.open.scanning"))
+                                        Key.DirectionUp -> {
+                                            if (results.isNotEmpty()) {
+                                                selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
+                                            }
+                                            true
+                                        }
 
-                        scanFailed -> attachSearchMessage(stringResource("agents.quick.open.error"))
+                                        Key.Enter -> {
+                                            results.getOrNull(selectedIndex)
+                                                ?.takeIf { it.file.path in attachedPaths || !attachments.isFull }
+                                                ?.let { pickFile(it.file) }
+                                            true
+                                        }
 
-                        results.isEmpty() -> attachSearchMessage(stringResource("agents.quick.open.noResults"))
+                                        Key.Escape -> {
+                                            if (query.isNotEmpty()) {
+                                                query = ""
+                                            } else {
+                                                closeMenu()
+                                                context.onRequestInputFocus()
+                                            }
+                                            true
+                                        }
 
-                        else -> results.forEachIndexed { index, result ->
-                            val file = result.file
-                            val attached = file.path in attachedPaths
-                            themedTooltip(text = result.relativePath) {
+                                        else -> false
+                                    }
+                                },
+                        )
+
+                        HorizontalDivider()
+                        when {
+                            isLoading -> attachSearchMessage(stringResource("agents.quick.open.scanning"))
+
+                            scanFailed -> attachSearchMessage(stringResource("agents.quick.open.error"))
+
+                            results.isEmpty() -> attachSearchMessage(stringResource("agents.quick.open.noResults"))
+
+                            else -> results.forEachIndexed { index, result ->
+                                val file = result.file
+                                val attached = file.path in attachedPaths
+                                themedTooltip(text = result.relativePath) {
+                                    DropdownMenuItem(
+                                        leadingIcon = { fileTypeIcon(fileName = file.name, size = 14.dp) },
+                                        text = {
+                                            Text(
+                                                text = file.name,
+                                                style = AppTextStyles.body,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.widthIn(max = 280.dp),
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            if (attached) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        },
+                                        enabled = attached || !attachments.isFull,
+                                        onClick = { pickFile(file) },
+                                        modifier = Modifier
+                                            .then(
+                                                if (index == selectedIndex) {
+                                                    Modifier.background(MaterialTheme.colorScheme.primaryContainer)
+                                                } else {
+                                                    Modifier
+                                                },
+                                            )
+                                            .pointerHoverIcon(PointerIcon.Hand),
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        DropdownMenuItem(
+                            text = { Text(stringResource("agents.attach.search"), style = AppTextStyles.body) },
+                            leadingIcon = {
+                                Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            trailingIcon = {
+                                Text(
+                                    text = KeyMapManager.AppShortcut.ATTACH_FILE.getDisplayString(),
+                                    style = AppTextStyles.hint,
+                                )
+                            },
+                            onClick = {
+                                searchMode = true
+                                query = ""
+                                searchFocusRequested = true
+                            },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        )
+
+                        HorizontalDivider()
+                        Text(
+                            text = stringResource("agents.attach.open.files"),
+                            style = AppTextStyles.hint,
+                            modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.extraSmall),
+                        )
+
+                        if (context.openFilePaths.isEmpty()) {
+                            Text(
+                                text = stringResource("agents.attach.open.files.empty"),
+                                style = AppTextStyles.caption,
+                                color = AppTextStyles.secondaryContent,
+                                modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
+                            )
+                        }
+
+                        context.openFilePaths.forEach { path ->
+                            val file = File(path)
+                            val attached = path in attachedPaths
+                            val insideWorkspace = file.toPath().toAbsolutePath().normalize().startsWith(workDirPath)
+                            themedTooltip(text = attachmentPathLabel(workDirPath, file)) {
                                 DropdownMenuItem(
                                     leadingIcon = { fileTypeIcon(fileName = file.name, size = 14.dp) },
                                     text = {
-                                        Text(
-                                            text = file.name,
-                                            style = AppTextStyles.body,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.widthIn(max = 280.dp),
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                                        ) {
+                                            Text(
+                                                text = file.name,
+                                                style = AppTextStyles.body,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.widthIn(max = 240.dp),
+                                            )
+                                            if (path == context.activeFilePath) {
+                                                Text(
+                                                    text = stringResource("agents.attach.active"),
+                                                    style = AppTextStyles.hint,
+                                                )
+                                            }
+                                        }
                                     },
                                     trailingIcon = {
                                         if (attached) {
@@ -285,109 +378,22 @@ internal fun agentAttachButton(
                                             )
                                         }
                                     },
-                                    enabled = attached || !attachments.isFull,
+                                    enabled = insideWorkspace &&
+                                        (attached || path == context.activeFilePath || !attachments.isFull),
                                     onClick = { pickFile(file) },
-                                    modifier = Modifier
-                                        .then(
-                                            if (index == selectedIndex) {
-                                                Modifier.background(MaterialTheme.colorScheme.primaryContainer)
-                                            } else {
-                                                Modifier
-                                            },
-                                        )
-                                        .pointerHoverIcon(PointerIcon.Hand),
+                                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                                 )
                             }
                         }
-                    }
-                } else {
-                    DropdownMenuItem(
-                        text = { Text(stringResource("agents.attach.search"), style = AppTextStyles.body) },
-                        leadingIcon = {
-                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        trailingIcon = {
+
+                        if (attachments.isFull) {
+                            HorizontalDivider()
                             Text(
-                                text = KeyMapManager.AppShortcut.ATTACH_FILE.getDisplayString(),
+                                text = stringResource("agents.attach.limit", MAX_AGENT_ATTACHMENTS),
                                 style = AppTextStyles.hint,
-                            )
-                        },
-                        onClick = {
-                            searchMode = true
-                            query = ""
-                            searchFocusRequested = true
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
-
-                    HorizontalDivider()
-                    Text(
-                        text = stringResource("agents.attach.open.files"),
-                        style = AppTextStyles.hint,
-                        modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.extraSmall),
-                    )
-
-                    if (context.openFilePaths.isEmpty()) {
-                        Text(
-                            text = stringResource("agents.attach.open.files.empty"),
-                            style = AppTextStyles.caption,
-                            color = AppTextStyles.secondaryContent,
-                            modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
-                        )
-                    }
-
-                    context.openFilePaths.forEach { path ->
-                        val file = File(path)
-                        val attached = path in attachedPaths
-                        val insideWorkspace = file.toPath().toAbsolutePath().normalize().startsWith(workDirPath)
-                        themedTooltip(text = attachmentPathLabel(workDirPath, file)) {
-                            DropdownMenuItem(
-                                leadingIcon = { fileTypeIcon(fileName = file.name, size = 14.dp) },
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                                    ) {
-                                        Text(
-                                            text = file.name,
-                                            style = AppTextStyles.body,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.widthIn(max = 240.dp),
-                                        )
-                                        if (path == context.activeFilePath) {
-                                            Text(
-                                                text = stringResource("agents.attach.active"),
-                                                style = AppTextStyles.hint,
-                                            )
-                                        }
-                                    }
-                                },
-                                trailingIcon = {
-                                    if (attached) {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
-                                },
-                                enabled = insideWorkspace &&
-                                    (attached || path == context.activeFilePath || !attachments.isFull),
-                                onClick = { pickFile(file) },
-                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                                modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.extraSmall),
                             )
                         }
-                    }
-
-                    if (attachments.isFull) {
-                        HorizontalDivider()
-                        Text(
-                            text = stringResource("agents.attach.limit", MAX_AGENT_ATTACHMENTS),
-                            style = AppTextStyles.hint,
-                            modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.extraSmall),
-                        )
                     }
                 }
             }
@@ -422,6 +428,7 @@ internal fun agentAttachmentChips(
         verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
     ) {
         if (activeAttachment != null) {
+            val isSelected = isActiveAttachmentSelected
             themedTooltip(text = activeAttachment.displayPath) {
                 Surface(
                     shape = MaterialTheme.shapes.small,
@@ -432,25 +439,27 @@ internal fun agentAttachmentChips(
                         .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+                        modifier = Modifier
+                            .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall)
+                            .alpha(if (isSelected) 1f else 0.45f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                     ) {
                         Icon(
-                            imageVector = if (isActiveAttachmentSelected) {
+                            imageVector = if (isSelected) {
                                 Icons.Default.CheckBox
                             } else {
                                 Icons.Default.CheckBoxOutlineBlank
                             },
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
-                            tint = AppColors.secondaryIconColor(),
+                            tint = if (isSelected) MaterialTheme.colorScheme.primary else AppColors.secondaryIconColor(),
                         )
                         fileTypeIcon(fileName = activeAttachment.fileName, size = 14.dp)
                         Text(
                             text = activeAttachment.displayName,
                             style = AppTextStyles.caption,
-                            color = AppTextStyles.secondaryContent,
+                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else AppTextStyles.secondaryContent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.widthIn(max = 220.dp),

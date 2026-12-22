@@ -43,6 +43,7 @@ import io.askimo.core.event.EventSeverity
  * | UI element                                             | Function(s) |
  * |----------------------------------------------------------|-------------|
  * | Main/sidebar background                                   | [Background] |
+ * | Main content surface (transparent over a background image) | [contentSurfaceColor] |
  * | Selected item background and content                      | [Selection] |
  * | Sidebar background                                        | [sidebarSurfaceColor] |
  * | Sidebar header row (logo/title bar)                       | [sidebarHeaderColor] + [sidebarHeaderContentColor] |
@@ -421,6 +422,14 @@ object AppColors {
         GIT,
         ENV,
         BUILD,
+        PDF,
+        WORD,
+        SPREADSHEET,
+        PRESENTATION,
+        IMAGE,
+        AUDIO,
+        VIDEO,
+        ARCHIVE,
     }
 
     /**
@@ -464,6 +473,14 @@ object AppColors {
             FileTypeTone.GIT -> if (isDark) Color(0xFFF5A0BC) else Color(0xFFA04A69)
             FileTypeTone.ENV -> if (isDark) Color(0xFFF0D561) else Color(0xFF786000)
             FileTypeTone.BUILD -> if (isDark) Color(0xFFB0BEC5) else Color(0xFF455A64)
+            FileTypeTone.PDF -> if (isDark) Color(0xFFFF8A80) else Color(0xFFB3261E)
+            FileTypeTone.WORD -> if (isDark) Color(0xFF82B1FF) else Color(0xFF185ABD)
+            FileTypeTone.SPREADSHEET -> if (isDark) Color(0xFF81C784) else Color(0xFF217346)
+            FileTypeTone.PRESENTATION -> if (isDark) Color(0xFFFFAB91) else Color(0xFFC43E1C)
+            FileTypeTone.IMAGE -> if (isDark) Color(0xFFE1BEE7) else Color(0xFF7B1FA2)
+            FileTypeTone.AUDIO -> if (isDark) Color(0xFFFFCC80) else Color(0xFF9A5B00)
+            FileTypeTone.VIDEO -> if (isDark) Color(0xFF80DEEA) else Color(0xFF006874)
+            FileTypeTone.ARCHIVE -> if (isDark) Color(0xFFBCAAA4) else Color(0xFF5D4037)
         }
     }
 
@@ -702,6 +719,9 @@ object AppColors {
         disabledLeadingIconColor = disabledContentColor(),
         disabledTrailingIconColor = disabledContentColor(),
     )
+
+    @Composable
+    fun contentSurfaceColor(): Color = if (LocalBackgroundActive.current) Color.Transparent else MaterialTheme.colorScheme.surface
 
     // ── Sidebar Colors ────────────────────────────────────────────────────────
 

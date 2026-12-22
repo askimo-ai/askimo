@@ -6,6 +6,7 @@ package io.askimo.ui.common.components
 
 import io.askimo.ui.common.theme.AppColors
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
@@ -34,7 +35,41 @@ class FileTypeIconTest {
     }
 
     @Test
+    fun `popular document formats receive recognizable badges`() {
+        assertFileType("report.pdf", "PDF", AppColors.FileTypeTone.PDF, hasIcon = true)
+        assertFileType("report.docx", "W", AppColors.FileTypeTone.WORD)
+        assertFileType("report.odt", "W", AppColors.FileTypeTone.WORD)
+        assertFileType("budget.xlsx", "X", AppColors.FileTypeTone.SPREADSHEET)
+        assertFileType("data.csv", "X", AppColors.FileTypeTone.SPREADSHEET)
+        assertFileType("deck.pptx", "P", AppColors.FileTypeTone.PRESENTATION)
+    }
+
+    @Test
+    fun `media and archive files receive recognizable icons`() {
+        assertFileType("photo.webp", "IMG", AppColors.FileTypeTone.IMAGE, hasIcon = true)
+        assertFileType("track.flac", "AUD", AppColors.FileTypeTone.AUDIO, hasIcon = true)
+        assertFileType("clip.mkv", "VID", AppColors.FileTypeTone.VIDEO, hasIcon = true)
+        assertFileType("bundle.7z", "ARC", AppColors.FileTypeTone.ARCHIVE, hasIcon = true)
+    }
+
+    @Test
     fun `unknown files use the generic icon`() {
         assertNull(fileTypeIconSpec("archive.unknown"))
+    }
+
+    private fun assertFileType(
+        fileName: String,
+        label: String,
+        tone: AppColors.FileTypeTone,
+        hasIcon: Boolean = false,
+    ) {
+        val spec = requireNotNull(fileTypeIconSpec(fileName)) { fileName }
+        assertEquals(label, spec.label, fileName)
+        assertEquals(tone, spec.tone, fileName)
+        if (hasIcon) {
+            assertNotNull(spec.icon, fileName)
+        } else {
+            assertNull(spec.icon, fileName)
+        }
     }
 }

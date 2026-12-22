@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -35,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.PlayArrow
@@ -102,12 +104,12 @@ import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.keymap.onImeAwarePreviewKeyEvent
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
-import io.askimo.ui.common.theme.AppComponents.dropdownMenu
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.common.theme.appPopupTheme
 import io.askimo.ui.common.theme.clickableRounded
+import io.askimo.ui.common.ui.AboveAnchorPopupPositionProvider
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.util.Platform
 import io.askimo.ui.voice.VoiceRecordingState
@@ -379,7 +381,7 @@ internal fun agenticRunArea(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppColors.sidebarSurfaceColor()),
+            .background(AppColors.contentSurfaceColor()),
     ) {
         val nonBlockingWarning = viewModel.selectedAgentWarning
         if (nonBlockingWarning != null) {
@@ -458,6 +460,14 @@ internal fun agenticRunArea(
                             )
                         }
                     }
+                    viewModel.selectedAgentRaw?.let { agent ->
+                        themedTooltip(text = agent.name) {
+                            agentIdentityBadge(
+                                kind = agent.kind,
+                                readiness = viewModel.agentStateMap[agent.id],
+                            )
+                        }
+                    }
                     themedTooltip(text = titleText, modifier = Modifier.weight(1f)) {
                         Text(
                             text = titleText,
@@ -466,27 +476,6 @@ internal fun agenticRunArea(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-                viewModel.selectedAgentRaw?.let { agent ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 36.dp, top = Spacing.extraSmall),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                    ) {
-                        agentIdentityBadge(
-                            kind = agent.kind,
-                            readiness = viewModel.agentStateMap[agent.id],
-                        )
-                        Text(
-                            text = agent.name,
-                            style = AppTextStyles.caption,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -827,12 +816,24 @@ internal fun agenticRunArea(
                                 !viewModel.isAgentSelectionLocked
                             val selectedAgent = viewModel.selectedAgentRaw
                             val selectedAgentReadiness = selectedAgent?.id?.let(viewModel.agentStateMap::get)
-                            val selectedAgentStatus = when (selectedAgentReadiness) {
-                                AgentReadiness.NOT_INSTALLED -> stringResource("agents.view.agent.not.installed")
-                                AgentReadiness.NEEDS_SETUP -> stringResource("agents.footer.needs.setup")
-                                AgentReadiness.READY -> stringResource("agents.footer.ready")
-                                null -> stringResource("agents.footer.checking")
+                            val selectedAgentStatus = when {
+                                viewModel.isRunning -> stringResource(
+                                    "agents.footer.running",
+                                    formatAgentElapsedTime(viewModel.elapsedSeconds),
+                                )
+
+                                selectedAgent == null -> stringResource("agents.view.agent.not.installed")
+
+                                selectedAgentReadiness == AgentReadiness.NOT_INSTALLED ->
+                                    stringResource("agents.view.agent.not.installed")
+
+                                selectedAgentReadiness == AgentReadiness.NEEDS_SETUP -> stringResource("agents.footer.needs.setup")
+
+                                selectedAgentReadiness == AgentReadiness.READY -> stringResource("agents.footer.ready")
+
+                                else -> stringResource("agents.footer.checking")
                             }
+                            val selectedAgentReady = selectedAgentReadiness == AgentReadiness.READY && !viewModel.isRunning
                             val agentPickerTooltip = buildString {
                                 append(selectedAgent?.name ?: stringResource("agents.view.no.agent"))
                                 append(" · ")
@@ -876,6 +877,24 @@ internal fun agenticRunArea(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
                                             }
+                                            if (!selectedAgentReady) {
+                                                Text(
+                                                    text = selectedAgentStatus,
+                                                    style = AppTextStyles.hint,
+                                                    color = if (
+                                                        !viewModel.isRunning &&
+                                                        selectedAgentReadiness in setOf(
+                                                            AgentReadiness.NOT_INSTALLED,
+                                                            AgentReadiness.NEEDS_SETUP,
+                                                        )
+                                                    ) {
+                                                        MaterialTheme.colorScheme.error
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                    maxLines = 1,
+                                                )
+                                            }
                                             if (agentPickerEnabled) {
                                                 Icon(
                                                     Icons.Default.ExpandMore,
@@ -887,45 +906,63 @@ internal fun agenticRunArea(
                                         }
                                     }
                                 }
-                                dropdownMenu(expanded = agentDropdownExpanded, onDismissRequest = { agentDropdownExpanded = false }) {
-                                    viewModel.allAgents.forEach { agent ->
-                                        val agentState = viewModel.agentStateMap[agent.id]
-                                        DropdownMenuItem(
-                                            text = {
-                                                Row(
-                                                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                ) {
-                                                    agentIdentityBadge(
-                                                        kind = agent.kind,
-                                                        readiness = agentState,
-                                                    )
-                                                    Text(
-                                                        text = agent.name,
-                                                        style = AppTextStyles.body,
-                                                    )
-                                                    val readinessLabel = when (agentState) {
-                                                        AgentReadiness.NOT_INSTALLED -> stringResource("agents.view.agent.not.installed")
-                                                        AgentReadiness.NEEDS_SETUP -> stringResource("agents.footer.needs.setup")
-                                                        AgentReadiness.READY -> null
-                                                        null -> stringResource("agents.footer.checking")
-                                                    }
-                                                    readinessLabel?.let { label ->
-                                                        Text(
-                                                            text = label,
-                                                            style = AppTextStyles.hint,
-                                                        )
-                                                    }
+                                if (agentDropdownExpanded) {
+                                    val gapPx = with(LocalDensity.current) { Spacing.extraSmall.roundToPx() }
+                                    AppComponents.anchoredPopup(
+                                        positionProvider = remember(gapPx) { AboveAnchorPopupPositionProvider(gapPx) },
+                                        onDismissRequest = { agentDropdownExpanded = false },
+                                    ) {
+                                        Column(modifier = Modifier.width(IntrinsicSize.Max)) {
+                                            viewModel.allAgents.forEach { agent ->
+                                                val agentState = viewModel.agentStateMap[agent.id]
+                                                val agentStatus = when {
+                                                    agent.id == selectedAgent?.id && viewModel.isRunning -> selectedAgentStatus
+
+                                                    agentState == AgentReadiness.NOT_INSTALLED ->
+                                                        stringResource("agents.view.agent.not.installed")
+
+                                                    agentState == AgentReadiness.NEEDS_SETUP ->
+                                                        stringResource("agents.footer.needs.setup")
+
+                                                    agentState == AgentReadiness.READY -> stringResource("agents.footer.ready")
+
+                                                    else -> stringResource("agents.footer.checking")
                                                 }
-                                            },
-                                            onClick = {
-                                                if (agentPickerEnabled) {
-                                                    viewModel.selectAgent(agent.id)
-                                                }
-                                                agentDropdownExpanded = false
-                                            },
-                                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                        )
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Row(
+                                                            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            agentIdentityBadge(
+                                                                kind = agent.kind,
+                                                                readiness = agentState,
+                                                            )
+                                                            Text(
+                                                                text = agent.name,
+                                                                style = AppTextStyles.body,
+                                                            )
+                                                            Text(text = agentStatus, style = AppTextStyles.hint)
+                                                            if (agent.id == selectedAgent?.id) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.Check,
+                                                                    contentDescription = null,
+                                                                    modifier = Modifier.size(16.dp),
+                                                                    tint = AppColors.secondaryIconColor(),
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        if (agentPickerEnabled) {
+                                                            viewModel.selectAgent(agent.id)
+                                                        }
+                                                        agentDropdownExpanded = false
+                                                    },
+                                                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

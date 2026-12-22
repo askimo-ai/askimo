@@ -72,6 +72,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+private val MIN_WORKSPACE_PANEL_WIDTH = ApplicationPreferences.MIN_AGENT_WORKSPACE_PANEL_WIDTH.dp
+private val MIN_CHAT_PANEL_WIDTH = ApplicationPreferences.MIN_AGENT_CHAT_PANEL_WIDTH.dp
+private val MIN_EDITOR_WIDTH = 160.dp
+private val COLLAPSED_PANEL_WIDTH = 56.dp
+private val PANEL_RESIZE_HANDLE_WIDTH = 4.dp
+
+private fun maxPanelWidth(totalWidth: Dp, otherPanelsWidth: Dp, minWidth: Dp): Dp = (totalWidth - otherPanelsWidth - MIN_EDITOR_WIDTH).coerceAtLeast(minWidth)
+
 @Composable
 fun agentsView(
     onNavigateToSkillsSettings: () -> Unit = {},
@@ -104,9 +112,21 @@ fun agentsView(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val visibleWorkspaceWidth = if (isWorkspaceExpanded) workspacePanelWidth else 56.dp
-        val maxChatWidth = (maxWidth - visibleWorkspaceWidth - 284.dp).coerceAtLeast(320.dp)
-        val visibleChatWidth = if (isChatPanelExpanded) chatPanelWidth.coerceAtMost(maxChatWidth) else 56.dp
+        // Side panels may grow until the editor hits its minimum; the workspace keeps priority on shrink.
+        val chatReservedWidth = if (isChatPanelExpanded) MIN_CHAT_PANEL_WIDTH + PANEL_RESIZE_HANDLE_WIDTH else COLLAPSED_PANEL_WIDTH
+        val visibleWorkspaceWidth = if (isWorkspaceExpanded) {
+            workspacePanelWidth.coerceIn(MIN_WORKSPACE_PANEL_WIDTH, maxPanelWidth(maxWidth, chatReservedWidth, MIN_WORKSPACE_PANEL_WIDTH))
+        } else {
+            COLLAPSED_PANEL_WIDTH
+        }
+        val maxChatWidth = maxPanelWidth(maxWidth, visibleWorkspaceWidth + PANEL_RESIZE_HANDLE_WIDTH, MIN_CHAT_PANEL_WIDTH)
+        val visibleChatWidth = if (isChatPanelExpanded) {
+            chatPanelWidth.coerceIn(MIN_CHAT_PANEL_WIDTH, maxChatWidth)
+        } else {
+            COLLAPSED_PANEL_WIDTH
+        }
+        val chatOccupiedWidth = if (isChatPanelExpanded) visibleChatWidth + PANEL_RESIZE_HANDLE_WIDTH else COLLAPSED_PANEL_WIDTH
+        val maxWorkspaceDragWidth = maxPanelWidth(maxWidth, chatOccupiedWidth, MIN_WORKSPACE_PANEL_WIDTH)
 
         if (currentWorkspace == null) {
             agentViewLoadingSkeleton(
@@ -127,13 +147,6 @@ fun agentsView(
         val runViewModel = remember(currentWorkspace.id) {
             AgentRunManager.getOrCreateAgentRunViewModel(currentWorkspace, skills, skillsLoaded)
         }
-        val selectedAgent = runViewModel.selectedAgentRaw
-        val agentRunStatus = AgentFooterRunStatus(
-            agentName = selectedAgent?.name,
-            readiness = selectedAgent?.id?.let(runViewModel.agentStateMap::get),
-            isRunning = runViewModel.isRunning,
-            elapsedSeconds = runViewModel.elapsedSeconds,
-        )
         var previousWorkspacePath by remember { mutableStateOf(currentWorkspace.path) }
         LaunchedEffect(currentWorkspace.path) {
             if (previousWorkspacePath != currentWorkspace.path) {
@@ -203,12 +216,6 @@ fun agentsView(
             }
         }
 
-        agentFooterContent(
-            activePath = tabs.activePath,
-            cursor = editorCursor,
-            runStatus = agentRunStatus,
-        )
-
         fun selectAgentTab(path: String) {
             scope.launch {
                 val activePath = AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path).activePath
@@ -251,6 +258,32 @@ fun agentsView(
             }
             revealOpenFileRequestKey++
         }
+
+        fun replaceActiveAgentTab(file: File) {
+            val workspaceFile = workspaceFileFor(workDir, file.path) ?: return
+            scope.launch {
+                val currentTabs = AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path)
+                val replacedPath = currentTabs.activePath
+                if (replacedPath != null &&
+                    AgentWorkspaceDocumentSessions.get(replacedPath).saveNow() != AgentWorkspaceSaveResult.SAVED
+                ) {
+                    return@launch
+                }
+                val updatedTabs = currentTabs.replaceActive(workspaceFile)
+                if (replacedPath != null && replacedPath !in updatedTabs.paths) {
+                    AgentWorkspaceDocumentSessions.remove(replacedPath)
+                }
+                updateTabs(updatedTabs)
+            }
+        }
+
+        agentFooterContent(
+            workspaceRoot = workDir,
+            activePath = tabs.activePath,
+            cursor = editorCursor,
+            onOpenFile = ::replaceActiveAgentTab,
+            onRevealFile = ::revealActiveAgentFile,
+        )
 
         fun moveTabSwitcher(direction: Int): Boolean {
             if (!isTabSwitcherVisible) {
@@ -397,7 +430,7 @@ fun agentsView(
                         workDir = workDir,
                         vcs = vcs,
                         workDirRefreshKey = viewModel.historyRefreshKey,
-                        panelWidth = workspacePanelWidth,
+                        panelWidth = visibleWorkspaceWidth,
                         isExpanded = isWorkspaceExpanded,
                         activePath = tabs.activePath,
                         revealOpenFileRequestKey = revealOpenFileRequestKey,
@@ -407,7 +440,8 @@ fun agentsView(
                             ApplicationPreferences.setAgentWorkspacePanelExpanded(expanded)
                         },
                         onPanelWidthChange = { delta ->
-                            workspacePanelWidth = (workspacePanelWidth + delta).coerceIn(180.dp, 480.dp)
+                            workspacePanelWidth = (workspacePanelWidth.coerceAtMost(maxWorkspaceDragWidth) + delta)
+                                .coerceIn(MIN_WORKSPACE_PANEL_WIDTH, maxWorkspaceDragWidth)
                         },
                         onPanelWidthChangeEnd = {
                             ApplicationPreferences.setAgentWorkspacePanelWidth(workspacePanelWidth.value.toInt())
@@ -515,7 +549,8 @@ fun agentsView(
                         ),
                         onExpandedChange = ::setChatPanelExpanded,
                         onPanelWidthChange = { delta ->
-                            chatPanelWidth = (chatPanelWidth - delta).coerceIn(320.dp, 640.dp)
+                            chatPanelWidth = (chatPanelWidth.coerceAtMost(maxChatWidth) - delta)
+                                .coerceIn(MIN_CHAT_PANEL_WIDTH, maxChatWidth)
                         },
                         onPanelWidthChangeEnd = {
                             ApplicationPreferences.setAgentChatPanelWidth(chatPanelWidth.value.toInt())
@@ -601,7 +636,7 @@ private fun agentViewLoadingSkeleton(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.surface),
+                        .background(AppColors.contentSurfaceColor()),
                 ) {
                     agentEditorSkeleton()
                 }
@@ -675,7 +710,7 @@ private fun agentEditorSkeleton() {
             modifier = Modifier
                 .fillMaxWidth()
                 .height(40.dp)
-                .background(AppColors.sidebarSurfaceColor())
+                .background(AppColors.contentSurfaceColor())
                 .padding(horizontal = Spacing.medium),
             horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
             verticalAlignment = Alignment.CenterVertically,
@@ -716,7 +751,7 @@ private fun agentRunPanelSkeleton(width: Dp, isExpanded: Boolean) {
             modifier = Modifier
                 .width(width)
                 .fillMaxHeight()
-                .background(AppColors.sidebarSurfaceColor()),
+                .background(AppColors.contentSurfaceColor()),
         ) {
             if (isExpanded) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -724,6 +759,7 @@ private fun agentRunPanelSkeleton(width: Dp, isExpanded: Boolean) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(40.dp)
+                            .background(AppColors.contentSurfaceColor())
                             .padding(horizontal = Spacing.small),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

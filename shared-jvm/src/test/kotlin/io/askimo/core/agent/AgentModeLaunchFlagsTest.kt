@@ -69,6 +69,17 @@ class AgentModeLaunchFlagsTest {
         }
     }
 
+    @Test
+    fun `copilot sets a higher skill budget but preserves an explicit override`() {
+        val defaults = mutableMapOf<String, String>()
+        CopilotAgent.applyDefaultSkillCharBudget(defaults)
+        assertEquals(CopilotAgent.DEFAULT_SKILL_CHAR_BUDGET, defaults["SKILL_CHAR_BUDGET"])
+
+        val configured = mutableMapOf("SKILL_CHAR_BUDGET" to "200000")
+        CopilotAgent.applyDefaultSkillCharBudget(configured)
+        assertEquals("200000", configured["SKILL_CHAR_BUDGET"])
+    }
+
     private fun codexCommand(mode: AgentMode): List<String> = templateCommand(CodexAgent(), mode)
 
     private fun claudeCommand(mode: AgentMode): List<String> = templateCommand(ClaudeAgent(), mode)

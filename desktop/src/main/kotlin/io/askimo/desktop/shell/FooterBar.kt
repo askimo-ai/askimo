@@ -67,6 +67,7 @@ import io.askimo.ui.common.ui.clickableCard
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.shell.FooterContent
 import io.askimo.ui.shell.LocalFooterSlot
+import io.askimo.ui.shell.footerContentLayout
 import io.askimo.ui.shell.notificationIcon
 import kotlinx.coroutines.launch
 import org.koin.java.KoinJavaComponent.get
@@ -389,33 +390,23 @@ fun footerBar(
     ) {
         HorizontalDivider()
 
-        Box(
+        footerContentLayout(
+            start = content.start,
+            center = content.center,
+            // Right — view-specific status (e.g. Local LLM engine in chat) + notification bell
+            end = {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    content.end()
+                    notificationIcon(onShowUpdateDetails = onShowUpdateDetails)
+                }
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = Spacing.large, vertical = Spacing.small),
-        ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .widthIn(max = 360.dp),
-            ) {
-                content.start()
-            }
-
-            Box(modifier = Modifier.align(Alignment.Center)) {
-                content.center()
-            }
-
-            // Right — view-specific status (e.g. Local LLM engine in chat) + notification bell
-            Row(
-                modifier = Modifier.align(Alignment.CenterEnd),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                content.end()
-                notificationIcon(onShowUpdateDetails = onShowUpdateDetails)
-            }
-        }
+        )
     }
 }
 

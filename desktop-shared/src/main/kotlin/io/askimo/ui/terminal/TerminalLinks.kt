@@ -84,9 +84,12 @@ internal fun findTerminalLinks(line: String, baseDirectories: List<File>): List<
 private fun resolveTerminalFile(path: String, baseDirectories: List<File>): File? {
     val expandedPath = when {
         path == "~" -> System.getProperty("user.home")
+
         path.startsWith("~/") || path.startsWith("~\\") ->
             System.getProperty("user.home") + path.substring(1)
+
         path.startsWith("~") -> return null
+
         else -> path
     }
     val file = File(expandedPath)
@@ -117,15 +120,19 @@ internal class TerminalLinkFilter(
         if (!terminalPathRegex.containsMatchIn(line)) {
             val urls = findTerminalLinks(line, emptyList())
             if (urls.isEmpty()) return null
-            return LinkResult(urls.map { match ->
-                LinkResultItem(match.start, match.end, linkInfo(match.target))
-            })
+            return LinkResult(
+                urls.map { match ->
+                    LinkResultItem(match.start, match.end, linkInfo(match.target))
+                },
+            )
         }
         val matches = findTerminalLinks(line, baseDirectories())
         if (matches.isEmpty()) return null
-        return LinkResult(matches.map { match ->
-            LinkResultItem(match.start, match.end, linkInfo(match.target))
-        })
+        return LinkResult(
+            matches.map { match ->
+                LinkResultItem(match.start, match.end, linkInfo(match.target))
+            },
+        )
     }
 
     private fun baseDirectories(): List<File> {
@@ -142,6 +149,7 @@ internal class TerminalLinkFilter(
             .setNavigateCallback {
                 when (target) {
                     is TerminalLinkTarget.Url -> openTarget(target)
+
                     is TerminalLinkTarget.FilePath -> if (isModifierClick()) {
                         hint.hide()
                         openTarget(target)
@@ -233,6 +241,7 @@ private fun openTarget(target: TerminalLinkTarget) {
 private fun processWorkingDirectory(pid: Long): File? = runCatching {
     when {
         Platform.isLinux -> File("/proc/$pid/cwd").canonicalFile
+
         Platform.isMac -> {
             val process = ProcessBuilder("/usr/sbin/lsof", "-a", "-d", "cwd", "-p", pid.toString(), "-Fn")
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
