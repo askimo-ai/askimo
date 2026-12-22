@@ -66,6 +66,7 @@ import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.ui.AboveAnchorPopupPositionProvider
 import io.askimo.ui.common.ui.themedTooltip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -190,8 +191,7 @@ internal fun agentAttachButton(
                     modifier = Modifier
                         .widthIn(min = 300.dp, max = 360.dp)
                         .heightIn(max = 440.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(vertical = Spacing.small),
+                        .verticalScroll(rememberScrollState()),
                 ) {
                     if (searchMode) {
                         OutlinedTextField(

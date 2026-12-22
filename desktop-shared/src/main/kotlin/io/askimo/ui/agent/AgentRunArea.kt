@@ -109,6 +109,7 @@ import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.common.theme.appPopupTheme
 import io.askimo.ui.common.theme.clickableRounded
+import io.askimo.ui.common.ui.AboveAnchorPopupPositionProvider
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.util.Platform
 import io.askimo.ui.voice.VoiceRecordingState
@@ -911,11 +912,7 @@ internal fun agenticRunArea(
                                         positionProvider = remember(gapPx) { AboveAnchorPopupPositionProvider(gapPx) },
                                         onDismissRequest = { agentDropdownExpanded = false },
                                     ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .width(IntrinsicSize.Max)
-                                                .padding(vertical = Spacing.small),
-                                        ) {
+                                        Column(modifier = Modifier.width(IntrinsicSize.Max)) {
                                             viewModel.allAgents.forEach { agent ->
                                                 val agentState = viewModel.agentStateMap[agent.id]
                                                 val agentStatus = when {
