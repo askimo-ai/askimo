@@ -4,8 +4,11 @@
  */
 package io.askimo.ui.agent
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.buildAnnotatedString
 import io.askimo.ui.common.ui.CodeHighlighter
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -30,7 +33,7 @@ class AgentCodeEditorTest {
             maxChars = 1_000,
         )
 
-        assertEquals(TextFieldValue("val name = foo", TextRange(11, 14)), undone?.value)
+        assertEquals(EditorHistoryEntry("val name = foo", TextRange(11, 14)), undone?.value)
         assertEquals(listOf(afterEdit), undone?.redoHistory)
 
         val redone = redoEditorHistory(
@@ -41,7 +44,7 @@ class AgentCodeEditorTest {
             maxChars = 1_000,
         )
 
-        assertEquals(TextFieldValue("val name = bar", TextRange(14)), redone?.value)
+        assertEquals(EditorHistoryEntry("val name = bar", TextRange(14)), redone?.value)
         assertEquals(listOf(beforeEdit), redone?.undoHistory)
     }
 
@@ -116,5 +119,53 @@ class AgentCodeEditorTest {
         val capped = findEditorSearchMatches("x x x x", "x", limit = 2)
         assertEquals(listOf(EditorSearchMatch(0, 1), EditorSearchMatch(2, 3)), capped.matches)
         assertEquals(true, capped.isCapped)
+    }
+
+    @Test
+    fun `reanchored highlight extends the edited span and shifts later spans`() {
+        val reanchored = reanchorEditorHighlight(sampleHighlight(), "val names = 1")
+
+        assertEquals("val names = 1", reanchored.text)
+        assertEquals(
+            listOf(
+                AnnotatedString.Range(keywordStyle, 0, 3),
+                AnnotatedString.Range(identifierStyle, 4, 9),
+                AnnotatedString.Range(numberStyle, 12, 13),
+            ),
+            reanchored.spanStyles,
+        )
+    }
+
+    @Test
+    fun `reanchored highlight shrinks on deletion and drops spans inside replaced text`() {
+        val deleted = reanchorEditorHighlight(sampleHighlight(), "val na = 1")
+        assertEquals(
+            listOf(
+                AnnotatedString.Range(keywordStyle, 0, 3),
+                AnnotatedString.Range(identifierStyle, 4, 6),
+                AnnotatedString.Range(numberStyle, 9, 10),
+            ),
+            deleted.spanStyles,
+        )
+
+        val replaced = reanchorEditorHighlight(sampleHighlight(), "val x = 1")
+        assertEquals(
+            listOf(
+                AnnotatedString.Range(keywordStyle, 0, 3),
+                AnnotatedString.Range(numberStyle, 8, 9),
+            ),
+            replaced.spanStyles,
+        )
+    }
+
+    private val keywordStyle = SpanStyle(color = Color.Red)
+    private val identifierStyle = SpanStyle(color = Color.Blue)
+    private val numberStyle = SpanStyle(color = Color.Green)
+
+    private fun sampleHighlight(): AnnotatedString = buildAnnotatedString {
+        append("val name = 1")
+        addStyle(keywordStyle, 0, 3)
+        addStyle(identifierStyle, 4, 8)
+        addStyle(numberStyle, 11, 12)
     }
 }
