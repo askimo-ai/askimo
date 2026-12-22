@@ -783,4 +783,31 @@ class GitignoreFilterTest {
         assertTrue(filter.shouldExclude(keepFile, false, createContext(keepFile, tempDir)))
         assertTrue(filter.shouldExclude(buildDir, true, createContext(buildDir, tempDir)))
     }
+
+    @Test
+    fun `should exclude files inside a directory ignored by a directory-only pattern`(@TempDir tempDir: Path) {
+        val gitDir = tempDir.resolve(".git")
+        Files.createDirectory(gitDir)
+
+        val gitignore = tempDir.resolve(".gitignore")
+        Files.writeString(gitignore, "generated/\n")
+
+        val generatedDir = tempDir.resolve("generated/nested")
+        Files.createDirectories(generatedDir)
+        val directFile = tempDir.resolve("generated/output.txt")
+        Files.createFile(directFile)
+        val nestedFile = generatedDir.resolve("data.txt")
+        Files.createFile(nestedFile)
+
+        val filter = GitignoreFilter()
+
+        assertTrue(filter.shouldExclude(directFile, false, createContext(directFile, tempDir)))
+        assertTrue(filter.shouldExclude(nestedFile, false, createContext(nestedFile, tempDir)))
+
+        // A plain file named like the directory pattern is still not excluded
+        val sameNameFile = tempDir.resolve("other/generated")
+        Files.createDirectories(sameNameFile.parent)
+        Files.createFile(sameNameFile)
+        assertFalse(filter.shouldExclude(sameNameFile, false, createContext(sameNameFile, tempDir)))
+    }
 }
