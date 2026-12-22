@@ -96,6 +96,7 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.linkifyUrls
+import io.askimo.ui.terminal.freezeTerminalWhileShown
 import java.awt.Desktop
 import java.net.URI
 /**
@@ -376,6 +377,8 @@ fun notificationIcon(onShowUpdateDetails: () -> Unit) {
         }
 
         if (showEventPopup) {
+            // The popup opens upward from the footer, over the terminal panel.
+            freezeTerminalWhileShown()
             Popup(
                 alignment = Alignment.BottomEnd,
                 offset = IntOffset(0, -40),
