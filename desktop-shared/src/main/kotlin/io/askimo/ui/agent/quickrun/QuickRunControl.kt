@@ -1,0 +1,211 @@
+/* SPDX-License-Identifier: AGPLv3
+ *
+ * Copyright (c) 2026 Askimo
+ */
+package io.askimo.ui.agent.quickrun
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.theme.AppTextStyles
+import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.ui.themedTooltip
+import java.awt.Color as AwtColor
+
+@Composable
+internal fun quickRunControl(
+    state: QuickRunPanelState?,
+    onShowQuickRuns: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (state == null) return
+
+    // The header hosts the dialog; drop a pending request when it leaves, so it does not reappear later.
+    DisposableEffect(state) {
+        onDispose { state.dismissQuickRunDialog() }
+    }
+
+    val quickRunState by state.quickRuns.collectAsState()
+    val isReady by state.quickRunsReady.collectAsState()
+    val readyCursor = if (isReady) PointerIcon.Hand else PointerIcon.Default
+    val dialogRequest = state.dialogRequest
+    val sessions = state.sessions
+    val quickRuns = quickRunState.items
+    val runQuickRun = quickRuns.firstOrNull { it.id == state.lastUsedQuickRunId } ?: quickRuns.firstOrNull()
+    val background = MaterialTheme.colorScheme.surface.toAwtColor()
+    val foreground = MaterialTheme.colorScheme.onSurface.toAwtColor()
+    val activeColor = MaterialTheme.colorScheme.primary
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (runQuickRun == null) {
+            Button(
+                onClick = state::requestAddQuickRun,
+                enabled = isReady,
+                modifier = Modifier.pointerHoverIcon(readyCursor).testTag("quick-run-header-add"),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(Spacing.extraSmall))
+                Text(stringResource("quickRun.action.add"), style = AppTextStyles.caption)
+            }
+        } else {
+            val runLabel = stringResource("quickRun.action.runNamed", runQuickRun.name)
+            var runLabelTruncated by remember(runQuickRun.name) { mutableStateOf(false) }
+            themedTooltip(text = if (runLabelTruncated) runLabel else "") {
+                Button(
+                    onClick = {
+                        state.start(runQuickRun.id, background, foreground)
+                        onShowQuickRuns()
+                    },
+                    enabled = isReady,
+                    modifier = Modifier.pointerHoverIcon(readyCursor).testTag("quick-run-header-run"),
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(Spacing.extraSmall))
+                    Text(
+                        text = runLabel,
+                        style = AppTextStyles.caption,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { runLabelTruncated = it.hasVisualOverflow },
+                        modifier = Modifier.widthIn(max = 160.dp),
+                    )
+                }
+            }
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    enabled = isReady,
+                    modifier = Modifier.size(36.dp).pointerHoverIcon(readyCursor).testTag("quick-run-header-menu"),
+                ) {
+                    Icon(
+                        Icons.Default.ArrowDropDown,
+                        contentDescription = stringResource("quickRun.action.menu"),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    quickRuns.forEach { quickRun ->
+                        val isRunning = sessions.any {
+                            it.quickRun.id == quickRun.id &&
+                                (it.status == QuickRunStatus.Starting || it.status == QuickRunStatus.Running)
+                        }
+                        DropdownMenuItem(
+                            text = { Text(quickRun.name) },
+                            leadingIcon = {
+                                if (isRunning) {
+                                    Canvas(Modifier.size(8.dp)) {
+                                        drawCircle(activeColor)
+                                    }
+                                } else {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                }
+                            },
+                            trailingIcon = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            menuExpanded = false
+                                            state.requestEditQuickRun(quickRun.id)
+                                        },
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .pointerHoverIcon(PointerIcon.Hand)
+                                            .testTag("quick-run-edit-${quickRun.id}"),
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = stringResource("action.edit"),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            menuExpanded = false
+                                            state.requestDeleteQuickRun(quickRun.id)
+                                        },
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .pointerHoverIcon(PointerIcon.Hand)
+                                            .testTag("quick-run-delete-${quickRun.id}"),
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = stringResource("action.delete"),
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                state.start(quickRun.id, background, foreground)
+                                onShowQuickRuns()
+                            },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        )
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(stringResource("quickRun.action.add")) },
+                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            state.requestAddQuickRun()
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    )
+                }
+            }
+        }
+    }
+
+    if (dialogRequest != null && isReady) {
+        quickRunDialog(state, dialogRequest, onShowQuickRuns)
+    }
+}
+
+private fun Color.toAwtColor(): AwtColor = AwtColor(toArgb(), true)

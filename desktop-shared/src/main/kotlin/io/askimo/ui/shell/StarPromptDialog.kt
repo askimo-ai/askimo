@@ -110,6 +110,7 @@ fun happinessGateDialog(
 ) {
     AppComponents.scaffoldDialog(
         onDismissRequest = {},
+        onCloseRequest = null,
         width = 480.dp,
     ) {
         Column(
@@ -224,6 +225,7 @@ fun feedbackPromptDialog(
 
     AppComponents.scaffoldDialog(
         onDismissRequest = {},
+        onCloseRequest = null,
         width = 700.dp,
     ) {
         Column(
@@ -590,6 +592,7 @@ fun starPromptDialog(
 
     AppComponents.scaffoldDialog(
         onDismissRequest = {},
+        onCloseRequest = null,
         width = 700.dp,
     ) {
         Column(
@@ -750,6 +753,7 @@ fun sharePromptDialog(
 
     AppComponents.scaffoldDialog(
         onDismissRequest = {},
+        onCloseRequest = null,
         width = 480.dp,
     ) {
         Column(

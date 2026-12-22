@@ -21,9 +21,11 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -36,6 +38,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -53,8 +56,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.material3.BasicAlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
@@ -65,6 +69,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
@@ -90,6 +95,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -104,7 +111,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.takeOrElse
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
@@ -179,6 +189,9 @@ object AppComponents {
     val dialogSectionSpacing: Dp = 16.dp
     val dialogActionBarMinHeight: Dp = 56.dp
     val dialogScrollbarPadding: Dp = 12.dp
+
+    /** Test tag of the close button that [alertDialog] shows at its top right. */
+    const val DIALOG_CLOSE_TEST_TAG = "dialog-close"
 
     // ── Navigation ───────────────────────────────────────────────────────────
 
@@ -589,6 +602,18 @@ object AppComponents {
         }
     }
 
+    /**
+     * Material 3 alert dialog in the app's popup theme, with a close (✕) button at its top right.
+     *
+     * The close button keeps every dialog dismissible even when its action buttons cannot be
+     * reached (for example, when a Swing component paints over them). It calls [onCloseRequest],
+     * which defaults to [onDismissRequest]; pass `null` to hide the button. A dialog whose
+     * [onDismissRequest] only steps back inside a multi-step flow should pass an
+     * [onCloseRequest] that closes the whole dialog.
+     *
+     * The layout mirrors Material 3's `AlertDialog`, which cannot host the button itself because
+     * its content container is internal.
+     */
     @Composable
     fun alertDialog(
         onDismissRequest: () -> Unit,
@@ -605,26 +630,195 @@ object AppComponents {
         textContentColor: Color = AlertDialogDefaults.textContentColor,
         tonalElevation: Dp = AppColors.popupSurfaceTonalElevation,
         properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
+        onCloseRequest: (() -> Unit)? = onDismissRequest,
     ) {
         val border = AppColors.popupBorderStroke()
         appPopupTheme {
-            AlertDialog(
+            BasicAlertDialog(
                 onDismissRequest = onDismissRequest,
-                confirmButton = confirmButton,
                 modifier = modifier.border(border.width, border.brush, shape),
-                dismissButton = dismissButton,
-                icon = icon,
-                title = title,
-                text = text,
-                shape = shape,
-                containerColor = containerColor,
-                iconContentColor = iconContentColor,
-                titleContentColor = titleContentColor,
-                textContentColor = textContentColor,
-                tonalElevation = tonalElevation,
                 properties = properties,
+            ) {
+                Surface(shape = shape, color = containerColor, tonalElevation = tonalElevation) {
+                    // Propagating the minimum constraints keeps the dialog's minimum width, which
+                    // the content needs to push its buttons to the right edge.
+                    Box(propagateMinConstraints = true) {
+                        alertDialogContent(
+                            confirmButton = confirmButton,
+                            dismissButton = dismissButton,
+                            icon = icon,
+                            title = title,
+                            text = text,
+                            iconContentColor = iconContentColor,
+                            titleContentColor = titleContentColor,
+                            textContentColor = textContentColor,
+                            closeSpace = if (onCloseRequest != null) alertDialogCloseSpace else 0.dp,
+                        )
+                        if (onCloseRequest != null) alertDialogCloseButton(onCloseRequest)
+                    }
+                }
+            }
+        }
+    }
+
+    // Metrics of Material 3's alert dialog layout.
+    private val alertDialogPadding = 24.dp
+    private val alertDialogTitleGap = 16.dp
+    private val alertDialogTextGap = 24.dp
+    private val alertDialogButtonSpacing = 8.dp
+
+    // The 48.dp close button is centered on the first title line, 12.dp from the right edge.
+    private val alertDialogCloseTopPadding = 16.dp
+    private val alertDialogCloseEndPadding = 12.dp
+
+    // Width the title keeps free for the close button, which reaches 36.dp into the content area.
+    private val alertDialogCloseSpace = 40.dp
+
+    @Composable
+    private fun alertDialogContent(
+        confirmButton: @Composable () -> Unit,
+        dismissButton: @Composable (() -> Unit)?,
+        icon: @Composable (() -> Unit)?,
+        title: @Composable (() -> Unit)?,
+        text: @Composable (() -> Unit)?,
+        iconContentColor: Color,
+        titleContentColor: Color,
+        textContentColor: Color,
+        closeSpace: Dp,
+    ) {
+        Column(modifier = Modifier.padding(alertDialogPadding)) {
+            if (icon != null) alertDialogIcon(iconContentColor, icon)
+            if (title != null) alertDialogTitle(titleContentColor, centered = icon != null, closeSpace, title)
+            if (text != null) {
+                // Without a title or icon, the text starts level with the close button.
+                alertDialogText(textContentColor, if (title == null && icon == null) closeSpace else 0.dp, text)
+            }
+            Box(Modifier.align(Alignment.End)) {
+                alertDialogSlot(MaterialTheme.colorScheme.primary, MaterialTheme.typography.labelLarge) {
+                    alertDialogButtons(confirmButton, dismissButton)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun ColumnScope.alertDialogIcon(contentColor: Color, icon: @Composable () -> Unit) {
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            Box(Modifier.padding(bottom = alertDialogTitleGap).align(Alignment.CenterHorizontally)) {
+                icon()
+            }
+        }
+    }
+
+    @Composable
+    private fun ColumnScope.alertDialogTitle(
+        contentColor: Color,
+        centered: Boolean,
+        closeSpace: Dp,
+        title: @Composable () -> Unit,
+    ) {
+        alertDialogSlot(contentColor, MaterialTheme.typography.headlineSmall) {
+            Box(
+                Modifier
+                    .padding(bottom = alertDialogTitleGap)
+                    .align(if (centered) Alignment.CenterHorizontally else Alignment.Start)
+                    // Under an icon the title is centered, so the space is kept on both sides.
+                    .padding(start = if (centered) closeSpace else 0.dp, end = closeSpace),
+            ) {
+                title()
+            }
+        }
+    }
+
+    @Composable
+    private fun ColumnScope.alertDialogText(
+        contentColor: Color,
+        closeSpace: Dp,
+        text: @Composable () -> Unit,
+    ) {
+        alertDialogSlot(contentColor, MaterialTheme.typography.bodyMedium) {
+            Box(
+                Modifier
+                    .weight(1f, fill = false)
+                    .padding(bottom = alertDialogTextGap)
+                    .align(Alignment.Start)
+                    .padding(end = closeSpace),
+            ) {
+                text()
+            }
+        }
+    }
+
+    /** Gives a dialog slot the content color and text style Material 3 applies to it. */
+    @Composable
+    private fun alertDialogSlot(
+        contentColor: Color,
+        textStyle: TextStyle,
+        content: @Composable () -> Unit,
+    ) {
+        CompositionLocalProvider(
+            LocalContentColor provides contentColor,
+            LocalTextStyle provides LocalTextStyle.current.merge(textStyle),
+            content = content,
+        )
+    }
+
+    @Composable
+    private fun alertDialogButtons(
+        confirmButton: @Composable () -> Unit,
+        dismissButton: @Composable (() -> Unit)?,
+    ) {
+        val buttonPaddingFromMinimumSize =
+            LocalMinimumInteractiveComponentSize.current.takeOrElse { 0.dp } - ButtonDefaults.MinHeight
+        val rowSpacing = (alertDialogButtonSpacing - buttonPaddingFromMinimumSize)
+            .coerceIn(0.dp, alertDialogButtonSpacing)
+        val layoutDirection = LocalLayoutDirection.current
+        val mirroredDirection =
+            if (layoutDirection == LayoutDirection.Ltr) LayoutDirection.Rtl else LayoutDirection.Ltr
+
+        // Mirroring the row puts the confirm button at the end, and first when the row wraps.
+        CompositionLocalProvider(LocalLayoutDirection provides mirroredDirection) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(alertDialogButtonSpacing),
+                verticalArrangement = Arrangement.spacedBy(rowSpacing),
+            ) {
+                CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+                    confirmButton()
+                    dismissButton?.invoke()
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun dialogCloseButton(
+        onClick: () -> Unit,
+        modifier: Modifier = Modifier,
+    ) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .then(modifier)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .testTag(DIALOG_CLOSE_TEST_TAG),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = stringResource("dialog.close"),
             )
         }
+    }
+
+    @Composable
+    private fun BoxScope.alertDialogCloseButton(onClick: () -> Unit) {
+        dialogCloseButton(
+            onClick = onClick,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                // Keeps the button from being stretched to the dialog's minimum width.
+                .wrapContentSize(Alignment.TopEnd)
+                .padding(top = alertDialogCloseTopPadding, end = alertDialogCloseEndPadding),
+        )
     }
 
     /** Shared title-bar + optional sticky-header slot used by both scaffold dialog variants. */
@@ -645,15 +839,7 @@ object AppComponents {
                     title?.invoke()
                 }
                 if (onCloseRequest != null) {
-                    IconButton(
-                        onClick = onCloseRequest,
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = stringResource("dialog.close"),
-                        )
-                    }
+                    dialogCloseButton(onClick = onCloseRequest)
                 }
             }
         }
@@ -688,6 +874,8 @@ object AppComponents {
      *   scrollable content area, outside the scroll viewport — for controls that must stay
      *   visible regardless of scroll position (e.g. a search field above a long model list).
      *   Each child is separated by [sectionSpacing].
+     * @param onCloseRequest Action for the title-bar ✕; defaults to [onDismissRequest], or pass
+     *   `null` to hide it.
      */
     @Composable
     fun scaffoldDialog(
@@ -702,7 +890,7 @@ object AppComponents {
         tonalElevation: Dp = AppColors.popupSurfaceTonalElevation,
         contentPadding: Dp = dialogContentPadding,
         sectionSpacing: Dp = dialogSectionSpacing,
-        onCloseRequest: (() -> Unit)? = null,
+        onCloseRequest: (() -> Unit)? = onDismissRequest,
         title: @Composable (() -> Unit)? = null,
         stickyHeader: (@Composable ColumnScope.() -> Unit)? = null,
         showSectionDividers: Boolean = false,
@@ -809,7 +997,7 @@ object AppComponents {
         tonalElevation: Dp = AppColors.popupSurfaceTonalElevation,
         contentPadding: Dp = dialogContentPadding,
         sectionSpacing: Dp = dialogSectionSpacing,
-        onCloseRequest: (() -> Unit)? = null,
+        onCloseRequest: (() -> Unit)? = onDismissRequest,
         listState: LazyListState = rememberLazyListState(),
         itemSpacing: Dp = sectionSpacing,
         title: @Composable (() -> Unit)? = null,

@@ -58,7 +58,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -88,8 +87,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import io.askimo.core.chat.dto.ChatMessageDTO
 import io.askimo.core.chat.dto.FileAttachmentDTO
 import io.askimo.core.chat.dto.ToolCallInfo
@@ -358,6 +355,7 @@ fun messageBubble(
     isOutdatedMessage: Boolean = false,
     isStreaming: Boolean = false,
     projectId: String? = null,
+    onLinkClick: ((url: String) -> Unit)? = null,
     toolCalls: List<ToolCallInfo> = emptyList(),
     thinkingContent: String = "",
     // When non-null, rendered instead of the built-in thinking/toolCalls/text sections — used
@@ -409,6 +407,7 @@ fun messageBubble(
                 isOutdatedMessage = isOutdatedMessage,
                 isStreaming = isStreaming,
                 projectId = projectId,
+                onLinkClick = onLinkClick,
                 toolCalls = toolCalls,
                 thinkingContent = thinkingContent,
                 customBody = customBody,
@@ -705,6 +704,7 @@ private fun aiMessageBubble(
     isOutdatedMessage: Boolean = false,
     isStreaming: Boolean = false,
     projectId: String? = null,
+    onLinkClick: ((url: String) -> Unit)? = null,
     toolCalls: List<ToolCallInfo> = emptyList(),
     thinkingContent: String = "",
     customBody: (@Composable () -> Unit)? = null,
@@ -802,7 +802,8 @@ private fun aiMessageBubble(
                             if (customBody != null) {
                                 customBody()
                             } else {
-                                val onLinkClickHandler = remember(projectId) { fileLinkClickHandler(projectId) }
+                                val defaultLinkClickHandler = remember(projectId) { fileLinkClickHandler(projectId) }
+                                val onLinkClickHandler = onLinkClick ?: defaultLinkClickHandler
 
                                 // Thinking/reasoning collapsible section — shown when the model exposes reasoning
                                 if (thinkingContent.isNotEmpty()) {
@@ -1910,80 +1911,56 @@ fun aiMessageEditDialog(
     val textFieldState = rememberTextFieldState(message.content)
     val textScrollState = rememberScrollState()
 
-    Dialog(
+    AppComponents.scaffoldDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-        ),
-    ) {
-        Surface(
-            modifier = Modifier
-                .width(900.dp)
-                .padding(Spacing.large),
-            shape = MaterialTheme.shapes.large,
-            tonalElevation = 8.dp,
-        ) {
-            Column(
-                modifier = Modifier.padding(Spacing.extraLarge),
-                verticalArrangement = Arrangement.spacedBy(Spacing.large),
-            ) {
-                // Title
-                Text(
-                    text = stringResource("message.ai.edit"),
-                    style = AppTextStyles.pageTitle,
-                )
-
-                // Scrollable content field with visible scrollbar
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(600.dp),
-                ) {
-                    OutlinedTextField(
-                        state = textFieldState,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight()
-                            .padding(end = Spacing.medium), // room for the scrollbar
-                        textStyle = AppTextStyles.body,
-                        colors = AppColors.outlinedTextFieldColors(),
-                        label = { Text(stringResource("message.ai.edit.content.label")) },
-                        scrollState = textScrollState,
-                    )
-
-                    VerticalScrollbar(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .fillMaxHeight(),
-                        adapter = rememberScrollbarAdapter(textScrollState),
-                        style = AppComponents.scrollbarStyle(),
-                    )
-                }
-
-                // Action buttons
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    secondaryButton(
-                        onClick = onDismiss,
-                    ) {
-                        Text(stringResource("action.cancel"))
-                    }
-
-                    Spacer(modifier = Modifier.width(Spacing.small))
-
-                    primaryButton(
-                        onClick = {
-                            onSave(textFieldState.text.toString())
-                            onDismiss()
-                        },
-                    ) {
-                        Text(stringResource("action.save"))
-                    }
-                }
+        width = 950.dp,
+        maxHeightFraction = 0.9f,
+        title = {
+            Text(
+                text = stringResource("message.ai.edit"),
+                style = AppTextStyles.pageTitle,
+            )
+        },
+        actions = {
+            secondaryButton(onClick = onDismiss) {
+                Text(stringResource("action.cancel"))
             }
+            Spacer(modifier = Modifier.width(Spacing.small))
+
+            primaryButton(
+                onClick = {
+                    onSave(textFieldState.text.toString())
+                    onDismiss()
+                },
+            ) {
+                Text(stringResource("action.save"))
+            }
+        },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(600.dp),
+        ) {
+            OutlinedTextField(
+                state = textFieldState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .padding(end = Spacing.medium),
+                textStyle = AppTextStyles.body,
+                colors = AppColors.outlinedTextFieldColors(),
+                label = { Text(stringResource("message.ai.edit.content.label")) },
+                scrollState = textScrollState,
+            )
+
+            VerticalScrollbar(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight(),
+                adapter = rememberScrollbarAdapter(textScrollState),
+                style = AppComponents.scrollbarStyle(),
+            )
         }
     }
 }

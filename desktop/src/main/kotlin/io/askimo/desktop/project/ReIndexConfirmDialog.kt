@@ -5,25 +5,18 @@
 package io.askimo.desktop.project
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import io.askimo.ui.common.components.dangerButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.components.warningIcon
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 
@@ -41,51 +34,36 @@ fun reIndexConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier.width(450.dp),
-            shape = MaterialTheme.shapes.large,
-            tonalElevation = 8.dp,
-        ) {
-            Column(
-                modifier = Modifier.padding(Spacing.extraLarge),
-                verticalArrangement = Arrangement.spacedBy(Spacing.large),
+    AppComponents.alertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.width(450.dp),
+        title = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Title with warning icon
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    warningIcon(size = 32.dp)
-                    Text(
-                        text = stringResource("panel.reindex.confirm.title"),
-                        style = AppTextStyles.pageTitle,
-                    )
-                }
-
-                // Confirmation message
+                warningIcon(size = 32.dp)
                 Text(
-                    text = stringResource("panel.reindex.confirm.message", projectName),
-                    style = AppTextStyles.bodySecondary,
+                    text = stringResource("panel.reindex.confirm.title"),
+                    style = AppTextStyles.pageTitle,
                 )
-
-                // Action buttons
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    secondaryButton(onClick = onDismiss) {
-                        Text(stringResource("panel.reindex.confirm.cancel"))
-                    }
-
-                    Spacer(modifier = Modifier.width(Spacing.small))
-
-                    dangerButton(onClick = onConfirm) {
-                        Text(stringResource("panel.reindex.confirm.button"))
-                    }
-                }
             }
-        }
-    }
+        },
+        text = {
+            Text(
+                text = stringResource("panel.reindex.confirm.message", projectName),
+                style = AppTextStyles.bodySecondary,
+            )
+        },
+        dismissButton = {
+            secondaryButton(onClick = onDismiss) {
+                Text(stringResource("panel.reindex.confirm.cancel"))
+            }
+        },
+        confirmButton = {
+            dangerButton(onClick = onConfirm) {
+                Text(stringResource("panel.reindex.confirm.button"))
+            }
+        },
+    )
 }

@@ -534,6 +534,7 @@ internal fun agenticRunArea(
                         // chronological order.
                         agentMessageList(
                             messages = viewModel.messages,
+                            workspaceRoot = remember(workspace.path) { File(workspace.path) },
                             isRunning = viewModel.isRunning,
                             isWaitingForFirstEvent = viewModel.isWaitingForFirstEvent,
                             thinkingElapsedSeconds = viewModel.elapsedSeconds,

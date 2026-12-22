@@ -6,23 +6,18 @@ package io.askimo.ui.terminal
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SecondaryScrollableTabRow
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,7 +25,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.draw.clipToBounds
@@ -49,7 +43,13 @@ import com.pty4j.PtyProcess
 import com.pty4j.PtyProcessBuilder
 import com.pty4j.WinSize
 import io.askimo.core.logging.currentFileLogger
-import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.agent.quickrun.QuickRunPanelState
+import io.askimo.ui.agent.quickrun.applyQuickRunEnvironmentAdditions
+import io.askimo.ui.agent.quickrun.quickRunsView
+import io.askimo.ui.common.ui.panelAction
+import io.askimo.ui.common.ui.panelHeader
+import io.askimo.ui.common.ui.panelTabRow
+import io.askimo.ui.shell.bottomPanelToolRail
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.Color
@@ -80,6 +80,7 @@ fun terminalPanel(
     pendingCommand: PendingTerminalCommand? = null,
     onPendingCommandConsumed: (String) -> Unit = {},
     openDirectoryRequest: TerminalDirectoryRequest? = null,
+    quickRunPanelState: QuickRunPanelState? = null,
     modifier: Modifier = Modifier,
 ) {
     key(state) {
@@ -89,6 +90,7 @@ fun terminalPanel(
             pendingCommand = pendingCommand,
             onPendingCommandConsumed = onPendingCommandConsumed,
             openDirectoryRequest = openDirectoryRequest,
+            quickRunPanelState = quickRunPanelState,
             modifier = modifier,
         )
     }
@@ -101,6 +103,7 @@ private fun terminalPanelContent(
     pendingCommand: PendingTerminalCommand?,
     onPendingCommandConsumed: (String) -> Unit,
     openDirectoryRequest: TerminalDirectoryRequest?,
+    quickRunPanelState: QuickRunPanelState?,
     modifier: Modifier,
 ) {
     // Get theme colors from Material3
@@ -123,12 +126,14 @@ private fun terminalPanelContent(
         val request = openDirectoryRequest
         if (request != null && request.id != state.lastHandledDirectoryRequestId) {
             state.lastHandledDirectoryRequestId = request.id
+            state.selectTool(TerminalPanelTool.Terminal)
             openDirectoryTab(state, request, terminalBackground, terminalForeground)
         }
     }
 
     LaunchedEffect(pendingCommand?.id) {
         if (pendingCommand != null) {
+            state.selectTool(TerminalPanelTool.Terminal)
             injectPendingCommand(state, pendingCommand, terminalBackground, terminalForeground, onPendingCommandConsumed)
         }
     }
@@ -195,101 +200,88 @@ private fun terminalPanelContent(
                 },
         )
 
-        // Terminal header with tabs
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 0.dp,
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // Tabs - use key to force recomposition when tabs change. The tab row crashes when
-                // empty, which happens for a frame before the first tab is created.
-                if (terminalTabs.isNotEmpty()) {
-                    key(terminalTabs.size, selectedTabIndex) {
-                        SecondaryScrollableTabRow(
-                            selectedTabIndex = selectedTabIndex,
-                            edgePadding = 0.dp,
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            divider = {},
-                            modifier = Modifier.weight(1f, fill = false),
-                        ) {
-                            terminalTabs.forEachIndexed { index, tab ->
-                                terminalTab(
-                                    title = tab.title,
-                                    selected = selectedTabIndex == index,
-                                    popup = tabPopup?.takeIf { it.first == tab.id }?.second,
-                                    onPopupChange = { popup -> tabPopup = popup?.let { tab.id to it } },
-                                    onSelect = { state.select(tab.id) },
-                                    onRename = { title -> state.rename(tab.id, title) },
-                                    onClose = { state.closeTab(tab.id) },
-                                    modifier = Modifier.padding(horizontal = Spacing.extraSmall),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Add new terminal button
-                IconButton(
-                    onClick = { state.addTab(state.defaultDirectory) },
-                    modifier = Modifier
-                        .size(32.dp)
-                        .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR))),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "New Terminal",
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-
-                // Close panel button
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR))),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close Terminal Panel",
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-        }
-
-        // Terminal content - show selected tab
-        // Add an opaque background Box to prevent any white from showing through
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .background(backgroundColor), // This ensures dark background always shows
+                .weight(1f),
         ) {
-            if (currentTab != null) {
-                // Use key() to force SwingPanel recreation when tab or workspace changes
-                key(state.generation, currentTab.id) {
-                    freezableContent(
-                        frozen = TerminalFreeze.isActive,
-                        snapshot = { state.session(currentTab, terminalBackground, terminalForeground).component.snapshot() },
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        SwingPanel(
-                            factory = {
-                                state.session(currentTab, terminalBackground, terminalForeground).component.apply {
-                                    background = terminalBackground
+            bottomPanelToolRail(
+                quickRunPanelState = quickRunPanelState,
+                selectedTool = state.selectedTool,
+                onSelectTool = state::selectTool,
+            )
+
+            if (quickRunPanelState != null && state.selectedTool == TerminalPanelTool.QuickRuns) {
+                quickRunsView(
+                    state = quickRunPanelState,
+                    backgroundColor = terminalBackground,
+                    foregroundColor = terminalForeground,
+                    onClose = onClose,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                ) {
+                    panelHeader(
+                        tabs = {
+                            panelTabRow(selectedIndex = selectedTabIndex, tabCount = terminalTabs.size) {
+                                terminalTabs.forEachIndexed { index, tab ->
+                                    terminalTab(
+                                        title = tab.title,
+                                        selected = selectedTabIndex == index,
+                                        popup = tabPopup?.takeIf { it.first == tab.id }?.second,
+                                        onPopupChange = { popup -> tabPopup = popup?.let { tab.id to it } },
+                                        onSelect = { state.select(tab.id) },
+                                        onRename = { title -> state.rename(tab.id, title) },
+                                        onClose = { state.closeTab(tab.id) },
+                                    )
                                 }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                            }
+                        },
+                        actions = {
+                            panelAction(
+                                icon = Icons.Default.Add,
+                                contentDescription = "New Terminal",
+                                onClick = { state.addTab(state.defaultDirectory) },
+                            )
+                            panelAction(
+                                icon = Icons.Default.Close,
+                                contentDescription = "Close Terminal Panel",
+                                onClick = onClose,
+                            )
+                        },
+                    )
+
+                    // Terminal content - show selected tab
+                    // Add an opaque background Box to prevent any white from showing through
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .background(backgroundColor), // This ensures dark background always shows
+                    ) {
+                        if (currentTab != null) {
+                            // Use key() to force SwingPanel recreation when tab or workspace changes
+                            key(state.generation, currentTab.id) {
+                                freezableContent(
+                                    frozen = TerminalFreeze.isActive,
+                                    snapshot = { state.session(currentTab, terminalBackground, terminalForeground).component.snapshot() },
+                                    modifier = Modifier.fillMaxSize(),
+                                ) {
+                                    SwingPanel(
+                                        factory = {
+                                            state.session(currentTab, terminalBackground, terminalForeground).component.apply {
+                                                background = terminalBackground
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -352,6 +344,18 @@ internal fun createTerminalWidget(
     backgroundColor: Color,
     foregroundColor: Color,
     workDir: String,
+): JediTermWidget = createTerminalWidget(
+    backgroundColor = backgroundColor,
+    foregroundColor = foregroundColor,
+    workDir = workDir,
+    connector = createTtyConnector(workDir),
+)
+
+internal fun createTerminalWidget(
+    backgroundColor: Color,
+    foregroundColor: Color,
+    workDir: String,
+    connector: PtyTtyConnector,
 ): JediTermWidget {
     val settingsProvider = object : DefaultSettingsProvider() {
         private val hyperlinkColor = com.jediterm.core.Color(0x56, 0xA8, 0xFF)
@@ -385,9 +389,8 @@ internal fun createTerminalWidget(
     }
 
     return JediTermWidget(settingsProvider).apply {
-        val ttyConnector = createTtyConnector(workDir)
-        this.ttyConnector = ttyConnector
-        addHyperlinkFilter(TerminalLinkFilter(File(workDir), ttyConnector.pid))
+        this.ttyConnector = connector
+        addHyperlinkFilter(TerminalLinkFilter(File(workDir), connector.pid))
 
         // Force initial size to prevent buffer errors
         // This ensures the terminal buffer is properly initialized before rendering
@@ -495,58 +498,21 @@ private fun applyThemeToScrollBar(panel: JComponent, bgColor: Color, fgColor: Co
  */
 private fun createTtyConnector(workDir: String): PtyTtyConnector {
     val shell = getShellCommand()
-
-    val envs = mutableMapOf<String, String>()
-    envs.putAll(System.getenv())
-    envs["TERM"] = "xterm-256color"
-
-    // Fix DEVELOPER_DIR for macOS to avoid xcrun errors
-    if (System.getProperty("os.name").lowercase().contains("mac")) {
-        // Only set DEVELOPER_DIR if it's not already set or points to invalid path
-        val currentDevDir = envs["DEVELOPER_DIR"]
-        if (currentDevDir == null || !File(currentDevDir).exists()) {
-            // Find valid developer directory by checking common paths directly
-            val validPath = findXcodeDeveloperPath()
-            if (validPath != null) {
-                envs["DEVELOPER_DIR"] = validPath
-            } else {
-                // If no valid path found, remove DEVELOPER_DIR to avoid confusing error messages
-                envs.remove("DEVELOPER_DIR")
-            }
-        }
-    }
-
     val process = PtyProcessBuilder()
         .setCommand(arrayOf(shell))
         .setDirectory(workDir)
-        .setEnvironment(envs)
+        .setEnvironment(terminalBaseEnvironment())
         .start()
 
     return PtyTtyConnector(process)
 }
 
-/**
- * Finds the Xcode developer path on macOS by checking common locations.
- * Does NOT execute xcode-select to avoid triggering xcrun errors.
- */
-private fun findXcodeDeveloperPath(): String? {
-    // Check common paths in order of preference
-    val commonPaths = listOf(
-        "/Library/Developer/CommandLineTools", // Most common - Command Line Tools
-        "/Applications/Xcode.app/Contents/Developer", // Full Xcode installation
-        "/Applications/Xcode-beta.app/Contents/Developer", // Beta Xcode
-    )
-
-    return commonPaths.firstOrNull { path ->
-        val dir = File(path)
-        dir.exists() && dir.isDirectory
-    }
-}
+internal fun terminalBaseEnvironment(): MutableMap<String, String> = applyQuickRunEnvironmentAdditions(System.getenv()).toMutableMap()
 
 /**
  * Determines the appropriate shell command based on the operating system.
  */
-private fun getShellCommand(): String {
+internal fun getShellCommand(): String {
     val os = System.getProperty("os.name").lowercase()
 
     return when {
@@ -599,7 +565,7 @@ private fun terminalTitle(request: TerminalDirectoryRequest): String = request.t
 /**
  * Wrapper for PtyProcess to implement TtyConnector interface.
  */
-private class PtyTtyConnector(private val process: PtyProcess) : TtyConnector {
+internal class PtyTtyConnector(private val process: PtyProcess) : TtyConnector {
     val pid: Long? get() = runCatching { process.pid() }.getOrNull()
 
     override fun read(buf: CharArray, offset: Int, length: Int): Int {

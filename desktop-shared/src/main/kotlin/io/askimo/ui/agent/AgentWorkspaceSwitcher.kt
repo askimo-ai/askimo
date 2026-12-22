@@ -33,14 +33,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -71,7 +69,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import io.askimo.core.AppConstants.DOMAIN
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.db.DatabaseManager
 import io.askimo.ui.agent.state.WorkspaceStateStore
@@ -90,7 +87,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.Desktop
 import java.io.File
-import java.net.URI
 import javax.swing.JFileChooser
 
 private data class WorkspaceEntry(val workspace: Workspace, val isDirectory: Boolean)
@@ -110,7 +106,6 @@ private fun chooseWorkspaceDirectory(currentPath: String, dialogTitle: String): 
 internal fun agentWorkspaceSwitcher(
     currentWorkspace: Workspace,
     onSelectWorkspace: (File) -> Unit,
-    onNavigateToSkillsSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -205,36 +200,16 @@ internal fun agentWorkspaceSwitcher(
                         )
                         if (!compact) {
                             Spacer(Modifier.width(Spacing.extraSmall))
-                            Text(addWorkspaceDialogTitle, maxLines = 1)
+                            Text(
+                                addWorkspaceDialogTitle,
+                                style = AppTextStyles.caption,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                themedTooltip(text = stringResource("agents.view.docs.tooltip")) {
-                    IconButton(
-                        onClick = {
-                            runCatching { Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/desktop/skills/")) }
-                        },
-                        modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            Icons.Default.Info,
-                            contentDescription = stringResource("agents.view.docs.tooltip"),
-                            tint = AppColors.sidebarHeaderContentColor(),
-                        )
-                    }
-                }
-                TextButton(
-                    onClick = onNavigateToSkillsSettings,
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Text(
-                        stringResource("agents.view.manage"),
-                        color = AppColors.sidebarHeaderContentColor(),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
         }
     }
@@ -433,18 +408,8 @@ internal fun agentWorkspaceSwitcher(
 
     renameTarget?.let { target ->
         val focusRequester = remember { FocusRequester() }
-        AlertDialog(
+        AppComponents.alertDialog(
             onDismissRequest = { renameTarget = null },
-            title = { Text(stringResource("agents.view.workspace.switcher.rename")) },
-            text = {
-                OutlinedTextField(
-                    value = renameText,
-                    onValueChange = { renameText = it },
-                    singleLine = true,
-                    colors = AppColors.outlinedTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                )
-            },
             confirmButton = {
                 TextButton(
                     enabled = renameText.isNotBlank(),
@@ -463,15 +428,23 @@ internal fun agentWorkspaceSwitcher(
             dismissButton = {
                 TextButton(onClick = { renameTarget = null }) { Text(stringResource("action.cancel")) }
             },
+            title = { Text(stringResource("agents.view.workspace.switcher.rename")) },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    singleLine = true,
+                    colors = AppColors.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                )
+            },
         )
         LaunchedEffect(Unit) { focusRequester.requestFocus() }
     }
 
     removeTarget?.let { target ->
-        AlertDialog(
+        AppComponents.alertDialog(
             onDismissRequest = { removeTarget = null },
-            title = { Text(stringResource("agents.view.workspace.switcher.remove.title", target.name)) },
-            text = { Text(stringResource("agents.view.workspace.switcher.remove.message")) },
             confirmButton = {
                 dangerButton(
                     onClick = {
@@ -490,6 +463,8 @@ internal fun agentWorkspaceSwitcher(
             dismissButton = {
                 secondaryButton(onClick = { removeTarget = null }) { Text(stringResource("action.cancel")) }
             },
+            title = { Text(stringResource("agents.view.workspace.switcher.remove.title", target.name)) },
+            text = { Text(stringResource("agents.view.workspace.switcher.remove.message")) },
         )
     }
 }

@@ -252,6 +252,17 @@ enum class AnalyticsEvent(
         "User opened the integrated terminal panel.",
     ),
 
+    // ── Quick Runs ───────────────────────────────────────────────────────────
+
+    /**
+     * User started or restarted a saved Quick Run process in the Agent view.
+     * Properties: `action=start|restart`. Never includes the command, environment, or paths.
+     */
+    QUICK_RUN_STARTED(
+        "quick_run_started",
+        "Quick Run process started. Properties: action.",
+    ),
+
     // ── Other features ───────────────────────────────────────────────────────
 
     /**

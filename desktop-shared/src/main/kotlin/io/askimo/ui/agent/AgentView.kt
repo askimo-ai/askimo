@@ -22,8 +22,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +53,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -58,11 +65,16 @@ import io.askimo.core.agent.repository.SkillRepository
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.OpenFileInEditorEvent
 import io.askimo.core.vcs.WorkspaceVcsStatus
+import io.askimo.ui.agent.quickrun.QuickRunPanelState
+import io.askimo.ui.agent.quickrun.quickRunControl
+import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.preferences.ApplicationPreferences
 import io.askimo.ui.common.theme.AppColors
+import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.focusRequesterAutoFocus
+import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.shell.appShellHeaderHeight
 import io.askimo.ui.shell.provideFooterContent
 import io.askimo.ui.util.Platform
@@ -87,6 +99,8 @@ fun agentsView(
     onRunInTerminal: (directory: File, command: String, title: String) -> Unit = { _, _, _ -> },
     externalNewConversationRequestKey: Int = 0,
     consumeExternalNewConversationRequest: (Int) -> Boolean = { it > 0 },
+    quickRunPanelState: QuickRunPanelState? = null,
+    onShowQuickRuns: () -> Unit = {},
 ) {
     val skillRepository = remember { SkillRepository() }
     val scope = rememberCoroutineScope()
@@ -422,6 +436,8 @@ fun agentsView(
                     currentWorkspace = currentWorkspace,
                     onSelectWorkspace = viewModel::selectWorkspace,
                     onNavigateToSkillsSettings = onNavigateToSkillsSettings,
+                    quickRunPanelState = quickRunPanelState,
+                    onShowQuickRuns = onShowQuickRuns,
                 )
                 HorizontalDivider(color = AppColors.codeBlockBorderColor())
 
@@ -471,6 +487,7 @@ fun agentsView(
                             onSelectTab = { updateTabs(tabs.select(it)) },
                             onCloseTab = { updateTabs(tabs.close(it)) },
                             onCloseOthers = { updateTabs(tabs.closeOthers(it)) },
+                            onCloseToLeft = { updateTabs(tabs.closeToLeft(it)) },
                             onCloseToRight = { updateTabs(tabs.closeToRight(it)) },
                             onCloseAll = { updateTabs(tabs.closeAll()) },
                             onCursorChange = { editorCursor = it },
@@ -806,6 +823,8 @@ private fun agentsPageHeader(
     currentWorkspace: Workspace,
     onSelectWorkspace: (File) -> Unit,
     onNavigateToSkillsSettings: () -> Unit,
+    quickRunPanelState: QuickRunPanelState?,
+    onShowQuickRuns: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -819,8 +838,39 @@ private fun agentsPageHeader(
         agentWorkspaceSwitcher(
             currentWorkspace = currentWorkspace,
             onSelectWorkspace = onSelectWorkspace,
-            onNavigateToSkillsSettings = onNavigateToSkillsSettings,
             modifier = Modifier.weight(1f),
         )
+        quickRunControl(
+            state = quickRunPanelState,
+            onShowQuickRuns = onShowQuickRuns,
+        )
+        var settingsMenuExpanded by remember { mutableStateOf(false) }
+        Box {
+            themedTooltip(text = stringResource("settings.title")) {
+                IconButton(
+                    onClick = { settingsMenuExpanded = true },
+                    modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand),
+                ) {
+                    Icon(
+                        Icons.Default.Settings,
+                        contentDescription = stringResource("settings.title"),
+                        tint = AppColors.sidebarHeaderContentColor(),
+                    )
+                }
+            }
+            AppComponents.dropdownMenu(
+                expanded = settingsMenuExpanded,
+                onDismissRequest = { settingsMenuExpanded = false },
+            ) {
+                AppComponents.menuItem(
+                    text = { Text(stringResource("agents.view.manage")) },
+                    onClick = {
+                        settingsMenuExpanded = false
+                        onNavigateToSkillsSettings()
+                    },
+                    colors = AppColors.menuItemColors(),
+                )
+            }
+        }
     }
 }

@@ -20,12 +20,18 @@ import io.askimo.core.agent.dto.AgentTurnMessageDTO
 import io.askimo.core.chat.dto.ChatMessageDTO
 import io.askimo.core.chat.dto.FileAttachmentDTO
 import io.askimo.core.chat.dto.TurnTimelineGroup
-import io.askimo.ui.chat.fileLinkClickHandler
+import io.askimo.core.event.EventBus
+import io.askimo.core.event.internal.OpenFileInEditorEvent
+import io.askimo.core.util.parseFileUrl
 import io.askimo.ui.chat.messageBubble
 import io.askimo.ui.chat.turnTimelineView
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.ui.LocalFileLinkClickHandler
+import io.askimo.ui.common.ui.isLocalFileLink
+import java.io.File
+import java.net.URLDecoder
 import kotlin.time.Clock
 
 /**
@@ -40,6 +46,7 @@ import kotlin.time.Clock
 @Composable
 fun agentMessageList(
     messages: List<AgentTurnMessageDTO>,
+    workspaceRoot: File,
     isRunning: Boolean = false,
     isWaitingForFirstEvent: Boolean = false,
     thinkingElapsedSeconds: Int = 0,
@@ -50,7 +57,7 @@ fun agentMessageList(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(Spacing.extraLarge),
     ) {
-        val onLinkClick = remember { fileLinkClickHandler(projectId = null) }
+        val onLinkClick = remember(workspaceRoot) { agentLinkClickHandler(workspaceRoot) }
         messages.forEachIndexed { index, turn ->
             val message = turn.toRenderableMessage()
             val isStreamingMessage = !message.isUser && message.id == null
@@ -74,6 +81,7 @@ fun agentMessageList(
                 addTopPadding = index == 0,
                 isStreaming = isStreamingMessage,
                 thinkingContent = fallbackThinkingContent,
+                onLinkClick = onLinkClick,
                 customBody = if (!message.isUser && hasToolCalls) {
                     {
                         turnTimelineView(
@@ -111,6 +119,33 @@ fun agentMessageList(
             }
         }
     }
+}
+
+internal fun resolveAgentLinkFile(destination: String, workspaceRoot: File): File? {
+    if (!isLocalFileLink(destination)) return null
+    val path = if (destination.startsWith("file://", ignoreCase = true)) {
+        try {
+            parseFileUrl(destination).filePath
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+    } else {
+        val pathPart = destination.substringBefore('#').substringBefore('?')
+        if (pathPart.isBlank()) return null
+        try {
+            URLDecoder.decode(pathPart.replace("+", "%2B"), Charsets.UTF_8)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+    }
+    val target = File(path)
+    return (if (target.isAbsolute) target else File(workspaceRoot, path)).absoluteFile.normalize()
+}
+
+internal fun agentLinkClickHandler(workspaceRoot: File): LocalFileLinkClickHandler = LocalFileLinkClickHandler { url ->
+    resolveAgentLinkFile(url, workspaceRoot)
+        ?.takeIf { it.isFile }
+        ?.let { EventBus.post(OpenFileInEditorEvent(it.path)) }
 }
 
 /**

@@ -52,6 +52,9 @@ class TerminalPanelState internal constructor(
     internal var selectedTabId by mutableStateOf<String?>(null)
         private set
 
+    internal var selectedTool by mutableStateOf(TerminalPanelTool.Terminal)
+        private set
+
     /** Changes on every [bind], so views of closed shells are recreated. */
     internal var generation by mutableStateOf(0)
         private set
@@ -68,6 +71,18 @@ class TerminalPanelState internal constructor(
         if (isOpen) return
         isOpen = true
         persist()
+    }
+
+    internal fun selectTool(tool: TerminalPanelTool) {
+        if (selectedTool == tool) return
+        selectedTool = tool
+        persist()
+    }
+
+    /** Opens the panel on the Quick Runs tool; the tool appears only when the panel gets a Quick Run state. */
+    fun showQuickRuns() {
+        selectTool(TerminalPanelTool.QuickRuns)
+        open()
     }
 
     fun close() {
@@ -104,6 +119,7 @@ class TerminalPanelState internal constructor(
         tabs.clear()
         tabs.addAll(saved.tabs)
         selectedTabId = saved.selectedTabId
+        selectedTool = saved.tool
     }
 
     internal fun updateHeight(height: Dp) {
@@ -191,6 +207,7 @@ class TerminalPanelState internal constructor(
                 panelHeightDp = panelHeight.value.roundToInt(),
                 tabs = tabs.toList(),
                 selectedTabId = selectedTabId,
+                tool = selectedTool,
             ),
         )
     }

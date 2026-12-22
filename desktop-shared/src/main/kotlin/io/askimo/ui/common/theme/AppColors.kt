@@ -61,6 +61,7 @@ import io.askimo.core.event.EventSeverity
  * | Small numeric count badge (e.g. bookmark count)           | [countBadgeAccentColor] |
  * | Disabled text/icon                                        | [disabledContentColor] |
  * | Delete/remove icon button                                 | [destructiveIconColor] |
+ * | Stop-process icon button (next to a run/restart [primaryIconButtonColors]) | [stopIconButtonColors] |
  * | Warning icon/accent (non-destructive)                     | [warningColor] |
  * | Draggable resize handle/divider, hovered                  | [resizeHandleHoverColor] |
  * | Tool-call/agent-step status dot or icon                   | [statusAccentColor] / [statusIconColor] with [StatusTone] |
@@ -367,6 +368,17 @@ object AppColors {
     @Composable
     fun primaryIconButtonColors(): IconButtonColors = IconButtonDefaults.iconButtonColors(
         contentColor = MaterialTheme.colorScheme.primary,
+        disabledContentColor = disabledContentColor(),
+    )
+
+    /**
+     * Icon button that stops a running process. [MaterialTheme.colorScheme.error] reads as
+     * "stop" at a glance next to a [primaryIconButtonColors] run/restart button, and it turns
+     * into the standard disabled tint once there is nothing left to stop.
+     */
+    @Composable
+    fun stopIconButtonColors(): IconButtonColors = IconButtonDefaults.iconButtonColors(
+        contentColor = MaterialTheme.colorScheme.error,
         disabledContentColor = disabledContentColor(),
     )
 
