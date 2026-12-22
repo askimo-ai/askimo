@@ -10,6 +10,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -30,8 +31,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldBuffer
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -52,8 +58,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -87,7 +95,9 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -97,10 +107,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -220,7 +226,7 @@ internal data class EditorHistoryEntry(
 )
 
 internal data class EditorHistoryStep(
-    val value: TextFieldValue,
+    val value: EditorHistoryEntry,
     val undoHistory: List<EditorHistoryEntry>,
     val redoHistory: List<EditorHistoryEntry>,
 )
@@ -241,10 +247,12 @@ private val EDITOR_HISTORY_SAVER = listSaver<List<EditorHistoryEntry>, Any>(
     },
 )
 
-private fun TextFieldValue.toHistoryEntry() = EditorHistoryEntry(text, selection)
+private val FOLDED_REGION_IDS_SAVER = listSaver<Set<String>, String>(
+    save = { it.toList() },
+    restore = { it.toSet() },
+)
 
-private fun EditorHistoryEntry.toTextFieldValue() = TextFieldValue(
-    text = text,
+private fun EditorHistoryEntry.withValidSelection() = copy(
     selection = TextRange(
         selection.start.coerceIn(0, text.length),
         selection.end.coerceIn(0, text.length),
@@ -275,7 +283,7 @@ internal fun undoEditorHistory(
 ): EditorHistoryStep? {
     val restored = undoHistory.lastOrNull() ?: return null
     return EditorHistoryStep(
-        value = restored.toTextFieldValue(),
+        value = restored.withValidSelection(),
         undoHistory = undoHistory.dropLast(1),
         redoHistory = redoHistory.appendSnapshot(current, limit, maxChars),
     )
@@ -290,7 +298,7 @@ internal fun redoEditorHistory(
 ): EditorHistoryStep? {
     val restored = redoHistory.lastOrNull() ?: return null
     return EditorHistoryStep(
-        value = restored.toTextFieldValue(),
+        value = restored.withValidSelection(),
         undoHistory = undoHistory.appendSnapshot(current, limit, maxChars),
         redoHistory = redoHistory.dropLast(1),
     )
@@ -322,9 +330,12 @@ private fun editableDocument(
     modifier: Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    var editorValue by rememberSaveable(path, stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(TextFieldValue(document.text))
+    val textState = rememberSaveable(path, saver = TextFieldState.Saver) {
+        TextFieldState(document.text, TextRange.Zero)
     }
+    var editorText by remember(path) { mutableStateOf(textState.text.toString()) }
+    val editorSelection = textState.selection
+    val editorLineStarts = remember(editorText) { lineStartOffsets(editorText) }
     var undoHistory by rememberSaveable(path, stateSaver = EDITOR_HISTORY_SAVER) {
         mutableStateOf(emptyList<EditorHistoryEntry>())
     }
@@ -336,7 +347,7 @@ private fun editableDocument(
     var isSearchCaseSensitive by rememberSaveable(path) { mutableStateOf(false) }
     var currentSearchMatchIndex by rememberSaveable(path) { mutableStateOf(0) }
     var lastEditTime by remember(path) { mutableLongStateOf(0L) }
-    var lastChangeSelection by remember(path) { mutableStateOf(editorValue.selection) }
+    var lastChangeSelection by remember(path) { mutableStateOf(textState.selection) }
     val editorFocusRequester = remember { FocusRequester() }
     var isGitBlameMenuExpanded by remember(path) { mutableStateOf(false) }
     var gitBlameMenuPosition by remember(path) { mutableStateOf(IntOffset.Zero) }
@@ -345,6 +356,7 @@ private fun editableDocument(
     var isBlameTooltipVisible by remember(path) { mutableStateOf(false) }
     val editorConfig = AppConfig.editor
     val searchFocusRequester = remember { FocusRequester() }
+    val language = File(path).extension.lowercase()
     var isSearchFieldFocused by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
     val horizontalScrollState = rememberScrollState()
@@ -352,12 +364,27 @@ private fun editableDocument(
     val density = LocalDensity.current
     val editorHorizontalStartPaddingPx = with(density) { Spacing.small.toPx() }
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    // Fold plan that produced [textLayout]; composition can briefly be one plan ahead of the layout.
+    var layoutFolding by remember {
+        mutableStateOf<EditorFoldingTransformation?>(null, referentialEqualityPolicy())
+    }
+    val foldRegions = remember(editorText, language) {
+        findEditorFoldRegions(editorText, language)
+    }
+    var foldedRegionIds by rememberSaveable(path, stateSaver = FOLDED_REGION_IDS_SAVER) {
+        mutableStateOf(emptySet())
+    }
+
+    LaunchedEffect(foldRegions) {
+        val validRegionIds = foldRegions.mapTo(mutableSetOf(), EditorFoldRegion::id)
+        foldedRegionIds = foldedRegionIds.intersect(validRegionIds)
+    }
 
     fun currentSelection(): AgentEditorSelection? = editorSelectionOf(
         path = path,
-        text = editorValue.text,
-        start = editorValue.selection.start,
-        end = editorValue.selection.end,
+        text = textState.text.toString(),
+        start = textState.selection.start,
+        end = textState.selection.end,
     )
 
     val addSelectionLabel = stringResource("agents.attach.selection.add")
@@ -382,24 +409,24 @@ private fun editableDocument(
         return true
     }
 
-    LaunchedEffect(path, editorValue.text, editorValue.selection) {
-        val offset = editorValue.selection.start.coerceIn(0, editorValue.text.length)
-        val lineStarts = lineStartOffsets(editorValue.text)
-        val lineIndex = logicalLineAt(lineStarts, offset).coerceIn(0, lineStarts.lastIndex)
+    LaunchedEffect(path, editorText, editorSelection) {
+        val offset = editorSelection.start.coerceIn(0, editorText.length)
+        val lineIndex = logicalLineAt(editorLineStarts, offset).coerceIn(0, editorLineStarts.lastIndex)
         onCursorChange(
             AgentEditorCursor(
                 path = path,
                 line = lineIndex + 1,
-                column = offset - lineStarts[lineIndex] + 1,
+                column = offset - editorLineStarts[lineIndex] + 1,
                 selection = currentSelection(),
             ),
         )
     }
 
     LaunchedEffect(document.text, document.isLoaded) {
-        if (document.isLoaded && editorValue.text != document.text) {
-            editorValue = TextFieldValue(document.text, TextRange(document.text.length))
-            lastChangeSelection = editorValue.selection
+        if (document.isLoaded && !textState.text.contentEquals(document.text)) {
+            textState.setTextAndPlaceCursorAtEnd(document.text)
+            editorText = document.text
+            lastChangeSelection = textState.selection
             undoHistory = emptyList()
             redoHistory = emptyList()
         }
@@ -412,7 +439,11 @@ private fun editableDocument(
         if (step == null) return
         undoHistory = step.undoHistory
         redoHistory = step.redoHistory
-        editorValue = step.value
+        textState.edit {
+            replace(0, length, step.value.text)
+            selection = step.value.selection
+        }
+        editorText = step.value.text
         lastChangeSelection = step.value.selection
         session.updateText(step.value.text)
         currentSearchMatchIndex = 0
@@ -422,7 +453,7 @@ private fun editableDocument(
 
     fun undo() = applyHistory(
         undoEditorHistory(
-            current = EditorHistoryEntry(editorValue.text, lastChangeSelection),
+            current = EditorHistoryEntry(textState.text.toString(), lastChangeSelection),
             undoHistory = undoHistory,
             redoHistory = redoHistory,
             limit = editorConfig.undoHistoryLimit,
@@ -432,7 +463,7 @@ private fun editableDocument(
 
     fun redo() = applyHistory(
         redoEditorHistory(
-            current = EditorHistoryEntry(editorValue.text, lastChangeSelection),
+            current = EditorHistoryEntry(textState.text.toString(), lastChangeSelection),
             undoHistory = undoHistory,
             redoHistory = redoHistory,
             limit = editorConfig.undoHistoryLimit,
@@ -443,9 +474,8 @@ private fun editableDocument(
     val isDark = AppColors.isCodeBlockDark()
     val highlightTheme = if (isDark) CodeHighlighter.darkTheme() else CodeHighlighter.lightTheme()
     val codeFontFamily = LocalCodeFontFamily.current
-    val language = File(path).extension.lowercase()
     val searchResults = remember(
-        editorValue.text,
+        editorText,
         searchQuery,
         isSearchCaseSensitive,
         isSearchVisible,
@@ -453,7 +483,7 @@ private fun editableDocument(
     ) {
         if (isSearchVisible) {
             findEditorSearchMatches(
-                text = editorValue.text,
+                text = editorText,
                 query = searchQuery,
                 caseSensitive = isSearchCaseSensitive,
                 limit = editorConfig.maxSearchMatches,
@@ -468,9 +498,8 @@ private fun editableDocument(
     )
     var syntaxHighlight by remember(path) { mutableStateOf<AnnotatedString?>(null) }
     val maxHighlightBytes = editorConfig.maxSyntaxHighlightFileSizeKb * 1024L
-    LaunchedEffect(editorValue.text, language, highlightTheme, codeFontFamily, maxHighlightBytes) {
-        val source = editorValue.text
-        syntaxHighlight = null
+    LaunchedEffect(editorText, language, highlightTheme, codeFontFamily, maxHighlightBytes) {
+        val source = editorText
         if (source.length > LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_CHARS) {
             delay(LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_MILLIS)
         }
@@ -483,32 +512,101 @@ private fun editableDocument(
         )
     }
 
-    val visualTransformation = remember(
-        editorValue.text,
-        language,
-        highlightTheme,
-        codeFontFamily,
+    val visualSource = remember(
+        editorText,
         syntaxHighlight,
         searchResults,
         activeSearchMatchIndex,
     ) {
-        VisualTransformation { source ->
-            val base = syntaxHighlight
-                ?.takeIf { it.text == source.text }
-                ?: AnnotatedString(source.text)
-            val transformed = if (searchResults.matches.isEmpty()) {
-                base
-            } else {
-                highlightEditorSearchMatches(base, searchResults.matches, activeSearchMatchIndex)
+        // Keep the previous highlight (shifted to the edited text) until the fresh one arrives,
+        // so typing never briefly renders the document without colors.
+        val base = syntaxHighlight
+            ?.let { reanchorEditorHighlight(it, editorText) }
+            ?: AnnotatedString(editorText)
+        if (searchResults.matches.isEmpty()) {
+            base
+        } else {
+            highlightEditorSearchMatches(base, searchResults.matches, activeSearchMatchIndex)
+        }
+    }
+    val foldPlaceholderStyle = SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val foldingTransformation = remember(visualSource, foldRegions, foldedRegionIds, foldPlaceholderStyle) {
+        foldEditorText(
+            source = visualSource,
+            regions = foldRegions,
+            foldedRegionIds = foldedRegionIds,
+            placeholderStyle = foldPlaceholderStyle,
+        )
+    }
+    val currentFoldingTransformation by rememberUpdatedState(foldingTransformation)
+    val outputTransformation = remember { editorFoldOutputTransformation { currentFoldingTransformation } }
+
+    fun handleUserEdit(buffer: TextFieldBuffer) {
+        val changes = buffer.changes
+        if (changes.changeCount == 0) return
+        val updatedText = buffer.asCharSequence().toString()
+        val textChanged = !buffer.originalText.contentEquals(updatedText)
+        val folding = foldingTransformation
+        if (folding.replacements.isNotEmpty() && folding.sourceText.contentEquals(buffer.originalText)) {
+            val impact = foldEditImpact(
+                replacements = folding.replacements,
+                originalSelection = buffer.originalSelection,
+                changedRanges = List(changes.changeCount, changes::getOriginalRange),
+            )
+            if (impact.regionIdsToExpand.isNotEmpty()) foldedRegionIds = foldedRegionIds - impact.regionIdsToExpand
+            if (impact.revertEdit) {
+                buffer.revertAllChanges()
+                return
             }
-            TransformedText(transformed, OffsetMapping.Identity)
+        }
+
+        if (textChanged) {
+            val now = System.currentTimeMillis()
+            if (now - lastEditTime > editorConfig.undoGroupingMillis.toLong()) {
+                undoHistory = undoHistory.appendSnapshot(
+                    EditorHistoryEntry(buffer.originalText.toString(), buffer.originalSelection),
+                    editorConfig.undoHistoryLimit,
+                    editorConfig.undoHistoryMaxChars,
+                )
+            }
+            lastEditTime = now
+            lastChangeSelection = buffer.selection
+            editorText = updatedText
+            redoHistory = emptyList()
+            currentSearchMatchIndex = 0
+            session.updateText(updatedText)
+        }
+    }
+
+    val currentUserEditHandler by rememberUpdatedState<(TextFieldBuffer) -> Unit>(::handleUserEdit)
+    val inputTransformation = remember { InputTransformation { currentUserEditHandler(this) } }
+
+    fun expandFoldsForSelection(selection: TextRange) {
+        val expandedIds = foldedRegionsContainingSelection(foldRegions, foldedRegionIds, selection)
+        if (expandedIds.isNotEmpty()) foldedRegionIds = foldedRegionIds - expandedIds
+    }
+
+    // The caret cannot rest inside folded text, so programmatic selections there (undo, reload) open the fold.
+    LaunchedEffect(editorSelection, foldRegions, foldedRegionIds) {
+        expandFoldsForSelection(editorSelection)
+    }
+
+    fun toggleFoldAtLine(line: Int) {
+        val region = foldingTransformation.visibleRegions.firstOrNull { it.startLine == line } ?: return
+        if (region.id in foldedRegionIds) {
+            foldedRegionIds = foldedRegionIds - region.id
+            return
+        }
+        foldedRegionIds = foldedRegionIds + region.id
+        if (foldedRegionsContainingSelection(listOf(region), setOf(region.id), textState.selection).isNotEmpty()) {
+            textState.edit { selection = TextRange(region.replaceStartOffset) }
         }
     }
 
     fun openSearch() {
         if (!isSearchFieldFocused) {
-            val selection = editorValue.selection
-            val selectedText = editorValue.text.substring(selection.min, selection.max)
+            val selection = textState.selection
+            val selectedText = textState.text.substring(selection.min, selection.max)
             if (selectedText.isNotEmpty() && '\n' !in selectedText) {
                 searchQuery = selectedText
                 currentSearchMatchIndex = 0
@@ -547,27 +645,45 @@ private fun editableDocument(
         isSearchVisible,
         searchQuery,
         isSearchCaseSensitive,
-        editorValue.text,
+        editorText,
         activeSearchMatchIndex,
+        foldedRegionIds,
+        foldingTransformation,
     ) {
         if (!isSearchVisible) return@LaunchedEffect
         val match = searchResults.matches.getOrNull(activeSearchMatchIndex) ?: return@LaunchedEffect
 
-        editorValue = editorValue.copy(selection = TextRange(match.start, match.end))
+        val hiddenRegionIds = foldedRegionsContainingSelection(
+            foldRegions,
+            foldedRegionIds,
+            TextRange(match.start, match.end),
+        )
+        if (hiddenRegionIds.isNotEmpty()) {
+            foldedRegionIds = foldedRegionIds - hiddenRegionIds
+            return@LaunchedEffect
+        }
+
+        textState.edit {
+            selection = TextRange(match.start.coerceAtMost(length), match.end.coerceAtMost(length))
+        }
         val layout = textLayout ?: return@LaunchedEffect
-        val visualLine = layout.getLineForOffset(match.start)
+        if (layout.layoutInput.text.text != foldingTransformation.text.text) return@LaunchedEffect
+        val displayedOffset = foldingTransformation.offsetMapping.originalToTransformed(match.start)
+        val visualLine = layout.getLineForOffset(displayedOffset)
         val scrollTarget = (with(density) { EDITOR_VERTICAL_PADDING.toPx() } + layout.getLineTop(visualLine)).toInt()
         scrollState.animateScrollTo(scrollTarget.coerceAtLeast(0))
     }
 
     LaunchedEffect(
-        editorValue.selection,
+        editorSelection,
         textLayout,
         horizontalScrollState.maxValue,
         horizontalScrollState.viewportSize,
     ) {
         val layout = textLayout ?: return@LaunchedEffect
-        val cursorRect = layout.getCursorRect(editorValue.selection.end)
+        if (layout.layoutInput.text.text != foldingTransformation.text.text) return@LaunchedEffect
+        val displayedOffset = foldingTransformation.offsetMapping.originalToTransformed(editorSelection.end)
+        val cursorRect = layout.getCursorRect(displayedOffset)
         val cursorStart = cursorRect.left + editorHorizontalStartPaddingPx
         val cursorEnd = cursorRect.right + editorHorizontalStartPaddingPx
         val viewportWidth = horizontalScrollState.viewportSize.toFloat()
@@ -582,15 +698,16 @@ private fun editableDocument(
         horizontalScrollState.animateScrollTo(targetScroll.toInt().coerceAtLeast(0))
     }
 
-    LaunchedEffect(caretRevealRequest, textLayout, scrollState.viewportSize) {
+    LaunchedEffect(caretRevealRequest, textLayout, scrollState.viewportSize, foldingTransformation) {
         if (caretRevealRequest == handledCaretRevealRequest) return@LaunchedEffect
         val layout = textLayout ?: return@LaunchedEffect
         val viewportHeight = scrollState.viewportSize
-        if (viewportHeight <= 0 || layout.layoutInput.text.text != editorValue.text) return@LaunchedEffect
+        if (viewportHeight <= 0 || layout.layoutInput.text.text != foldingTransformation.text.text) return@LaunchedEffect
         handledCaretRevealRequest = caretRevealRequest
 
         val verticalPaddingPx = with(density) { EDITOR_VERTICAL_PADDING.toPx() }
-        val cursorRect = layout.getCursorRect(editorValue.selection.end)
+        val displayedOffset = foldingTransformation.offsetMapping.originalToTransformed(textState.selection.end)
+        val cursorRect = layout.getCursorRect(displayedOffset)
         val cursorTop = cursorRect.top + verticalPaddingPx
         val cursorBottom = cursorRect.bottom + verticalPaddingPx
         val currentScroll = scrollState.value.toFloat()
@@ -788,7 +905,7 @@ private fun editableDocument(
         val addedLineColor = AppColors.eventSeverityAccentColor(EventSeverity.SUCCESS)
         val modifiedLineColor = AppColors.eventSeverityAccentColor(EventSeverity.WARNING)
         val deletedLineColor = AppColors.eventSeverityAccentColor(EventSeverity.ERROR)
-        val lineStarts = remember(editorValue.text) { lineStartOffsets(editorValue.text) }
+        val lineStarts = editorLineStarts
         val lineMarkers = remember(lineChanges, lineStarts.size) {
             buildMap {
                 lineChanges.forEach { change ->
@@ -841,11 +958,15 @@ private fun editableDocument(
         val blameLeftPaddingPx = with(density) { Spacing.small.toPx() }
         val blameTextMaxWidthPx = with(density) { (blameColumnWidth - Spacing.medium).toPx().toInt().coerceAtLeast(0) }
         val editorVerticalPaddingPx = with(density) { EDITOR_VERTICAL_PADDING.toPx() }
-        val numberGutterWidth = remember(lineStarts.size, lineNumberStyle, density) {
+        val foldIndicatorWidth = if (foldingTransformation.visibleRegions.isNotEmpty()) 16.dp else 0.dp
+        val numberGutterWidth = remember(lineStarts.size, lineNumberStyle, density, foldIndicatorWidth) {
             val label = "8".repeat(lineStarts.size.toString().length)
             with(density) {
-                (textMeasurer.measure(label, lineNumberStyle).size.width.toDp() + gutterHorizontalPadding)
-                    .coerceAtLeast(32.dp)
+                (
+                    textMeasurer.measure(label, lineNumberStyle).size.width.toDp() +
+                        gutterHorizontalPadding +
+                        foldIndicatorWidth
+                    ).coerceAtLeast(if (foldIndicatorWidth > 0.dp) 48.dp else 32.dp)
             }
         }
         val gutterWidth = blameColumnWidth + numberGutterWidth
@@ -855,9 +976,10 @@ private fun editableDocument(
         fun gutterLogicalLineAt(y: Float): Int? {
             val layout = textLayout ?: return null
             val textY = (y + scrollState.value - editorVerticalPaddingPx).coerceIn(0f, layout.size.height.toFloat())
-            val lineOffset = layout.getLineStart(layout.getLineForVerticalPosition(textY))
-            val logicalLine = logicalLineAt(lineStarts, lineOffset)
-            return logicalLine.takeIf { lineStarts.getOrNull(it) == lineOffset }
+            val displayOffset = layout.getLineStart(layout.getLineForVerticalPosition(textY))
+            val sourceOffset = foldingTransformation.offsetMapping.transformedToOriginal(displayOffset)
+            val logicalLine = logicalLineAt(lineStarts, sourceOffset)
+            return logicalLine.takeIf { lineStarts.getOrNull(it) == sourceOffset }
         }
         LaunchedEffect(hoveredBlameLine, gitBlameEnabled) {
             isBlameTooltipVisible = false
@@ -973,11 +1095,13 @@ private fun editableDocument(
                                         .coerceIn(0f, layout.size.height.toFloat())
                                     val firstVisibleLine = layout.getLineForVerticalPosition(visibleTop)
                                     val lastVisibleLine = layout.getLineForVerticalPosition(visibleBottom)
-                                    val activeLine = logicalLineAt(lineStarts, editorValue.selection.start)
+                                    val activeLine = logicalLineAt(lineStarts, textState.selection.start)
                                     val labelRight = gutterPx - gutterRightPaddingPx
 
                                     for (visualLine in firstVisibleLine..lastVisibleLine) {
-                                        val lineOffset = layout.getLineStart(visualLine)
+                                        val displayLineOffset = layout.getLineStart(visualLine)
+                                        val lineOffset = foldingTransformation.offsetMapping
+                                            .transformedToOriginal(displayLineOffset)
                                         val logicalLine = logicalLineAt(lineStarts, lineOffset)
                                         if (lineStarts.getOrNull(logicalLine) != lineOffset) continue
                                         val lineTop = EDITOR_VERTICAL_PADDING.toPx() + layout.getLineTop(visualLine) -
@@ -1075,91 +1199,185 @@ private fun editableDocument(
                                     offset = hoveredBlamePosition,
                                 )
                             }
-                        }
 
-                        ContextMenuDataProvider(
-                            items = {
-                                buildList<ContextMenuItem> {
-                                    if (onAddSelectionToAgent != null && currentSelection() != null) {
-                                        add(
-                                            AppContextMenuItem(
-                                                label = addSelectionLabel,
-                                                icon = Icons.Default.FormatQuote,
-                                                shortcut = addSelectionShortcut,
-                                                group = AGENT_CONTEXT_MENU_GROUP,
-                                            ) { addSelectionToAgent() },
-                                        )
-                                    }
-                                    addAll(fileMenuItems())
-                                }
-                            },
-                        ) {
-                            BasicTextField(
-                                value = editorValue,
-                                onValueChange = { value ->
-                                    if (value.text != editorValue.text) {
-                                        val now = System.currentTimeMillis()
-                                        if (now - lastEditTime > editorConfig.undoGroupingMillis.toLong()) {
-                                            undoHistory = undoHistory.appendSnapshot(
-                                                editorValue.toHistoryEntry(),
-                                                editorConfig.undoHistoryLimit,
-                                                editorConfig.undoHistoryMaxChars,
+                            val arrowLayout = textLayout
+                            val arrowFolding = layoutFolding
+                            val laidOutRegions = arrowFolding?.visibleRegions?.associateBy(EditorFoldRegion::id).orEmpty()
+                            val laidOutRegionsByLine = arrowFolding?.visibleRegions?.associateBy(EditorFoldRegion::startLine).orEmpty()
+                            foldingTransformation.visibleRegions.forEach { region ->
+                                if (arrowLayout == null || arrowFolding == null) return@forEach
+                                // Editing a block's header line changes its id, so fall back to its line.
+                                val laidOutRegion = laidOutRegions[region.id]
+                                    ?: laidOutRegionsByLine[region.startLine]
+                                    ?: return@forEach
+                                val displayedOffset = arrowFolding.offsetMapping
+                                    .originalToTransformed(laidOutRegion.startOffset)
+                                val visualLine = arrowLayout.getLineForOffset(displayedOffset)
+                                val lineTop = editorVerticalPaddingPx + arrowLayout.getLineTop(visualLine) -
+                                    scrollState.value
+                                val lineHeight = arrowLayout.getLineBottom(visualLine) - arrowLayout.getLineTop(visualLine)
+                                if (lineTop + lineHeight < 0f || lineTop > scrollState.viewportSize.toFloat()) return@forEach
+                                val isCollapsed = region.id in foldedRegionIds
+                                val actionLabel = stringResource(
+                                    if (isCollapsed) {
+                                        "agents.editor.fold.expand"
+                                    } else {
+                                        "agents.editor.fold.collapse"
+                                    },
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .offset {
+                                            IntOffset(
+                                                blameColumnWidthPx.roundToInt(),
+                                                lineTop.roundToInt(),
                                             )
                                         }
-                                        lastEditTime = now
-                                        lastChangeSelection = value.selection
-                                        redoHistory = emptyList()
-                                        currentSearchMatchIndex = 0
-                                    }
-                                    editorValue = value
-                                    session.updateText(value.text)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .verticalScroll(scrollState)
-                                    .horizontalScroll(horizontalScrollState)
-                                    .padding(
-                                        start = Spacing.small,
-                                        end = Spacing.medium,
-                                        top = EDITOR_VERTICAL_PADDING,
-                                        bottom = EDITOR_VERTICAL_PADDING,
-                                    )
-                                    .focusRequester(editorFocusRequester)
-                                    .onPreviewKeyEvent { event ->
-                                        val hasShortcutModifier = event.isCtrlPressed || event.isMetaPressed
-                                        if (event.type != KeyEventType.KeyDown || !hasShortcutModifier) {
-                                            false
+                                        .size(
+                                            width = foldIndicatorWidth,
+                                            height = with(density) {
+                                                lineHeight.toDp().coerceAtLeast(foldIndicatorWidth)
+                                            },
+                                        )
+                                        .semantics {
+                                            contentDescription = actionLabel
+                                            role = Role.Button
+                                        }
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable(interactionSource = null, indication = null) {
+                                            toggleFoldAtLine(region.startLine)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = if (isCollapsed) {
+                                            Icons.AutoMirrored.Filled.KeyboardArrowRight
                                         } else {
-                                            when {
-                                                event.key == Key.Z && event.isShiftPressed -> {
-                                                    redo()
-                                                    true
+                                            Icons.Default.KeyboardArrowDown
+                                        },
+                                        contentDescription = null,
+                                        tint = lineNumberColor,
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        ) {
+                            ContextMenuDataProvider(
+                                items = {
+                                    buildList<ContextMenuItem> {
+                                        if (onAddSelectionToAgent != null && currentSelection() != null) {
+                                            add(
+                                                AppContextMenuItem(
+                                                    label = addSelectionLabel,
+                                                    icon = Icons.Default.FormatQuote,
+                                                    shortcut = addSelectionShortcut,
+                                                    group = AGENT_CONTEXT_MENU_GROUP,
+                                                ) { addSelectionToAgent() },
+                                            )
+                                        }
+                                        addAll(fileMenuItems())
+                                    }
+                                },
+                            ) {
+                                BasicTextField(
+                                    state = textState,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(scrollState)
+                                        .horizontalScroll(horizontalScrollState)
+                                        .padding(
+                                            start = Spacing.small,
+                                            end = Spacing.medium,
+                                            top = EDITOR_VERTICAL_PADDING,
+                                            bottom = EDITOR_VERTICAL_PADDING,
+                                        )
+                                        .focusRequester(editorFocusRequester)
+                                        .onPreviewKeyEvent { event ->
+                                            val hasShortcutModifier = event.isCtrlPressed || event.isMetaPressed
+                                            if (event.type != KeyEventType.KeyDown || !hasShortcutModifier) {
+                                                false
+                                            } else {
+                                                when {
+                                                    event.key == Key.Z && event.isShiftPressed -> {
+                                                        redo()
+                                                        true
+                                                    }
+
+                                                    event.key == Key.Z -> {
+                                                        undo()
+                                                        true
+                                                    }
+
+                                                    event.key == Key.Y -> {
+                                                        redo()
+                                                        true
+                                                    }
+
+                                                    KeyMapManager.AppShortcut.ADD_SELECTION_TO_AGENT.matches(event) ->
+                                                        addSelectionToAgent()
+
+                                                    else -> false
                                                 }
-
-                                                event.key == Key.Z -> {
-                                                    undo()
-                                                    true
-                                                }
-
-                                                event.key == Key.Y -> {
-                                                    redo()
-                                                    true
-                                                }
-
-                                                KeyMapManager.AppShortcut.ADD_SELECTION_TO_AGENT.matches(event) ->
-                                                    addSelectionToAgent()
-
-                                                else -> false
                                             }
+                                        },
+                                    inputTransformation = inputTransformation,
+                                    textStyle = editorTextStyle,
+                                    onTextLayout = { getResult ->
+                                        val layout = getResult()
+                                        textLayout = layout
+                                        layoutFolding = currentFoldingTransformation.takeIf {
+                                            layout?.layoutInput?.text?.text == it.text.text
                                         }
                                     },
-                                textStyle = editorTextStyle,
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                visualTransformation = visualTransformation,
-                                maxLines = Int.MAX_VALUE,
-                                onTextLayout = { textLayout = it },
-                            )
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    outputTransformation = outputTransformation,
+                                )
+                            }
+
+                            foldingTransformation.placeholderOffsets.forEach { (regionId, placeholderOffset) ->
+                                val region = foldingTransformation.visibleRegions
+                                    .firstOrNull { it.id == regionId } ?: return@forEach
+                                val layout = textLayout ?: return@forEach
+                                if (layout.layoutInput.text.text != foldingTransformation.text.text) return@forEach
+                                val bounds = layout.getBoundingBox(placeholderOffset)
+                                val expandLabel = stringResource("agents.editor.fold.expand")
+                                Box(
+                                    modifier = Modifier
+                                        .offset {
+                                            IntOffset(
+                                                (
+                                                    editorHorizontalStartPaddingPx + bounds.left -
+                                                        horizontalScrollState.value
+                                                    ).roundToInt(),
+                                                (
+                                                    editorVerticalPaddingPx + bounds.top -
+                                                        scrollState.value
+                                                    ).roundToInt(),
+                                            )
+                                        }
+                                        .size(
+                                            width = with(density) { bounds.width.toDp().coerceAtLeast(8.dp) },
+                                            height = with(density) { bounds.height.toDp().coerceAtLeast(16.dp) },
+                                        )
+                                        .semantics {
+                                            contentDescription = expandLabel
+                                            role = Role.Button
+                                        }
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                        .clickable(interactionSource = null, indication = null) {
+                                            foldedRegionIds = foldedRegionIds - region.id
+                                            textState.edit {
+                                                selection = TextRange(region.hiddenStartOffset.coerceAtMost(length))
+                                            }
+                                            editorFocusRequester.requestFocus()
+                                        },
+                                )
+                            }
                         }
                         VerticalScrollbar(
                             adapter = rememberScrollbarAdapter(scrollState),
@@ -1200,6 +1418,38 @@ internal suspend fun highlightEditorText(
         null
     } else {
         CodeHighlighter.highlight(code, language, theme, codeFontFamily)
+    }
+}
+
+/**
+ * Moves the span styles of [previous] onto [text], assuming a single contiguous edit between the
+ * two strings. Spans before the edit keep their offsets, spans after it are shifted, a span ending
+ * at the edit absorbs the inserted text, and spans entirely inside replaced text are dropped.
+ */
+internal fun reanchorEditorHighlight(previous: AnnotatedString, text: String): AnnotatedString {
+    val oldText = previous.text
+    if (oldText == text) return previous
+    val commonLength = minOf(oldText.length, text.length)
+    var prefix = 0
+    while (prefix < commonLength && oldText[prefix] == text[prefix]) prefix++
+    var suffix = 0
+    while (
+        suffix < commonLength - prefix &&
+        oldText[oldText.length - 1 - suffix] == text[text.length - 1 - suffix]
+    ) {
+        suffix++
+    }
+    val delta = text.length - oldText.length
+    val newChangeEnd = text.length - suffix
+    fun mapOffset(offset: Int): Int = if (offset < prefix) offset else maxOf(offset + delta, newChangeEnd)
+
+    return buildAnnotatedString {
+        append(text)
+        previous.spanStyles.forEach { range ->
+            val start = mapOffset(range.start)
+            val end = mapOffset(range.end)
+            if (start < end) addStyle(range.item, start, end)
+        }
     }
 }
 
