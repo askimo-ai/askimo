@@ -11,7 +11,7 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
- * Fired when a file path in the terminal is activated.
+ * Fired when a file path in the terminal or an agent transcript link is activated.
  * The Agent view opens workspace files in its editor; the app shell handles other files.
  */
 data class OpenFileInEditorEvent(

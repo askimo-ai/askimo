@@ -151,15 +151,24 @@ private val LocalMarkdownBaseDirectory = staticCompositionLocalOf<Path?> { null 
 
 private val URL_SCHEME = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]*):""")
 
+/** Marks handlers that resolve scheme-less markdown links as local file paths. */
+internal fun interface LocalFileLinkClickHandler : (String) -> Unit
+
+internal fun shouldInterceptLink(destination: String, onLinkClick: ((String) -> Unit)?): Boolean = onLinkClick != null &&
+    (
+        destination.startsWith("file://", ignoreCase = true) ||
+            (onLinkClick is LocalFileLinkClickHandler && isLocalFileLink(destination))
+        )
+
 /**
  * Simple Markdown renderer for Compose.
  *
  * @param onRunRequest Called when the user clicks the Run button on a code block.
  *   The host is responsible for showing the confirmation dialog outside any
  *   SelectionContainer to avoid "layouts are not part of the same hierarchy" crashes.
- * @param onLinkClick Called when any link is clicked. When null the default
- *   [LocalUriHandler] is used. Use this to intercept `file://` links and open
- *   them in the in-app viewer instead of the OS file browser.
+ * @param onLinkClick Called when a handled link is clicked. When null the default
+ *   [LocalUriHandler] is used. `file://` links are intercepted by any handler;
+ *   [LocalFileLinkClickHandler] also intercepts scheme-less local paths.
  * @param baseDirectory Directory that relative image paths (e.g. `public/logo.svg` in a README) resolve
  *   against. When null, only absolute image URLs are loaded.
  */
@@ -599,8 +608,8 @@ private fun renderHtmlInlineNode(
                 val linkModifier = if (href != null) {
                     Modifier
                         .clickable {
-                            if (href.startsWith("file://") && onLinkClick != null) {
-                                onLinkClick(href)
+                            if (shouldInterceptLink(href, onLinkClick)) {
+                                onLinkClick?.invoke(href)
                             } else {
                                 uriHandler.openUri(href)
                             }
@@ -700,6 +709,14 @@ private fun isSafeHtmlUrl(url: String): Boolean {
     return scheme == null || scheme.equals("http", ignoreCase = true) ||
         scheme.equals("https", ignoreCase = true) || scheme.equals("mailto", ignoreCase = true) ||
         scheme.equals("file", ignoreCase = true)
+}
+
+internal fun isLocalFileLink(destination: String): Boolean {
+    val trimmed = destination.trim()
+    if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("//")) return false
+    if (trimmed.startsWith("file://", ignoreCase = true)) return true
+    if (Regex("""^[A-Za-z]:[/\\]""").containsMatchIn(trimmed)) return true
+    return URL_SCHEME.find(trimmed) == null
 }
 
 /**
@@ -1688,13 +1705,13 @@ private fun buildInlineContent(
                 // spans get merged at draw time can cause the link's own color/underline to
                 // silently not show through, leaving the label looking like plain (or plain
                 // inline-code) text instead of a clickable link.
-                if (destination.startsWith("file://") && onLinkClick != null) {
-                    // Intercept file:// links — fire callback instead of opening OS browser
+                if (shouldInterceptLink(destination, onLinkClick)) {
+                    // Intercept local file links so the host can resolve them in its own context.
                     withLink(
                         LinkAnnotation.Clickable(
                             tag = destination,
                             styles = linkStyles,
-                            linkInteractionListener = { onLinkClick(destination) },
+                            linkInteractionListener = { onLinkClick?.invoke(destination) },
                         ),
                     ) {
                         withStyle(linkSpanStyle) {
@@ -1797,12 +1814,12 @@ private fun AnnotatedString.Builder.appendHtmlInlineNode(
                             appendHtmlInlineNode(child, linkColor, codeFontFamily, onLinkClick)
                         }
                     }
-                    if (destination.startsWith("file://") && onLinkClick != null) {
+                    if (shouldInterceptLink(destination, onLinkClick)) {
                         withLink(
                             LinkAnnotation.Clickable(
                                 tag = destination,
                                 styles = styles,
-                                linkInteractionListener = { onLinkClick(destination) },
+                                linkInteractionListener = { onLinkClick?.invoke(destination) },
                             ),
                         ) {
                             withStyle(linkStyle) { append(linkContent) }

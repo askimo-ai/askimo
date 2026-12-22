@@ -31,6 +31,7 @@ class TerminalWorkspaceStateTest {
                 TerminalTabState("two", "Build", nested.absolutePath),
             ),
             selectedTabId = "two",
+            tool = TerminalPanelTool.QuickRuns,
         )
 
         val restored = TerminalStateSection.decode(
@@ -64,6 +65,7 @@ class TerminalWorkspaceStateTest {
         assertEquals("kept", restored.selectedTabId)
         assertEquals(MAX_TERMINAL_PANEL_HEIGHT_DP, restored.panelHeightDp)
         assertTrue(restored.panelOpen)
+        assertEquals(TerminalPanelTool.Terminal, restored.tool)
     }
 
     @Test
@@ -83,6 +85,7 @@ class TerminalWorkspaceStateTest {
             panel.ensureTab()
             panel.addTab(rootA, "Build")
             panel.updateHeight(420.dp)
+            panel.selectTool(TerminalPanelTool.QuickRuns)
 
             panel.bind(contextB, store.get(TerminalStateSection, contextB))
             assertFalse(panel.isOpen)
@@ -96,6 +99,7 @@ class TerminalWorkspaceStateTest {
             assertEquals(listOf(rootA.absolutePath, rootA.absolutePath), panel.tabs.map { it.directory })
             assertEquals("Build", panel.selectedTab?.title)
             assertEquals(420.dp, panel.panelHeight)
+            assertEquals(TerminalPanelTool.QuickRuns, panel.selectedTool)
         } finally {
             databaseManager.close()
         }

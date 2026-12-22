@@ -28,11 +28,22 @@ internal data class TerminalTabState(
     val directory: String,
 )
 
+internal enum class TerminalPanelTool(val storageKey: String) {
+    Terminal("terminal"),
+    QuickRuns("quickRuns"),
+    ;
+
+    companion object {
+        fun fromStorageKey(key: String?): TerminalPanelTool = entries.firstOrNull { it.storageKey == key } ?: Terminal
+    }
+}
+
 internal data class WorkspaceTerminalState(
     val panelOpen: Boolean = false,
     val panelHeightDp: Int = DEFAULT_TERMINAL_PANEL_HEIGHT_DP,
     val tabs: List<TerminalTabState> = emptyList(),
     val selectedTabId: String? = null,
+    val tool: TerminalPanelTool = TerminalPanelTool.Terminal,
 )
 
 /** Directory used when neither the workspace root nor a saved tab directory is usable. */
@@ -63,6 +74,7 @@ internal object TerminalStateSection : WorkspaceStateSection<WorkspaceTerminalSt
             ),
         )
         put("selectedTabId", value.selectedTabId?.let { JsonPrimitive(it) } ?: JsonNull)
+        if (value.tool != TerminalPanelTool.Terminal) put("tool", JsonPrimitive(value.tool.storageKey))
     }.toString()
 
     override fun decode(stateJson: String, version: Int, context: WorkspaceStateContext): WorkspaceTerminalState {
@@ -81,6 +93,7 @@ internal object TerminalStateSection : WorkspaceStateSection<WorkspaceTerminalSt
                 .coerceIn(MIN_TERMINAL_PANEL_HEIGHT_DP, MAX_TERMINAL_PANEL_HEIGHT_DP),
             tabs = tabs,
             selectedTabId = selectedTabId,
+            tool = TerminalPanelTool.fromStorageKey(json.string("tool")),
         )
     }
 

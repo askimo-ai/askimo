@@ -94,6 +94,22 @@ internal data class AgentWorkspaceTabs(
         }
     }
 
+    fun closeToLeft(path: String): AgentWorkspaceTabs {
+        val normalized = File(path).normalizedPath()
+        val index = paths.indexOf(normalized)
+        return if (index >= 0) {
+            val remaining = paths.drop(index)
+            copy(
+                paths = remaining,
+                activePath = normalized,
+                recentPaths = listOf(normalized) + recentPaths.filter { it in remaining && it != normalized },
+                closedPaths = rememberClosed(paths.take(index)),
+            )
+        } else {
+            this
+        }
+    }
+
     fun closeAll(): AgentWorkspaceTabs = copy(
         paths = emptyList(),
         activePath = null,

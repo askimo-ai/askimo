@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -63,7 +62,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
@@ -125,6 +123,8 @@ import io.askimo.desktop.shell.navigationSidebar
 import io.askimo.desktop.shell.telemetryPanel
 import io.askimo.desktop.user.userProfileDialog
 import io.askimo.ui.agent.agentsView
+import io.askimo.ui.agent.quickrun.QuickRunPanelState
+import io.askimo.ui.agent.quickrun.rememberQuickRunPanelState
 import io.askimo.ui.agent.state.WorkspaceStateStore
 import io.askimo.ui.bookmarks.BookmarksViewModel
 import io.askimo.ui.bookmarks.bookmarksView
@@ -444,6 +444,8 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
     var showAboutDialog by remember { mutableStateOf(false) }
     var showSystemDiagnosticsDialog by remember { mutableStateOf(false) }
     val terminalPanelState = rememberTerminalPanelState(workspaceViewActive = currentView == View.AGENTS)
+    // App-level so Quick Runs keep running while the user is outside the Agent view.
+    val quickRunPanelState = rememberQuickRunPanelState()
     var pendingTerminalCommand by remember { mutableStateOf<PendingTerminalCommand?>(null) }
     var terminalDirectoryRequest by remember { mutableStateOf<TerminalDirectoryRequest?>(null) }
 
@@ -1398,6 +1400,8 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                             )
                                                             terminalPanelState.open()
                                                         },
+                                                        quickRunPanelState = quickRunPanelState,
+                                                        onShowQuickRuns = terminalPanelState::showQuickRuns,
                                                         onNavigateToSkillsSettings = {
                                                             settingsSection = SettingsSection.SKILLS
                                                             previousView = currentView
@@ -1488,6 +1492,8 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                         if (pendingTerminalCommand?.id == requestId) pendingTerminalCommand = null
                                     },
                                     openDirectoryRequest = terminalDirectoryRequest.takeIf { currentView == View.AGENTS },
+                                    // Quick Runs belong to the Agent workspace, whose header hosts their dialog.
+                                    quickRunPanelState = quickRunPanelState.takeIf { currentView == View.AGENTS },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -1881,113 +1887,76 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     }
 
                     sessionsViewModel.successMessage?.let { message ->
-                        Dialog(onDismissRequest = { sessionsViewModel.dismissSuccessMessage() }) {
-                            Surface(
-                                modifier = Modifier.width(450.dp),
-                                shape = MaterialTheme.shapes.large,
-                                tonalElevation = 8.dp,
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(Spacing.extraLarge),
-                                    verticalArrangement = Arrangement.spacedBy(Spacing.large),
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
-                                        verticalAlignment = Alignment.Top,
-                                    ) {
-                                        successIcon(size = 32.dp)
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Text(
-                                                text = stringResource("session.export.success.title"),
-                                                style = AppTextStyles.viewTitle,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
-                                            Text(
-                                                text = message,
-                                                style = AppTextStyles.bodySecondary,
-                                            )
-                                        }
-                                    }
-
-                                    primaryButton(
-                                        onClick = { sessionsViewModel.dismissSuccessMessage() },
-                                        modifier = Modifier.align(Alignment.End),
-                                    ) {
-                                        Text(stringResource("action.ok"))
-                                    }
+                        AppComponents.alertDialog(
+                            onDismissRequest = { sessionsViewModel.dismissSuccessMessage() },
+                            modifier = Modifier.width(450.dp),
+                            icon = { successIcon(size = 32.dp) },
+                            title = {
+                                Text(
+                                    text = stringResource("session.export.success.title"),
+                                    style = AppTextStyles.viewTitle,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = message,
+                                    style = AppTextStyles.bodySecondary,
+                                )
+                            },
+                            confirmButton = {
+                                primaryButton(onClick = { sessionsViewModel.dismissSuccessMessage() }) {
+                                    Text(stringResource("action.ok"))
                                 }
-                            }
-                        }
+                            },
+                        )
                     }
 
                     // File Overwrite Confirmation Dialog
                     if (sessionsViewModel.showOverwriteConfirmation) {
-                        Dialog(onDismissRequest = { sessionsViewModel.cancelOverwrite() }) {
-                            Surface(
-                                modifier = Modifier.width(450.dp),
-                                shape = MaterialTheme.shapes.large,
-                                tonalElevation = 8.dp,
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(Spacing.extraLarge),
-                                    verticalArrangement = Arrangement.spacedBy(Spacing.large),
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
-                                        verticalAlignment = Alignment.Top,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Warning,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(32.dp),
+                        AppComponents.alertDialog(
+                            onDismissRequest = { sessionsViewModel.cancelOverwrite() },
+                            modifier = Modifier.width(450.dp),
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(32.dp),
+                                )
+                            },
+                            title = {
+                                Text(
+                                    text = stringResource("file.overwrite.title"),
+                                    style = AppTextStyles.viewTitle,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+                                    Text(
+                                        text = stringResource("file.overwrite.message"),
+                                        style = AppTextStyles.bodySecondary,
+                                    )
+                                    sessionsViewModel.pendingExportPath?.let { path ->
+                                        Text(
+                                            text = path,
+                                            style = AppTextStyles.caption,
                                         )
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Text(
-                                                text = stringResource("file.overwrite.title"),
-                                                style = AppTextStyles.viewTitle,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
-                                            Text(
-                                                text = stringResource("file.overwrite.message"),
-                                                style = AppTextStyles.bodySecondary,
-                                            )
-                                            sessionsViewModel.pendingExportPath?.let { path ->
-                                                Text(
-                                                    text = path,
-                                                    style = AppTextStyles.caption,
-                                                    modifier = Modifier.padding(top = Spacing.extraSmall),
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(Spacing.small, Alignment.End),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        secondaryButton(
-                                            onClick = { sessionsViewModel.cancelOverwrite() },
-                                        ) {
-                                            Text(stringResource("action.cancel"))
-                                        }
-
-                                        dangerButton(
-                                            onClick = { sessionsViewModel.confirmOverwrite() },
-                                        ) {
-                                            Text(stringResource("file.overwrite.confirm"))
-                                        }
                                     }
                                 }
-                            }
-                        }
+                            },
+                            dismissButton = {
+                                secondaryButton(onClick = { sessionsViewModel.cancelOverwrite() }) {
+                                    Text(stringResource("action.cancel"))
+                                }
+                            },
+                            confirmButton = {
+                                dangerButton(onClick = { sessionsViewModel.confirmOverwrite() }) {
+                                    Text(stringResource("file.overwrite.confirm"))
+                                }
+                            },
+                        )
                     }
 
                     // Rename Session Dialog
@@ -2354,6 +2323,8 @@ fun mainContent(
     consumeExternalNewConversationRequest: (Int) -> Boolean = { it > 0 },
     onOpenTerminal: (File) -> Unit = {},
     onRunInTerminal: (directory: File, command: String, title: String) -> Unit = { _, _, _ -> },
+    quickRunPanelState: QuickRunPanelState? = null,
+    onShowQuickRuns: () -> Unit = {},
     onNavigateToSkillsSettings: () -> Unit = {},
     onNavigateToPlanDetail: () -> Unit = {},
     onNavigateToPlanEditor: () -> Unit = {},
@@ -2585,6 +2556,8 @@ fun mainContent(
                 onRunInTerminal = onRunInTerminal,
                 externalNewConversationRequestKey = externalNewConversationRequestKey,
                 consumeExternalNewConversationRequest = consumeExternalNewConversationRequest,
+                quickRunPanelState = quickRunPanelState,
+                onShowQuickRuns = onShowQuickRuns,
             )
 
             View.BOOKMARKS -> {

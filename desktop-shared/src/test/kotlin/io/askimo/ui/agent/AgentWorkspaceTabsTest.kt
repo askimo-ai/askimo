@@ -118,6 +118,21 @@ class AgentWorkspaceTabsTest {
     }
 
     @Test
+    fun `closing tabs to the left keeps the selected tab active`() {
+        val first = File("/workspace/one.txt")
+        val second = File("/workspace/two.txt")
+        val third = File("/workspace/three.txt")
+        val state = AgentWorkspaceTabs().open(first).open(second).open(third)
+
+        val updated = state.closeToLeft(second.path)
+
+        assertEquals(listOf(second.path, third.path), updated.paths)
+        assertEquals(second.path, updated.activePath)
+        assertEquals(listOf(second.path, third.path), updated.recentFirstPaths())
+        assertEquals(first.path, updated.closedPaths.first())
+    }
+
+    @Test
     fun `renaming a file updates its path and active selection`() {
         val original = File("/workspace/old.txt")
         val renamed = File("/workspace/new.txt")

@@ -861,8 +861,12 @@ private fun workspaceNodeRow(
                         Modifier.onClick(
                             matcher = PointerMatcher.mouse(PointerButton.Primary),
                             keyboardModifiers = { !isCtrlPressed && !isMetaPressed && !isShiftPressed },
+                            onDoubleClick = if (node is WorkspaceFolderNode) {
+                                { onToggleExpand(node.file.absolutePath) }
+                            } else {
+                                null
+                            },
                             onClick = {
-                                if (node is WorkspaceFolderNode) onToggleExpand(node.file.absolutePath)
                                 onSelectFile(node, WorkspaceClickKind.SINGLE)
                             },
                         )

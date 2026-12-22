@@ -1,0 +1,254 @@
+/* SPDX-License-Identifier: AGPLv3
+ *
+ * Copyright (c) 2026 Askimo
+ */
+package io.askimo.ui.agent.quickrun
+
+import io.askimo.core.agent.domain.Workspace
+import io.askimo.core.db.DatabaseManager
+import io.askimo.core.util.ProcessBuilderExt
+import io.askimo.ui.agent.state.WorkspaceStateContext
+import io.askimo.ui.agent.state.WorkspaceStateStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Collections
+
+class QuickRunPanelStateTest {
+
+    @Test
+    fun `starting an active quick run selects its existing process and tracks running count`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newHarness(tempDir, this@QuickRunPanelStateTest)
+        try {
+            awaitReady(harness)
+            harness.quickRunStore.save(
+                listOf(
+                    quickRun("first", longRunningCommand()),
+                    quickRun("second", longRunningCommand()),
+                ),
+            )
+            await { harness.panel.quickRuns.value.items.size == 2 }
+
+            harness.panel.startAndJoin("first")
+            val firstSession = harness.panel.sessions.single()
+            harness.panel.startAndJoin("first")
+            await { firstSession.status == QuickRunStatus.Running }
+            val firstPid = requireNotNull(firstSession.processId)
+
+            assertSame(firstSession, harness.panel.sessions.single())
+            assertEquals(firstPid, firstSession.processId)
+            assertEquals("first", harness.panel.selectedSessionId)
+
+            harness.panel.startAndJoin("second")
+            await { harness.panel.runningCount == 2 }
+            assertEquals(2, harness.panel.sessions.size)
+
+            harness.panel.stopAllAndJoin()
+            assertEquals(0, harness.panel.runningCount)
+            assertTrue(harness.panel.sessions.isEmpty())
+        } finally {
+            closeHarness(harness)
+        }
+    }
+
+    @Test
+    fun `workspace changes stop and discard sessions from the previous workspace`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newHarness(tempDir, this@QuickRunPanelStateTest)
+        try {
+            awaitReady(harness)
+            harness.quickRunStore.save(listOf(quickRun("workspace-a", longRunningCommand())))
+            await { harness.panel.quickRuns.value.items.isNotEmpty() }
+            harness.panel.startAndJoin("workspace-a")
+            await { harness.panel.sessions.singleOrNull()?.let { it.status == QuickRunStatus.Running && it.processId != null } == true }
+            val processId = requireNotNull(harness.panel.sessions.single().processId)
+
+            val rootB = Files.createDirectories(tempDir.resolve("workspace-b")).toFile().canonicalFile
+            val workspaceB = harness.databaseManager.getWorkspaceRepository().upsertByPath(rootB)
+            harness.activeWorkspace.value = workspaceB
+            val contextB = WorkspaceStateContext(workspaceB)
+            await {
+                harness.panel.activeWorkspaceContext == contextB &&
+                    harness.panel.sessions.isEmpty() &&
+                    !isProcessAlive(processId)
+            }
+            await { harness.quickRunStore.loadedWorkspaceContext.value == contextB && harness.quickRunStore.isReady.value }
+
+            assertEquals(null, harness.panel.lastUsedQuickRunId)
+            assertEquals(0, harness.panel.runningCount)
+        } finally {
+            closeHarness(harness)
+        }
+    }
+
+    @Test
+    fun `disposing panel state stops running quick runs`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newHarness(tempDir, this@QuickRunPanelStateTest)
+        try {
+            awaitReady(harness)
+            harness.quickRunStore.save(listOf(quickRun("dispose", longRunningCommand())))
+            await { harness.panel.quickRuns.value.items.isNotEmpty() }
+            harness.panel.startAndJoin("dispose")
+            await { harness.panel.sessions.singleOrNull()?.let { it.status == QuickRunStatus.Running && it.processId != null } == true }
+            val processId = requireNotNull(harness.panel.sessions.single().processId)
+
+            harness.panel.disposeAndJoin()
+
+            assertTrue(harness.panel.sessions.isEmpty())
+            assertFalse(isProcessAlive(processId))
+        } finally {
+            closeHarness(harness)
+        }
+    }
+
+    @Test
+    fun `editing a running quick run preserves its process and next start uses saved config`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newHarness(tempDir, this@QuickRunPanelStateTest)
+        try {
+            awaitReady(harness)
+            val original = quickRun("edit", longRunningCommand())
+            harness.quickRunStore.save(listOf(original))
+            await { harness.quickRunStore.state.value.items == listOf(original) }
+            harness.panel.startAndJoin(original.id)
+            await { harness.panel.sessions.singleOrNull()?.status == QuickRunStatus.Running }
+            val originalSession = harness.panel.sessions.single()
+            val processId = requireNotNull(originalSession.processId)
+
+            val updated = original.copy(command = "echo updated")
+            harness.panel.saveQuickRun(updated)
+
+            assertSame(originalSession, harness.panel.sessions.single())
+            assertEquals(processId, originalSession.processId)
+            harness.panel.startAndJoin(original.id)
+            assertSame(originalSession, harness.panel.selectedSession)
+            assertEquals(processId, originalSession.processId)
+
+            harness.panel.stopAllAndJoin()
+            harness.panel.startAndJoin(original.id)
+            val updatedSession = harness.panel.sessions.single()
+            assertEquals("echo updated", updatedSession.quickRun.command)
+            assertTrue(updatedSession !== originalSession)
+        } finally {
+            closeHarness(harness)
+        }
+    }
+
+    @Test
+    fun `launch tracking counts new processes and restarts but not focusing a running one`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newHarness(tempDir, this@QuickRunPanelStateTest)
+        try {
+            awaitReady(harness)
+            harness.quickRunStore.save(listOf(quickRun("tracked", longRunningCommand())))
+            await { harness.panel.quickRuns.value.items.isNotEmpty() }
+
+            harness.panel.startAndJoin("tracked")
+            await { harness.panel.sessions.singleOrNull()?.status == QuickRunStatus.Running }
+            harness.panel.startAndJoin("tracked")
+            assertEquals(listOf(QuickRunLaunch.Start), harness.launches.toList())
+
+            harness.panel.restart("tracked").join()
+            assertEquals(listOf(QuickRunLaunch.Start, QuickRunLaunch.Restart), harness.launches.toList())
+
+            harness.panel.stop("tracked").join()
+            harness.panel.startAndJoin("tracked")
+            assertEquals(
+                listOf(QuickRunLaunch.Start, QuickRunLaunch.Restart, QuickRunLaunch.Start),
+                harness.launches.toList(),
+            )
+        } finally {
+            closeHarness(harness)
+        }
+    }
+
+    private data class Harness(
+        val databaseManager: DatabaseManager,
+        val scope: CoroutineScope,
+        val activeWorkspace: MutableStateFlow<Workspace?>,
+        val quickRunStore: QuickRunStore,
+        val panel: QuickRunPanelState,
+        val launches: MutableList<QuickRunLaunch>,
+    )
+
+    private fun newHarness(tempDir: Path, testInstance: Any): Harness {
+        val databaseManager = DatabaseManager.getInMemoryTestInstance(testInstance)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val root = Files.createDirectories(tempDir.resolve("workspace-a")).toFile().canonicalFile
+        val workspace = databaseManager.getWorkspaceRepository().upsertByPath(root)
+        val activeWorkspace = MutableStateFlow<Workspace?>(workspace)
+        val quickRunStore = QuickRunStore(
+            WorkspaceStateStore(databaseManager.getAgentWorkspaceStateRepository()),
+            activeWorkspace,
+            scope,
+        )
+        val launches = Collections.synchronizedList(mutableListOf<QuickRunLaunch>())
+        val panel = QuickRunPanelState(
+            quickRunStore = quickRunStore,
+            activeWorkspace = activeWorkspace,
+            scope = scope,
+            sessionFactory = { quickRun, directory, sessionScope, background, foreground ->
+                QuickRunSession(
+                    quickRun = quickRun,
+                    workspaceRoot = directory,
+                    terminalBackground = background,
+                    terminalForeground = foreground,
+                    environmentResolver = QuickRunEnvironmentResolver(
+                        shellEnvironmentProvider = ShellEnvironmentProvider {
+                            ShellEnvironmentLoadResult.Loaded(System.getenv())
+                        },
+                        appEnvironment = { System.getenv() },
+                        enrichedPath = { it },
+                        isWindows = ProcessBuilderExt::isWindows,
+                        scope = sessionScope,
+                    ),
+                    scope = sessionScope,
+                )
+            },
+            installShutdownHook = false,
+            onLaunch = { launches.add(it) },
+        )
+        return Harness(databaseManager, scope, activeWorkspace, quickRunStore, panel, launches)
+    }
+
+    private suspend fun closeHarness(harness: Harness) {
+        harness.panel.disposeAndJoin()
+        harness.scope.cancel()
+        harness.databaseManager.close()
+    }
+
+    private fun quickRun(id: String, command: String) = QuickRun(id, id, command)
+
+    private fun longRunningCommand(): String = if (ProcessBuilderExt.isWindows()) {
+        "Start-Sleep -Seconds 30"
+    } else {
+        "sleep 30"
+    }
+
+    private fun isProcessAlive(processId: Long): Boolean = ProcessHandle.of(processId).map(ProcessHandle::isAlive).orElse(false)
+
+    private suspend fun await(condition: () -> Boolean) {
+        withTimeout(20_000) {
+            while (!condition()) delay(20)
+        }
+    }
+
+    private suspend fun awaitReady(harness: Harness) {
+        val context = WorkspaceStateContext(requireNotNull(harness.activeWorkspace.value))
+        await {
+            harness.quickRunStore.isReady.value &&
+                harness.quickRunStore.loadedWorkspaceContext.value == context &&
+                harness.panel.activeWorkspaceContext == context
+        }
+    }
+}
