@@ -8,11 +8,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -35,7 +37,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.PopupPositionProvider
 import io.askimo.core.agent.AgentMode
 import io.askimo.core.agent.ExternalAgent
 import io.askimo.ui.common.components.dangerButton
@@ -45,7 +53,6 @@ import io.askimo.ui.common.components.warningIcon
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
-import io.askimo.ui.common.theme.AppComponents.dropdownMenu
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.clickableRounded
@@ -109,45 +116,71 @@ internal fun agentModePicker(
                 }
             }
         }
-        dropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            AgentMode.entries.forEach { mode ->
-                val supported = agent?.supportedModes?.contains(mode) ?: true
-                DropdownMenuItem(
-                    enabled = supported,
-                    leadingIcon = {
-                        if (mode == selectedMode) {
-                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                        } else {
-                            Spacer(Modifier.size(16.dp))
-                        }
-                    },
-                    text = {
-                        Column(modifier = Modifier.widthIn(max = 320.dp)) {
-                            Text(
-                                text = stringResource(agentModeLabelKey(mode)),
-                                style = AppTextStyles.body,
-                                color = if (supported) modeLabelColor(mode) else AppColors.disabledContentColor(),
-                            )
-                            Text(
-                                text = if (supported || agent == null) {
-                                    stringResource(agentModeDescriptionKey(mode))
+        if (expanded) {
+            val gapPx = with(LocalDensity.current) { Spacing.extraSmall.roundToPx() }
+            AppComponents.anchoredPopup(
+                positionProvider = remember(gapPx) { AboveAnchorPopupPositionProvider(gapPx) },
+                onDismissRequest = { expanded = false },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(IntrinsicSize.Max)
+                        .padding(vertical = Spacing.small),
+                ) {
+                    AgentMode.entries.forEach { mode ->
+                        val supported = agent?.supportedModes?.contains(mode) ?: true
+                        DropdownMenuItem(
+                            enabled = supported,
+                            leadingIcon = {
+                                if (mode == selectedMode) {
+                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                 } else {
-                                    stringResource("agents.mode.unsupported", agent.name)
-                                },
-                                style = AppTextStyles.hint,
-                                color = if (supported) AppColors.secondaryIconColor() else AppColors.disabledContentColor(),
-                            )
-                        }
-                    },
-                    onClick = {
-                        expanded = false
-                        if (supported) onSelect(mode)
-                    },
-                    colors = AppColors.menuItemColors(),
-                    modifier = Modifier.pointerHoverIcon(if (supported) PointerIcon.Hand else PointerIcon.Default),
-                )
+                                    Spacer(Modifier.size(16.dp))
+                                }
+                            },
+                            text = {
+                                Column(modifier = Modifier.widthIn(max = 320.dp)) {
+                                    Text(
+                                        text = stringResource(agentModeLabelKey(mode)),
+                                        style = AppTextStyles.body,
+                                        color = if (supported) modeLabelColor(mode) else AppColors.disabledContentColor(),
+                                    )
+                                    Text(
+                                        text = if (supported || agent == null) {
+                                            stringResource(agentModeDescriptionKey(mode))
+                                        } else {
+                                            stringResource("agents.mode.unsupported", agent.name)
+                                        },
+                                        style = AppTextStyles.hint,
+                                        color = if (supported) AppColors.secondaryIconColor() else AppColors.disabledContentColor(),
+                                    )
+                                }
+                            },
+                            onClick = {
+                                expanded = false
+                                if (supported) onSelect(mode)
+                            },
+                            colors = AppColors.menuItemColors(),
+                            modifier = Modifier.pointerHoverIcon(if (supported) PointerIcon.Hand else PointerIcon.Default),
+                        )
+                    }
+                }
             }
         }
+    }
+}
+
+internal class AboveAnchorPopupPositionProvider(private val gapPx: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val x = anchorBounds.left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+        val above = anchorBounds.top - gapPx - popupContentSize.height
+        val y = if (above >= 0) above else anchorBounds.bottom + gapPx
+        return IntOffset(x, y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
     }
 }
 
