@@ -176,6 +176,30 @@ class AgentAttachmentsTest {
     }
 
     @Test
+    fun `pinning the active file keeps it selected after switching files`() {
+        val activeFile = file("src/Active.kt")
+        val nextFile = file("src/Next.kt")
+        var updatedAttachments = AgentAttachmentSet(root)
+        val context = AgentAttachmentContext(
+            attachments = updatedAttachments,
+            activeFilePath = activeFile.path,
+            onAttachmentsChange = { updatedAttachments = it },
+        )
+
+        context.pinActiveAttachment()
+        val pinned = context.copy(attachments = updatedAttachments)
+        val switched = pinned.copy(
+            activeFilePath = nextFile.path,
+        )
+
+        assertTrue(pinned.isActiveAttachmentPinned)
+        assertEquals(
+            listOf("src/Next.kt", "src/Active.kt"),
+            switched.selectedAttachments.map { it.relativePath },
+        )
+    }
+
+    @Test
     fun `active file toggle removes duplicate explicit selection`() {
         val activeFile = file("src/Active.kt")
         val activePath = activeFile.absoluteFile.normalize().path

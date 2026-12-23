@@ -79,12 +79,8 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import io.askimo.core.agent.AgentApprovalEffect
 import io.askimo.core.agent.AgentMode
@@ -193,6 +189,35 @@ internal fun agenticRunArea(
         if (!entry.invocable) return
         viewModel.draftInput = replaceAgentSlashToken(inputText, token, entry)
         dismissedSlashToken = null
+    }
+
+    val mentionProviders = remember(attachmentContext) { agentMentionProviders(attachmentContext) }
+    val mentionToken = remember(inputText, mentionProviders) {
+        findAgentMentionToken(inputText, mentionProviders.mapTo(mutableSetOf()) { it.trigger })
+    }
+    val mentionProvider = mentionToken?.let { token -> mentionProviders.firstOrNull { it.trigger == token.trigger } }
+    val mentionItems = remember(mentionProvider, mentionToken?.query) {
+        mentionToken?.let { mentionProvider?.items(it.query) }.orEmpty()
+    }
+    var dismissedMentionToken by remember { mutableStateOf<String?>(null) }
+    var mentionSelectedIndex by remember { mutableStateOf(0) }
+    val mentionPickerExpanded = !slashPickerExpanded && mentionItems.isNotEmpty() && mentionToken?.key != dismissedMentionToken
+
+    LaunchedEffect(mentionToken?.key) {
+        mentionSelectedIndex = mentionItems.indexOfFirst { it.isEnabled }.coerceAtLeast(0)
+    }
+
+    fun selectMention(item: AgentMentionItem) {
+        val token = mentionToken ?: return
+        if (!item.isEnabled) return
+        mentionProvider?.select(item)
+        viewModel.draftInput = removeAgentMentionToken(inputText, token)
+        dismissedMentionToken = null
+    }
+
+    fun moveMentionSelection(step: Int) {
+        if (mentionItems.isEmpty()) return
+        mentionSelectedIndex = (mentionSelectedIndex + step).coerceIn(0, mentionItems.lastIndex)
     }
 
     val coroutineScope = rememberCoroutineScope()
@@ -685,10 +710,13 @@ internal fun agenticRunArea(
                         agentAttachmentChips(
                             attachments = attachmentContext.pinnedAttachments,
                             activeAttachment = attachmentContext.activeAttachment,
+                            isActiveAttachmentPinned = attachmentContext.isActiveAttachmentPinned,
                             isActiveAttachmentSelected = attachmentContext.isActiveFileSelected,
+                            canPinActiveAttachment = attachmentContext.canPinActiveAttachment,
                             enabled = !viewModel.isRunning,
                             onRemove = { attachmentContext.onAttachmentsChange(attachmentContext.attachments.remove(it)) },
                             onToggleActiveAttachment = attachmentContext.onActiveFileToggle,
+                            onPinActiveAttachment = attachmentContext::pinActiveAttachment,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(start = Spacing.small, end = Spacing.small, top = Spacing.small),
@@ -732,6 +760,30 @@ internal fun agenticRunArea(
 
                                             else -> handleAgentInputShortcut(keyEvent)
                                         }
+                                    } else if (mentionPickerExpanded) {
+                                        when (keyEvent.key) {
+                                            Key.DirectionDown -> {
+                                                moveMentionSelection(1)
+                                                true
+                                            }
+
+                                            Key.DirectionUp -> {
+                                                moveMentionSelection(-1)
+                                                true
+                                            }
+
+                                            Key.Enter, Key.Tab -> {
+                                                mentionItems.getOrNull(mentionSelectedIndex)?.let(::selectMention)
+                                                true
+                                            }
+
+                                            Key.Escape -> {
+                                                dismissedMentionToken = mentionToken?.key
+                                                true
+                                            }
+
+                                            else -> handleAgentInputShortcut(keyEvent)
+                                        }
                                     } else {
                                         handleAgentInputShortcut(keyEvent)
                                     }
@@ -749,21 +801,7 @@ internal fun agenticRunArea(
 
                         if (slashPickerExpanded) {
                             AppComponents.anchoredPopup(
-                                positionProvider = remember {
-                                    object : PopupPositionProvider {
-                                        override fun calculatePosition(
-                                            anchorBounds: IntRect,
-                                            windowSize: IntSize,
-                                            layoutDirection: LayoutDirection,
-                                            popupContentSize: IntSize,
-                                        ): IntOffset {
-                                            val x = anchorBounds.left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
-                                            val above = anchorBounds.top - popupContentSize.height
-                                            val y = if (above >= 0) above else anchorBounds.bottom
-                                            return IntOffset(x, y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
-                                        }
-                                    }
-                                },
+                                positionProvider = remember { AboveAnchorPopupPositionProvider(0) },
                                 onDismissRequest = { dismissedSlashToken = slashTokenKey },
                                 properties = PopupProperties(focusable = false),
                                 modifier = Modifier.widthIn(max = 560.dp),
@@ -779,6 +817,25 @@ internal fun agenticRunArea(
                                         insertSlashEntry(entry)
                                     },
                                     onManageAskimoSkills = onNavigateToSkillsSettings,
+                                )
+                            }
+                        }
+
+                        if (mentionPickerExpanded) {
+                            AppComponents.anchoredPopup(
+                                positionProvider = remember { AboveAnchorPopupPositionProvider(0) },
+                                onDismissRequest = { dismissedMentionToken = mentionToken?.key },
+                                properties = PopupProperties(focusable = false),
+                            ) {
+                                agentMentionPickerContent(
+                                    title = stringResource("agents.mention.openFiles.title"),
+                                    items = mentionItems,
+                                    selectedIndex = mentionSelectedIndex,
+                                    onSelect = { index, item ->
+                                        mentionSelectedIndex = index
+                                        selectMention(item)
+                                        runCatching { inputFocusRequester.requestFocus() }
+                                    },
                                 )
                             }
                         }

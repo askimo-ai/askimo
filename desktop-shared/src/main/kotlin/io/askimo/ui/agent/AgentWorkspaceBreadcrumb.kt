@@ -388,12 +388,7 @@ private fun agentBreadcrumbFolderPopup(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(
-                        start = Spacing.extraSmall,
-                        top = Spacing.extraSmall,
-                        end = 10.dp,
-                        bottom = Spacing.extraSmall,
-                    ),
+                    contentPadding = PaddingValues(vertical = Spacing.extraSmall),
                 ) {
                     itemsIndexed(entries, key = { _, entry -> entry.file.path }) { index, entry ->
                         agentBreadcrumbEntryRow(
@@ -435,7 +430,12 @@ private fun agentBreadcrumbEntryRow(
             .background(if (isActive) AppColors.surfaceColor(AppColors.Elevation.SELECTED) else Color.Transparent)
             .clickable(onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand)
-            .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+            .padding(
+                start = Spacing.medium,
+                top = Spacing.extraSmall,
+                end = Spacing.small + 10.dp,
+                bottom = Spacing.extraSmall,
+            ),
         horizontalArrangement = Arrangement.spacedBy(Spacing.small),
         verticalAlignment = Alignment.CenterVertically,
     ) {
