@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.FolderOpen
@@ -31,16 +33,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.askimo.core.search.workspace.SearchMatch
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
+import io.askimo.ui.agent.search.WorkspaceSearchController
+import io.askimo.ui.agent.search.WorkspaceSearchFileResult
+import io.askimo.ui.agent.search.workspaceSearchPanel
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
@@ -67,6 +79,9 @@ internal fun agenticWorkspacePanel(
     onQuickOpenFile: () -> Unit,
     onFileRenamed: (File, File) -> Unit,
     onFileDeleted: (File) -> Unit,
+    searchController: WorkspaceSearchController,
+    onOpenSearchMatch: (WorkspaceSearchFileResult, SearchMatch) -> Unit,
+    onFindInFolder: (File) -> Unit,
 ) {
     LaunchedEffect(workDirRefreshKey) {
         if (workDirRefreshKey > 0 && !isExpanded) onExpandedChange(true)
@@ -91,14 +106,27 @@ internal fun agenticWorkspacePanel(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                     ) {
-                        Text(
-                            text = stringResource("agents.view.tab.workspace"),
-                            style = AppTextStyles.fieldLabel,
-                            fontWeight = FontWeight.SemiBold,
+                        Row(
                             modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.micro),
+                        ) {
+                            workspacePanelModeTab(
+                                label = stringResource("agents.search.mode.files"),
+                                isSelected = !searchController.isVisible,
+                                onClick = searchController::hide,
+                            )
+                            themedTooltip(
+                                text = "${stringResource("shortcut.find.in.files")} · ${KeyMapManager.AppShortcut.FIND_IN_FILES.getDisplayString()}",
+                                placement = TooltipPlacement.BOTTOM,
+                            ) {
+                                workspacePanelModeTab(
+                                    label = stringResource("agents.search.mode.search"),
+                                    isSelected = searchController.isVisible,
+                                    onClick = { searchController.show() },
+                                )
+                            }
+                        }
                         themedTooltip(
                             text = stringResource("agents.view.panel.collapse"),
                             placement = TooltipPlacement.RIGHT,
@@ -117,20 +145,36 @@ internal fun agenticWorkspacePanel(
                         }
                     }
                     HorizontalDivider(color = AppColors.codeBlockBorderColor())
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        workspaceFilesPanel(
-                            workDir = workDir,
-                            vcs = vcs,
-                            refreshKey = workDirRefreshKey,
-                            onOpenFile = onOpenFile,
-                            onOpenTerminal = onOpenTerminal,
-                            onQuickOpenFile = onQuickOpenFile,
-                            openFilePath = activePath,
-                            revealOpenFileRequestKey = revealOpenFileRequestKey,
-                            onRevealOpenFile = onRevealOpenFile,
-                            onFileRenamed = onFileRenamed,
-                            onFileDeleted = onFileDeleted,
-                        )
+                    // The file tree stays composed while Search shows, so its expanded folders and scroll survive.
+                    Layout(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        content = {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                workspaceFilesPanel(
+                                    workDir = workDir,
+                                    vcs = vcs,
+                                    refreshKey = workDirRefreshKey,
+                                    onOpenFile = onOpenFile,
+                                    onOpenTerminal = onOpenTerminal,
+                                    onQuickOpenFile = onQuickOpenFile,
+                                    openFilePath = activePath,
+                                    revealOpenFileRequestKey = revealOpenFileRequestKey,
+                                    onRevealOpenFile = onRevealOpenFile,
+                                    onFileRenamed = onFileRenamed,
+                                    onFileDeleted = onFileDeleted,
+                                    onFindInFolder = onFindInFolder,
+                                )
+                            }
+                            if (searchController.isVisible) {
+                                workspaceSearchPanel(
+                                    controller = searchController,
+                                    onOpenMatch = onOpenSearchMatch,
+                                )
+                            }
+                        },
+                    ) { measurables, constraints ->
+                        val placeable = measurables.last().measure(constraints)
+                        layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(0, 0) }
                     }
                 }
                 Box(
@@ -185,4 +229,27 @@ internal fun agenticWorkspacePanel(
             }
         }
     }
+}
+
+@Composable
+private fun workspacePanelModeTab(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = label,
+        style = AppTextStyles.fieldLabel,
+        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+        color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(if (isSelected) AppColors.surfaceColor(AppColors.Elevation.SELECTED) else Color.Transparent)
+            .selectable(selected = isSelected, role = Role.Tab, onClick = onClick)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .padding(horizontal = Spacing.small, vertical = Spacing.micro)
+            .testTag("workspace-panel-mode:$label"),
+    )
 }

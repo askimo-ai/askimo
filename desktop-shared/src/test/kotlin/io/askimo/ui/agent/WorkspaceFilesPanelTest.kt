@@ -6,6 +6,7 @@ package io.askimo.ui.agent
 
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -13,10 +14,13 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.runComposeUiTest
 import io.askimo.core.vcs.NoOpWorkspaceVcsStatusProvider
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -27,8 +31,9 @@ import java.nio.file.Path
 class WorkspaceFilesPanelTest {
 
     @Test
-    fun `clicking a folder highlights it until another file becomes active`(@TempDir tempDir: Path) {
+    fun `single click selects and toggles a folder, highlight follows the active file`(@TempDir tempDir: Path) {
         val folder = Files.createDirectories(tempDir.resolve("src")).toFile()
+        val child = Files.writeString(folder.toPath().resolve("App.kt"), "").toFile()
         val main = Files.writeString(tempDir.resolve("Main.kt"), "").toFile()
         val readme = Files.writeString(tempDir.resolve("README.md"), "").toFile()
         val openFilePath = mutableStateOf(main.absolutePath)
@@ -44,15 +49,30 @@ class WorkspaceFilesPanelTest {
                     )
                 }
             }
-            waitUntil(timeoutMillis = 5_000) { onAllNodes(hasTestTag(tag(folder))).fetchSemanticsNodes().isNotEmpty() }
+            waitUntil(timeoutMillis = 5_000) { exists(folder) }
             onNodeWithTag(tag(main)).assertIsSelected()
             onNodeWithTag(tag(folder)).assertIsNotSelected()
+            assertFalse(exists(child))
 
-            onNodeWithTag(tag(folder)).performMouseInput { click() }
-            mainClock.advanceTimeBy(1_000)
-            waitForIdle()
+            onNodeWithTag(tag(folder)).performMouseInput {
+                moveTo(center)
+                press()
+            }
             onNodeWithTag(tag(folder)).assertIsSelected()
             onNodeWithTag(tag(main)).assertIsNotSelected()
+            onNodeWithTag(tag(folder)).performMouseInput { release() }
+            waitUntil(timeoutMillis = 5_000) { exists(child) }
+
+            onNodeWithTag(tag(folder)).performMouseInput { click() }
+            waitUntil(timeoutMillis = 5_000) { !exists(child) }
+            onNodeWithTag(tag(folder)).performMouseInput { click() }
+            waitUntil(timeoutMillis = 5_000) { exists(child) }
+
+            // Right-clicking the already-selected folder opens the context menu without collapsing it.
+            onNodeWithTag(tag(folder)).performMouseInput { rightClick() }
+            waitForIdle()
+            assertTrue(exists(child))
+            onNodeWithTag(tag(folder)).assertIsSelected()
 
             openFilePath.value = readme.absolutePath
             waitForIdle()
@@ -60,6 +80,8 @@ class WorkspaceFilesPanelTest {
             onNodeWithTag(tag(folder)).assertIsNotSelected()
         }
     }
+
+    private fun ComposeUiTest.exists(file: File) = onAllNodes(hasTestTag(tag(file))).fetchSemanticsNodes().isNotEmpty()
 
     private fun tag(file: File) = "workspace-node:${file.absolutePath}"
 }

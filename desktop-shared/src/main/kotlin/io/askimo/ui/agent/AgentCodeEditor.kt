@@ -13,10 +13,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -42,12 +45,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -78,7 +80,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -95,6 +96,7 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -107,6 +109,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -116,10 +119,13 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import io.askimo.core.config.AppConfig
 import io.askimo.core.event.EventSeverity
+import io.askimo.core.search.workspace.TextEdit
+import io.askimo.core.search.workspace.WorkspaceReplaceEdits
 import io.askimo.core.vcs.VcsBlame
 import io.askimo.core.vcs.VcsBlameLine
 import io.askimo.core.vcs.diff.LineChange
 import io.askimo.core.vcs.diff.LineChangeType
+import io.askimo.ui.common.AppMode
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.theme.AppColors
@@ -146,8 +152,8 @@ import java.nio.file.Path as NioPath
 private const val LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_MILLIS = 100L
 private const val LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_CHARS = 32 * 1024
 private val EDITOR_VERTICAL_PADDING = 8.dp
-private val SEARCH_HIGHLIGHT_COLOR = Color(0xFFFFD54F)
-private val ACTIVE_SEARCH_HIGHLIGHT_COLOR = Color(0xFFFF8F00)
+private val SEARCH_BAR_BUTTON_SIZE = 28.dp
+private val SEARCH_BAR_ICON_SIZE = 18.dp
 private val GIT_BLAME_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault())
 private val GIT_BLAME_TOOLTIP_DATE_FORMAT =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
@@ -158,7 +164,7 @@ internal fun agentCodeEditor(
     path: String,
     displayName: String,
     session: AgentWorkspaceDocumentSession,
-    openSearchRequestId: Int = 0,
+    openSearchRequest: AgentEditorSearchRequest? = null,
     onSearchRequestHandled: () -> Unit = {},
     onCursorChange: (AgentEditorCursor?) -> Unit = {},
     onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)? = null,
@@ -175,6 +181,8 @@ internal fun agentCodeEditor(
     onRevertToHead: (() -> Unit)? = null,
     onAddDiffToAgent: (() -> Unit)? = null,
     canAddDiffToAgent: Boolean = true,
+    revealRequest: AgentEditorRevealRequest? = null,
+    onRevealHandled: (Long, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val document by session.state.collectAsState()
@@ -187,18 +195,24 @@ internal fun agentCodeEditor(
             CircularProgressIndicator()
         }
 
-        !document.isEditable -> filePreviewPane(
-            path = path,
-            displayName = displayName,
-            onClose = null,
-            modifier = modifier.fillMaxSize(),
-        )
+        !document.isEditable -> {
+            // Nothing can be selected in the read-only preview.
+            LaunchedEffect(revealRequest?.id) {
+                revealRequest?.takeIf { it.path == path }?.let { onRevealHandled(it.id, false) }
+            }
+            filePreviewPane(
+                path = path,
+                displayName = displayName,
+                onClose = null,
+                modifier = modifier.fillMaxSize(),
+            )
+        }
 
         else -> editableDocument(
             path = path,
             session = session,
             document = document,
-            openSearchRequestId = openSearchRequestId,
+            openSearchRequest = openSearchRequest,
             onSearchRequestHandled = onSearchRequestHandled,
             onCursorChange = onCursorChange,
             onAddSelectionToAgent = onAddSelectionToAgent,
@@ -215,6 +229,8 @@ internal fun agentCodeEditor(
             onRevertToHead = onRevertToHead,
             onAddDiffToAgent = onAddDiffToAgent,
             canAddDiffToAgent = canAddDiffToAgent,
+            revealRequest = revealRequest,
+            onRevealHandled = onRevealHandled,
             modifier = modifier,
         )
     }
@@ -289,6 +305,43 @@ internal fun undoEditorHistory(
     )
 }
 
+/**
+ * Pushes one undo entry per recorded edit onto [undoHistory] and returns the new history and
+ * [selection] moved through the edits, so text outside the replaced ranges keeps its selection.
+ */
+internal fun recordEditsInHistory(
+    edits: List<AgentRecordedEdit>,
+    selection: TextRange,
+    undoHistory: List<EditorHistoryEntry>,
+    limit: Int,
+    maxChars: Int,
+): Pair<List<EditorHistoryEntry>, TextRange> {
+    var history = undoHistory
+    var mapped = selection
+    edits.forEach { edit ->
+        history = history.appendSnapshot(EditorHistoryEntry(edit.before, mapped), limit, maxChars)
+        mapped = TextRange(
+            mapOffsetThroughEdits(mapped.start, edit.edits).coerceIn(0, edit.after.length),
+            mapOffsetThroughEdits(mapped.end, edit.edits).coerceIn(0, edit.after.length),
+        )
+    }
+    return history to mapped
+}
+
+/**
+ * Where [offset] lands after [edits]: offsets before an edit stay, offsets after it shift by its
+ * length change, and offsets inside it are kept within the new text.
+ */
+internal fun mapOffsetThroughEdits(offset: Int, edits: List<TextEdit>): Int {
+    var delta = 0
+    for (edit in edits.sortedBy { it.start }) {
+        if (offset <= edit.start) break
+        if (offset < edit.end) return edit.start + delta + minOf(offset - edit.start, edit.newText.length)
+        delta += edit.newText.length - (edit.end - edit.start)
+    }
+    return offset + delta
+}
+
 internal fun redoEditorHistory(
     current: EditorHistoryEntry,
     undoHistory: List<EditorHistoryEntry>,
@@ -310,7 +363,7 @@ private fun editableDocument(
     path: String,
     session: AgentWorkspaceDocumentSession,
     document: AgentWorkspaceDocumentState,
-    openSearchRequestId: Int,
+    openSearchRequest: AgentEditorSearchRequest?,
     onSearchRequestHandled: () -> Unit,
     onCursorChange: (AgentEditorCursor?) -> Unit,
     onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)?,
@@ -327,6 +380,8 @@ private fun editableDocument(
     onRevertToHead: (() -> Unit)?,
     onAddDiffToAgent: (() -> Unit)?,
     canAddDiffToAgent: Boolean,
+    revealRequest: AgentEditorRevealRequest?,
+    onRevealHandled: (Long, Boolean) -> Unit,
     modifier: Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -346,6 +401,8 @@ private fun editableDocument(
     var searchQuery by rememberSaveable(path) { mutableStateOf("") }
     var isSearchCaseSensitive by rememberSaveable(path) { mutableStateOf(false) }
     var currentSearchMatchIndex by rememberSaveable(path) { mutableStateOf(0) }
+    var isReplaceVisible by rememberSaveable(path) { mutableStateOf(false) }
+    var replaceText by rememberSaveable(path) { mutableStateOf("") }
     var lastEditTime by remember(path) { mutableLongStateOf(0L) }
     var lastChangeSelection by remember(path) { mutableStateOf(textState.selection) }
     val editorFocusRequester = remember { FocusRequester() }
@@ -356,8 +413,12 @@ private fun editableDocument(
     var isBlameTooltipVisible by remember(path) { mutableStateOf(false) }
     val editorConfig = AppConfig.editor
     val searchFocusRequester = remember { FocusRequester() }
+    val replaceFocusRequester = remember { FocusRequester() }
     val language = File(path).extension.lowercase()
     var isSearchFieldFocused by remember { mutableStateOf(false) }
+    var isReplaceFieldFocused by remember { mutableStateOf(false) }
+    var searchBarFocusRequest by remember(path) { mutableIntStateOf(0) }
+    var focusReplaceField by remember(path) { mutableStateOf(false) }
     val scrollState = rememberScrollState()
     val horizontalScrollState = rememberScrollState()
     val textMeasurer = rememberTextMeasurer()
@@ -424,16 +485,37 @@ private fun editableDocument(
 
     LaunchedEffect(document.text, document.isLoaded) {
         if (document.isLoaded && !textState.text.contentEquals(document.text)) {
-            textState.setTextAndPlaceCursorAtEnd(document.text)
+            val recorded = session.recordedEditChain(textState.text.toString(), document.text)
+            if (recorded != null) {
+                // Changes such as Replace in Files become undo steps; the caret stays where it was.
+                val (history, selection) = recordEditsInHistory(
+                    edits = recorded,
+                    selection = textState.selection,
+                    undoHistory = undoHistory,
+                    limit = editorConfig.undoHistoryLimit,
+                    maxChars = editorConfig.undoHistoryMaxChars,
+                )
+                textState.edit {
+                    replace(0, length, document.text)
+                    this.selection = selection
+                }
+                undoHistory = history
+                lastChangeSelection = selection
+                lastEditTime = 0L
+                currentSearchMatchIndex = 0
+            } else {
+                textState.setTextAndPlaceCursorAtEnd(document.text)
+                lastChangeSelection = textState.selection
+                undoHistory = emptyList()
+            }
             editorText = document.text
-            lastChangeSelection = textState.selection
-            undoHistory = emptyList()
             redoHistory = emptyList()
         }
     }
 
     var caretRevealRequest by remember(path) { mutableIntStateOf(0) }
     var handledCaretRevealRequest by remember(path) { mutableIntStateOf(0) }
+    var centerCaretOnReveal by remember(path) { mutableStateOf(false) }
 
     fun applyHistory(step: EditorHistoryStep?) {
         if (step == null) return
@@ -501,7 +583,7 @@ private fun editableDocument(
     LaunchedEffect(editorText, language, highlightTheme, codeFontFamily, maxHighlightBytes) {
         val source = editorText
         if (source.length > LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_CHARS) {
-            delay(LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_MILLIS)
+            delay(LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_MILLIS.milliseconds)
         }
         syntaxHighlight = highlightEditorText(
             code = source,
@@ -512,11 +594,15 @@ private fun editableDocument(
         )
     }
 
+    val searchMatchColor = AppColors.searchMatchHighlightColor()
+    val activeSearchMatchColor = AppColors.searchActiveMatchHighlightColor()
     val visualSource = remember(
         editorText,
         syntaxHighlight,
         searchResults,
         activeSearchMatchIndex,
+        searchMatchColor,
+        activeSearchMatchColor,
     ) {
         // Keep the previous highlight (shifted to the edited text) until the fresh one arrives,
         // so typing never briefly renders the document without colors.
@@ -526,7 +612,7 @@ private fun editableDocument(
         if (searchResults.matches.isEmpty()) {
             base
         } else {
-            highlightEditorSearchMatches(base, searchResults.matches, activeSearchMatchIndex)
+            highlightEditorSearchMatches(base, searchResults.matches, activeSearchMatchIndex, searchMatchColor, activeSearchMatchColor)
         }
     }
     val foldPlaceholderStyle = SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -546,15 +632,14 @@ private fun editableDocument(
         if (changes.changeCount == 0) return
         val updatedText = buffer.asCharSequence().toString()
         val textChanged = !buffer.originalText.contentEquals(updatedText)
-        val folding = foldingTransformation
-        if (folding.replacements.isNotEmpty() && folding.sourceText.contentEquals(buffer.originalText)) {
-            val impact = foldEditImpact(
-                replacements = folding.replacements,
+        if (foldingTransformation.replacements.isNotEmpty() && foldingTransformation.sourceText.contentEquals(buffer.originalText)) {
+            val (revertEdit, regionIdsToExpand) = foldEditImpact(
+                replacements = foldingTransformation.replacements,
                 originalSelection = buffer.originalSelection,
                 changedRanges = List(changes.changeCount, changes::getOriginalRange),
             )
-            if (impact.regionIdsToExpand.isNotEmpty()) foldedRegionIds = foldedRegionIds - impact.regionIdsToExpand
-            if (impact.revertEdit) {
+            if (regionIdsToExpand.isNotEmpty()) foldedRegionIds = foldedRegionIds - regionIdsToExpand
+            if (revertEdit) {
                 buffer.revertAllChanges()
                 return
             }
@@ -586,6 +671,27 @@ private fun editableDocument(
         if (expandedIds.isNotEmpty()) foldedRegionIds = foldedRegionIds - expandedIds
     }
 
+    // Find in Files result: select the match once the editor shows the document's current text.
+    LaunchedEffect(revealRequest?.id, editorText, document.text) {
+        val request = revealRequest?.takeIf { it.path == path } ?: return@LaunchedEffect
+        if (!textState.text.contentEquals(document.text)) return@LaunchedEffect
+        val range = agentEditorRevealRange(
+            text = editorText,
+            line = request.line,
+            startColumn = request.startColumn,
+            endColumn = request.endColumn,
+            matchedText = request.matchedText,
+        )
+        if (range != null) {
+            expandFoldsForSelection(range)
+            textState.edit { selection = range }
+            centerCaretOnReveal = true
+            caretRevealRequest++
+            runCatching { editorFocusRequester.requestFocus() }
+        }
+        onRevealHandled(request.id, range != null)
+    }
+
     // The caret cannot rest inside folded text, so programmatic selections there (undo, reload) open the fold.
     LaunchedEffect(editorSelection, foldRegions, foldedRegionIds) {
         expandFoldsForSelection(editorSelection)
@@ -603,8 +709,9 @@ private fun editableDocument(
         }
     }
 
-    fun openSearch() {
-        if (!isSearchFieldFocused) {
+    // Like VS Code: Find opens the bar without the replace row unless the bar is already open.
+    fun openSearch(replace: Boolean = false) {
+        if (!isSearchFieldFocused && !isReplaceFieldFocused) {
             val selection = textState.selection
             val selectedText = textState.text.substring(selection.min, selection.max)
             if (selectedText.isNotEmpty() && '\n' !in selectedText) {
@@ -612,23 +719,34 @@ private fun editableDocument(
                 currentSearchMatchIndex = 0
             }
         }
-        if (isSearchVisible) {
-            searchFocusRequester.requestFocus()
-        } else {
-            isSearchVisible = true
+        if (replace) {
+            isReplaceVisible = true
+        } else if (!isSearchVisible) {
+            isReplaceVisible = false
         }
+        focusReplaceField = replace && searchQuery.isNotEmpty()
+        isSearchVisible = true
+        searchBarFocusRequest++
     }
 
-    LaunchedEffect(openSearchRequestId) {
-        if (openSearchRequestId > 0) {
-            openSearch()
-            onSearchRequestHandled()
-        }
+    LaunchedEffect(openSearchRequest) {
+        val request = openSearchRequest ?: return@LaunchedEffect
+        openSearch(replace = request == AgentEditorSearchRequest.REPLACE)
+        onSearchRequestHandled()
     }
 
     fun closeSearch() {
         isSearchVisible = false
+        isSearchFieldFocused = false
+        isReplaceFieldFocused = false
         editorFocusRequester.requestFocus()
+    }
+
+    fun toggleReplace() {
+        isReplaceVisible = !isReplaceVisible
+        if (!isReplaceVisible) isReplaceFieldFocused = false
+        focusReplaceField = isReplaceVisible
+        searchBarFocusRequest++
     }
 
     fun navigateSearch(direction: Int) {
@@ -637,8 +755,61 @@ private fun editableDocument(
         currentSearchMatchIndex = (activeSearchMatchIndex + direction + matchCount) % matchCount
     }
 
-    LaunchedEffect(isSearchVisible) {
-        if (isSearchVisible) searchFocusRequester.requestFocus()
+    // Replacing is one undo step, like a single typed edit. Returns the new text, or null when nothing changed.
+    fun applySearchReplace(edits: List<TextEdit>, selectionAfter: (String) -> TextRange): String? {
+        val before = textState.text.toString()
+        val after = WorkspaceReplaceEdits.apply(before, edits)
+        if (after == before) return null
+        val selection = selectionAfter(after)
+        undoHistory = undoHistory.appendSnapshot(
+            EditorHistoryEntry(before, textState.selection),
+            editorConfig.undoHistoryLimit,
+            editorConfig.undoHistoryMaxChars,
+        )
+        redoHistory = emptyList()
+        textState.edit {
+            replace(0, length, after)
+            this.selection = selection
+        }
+        editorText = after
+        lastChangeSelection = selection
+        lastEditTime = 0L
+        session.updateText(after)
+        return after
+    }
+
+    fun replaceCurrentMatch() {
+        val match = searchResults.matches.getOrNull(activeSearchMatchIndex) ?: return
+        val caret = match.start + replaceText.length
+        val after = applySearchReplace(listOf(TextEdit(match.start, match.end, replaceText))) { TextRange(caret) }
+        val nextFrom = if (after == null) match.end else caret
+        val matches = findEditorSearchMatches(
+            text = after ?: editorText,
+            query = searchQuery,
+            caseSensitive = isSearchCaseSensitive,
+            limit = editorConfig.maxSearchMatches,
+        ).matches
+        currentSearchMatchIndex = matches.indexOfFirst { it.start >= nextFrom }.coerceAtLeast(0)
+    }
+
+    // Replaces every occurrence, including those past the find bar's match limit.
+    fun replaceAllMatches() {
+        val edits = editorReplaceAllEdits(editorText, searchQuery, replaceText, isSearchCaseSensitive)
+        val selection = textState.selection
+        applySearchReplace(edits) { after ->
+            TextRange(
+                mapOffsetThroughEdits(selection.start, edits).coerceIn(0, after.length),
+                mapOffsetThroughEdits(selection.end, edits).coerceIn(0, after.length),
+            )
+        } ?: return
+        currentSearchMatchIndex = 0
+    }
+
+    LaunchedEffect(isSearchVisible, searchBarFocusRequest) {
+        if (!isSearchVisible) return@LaunchedEffect
+        val target = if (focusReplaceField && isReplaceVisible) replaceFocusRequester else searchFocusRequester
+        focusReplaceField = false
+        runCatching { target.requestFocus() }
     }
 
     LaunchedEffect(
@@ -711,10 +882,15 @@ private fun editableDocument(
         val cursorTop = cursorRect.top + verticalPaddingPx
         val cursorBottom = cursorRect.bottom + verticalPaddingPx
         val currentScroll = scrollState.value.toFloat()
+        val isCentered = centerCaretOnReveal
+        centerCaretOnReveal = false
+        val isAbove = cursorTop < currentScroll
+        val isBelow = cursorBottom > currentScroll + viewportHeight
         val targetScroll = when {
-            cursorTop < currentScroll -> cursorTop
-            cursorBottom > currentScroll + viewportHeight -> cursorBottom - viewportHeight
-            else -> return@LaunchedEffect
+            !isAbove && !isBelow -> return@LaunchedEffect
+            isCentered -> (cursorTop + cursorBottom - viewportHeight) / 2
+            isAbove -> cursorTop
+            else -> cursorBottom - viewportHeight
         }
         scrollState.scrollTo(targetScroll.toInt().coerceAtLeast(0))
     }
@@ -726,9 +902,14 @@ private fun editableDocument(
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 
-                when (KeyMapManager.handleKeyEvent(event)) {
+                when (KeyMapManager.handleKeyEvent(event, AppMode.AGENT)) {
                     KeyMapManager.AppShortcut.SEARCH_IN_CHAT -> {
                         openSearch()
+                        true
+                    }
+
+                    KeyMapManager.AppShortcut.REPLACE_IN_EDITOR -> {
+                        openSearch(replace = true)
                         true
                     }
 
@@ -750,105 +931,185 @@ private fun editableDocument(
                         true
                     }
 
-                    else -> if (isSearchFieldFocused && event.key == Key.Enter) {
-                        navigateSearch(if (event.isShiftPressed) -1 else 1)
-                        searchResults.matches.isNotEmpty()
-                    } else {
-                        false
+                    else -> when {
+                        event.key != Key.Enter || !isSearchVisible -> false
+
+                        isSearchFieldFocused -> {
+                            navigateSearch(if (event.isShiftPressed) -1 else 1)
+                            searchResults.matches.isNotEmpty()
+                        }
+
+                        isReplaceVisible && isReplaceFieldFocused -> {
+                            val hasMatch = searchResults.matches.isNotEmpty()
+                            replaceCurrentMatch()
+                            hasMatch
+                        }
+
+                        else -> false
                     }
                 }
             },
     ) {
         if (isSearchVisible) {
             val caseSensitiveLabel = stringResource("agents.editor.search.case.sensitive")
+            // Both fields share one weighted column, so they always have the same width.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
                     .background(AppColors.surfaceColor(AppColors.Elevation.RAISED))
                     .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    Icons.Default.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = {
-                        searchQuery = it
-                        currentSearchMatchIndex = 0
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(searchFocusRequester)
-                        .onFocusChanged { isSearchFieldFocused = it.isFocused },
-                    placeholder = { Text(stringResource("agents.editor.search.placeholder")) },
-                    singleLine = true,
-                    colors = AppColors.outlinedTextFieldColors(),
-                )
-                Text(
-                    text = when {
-                        searchQuery.isEmpty() -> ""
-
-                        searchResults.matches.isEmpty() -> stringResource("agents.editor.search.no.results")
-
-                        else -> stringResource(
-                            "agents.editor.search.result.count",
-                            activeSearchMatchIndex + 1,
-                            "${searchResults.matches.size}${if (searchResults.isCapped) "+" else ""}",
-                        )
-                    },
-                    style = AppTextStyles.caption,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 IconButton(
-                    onClick = {
-                        isSearchCaseSensitive = !isSearchCaseSensitive
-                        currentSearchMatchIndex = 0
-                    },
-                    modifier = Modifier.background(
-                        if (isSearchCaseSensitive) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            Color.Transparent
+                    onClick = ::toggleReplace,
+                    modifier = Modifier.size(SEARCH_BAR_BUTTON_SIZE).pointerHoverIcon(PointerIcon.Hand).testTag("agent-editor-replace-toggle"),
+                ) {
+                    Icon(
+                        if (isReplaceVisible) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = stringResource(
+                            if (isReplaceVisible) "agents.editor.replace.hide" else "agents.editor.replace.show",
+                        ),
+                        modifier = Modifier.size(SEARCH_BAR_ICON_SIZE),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                ) {
+                    editorSearchField(
+                        value = searchQuery,
+                        onValueChange = {
+                            searchQuery = it
+                            currentSearchMatchIndex = 0
                         },
-                        MaterialTheme.shapes.small,
-                    ).semantics {
-                        contentDescription = caseSensitiveLabel
-                        selected = isSearchCaseSensitive
-                    },
-                ) {
-                    Text(
-                        text = "Aa",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = AppTextStyles.caption,
+                        placeholder = stringResource("agents.editor.search.placeholder"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(searchFocusRequester)
+                            .onFocusChanged { isSearchFieldFocused = it.isFocused }
+                            .testTag("agent-editor-search-query"),
                     )
+                    if (isReplaceVisible) {
+                        editorSearchField(
+                            value = replaceText,
+                            onValueChange = { replaceText = it },
+                            placeholder = stringResource("agents.editor.replace.placeholder"),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(replaceFocusRequester)
+                                .onFocusChanged { isReplaceFieldFocused = it.isFocused }
+                                .testTag("agent-editor-replace-query"),
+                        )
+                    }
                 }
-                IconButton(
-                    onClick = { navigateSearch(-1) },
-                    enabled = searchResults.matches.isNotEmpty(),
+                // Each control row takes the height of the field beside it.
+                Column(
+                    modifier = Modifier.fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                 ) {
-                    Icon(
-                        Icons.Default.KeyboardArrowUp,
-                        contentDescription = stringResource("shortcut.previous.search.result"),
-                    )
-                }
-                IconButton(
-                    onClick = { navigateSearch(1) },
-                    enabled = searchResults.matches.isNotEmpty(),
-                ) {
-                    Icon(
-                        Icons.Default.KeyboardArrowDown,
-                        contentDescription = stringResource("shortcut.next.search.result"),
-                    )
-                }
-                IconButton(onClick = ::closeSearch) {
-                    Icon(
-                        Icons.Default.Close,
-                        contentDescription = stringResource("shortcut.close.search"),
-                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = when {
+                                searchQuery.isEmpty() -> ""
+
+                                searchResults.matches.isEmpty() -> stringResource("agents.editor.search.no.results")
+
+                                else -> stringResource(
+                                    "agents.editor.search.result.count",
+                                    activeSearchMatchIndex + 1,
+                                    "${searchResults.matches.size}${if (searchResults.isCapped) "+" else ""}",
+                                )
+                            },
+                            style = AppTextStyles.caption,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        IconButton(
+                            onClick = {
+                                isSearchCaseSensitive = !isSearchCaseSensitive
+                                currentSearchMatchIndex = 0
+                            },
+                            modifier = Modifier.size(SEARCH_BAR_BUTTON_SIZE).pointerHoverIcon(PointerIcon.Hand).background(
+                                if (isSearchCaseSensitive) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    Color.Transparent
+                                },
+                                MaterialTheme.shapes.small,
+                            ).semantics {
+                                contentDescription = caseSensitiveLabel
+                                selected = isSearchCaseSensitive
+                            },
+                        ) {
+                            Text(
+                                text = "Aa",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = AppTextStyles.caption,
+                            )
+                        }
+                        IconButton(
+                            onClick = { navigateSearch(-1) },
+                            enabled = searchResults.matches.isNotEmpty(),
+                            modifier = Modifier.size(SEARCH_BAR_BUTTON_SIZE).pointerHoverIcon(PointerIcon.Hand),
+                        ) {
+                            Icon(
+                                Icons.Default.KeyboardArrowUp,
+                                contentDescription = stringResource("shortcut.previous.search.result"),
+                                modifier = Modifier.size(SEARCH_BAR_ICON_SIZE),
+                            )
+                        }
+                        IconButton(
+                            onClick = { navigateSearch(1) },
+                            enabled = searchResults.matches.isNotEmpty(),
+                            modifier = Modifier.size(SEARCH_BAR_BUTTON_SIZE).pointerHoverIcon(PointerIcon.Hand),
+                        ) {
+                            Icon(
+                                Icons.Default.KeyboardArrowDown,
+                                contentDescription = stringResource("shortcut.next.search.result"),
+                                modifier = Modifier.size(SEARCH_BAR_ICON_SIZE),
+                            )
+                        }
+                        IconButton(
+                            onClick = ::closeSearch,
+                            modifier = Modifier.size(SEARCH_BAR_BUTTON_SIZE).pointerHoverIcon(PointerIcon.Hand),
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = stringResource("shortcut.close.search"),
+                                modifier = Modifier.size(SEARCH_BAR_ICON_SIZE),
+                            )
+                        }
+                    }
+                    if (isReplaceVisible) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(
+                                onClick = ::replaceCurrentMatch,
+                                enabled = searchResults.matches.isNotEmpty(),
+                                modifier = Modifier.height(SEARCH_BAR_BUTTON_SIZE).pointerHoverIcon(PointerIcon.Hand).testTag("agent-editor-replace-one"),
+                                contentPadding = PaddingValues(horizontal = Spacing.small),
+                            ) {
+                                Text(stringResource("agents.editor.replace.one"))
+                            }
+                            TextButton(
+                                onClick = ::replaceAllMatches,
+                                enabled = searchResults.matches.isNotEmpty(),
+                                modifier = Modifier.height(SEARCH_BAR_BUTTON_SIZE).pointerHoverIcon(PointerIcon.Hand).testTag("agent-editor-replace-all"),
+                                contentPadding = PaddingValues(horizontal = Spacing.small),
+                            ) {
+                                Text(stringResource("agents.editor.replace.all"))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1297,6 +1558,7 @@ private fun editableDocument(
                                             bottom = EDITOR_VERTICAL_PADDING,
                                         )
                                         .focusRequester(editorFocusRequester)
+                                        .testTag("agent-editor-text")
                                         .onPreviewKeyEvent { event ->
                                             val hasShortcutModifier = event.isCtrlPressed || event.isMetaPressed
                                             if (event.type != KeyEventType.KeyDown || !hasShortcutModifier) {
@@ -1539,21 +1801,69 @@ internal fun findEditorSearchMatches(
     return EditorSearchResults(matches, isCapped = false)
 }
 
+/** Edits that replace every occurrence of [query] in [text], with no match limit. */
+internal fun editorReplaceAllEdits(
+    text: String,
+    query: String,
+    replacement: String,
+    caseSensitive: Boolean,
+): List<TextEdit> = findEditorSearchMatches(text, query, caseSensitive, limit = Int.MAX_VALUE)
+    .matches
+    .map { TextEdit(it.start, it.end, replacement) }
+
 private fun highlightEditorSearchMatches(
     text: AnnotatedString,
     matches: List<EditorSearchMatch>,
     activeIndex: Int,
+    matchColor: Color,
+    activeMatchColor: Color,
 ): AnnotatedString = buildAnnotatedString {
     append(text)
     matches.forEachIndexed { index, match ->
-        val background = if (index == activeIndex) ACTIVE_SEARCH_HIGHLIGHT_COLOR else SEARCH_HIGHLIGHT_COLOR
-        addStyle(
-            SpanStyle(
-                background = background,
-                color = if (background.luminance() > 0.3f) Color.Black else Color.White,
-            ),
-            start = match.start,
-            end = match.end,
-        )
+        // Translucent backgrounds keep the syntax colors of the matched text readable.
+        val background = if (index == activeIndex) activeMatchColor else matchColor
+        addStyle(SpanStyle(background = background), start = match.start, end = match.end)
     }
+}
+
+/** A single-line outlined field, shorter than Material's 56dp OutlinedTextField, for the search bar. */
+@Composable
+private fun editorSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val colors = AppColors.outlinedTextFieldColors()
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        singleLine = true,
+        textStyle = AppTextStyles.body.copy(color = MaterialTheme.colorScheme.onSurface),
+        cursorBrush = SolidColor(colors.cursorColor),
+        interactionSource = interactionSource,
+        decorationBox = { innerTextField ->
+            OutlinedTextFieldDefaults.DecorationBox(
+                value = value,
+                innerTextField = innerTextField,
+                enabled = true,
+                singleLine = true,
+                visualTransformation = VisualTransformation.None,
+                interactionSource = interactionSource,
+                placeholder = { Text(placeholder, style = AppTextStyles.body) },
+                colors = colors,
+                contentPadding = PaddingValues(horizontal = Spacing.small, vertical = 6.dp),
+                container = {
+                    OutlinedTextFieldDefaults.Container(
+                        enabled = true,
+                        isError = false,
+                        interactionSource = interactionSource,
+                        colors = colors,
+                    )
+                },
+            )
+        },
+    )
 }

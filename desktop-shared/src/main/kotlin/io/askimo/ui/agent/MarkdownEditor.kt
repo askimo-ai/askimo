@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import io.askimo.ui.common.AppMode
 import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.keymap.KeyMapManager.AppShortcut
 import io.askimo.ui.common.theme.Spacing
@@ -70,7 +71,7 @@ internal object MarkdownEditor : AgentDocumentEditor {
 private fun markdownPreview(
     markdown: String,
     baseDirectory: Path?,
-    onOpenSearch: () -> Unit,
+    onOpenSearch: (AgentEditorSearchRequest) -> Unit,
     onAddFileToAgent: (() -> Unit)?,
     canAddFileToAgent: Boolean,
     onOpenTerminal: (() -> Unit)?,
@@ -97,14 +98,19 @@ private fun markdownPreview(
                 modifier = modifier
                     .fillMaxSize()
                     .onPreviewKeyEvent { event ->
-                        if (
-                            event.type == KeyEventType.KeyDown &&
-                            KeyMapManager.handleKeyEvent(event) == AppShortcut.SEARCH_IN_CHAT
-                        ) {
-                            onOpenSearch()
-                            true
-                        } else {
-                            false
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (KeyMapManager.handleKeyEvent(event, AppMode.AGENT)) {
+                            AppShortcut.SEARCH_IN_CHAT -> {
+                                onOpenSearch(AgentEditorSearchRequest.FIND)
+                                true
+                            }
+
+                            AppShortcut.REPLACE_IN_EDITOR -> {
+                                onOpenSearch(AgentEditorSearchRequest.REPLACE)
+                                true
+                            }
+
+                            else -> false
                         }
                     },
             ) {

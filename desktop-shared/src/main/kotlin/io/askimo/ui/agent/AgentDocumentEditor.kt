@@ -34,14 +34,26 @@ internal enum class AgentDocumentEditorMode(
     PREVIEW("agents.editor.mode.preview", Icons.Default.Visibility),
 }
 
+/** Opens the editor's find bar, with the replace row ([REPLACE]) or without it ([FIND]). */
+internal enum class AgentEditorSearchRequest {
+    FIND,
+    REPLACE,
+}
+
+/** A Find or Replace from the menu bar for the active tab; [id] lets a repeated command through. */
+internal data class AgentEditorSearchCommand(
+    val id: Long,
+    val request: AgentEditorSearchRequest,
+)
+
 internal data class AgentDocumentEditorContext(
     val path: String,
     val displayName: String,
     val session: AgentWorkspaceDocumentSession,
     val mode: AgentDocumentEditorMode,
-    val searchRequestId: Int,
+    val searchRequest: AgentEditorSearchRequest?,
     val onSearchRequestHandled: () -> Unit,
-    val onOpenSearch: () -> Unit,
+    val onOpenSearch: (AgentEditorSearchRequest) -> Unit,
     val onCursorChange: (AgentEditorCursor?) -> Unit,
     val onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)? = null,
     val onAddFileToAgent: (() -> Unit)? = null,
@@ -57,6 +69,9 @@ internal data class AgentDocumentEditorContext(
     val onRevertToHead: (() -> Unit)? = null,
     val onAddDiffToAgent: (() -> Unit)? = null,
     val canAddDiffToAgent: Boolean = true,
+    val revealRequest: AgentEditorRevealRequest? = null,
+    /** Called with the request id and whether the match was selected. */
+    val onRevealHandled: (Long, Boolean) -> Unit = { _, _ -> },
 )
 
 internal interface AgentDocumentEditor {

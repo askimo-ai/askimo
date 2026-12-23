@@ -48,6 +48,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.askimo.core.search.workspace.WorkspaceIgnoredDirectories
 import io.askimo.ui.common.components.fileTypeIcon
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
@@ -281,8 +282,8 @@ internal fun indexWorkspaceFiles(workDir: File): List<File> {
         root,
         object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-                val directoryName = dir.fileName?.toString()?.lowercase()
-                return if (dir != root && directoryName != null && directoryName in IGNORED_DIRECTORIES) {
+                val directoryName = dir.fileName?.toString()
+                return if (dir != root && directoryName != null && WorkspaceIgnoredDirectories.contains(directoryName)) {
                     FileVisitResult.SKIP_SUBTREE
                 } else {
                     FileVisitResult.CONTINUE
@@ -382,17 +383,3 @@ private fun fuzzyMatchIndices(text: String, query: String): List<Int> {
 }
 
 private fun String.normalizeSeparators(): String = replace(File.separatorChar, '/')
-
-private val IGNORED_DIRECTORIES = setOf(
-    ".git",
-    ".gradle",
-    ".idea",
-    ".next",
-    ".venv",
-    "build",
-    "dist",
-    "node_modules",
-    "out",
-    "target",
-    "venv",
-)

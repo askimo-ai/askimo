@@ -40,6 +40,7 @@ import io.askimo.core.AppConstants.DOMAIN
 import io.askimo.core.config.AppConfig
 import io.askimo.core.config.FeatureFlags
 import io.askimo.core.util.AskimoHome
+import io.askimo.ui.common.AppMode
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
@@ -53,6 +54,7 @@ import java.net.URI
 
 private enum class TopMenu {
     FILE,
+    EDIT,
     VIEW,
     TERMINAL,
     HELP,
@@ -94,6 +96,13 @@ fun composeTopMenuBar(
     onExit: () -> Unit,
     onNavigateToChat: (() -> Unit)? = null,
     onNavigateToAgents: (() -> Unit)? = null,
+    mode: AppMode = AppMode.CHAT,
+    onFind: () -> Unit = {},
+    onReplace: () -> Unit = {},
+    isFindEnabled: Boolean = false,
+    onFindInFiles: () -> Unit = {},
+    onReplaceInFiles: () -> Unit = {},
+    onGoToFile: () -> Unit = {},
 ) {
     var expandedMenu by remember { mutableStateOf<TopMenu?>(null) }
 
@@ -111,20 +120,24 @@ fun composeTopMenuBar(
                 onExpandToggle = { expandedMenu = if (expandedMenu == TopMenu.FILE) null else TopMenu.FILE },
                 onDismiss = { expandedMenu = null },
             ) {
-                menuAction("chat.new", shortcut = "Ctrl+N") {
+                menuAction(mode.newConversationMenuKey, shortcut = "Ctrl+N") {
                     expandedMenu = null
                     onNewChat()
                 }
-                menuAction("menu.new.project", shortcut = "Ctrl+Shift+N") {
-                    expandedMenu = null
-                    onNewProject()
+                if (mode == AppMode.CHAT) {
+                    menuAction("menu.new.project", shortcut = "Ctrl+Shift+N") {
+                        expandedMenu = null
+                        onNewProject()
+                    }
                 }
                 menuDivider()
-                menuAction("menu.search.sessions", shortcut = "Ctrl+Shift+F") {
-                    expandedMenu = null
-                    onSearchInSessions()
+                if (mode == AppMode.CHAT) {
+                    menuAction("menu.search.sessions", shortcut = "Ctrl+Shift+F") {
+                        expandedMenu = null
+                        onSearchInSessions()
+                    }
+                    menuDivider()
                 }
-                menuDivider()
                 menuAction("menu.export.backup", shortcut = "Ctrl+Shift+E") {
                     expandedMenu = null
                     onExportBackup()
@@ -151,6 +164,39 @@ fun composeTopMenuBar(
                 menuAction("shortcut.quit.application", shortcut = "Ctrl+Q") {
                     expandedMenu = null
                     onExit()
+                }
+            }
+
+            // Edit only holds Agent items until Cut/Copy/Paste are added for both modes.
+            if (mode == AppMode.AGENT) {
+                menuAnchor(
+                    label = stringResource("menu.edit"),
+                    expanded = expandedMenu == TopMenu.EDIT,
+                    onExpandToggle = { expandedMenu = if (expandedMenu == TopMenu.EDIT) null else TopMenu.EDIT },
+                    onDismiss = { expandedMenu = null },
+                ) {
+                    menuAction("menu.find", shortcut = "Ctrl+F", enabled = isFindEnabled) {
+                        expandedMenu = null
+                        onFind()
+                    }
+                    menuAction("menu.replace", shortcut = "Ctrl+R", enabled = isFindEnabled) {
+                        expandedMenu = null
+                        onReplace()
+                    }
+                    menuDivider()
+                    menuAction("menu.find.in.files", shortcut = "Ctrl+Shift+F") {
+                        expandedMenu = null
+                        onFindInFiles()
+                    }
+                    menuAction("menu.replace.in.files", shortcut = "Ctrl+Shift+R") {
+                        expandedMenu = null
+                        onReplaceInFiles()
+                    }
+                    menuDivider()
+                    menuAction("menu.go.to.file", shortcut = "Ctrl+O") {
+                        expandedMenu = null
+                        onGoToFile()
+                    }
                 }
             }
 
@@ -356,12 +402,13 @@ private fun menuAnchor(
 }
 
 @Composable
-private fun menuAction(key: String, shortcut: String? = null, onClick: () -> Unit) {
+private fun menuAction(key: String, shortcut: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
     DropdownMenuItem(
         text = { Text(stringResource(key)) },
-        trailingIcon = shortcut?.let { { shortcutLabel(it) } },
+        trailingIcon = shortcut?.let { { shortcutLabel(it, enabled) } },
         onClick = onClick,
-        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+        enabled = enabled,
+        modifier = if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier,
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
         colors = AppColors.menuItemColors(),
     )
@@ -384,11 +431,11 @@ private fun menuToggleAction(key: String, isSelected: Boolean, shortcut: String?
  * macOS menu bar (see [NativeMenuBar]).
  */
 @Composable
-private fun shortcutLabel(shortcut: String) {
+private fun shortcutLabel(shortcut: String, enabled: Boolean = true) {
     Text(
         text = shortcut,
         style = AppTextStyles.body,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else AppColors.disabledContentColor(),
         modifier = Modifier.padding(start = Spacing.small),
     )
 }

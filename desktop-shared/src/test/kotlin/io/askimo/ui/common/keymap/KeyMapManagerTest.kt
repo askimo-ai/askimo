@@ -8,6 +8,7 @@ import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import io.askimo.ui.common.AppMode
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -78,6 +79,7 @@ class KeyMapManagerTest {
             KeyMapManager.AppShortcut.CREATE_PROJECT,
             KeyMapManager.handleKeyEvent(keyEvent(Key.N, ctrl = true, shift = true)),
         )
+        assertNull(KeyMapManager.handleKeyEvent(keyEvent(Key.N, ctrl = true, shift = true), AppMode.AGENT))
     }
 
     @Test
@@ -132,11 +134,39 @@ class KeyMapManagerTest {
     }
 
     @Test
-    fun `Ctrl+Shift+F matches GLOBAL_SEARCH`() {
+    fun `Ctrl+Shift+F matches GLOBAL_SEARCH without a mode and in Chat mode`() {
         assertEquals(
             KeyMapManager.AppShortcut.GLOBAL_SEARCH,
             KeyMapManager.handleKeyEvent(keyEvent(Key.F, ctrl = true, shift = true)),
         )
+        assertEquals(
+            KeyMapManager.AppShortcut.GLOBAL_SEARCH,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.F, ctrl = true, shift = true), AppMode.CHAT),
+        )
+    }
+
+    @Test
+    fun `Ctrl+Shift+F matches FIND_IN_FILES only in Agent mode`() {
+        assertEquals(
+            KeyMapManager.AppShortcut.FIND_IN_FILES,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.F, ctrl = true, shift = true), AppMode.AGENT),
+        )
+    }
+
+    @Test
+    fun `Ctrl+Shift+R matches REPLACE_IN_FILES only in Agent mode`() {
+        val event = keyEvent(Key.R, ctrl = true, shift = true)
+        assertEquals(KeyMapManager.AppShortcut.REPLACE_IN_FILES, KeyMapManager.handleKeyEvent(event, AppMode.AGENT))
+        assertNull(KeyMapManager.handleKeyEvent(event, AppMode.CHAT))
+        assertNull(KeyMapManager.handleKeyEvent(event))
+    }
+
+    @Test
+    fun `Ctrl+R matches REPLACE_IN_EDITOR only in Agent mode`() {
+        val event = keyEvent(Key.R, ctrl = true)
+        assertEquals(KeyMapManager.AppShortcut.REPLACE_IN_EDITOR, KeyMapManager.handleKeyEvent(event, AppMode.AGENT))
+        assertNull(KeyMapManager.handleKeyEvent(event, AppMode.CHAT))
+        assertNull(KeyMapManager.handleKeyEvent(event))
     }
 
     @Test

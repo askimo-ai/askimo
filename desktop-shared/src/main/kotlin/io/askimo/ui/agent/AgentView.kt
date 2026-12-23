@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,9 +65,12 @@ import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.agent.repository.SkillRepository
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.OpenFileInEditorEvent
+import io.askimo.core.search.workspace.SearchMatch
 import io.askimo.core.vcs.WorkspaceVcsStatus
 import io.askimo.ui.agent.quickrun.QuickRunPanelState
 import io.askimo.ui.agent.quickrun.quickRunControl
+import io.askimo.ui.agent.search.WorkspaceSearchController
+import io.askimo.ui.agent.search.WorkspaceSearchFileResult
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.preferences.ApplicationPreferences
@@ -99,8 +103,11 @@ fun agentsView(
     onRunInTerminal: (directory: File, command: String, title: String) -> Unit = { _, _, _ -> },
     externalNewConversationRequestKey: Int = 0,
     consumeExternalNewConversationRequest: (Int) -> Boolean = { it > 0 },
+    externalCommandRequest: AgentShellCommandRequest? = null,
+    consumeExternalCommandRequest: (AgentShellCommandRequest) -> Boolean = { true },
     quickRunPanelState: QuickRunPanelState? = null,
     onShowQuickRuns: () -> Unit = {},
+    onEditorFindAvailabilityChange: (Boolean) -> Unit = {},
 ) {
     val skillRepository = remember { SkillRepository() }
     val scope = rememberCoroutineScope()
@@ -212,6 +219,17 @@ fun agentsView(
         var attachmentSearchRequestKey by remember(currentWorkspace.path) { mutableIntStateOf(0) }
         var focusAgentInputRequestKey by remember { mutableIntStateOf(0) }
         var revealOpenFileRequestKey by remember(currentWorkspace.path) { mutableIntStateOf(0) }
+        val searchController = remember(currentWorkspace.path) { WorkspaceSearchController(workDir, scope) }
+        DisposableEffect(searchController) {
+            onDispose { searchController.dispose() }
+        }
+        var editorRevealRequest by remember(currentWorkspace.path) { mutableStateOf<AgentEditorRevealRequest?>(null) }
+        var lastRevealRequestId by remember { mutableLongStateOf(0L) }
+        var editorSearchCommand by remember(currentWorkspace.path) { mutableStateOf<AgentEditorSearchCommand?>(null) }
+        var lastEditorSearchCommandId by remember { mutableLongStateOf(0L) }
+        LaunchedEffect(tabs.activePath) {
+            if (editorRevealRequest?.path != tabs.activePath) editorRevealRequest = null
+        }
         val agentViewFocusRequester = remember { FocusRequester() }
         var agentViewHasFocus by remember { mutableStateOf(false) }
 
@@ -225,6 +243,66 @@ fun agentsView(
                 setChatPanelExpanded(true)
                 newConversationRequestKey++
             }
+        }
+
+        fun showQuickFileOpen() {
+            isTabSwitcherVisible = false
+            isQuickFileOpenVisible = true
+        }
+
+        fun expandWorkspacePanel() {
+            if (!isWorkspaceExpanded) {
+                isWorkspaceExpanded = true
+                ApplicationPreferences.setAgentWorkspacePanelExpanded(true)
+            }
+        }
+
+        LaunchedEffect(externalCommandRequest) {
+            val request = externalCommandRequest ?: return@LaunchedEffect
+            if (!consumeExternalCommandRequest(request)) return@LaunchedEffect
+            when (request.command) {
+                AgentShellCommand.FIND,
+                AgentShellCommand.REPLACE,
+                -> editorSearchCommand = AgentEditorSearchCommand(
+                    id = ++lastEditorSearchCommandId,
+                    request = if (request.command == AgentShellCommand.REPLACE) {
+                        AgentEditorSearchRequest.REPLACE
+                    } else {
+                        AgentEditorSearchRequest.FIND
+                    },
+                )
+
+                AgentShellCommand.GO_TO_FILE -> showQuickFileOpen()
+
+                AgentShellCommand.FIND_IN_FILES,
+                AgentShellCommand.REPLACE_IN_FILES,
+                -> {
+                    expandWorkspacePanel()
+                    searchController.show(
+                        prefill = editorCursor?.takeIf { it.path == tabs.activePath }?.selection?.text,
+                        replace = request.command == AgentShellCommand.REPLACE_IN_FILES,
+                    )
+                }
+            }
+        }
+
+        fun openSearchMatch(result: WorkspaceSearchFileResult, match: SearchMatch) {
+            val file = File(result.path).absoluteFile.normalize()
+            updateTabs(tabs.open(file))
+            editorRevealRequest = AgentEditorRevealRequest(
+                id = ++lastRevealRequestId,
+                path = file.path,
+                line = match.line,
+                startColumn = match.startColumn,
+                endColumn = match.endColumn,
+                matchedText = match.matchedText,
+            )
+        }
+
+        fun onEditorRevealHandled(id: Long, isRevealed: Boolean) {
+            val request = editorRevealRequest?.takeIf { it.id == id } ?: return
+            if (!isRevealed) searchController.markStale(request.path)
+            editorRevealRequest = null
         }
 
         LaunchedEffect(isQuickFileOpenVisible, isTabSwitcherVisible) {
@@ -269,10 +347,7 @@ fun agentsView(
 
         fun revealActiveAgentFile() {
             if (tabs.activePath == null) return
-            if (!isWorkspaceExpanded) {
-                isWorkspaceExpanded = true
-                ApplicationPreferences.setAgentWorkspacePanelExpanded(true)
-            }
+            expandWorkspacePanel()
             revealOpenFileRequestKey++
         }
 
@@ -326,8 +401,7 @@ fun agentsView(
             val shortcut = KeyMapManager.handleKeyEvent(event)
             when (shortcut) {
                 KeyMapManager.AppShortcut.OPEN_AGENT_FILE -> {
-                    isTabSwitcherVisible = false
-                    isQuickFileOpenVisible = true
+                    showQuickFileOpen()
                     return true
                 }
 
@@ -478,6 +552,12 @@ fun agentsView(
                             AgentWorkspaceDocumentSessions.removeAtOrBelow(file.path)
                             updateTabs(tabs.closeAtOrBelow(file.path))
                         },
+                        searchController = searchController,
+                        onOpenSearchMatch = ::openSearchMatch,
+                        onFindInFolder = { folder ->
+                            expandWorkspacePanel()
+                            searchController.findInFolder(folder)
+                        },
                     )
 
                     Box(
@@ -494,6 +574,8 @@ fun agentsView(
                             onCloseToRight = { updateTabs(tabs.closeToRight(it)) },
                             onCloseAll = { updateTabs(tabs.closeAll()) },
                             onCursorChange = { editorCursor = it },
+                            revealRequest = editorRevealRequest,
+                            onRevealHandled = ::onEditorRevealHandled,
                             onAddSelectionToAgent = { selection ->
                                 toAgentAttachment(workDir, File(selection.path))?.let { file ->
                                     attachments = attachments.addSelection(selection.toAttachment(file))
@@ -527,6 +609,11 @@ fun agentsView(
                                 tabs.activePath?.let { attachments.contains(File(it)) } == true,
                             onOpenTerminal = onOpenTerminal,
                             onRunInTerminal = onRunInTerminal,
+                            searchCommand = editorSearchCommand,
+                            onSearchCommandHandled = { id ->
+                                if (editorSearchCommand?.id == id) editorSearchCommand = null
+                            },
+                            onFindAvailabilityChange = onEditorFindAvailabilityChange,
                         )
                     }
                     agentRunPanel(

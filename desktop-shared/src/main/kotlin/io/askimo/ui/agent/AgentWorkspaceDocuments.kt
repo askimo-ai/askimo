@@ -6,6 +6,7 @@ package io.askimo.ui.agent
 
 import io.askimo.core.config.AppConfig
 import io.askimo.core.logging.currentFileLogger
+import io.askimo.core.search.workspace.TextEdit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,15 +23,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
-import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 private val log = currentFileLogger()
@@ -49,6 +43,16 @@ internal data class AgentWorkspaceDocumentState(
 ) {
     val isDirty: Boolean get() = text != savedText
 }
+
+/**
+ * A change made to a document outside its editor, such as Replace in Files. The editor shows it
+ * as one undo step instead of resetting its history. [edits] index into [before].
+ */
+internal class AgentRecordedEdit(
+    val before: String,
+    val after: String,
+    val edits: List<TextEdit>,
+)
 
 internal enum class AgentWorkspaceSaveResult {
     SAVED,
@@ -69,6 +73,7 @@ internal class AgentWorkspaceDocumentSession(
     private var baseline: DiskSnapshot? = null
     private var externalSnapshot: DiskSnapshot? = null
     private var saveJob: Job? = null
+    private val recordedEdits = ArrayDeque<AgentRecordedEdit>()
 
     val state: StateFlow<AgentWorkspaceDocumentState> = mutableState
 
@@ -82,9 +87,11 @@ internal class AgentWorkspaceDocumentSession(
         }
     }
 
+    /** Called by the editor for its own changes (typing, undo); the editor and session then agree. */
     fun updateText(text: String) {
         val current = mutableState.value
         if (!current.isLoaded || !current.isEditable || current.text == text) return
+        clearRecordedEdits()
         mutableState.value = current.copy(text = text, saveError = null)
         scheduleAutosave()
     }
@@ -93,9 +100,66 @@ internal class AgentWorkspaceDocumentSession(
         val current = mutableState.value
         if (!current.isLoaded || !current.isEditable || current.hasExternalChanges) return false
         if (current.text == text) return true
+        clearRecordedEdits()
         mutableState.value = current.copy(text = text, saveError = null)
         scheduleAutosave()
         return true
+    }
+
+    /**
+     * Changes the text from [expectedText] to [newText] and records the change, so the editor
+     * shows it as one undo step. Fails, changing nothing, unless the document is loaded, editable,
+     * has no unresolved changes on disk, and its text is still [expectedText]. [edits] turn
+     * [expectedText] into [newText].
+     */
+    fun applyRecordedEdit(expectedText: String, newText: String, edits: List<TextEdit>): Boolean {
+        val current = mutableState.value
+        if (!current.isLoaded || !current.isEditable || current.hasExternalChanges || current.text != expectedText) return false
+        if (newText == expectedText) return true
+        synchronized(recordedEdits) {
+            recordedEdits.addLast(AgentRecordedEdit(expectedText, newText, edits))
+            val limit = AppConfig.editor.undoHistoryLimit.coerceAtLeast(1)
+            val maxChars = AppConfig.editor.undoHistoryMaxChars.toLong()
+            var totalChars = recordedEdits.sumOf { it.before.length.toLong() }
+            while (recordedEdits.size > 1 && (recordedEdits.size > limit || totalChars > maxChars)) {
+                totalChars -= recordedEdits.removeFirst().before.length
+            }
+        }
+        mutableState.value = current.copy(text = newText, saveError = null)
+        scheduleAutosave()
+        return true
+    }
+
+    /**
+     * The recorded edits that lead from [from] to [to], oldest first, or null when no unbroken
+     * chain of recorded edits connects them.
+     */
+    fun recordedEditChain(from: String, to: String): List<AgentRecordedEdit>? = synchronized(recordedEdits) {
+        val chain = ArrayDeque<AgentRecordedEdit>()
+        var target = to
+        for (edit in recordedEdits.asReversed()) {
+            if (edit.after != target) break
+            chain.addFirst(edit)
+            if (edit.before == from) return@synchronized chain.toList()
+            target = edit.before
+        }
+        null
+    }
+
+    private fun clearRecordedEdits() {
+        synchronized(recordedEdits) { recordedEdits.clear() }
+    }
+
+    /** Replaces the whole state with text read from disk; recorded edits no longer apply. */
+    private fun showDiskText(disk: DiskSnapshot) {
+        clearRecordedEdits()
+        mutableState.value = AgentWorkspaceDocumentState(
+            text = disk.text.orEmpty(),
+            savedText = disk.text.orEmpty(),
+            isLoaded = true,
+            isEditable = disk.text != null,
+            loadError = disk.problem,
+        )
     }
 
     suspend fun saveNow(): AgentWorkspaceSaveResult {
@@ -113,13 +177,7 @@ internal class AgentWorkspaceDocumentSession(
                 val disk = withContext(Dispatchers.IO) { readDiskSnapshot(file.toPath(), maxEditableFileBytes) }
                 baseline = disk
                 externalSnapshot = null
-                mutableState.value = AgentWorkspaceDocumentState(
-                    text = disk.text.orEmpty(),
-                    savedText = disk.text.orEmpty(),
-                    isLoaded = true,
-                    isEditable = disk.text != null,
-                    loadError = disk.problem,
-                )
+                showDiskText(disk)
             } catch (exception: Exception) {
                 if (exception is CancellationException) throw exception
                 log.warn("Failed to reload agent workspace file: {}", file, exception)
@@ -146,13 +204,7 @@ internal class AgentWorkspaceDocumentSession(
                     baseline = disk
                     externalSnapshot = null
                     if (!current.isDirty) {
-                        mutableState.value = AgentWorkspaceDocumentState(
-                            text = disk.text.orEmpty(),
-                            savedText = disk.text.orEmpty(),
-                            isLoaded = true,
-                            isEditable = disk.text != null,
-                            loadError = disk.problem,
-                        )
+                        showDiskText(disk)
                     }
                 }
             } catch (exception: Exception) {
@@ -194,13 +246,7 @@ internal class AgentWorkspaceDocumentSession(
                 } else {
                     baseline = disk
                     externalSnapshot = null
-                    mutableState.value = AgentWorkspaceDocumentState(
-                        text = disk.text.orEmpty(),
-                        savedText = disk.text.orEmpty(),
-                        isLoaded = true,
-                        isEditable = disk.text != null,
-                        loadError = disk.problem,
-                    )
+                    showDiskText(disk)
                 }
             } catch (exception: Exception) {
                 if (exception is CancellationException) throw exception
@@ -225,13 +271,7 @@ internal class AgentWorkspaceDocumentSession(
             try {
                 val disk = withContext(Dispatchers.IO) { readDiskSnapshot(file.toPath(), maxEditableFileBytes) }
                 baseline = disk
-                mutableState.value = AgentWorkspaceDocumentState(
-                    text = disk.text.orEmpty(),
-                    savedText = disk.text.orEmpty(),
-                    isLoaded = true,
-                    isEditable = disk.text != null,
-                    loadError = disk.problem,
-                )
+                showDiskText(disk)
             } catch (exception: Exception) {
                 if (exception is CancellationException) throw exception
                 log.warn("Failed to load agent workspace file: {}", file, exception)
@@ -322,6 +362,9 @@ internal object AgentWorkspaceDocumentSessions {
         }
     }
 
+    /** The session for [path] if one exists; never creates one. */
+    fun find(path: String): AgentWorkspaceDocumentSession? = sessions[File(path).absoluteFile.normalize().path]
+
     fun remove(path: String) {
         val normalized = File(path).absoluteFile.normalize().path
         sessions.remove(normalized)?.dispose()
@@ -344,6 +387,14 @@ internal object AgentWorkspaceDocumentSessions {
         session.retarget(newKey)
         sessions.remove(oldKey, session)
         sessions.putIfAbsent(newKey, session)
+    }
+
+    /** Live sessions for [path] and the files below it, including sessions without an open tab. */
+    fun sessionsAtOrBelow(path: String): List<Pair<String, AgentWorkspaceDocumentSession>> {
+        val root = File(path).toPath().toAbsolutePath().normalize()
+        return sessions.entries
+            .filter { (key, _) -> Path.of(key).toAbsolutePath().normalize().startsWith(root) }
+            .map { (key, session) -> key to session }
     }
 
     fun removeAtOrBelow(path: String) {
@@ -384,48 +435,24 @@ private sealed interface WriteAttempt {
     data class ChangedOnDisk(val snapshot: DiskSnapshot) : WriteAttempt
 }
 
+/** Editor documents use `\n` internally and save with the file's detected line ending. */
+private fun AgentWorkspaceFileIO.Read.toSnapshot(): DiskSnapshot = when (this) {
+    is AgentWorkspaceFileIO.Unavailable -> DiskSnapshot(fingerprint, text = null, lineEnding = "\n", problem = problem)
+
+    is AgentWorkspaceFileIO.Text -> {
+        val lineEnding = when {
+            "\r\n" in text -> "\r\n"
+            '\r' in text -> "\r"
+            else -> "\n"
+        }
+        DiskSnapshot(fingerprint, text.replace("\r\n", "\n").replace("\r", "\n"), lineEnding)
+    }
+}
+
 private fun readDiskSnapshot(
     path: Path,
     maxEditableFileBytes: Long,
-): DiskSnapshot {
-    if (!Files.exists(path)) {
-        return DiskSnapshot(fingerprint = "missing", text = null, lineEnding = "\n", problem = "File not found")
-    }
-
-    val size = Files.size(path)
-    if (size > maxEditableFileBytes) {
-        val modified = Files.getLastModifiedTime(path).toString()
-        return DiskSnapshot(
-            fingerprint = "large:$size:$modified",
-            text = null,
-            lineEnding = "\n",
-            problem = "File is too large to edit",
-        )
-    }
-
-    val bytes = Files.readAllBytes(path)
-    val fingerprint = bytes.sha256()
-    if (bytes.any { it == 0.toByte() }) {
-        return DiskSnapshot(fingerprint, text = null, lineEnding = "\n", problem = "Binary file")
-    }
-
-    val decoded = try {
-        StandardCharsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(bytes))
-            .toString()
-    } catch (_: java.nio.charset.CharacterCodingException) {
-        return DiskSnapshot(fingerprint, text = null, lineEnding = "\n", problem = "File is not UTF-8 text")
-    }
-    val lineEnding = when {
-        "\r\n" in decoded -> "\r\n"
-        '\r' in decoded -> "\r"
-        else -> "\n"
-    }
-    val normalizedText = decoded.replace("\r\n", "\n").replace("\r", "\n")
-    return DiskSnapshot(fingerprint, normalizedText, lineEnding)
-}
+): DiskSnapshot = AgentWorkspaceFileIO.read(path, maxEditableFileBytes).toSnapshot()
 
 private fun writeIfUnchanged(
     path: Path,
@@ -433,60 +460,9 @@ private fun writeIfUnchanged(
     text: String,
     maxEditableFileBytes: Long,
 ): WriteAttempt {
-    val current = readDiskSnapshot(path, maxEditableFileBytes)
-    if (current.fingerprint != baseline.fingerprint) return WriteAttempt.ChangedOnDisk(current)
-
-    val parent = path.parent ?: error("File has no parent directory")
     val bytes = text.replace("\n", baseline.lineEnding).toByteArray(StandardCharsets.UTF_8)
-    val temporary = Files.createTempFile(parent, ".${path.fileName}.", ".askimo-tmp")
-    try {
-        Files.write(
-            temporary,
-            bytes,
-            StandardOpenOption.WRITE,
-            StandardOpenOption.TRUNCATE_EXISTING,
-        )
-        val permissions = if (Files.exists(path)) {
-            try {
-                Files.getPosixFilePermissions(path)
-            } catch (_: UnsupportedOperationException) {
-                null
-            }
-        } else {
-            null
-        }
-        if (permissions != null) Files.setPosixFilePermissions(temporary, permissions)
-
-        val beforeCommit = readDiskSnapshot(path, maxEditableFileBytes)
-        if (beforeCommit.fingerprint != baseline.fingerprint) return WriteAttempt.ChangedOnDisk(beforeCommit)
-
-        try {
-            Files.move(
-                temporary,
-                path,
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING,
-            )
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
-        }
-
-        return WriteAttempt.Saved(
-            DiskSnapshot(
-                fingerprint = if (bytes.size > maxEditableFileBytes) {
-                    "large:${bytes.size}:${Files.getLastModifiedTime(path)}"
-                } else {
-                    bytes.sha256()
-                },
-                text = text,
-                lineEnding = baseline.lineEnding,
-            ),
-        )
-    } finally {
-        Files.deleteIfExists(temporary)
+    return when (val result = AgentWorkspaceFileIO.writeIfUnchanged(path, baseline.fingerprint, bytes, maxEditableFileBytes)) {
+        is AgentWorkspaceFileIO.WriteResult.Changed -> WriteAttempt.ChangedOnDisk(result.current.toSnapshot())
+        is AgentWorkspaceFileIO.WriteResult.Written -> WriteAttempt.Saved(DiskSnapshot(result.fingerprint, text, baseline.lineEnding))
     }
 }
-
-private fun ByteArray.sha256(): String = MessageDigest.getInstance("SHA-256")
-    .digest(this)
-    .joinToString("") { byte -> "%02x".format(byte) }

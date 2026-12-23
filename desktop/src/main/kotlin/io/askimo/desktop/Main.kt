@@ -122,6 +122,8 @@ import io.askimo.desktop.shell.footerBar
 import io.askimo.desktop.shell.navigationSidebar
 import io.askimo.desktop.shell.telemetryPanel
 import io.askimo.desktop.user.userProfileDialog
+import io.askimo.ui.agent.AgentShellCommand
+import io.askimo.ui.agent.AgentShellCommandRequest
 import io.askimo.ui.agent.agentsView
 import io.askimo.ui.agent.quickrun.QuickRunPanelState
 import io.askimo.ui.agent.quickrun.rememberQuickRunPanelState
@@ -130,6 +132,7 @@ import io.askimo.ui.bookmarks.BookmarksViewModel
 import io.askimo.ui.bookmarks.bookmarksView
 import io.askimo.ui.chat.ChatViewModel
 import io.askimo.ui.chat.chatView
+import io.askimo.ui.common.AppMode
 import io.askimo.ui.common.components.dangerButton
 import io.askimo.ui.common.components.linkButton
 import io.askimo.ui.common.components.primaryButton
@@ -422,6 +425,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
     }
 
     var currentView by remember { mutableStateOf(View.DISCOVER) }
+    val appMode = if (currentView == View.AGENTS) AppMode.AGENT else AppMode.CHAT
     var previousView by remember { mutableStateOf(View.CHAT) }
     val appShellNavigationState = rememberAppShellNavigationState()
     val effectiveSidebarExpanded = appShellNavigationState.isSidebarExpanded(currentView == View.AGENTS)
@@ -824,6 +828,22 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
     val onSearchInSessionsMenuAction = {
         showGlobalSearchDialog = true
     }
+    val onFindMenuAction: () -> Unit = {
+        if (currentView == View.AGENTS) appShellNavigationState.requestAgentCommand(AgentShellCommand.FIND)
+    }
+    val onReplaceMenuAction: () -> Unit = {
+        if (currentView == View.AGENTS) appShellNavigationState.requestAgentCommand(AgentShellCommand.REPLACE)
+    }
+    val isEditorFindEnabled = currentView == View.AGENTS && appShellNavigationState.isAgentEditorFindAvailable
+    val onFindInFilesMenuAction: () -> Unit = {
+        if (currentView == View.AGENTS) appShellNavigationState.requestAgentCommand(AgentShellCommand.FIND_IN_FILES)
+    }
+    val onReplaceInFilesMenuAction: () -> Unit = {
+        if (currentView == View.AGENTS) appShellNavigationState.requestAgentCommand(AgentShellCommand.REPLACE_IN_FILES)
+    }
+    val onGoToFileMenuAction: () -> Unit = {
+        if (currentView == View.AGENTS) appShellNavigationState.requestAgentCommand(AgentShellCommand.GO_TO_FILE)
+    }
     val onShowSettingsMenuAction = {
         previousView = currentView
         currentView = View.SETTINGS
@@ -921,8 +941,12 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
         NativeMenuBar.updateSidebarMenuLabel(effectiveSidebarExpanded)
     }
 
+    LaunchedEffect(isEditorFindEnabled) {
+        NativeMenuBar.updateEditorFindMenuItems(isEditorFindEnabled)
+    }
+
     // React to locale changes - update menu bar and language settings
-    LaunchedEffect(locale, frameWindowScope) {
+    LaunchedEffect(locale, frameWindowScope, appMode) {
         LocalizationManager.setLocale(locale)
 
         frameWindowScope?.let { scope ->
@@ -959,6 +983,12 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                 onShowKeyboardShortcuts = onShowKeyboardShortcutsMenuAction,
                 onNavigateToChat = onNavigateToChatMenuAction,
                 onNavigateToAgents = onNavigateToAgentsMenuAction,
+                mode = appMode,
+                onFind = onFindMenuAction,
+                onReplace = onReplaceMenuAction,
+                onFindInFiles = onFindInFilesMenuAction,
+                onReplaceInFiles = onReplaceInFilesMenuAction,
+                onGoToFile = onGoToFileMenuAction,
             )
             NativeMenuBar.updateSidebarMenuLabel(effectiveSidebarExpanded)
         }
@@ -1061,6 +1091,13 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                     onExit = onQuit,
                                     onNavigateToChat = onNavigateToChatMenuAction,
                                     onNavigateToAgents = onNavigateToAgentsMenuAction,
+                                    mode = appMode,
+                                    onFind = onFindMenuAction,
+                                    onReplace = onReplaceMenuAction,
+                                    isFindEnabled = isEditorFindEnabled,
+                                    onFindInFiles = onFindInFilesMenuAction,
+                                    onReplaceInFiles = onReplaceInFilesMenuAction,
+                                    onGoToFile = onGoToFileMenuAction,
                                 )
                             }
 
@@ -1072,7 +1109,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                     .onFocusChanged { appHasFocus = it.hasFocus }
                                     .focusable()
                                     .onPreviewKeyEvent { keyEvent ->
-                                        val shortcut = KeyMapManager.handleKeyEvent(keyEvent)
+                                        val shortcut = KeyMapManager.handleKeyEvent(keyEvent, appMode)
 
                                         when (shortcut) {
                                             AppShortcut.NEW_CHAT -> {
@@ -1099,6 +1136,16 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
 
                                             AppShortcut.GLOBAL_SEARCH -> {
                                                 onSearchInSessionsMenuAction()
+                                                true
+                                            }
+
+                                            AppShortcut.FIND_IN_FILES -> {
+                                                onFindInFilesMenuAction()
+                                                true
+                                            }
+
+                                            AppShortcut.REPLACE_IN_FILES -> {
+                                                onReplaceInFilesMenuAction()
                                                 true
                                             }
 
@@ -1382,6 +1429,12 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                         appShellNavigationState.agentNewConversationRequestKey,
                                                         consumeExternalNewConversationRequest =
                                                         appShellNavigationState::consumeNewAgentConversationRequest,
+                                                        externalAgentCommandRequest =
+                                                        appShellNavigationState.agentCommandRequest,
+                                                        consumeExternalAgentCommandRequest =
+                                                        appShellNavigationState::consumeAgentCommandRequest,
+                                                        onAgentEditorFindAvailabilityChange =
+                                                        appShellNavigationState::updateAgentEditorFindAvailability,
                                                         onOpenTerminal = { directory ->
                                                             if (!terminalPanelState.isOpen) {
                                                                 Analytics.track(AnalyticsEvent.TERMINAL_OPENED, mapOf("source" to "workspace"))
@@ -2321,6 +2374,9 @@ fun mainContent(
     onNavigateToSkills: () -> Unit = {},
     externalNewConversationRequestKey: Int = 0,
     consumeExternalNewConversationRequest: (Int) -> Boolean = { it > 0 },
+    externalAgentCommandRequest: AgentShellCommandRequest? = null,
+    consumeExternalAgentCommandRequest: (AgentShellCommandRequest) -> Boolean = { true },
+    onAgentEditorFindAvailabilityChange: (Boolean) -> Unit = {},
     onOpenTerminal: (File) -> Unit = {},
     onRunInTerminal: (directory: File, command: String, title: String) -> Unit = { _, _, _ -> },
     quickRunPanelState: QuickRunPanelState? = null,
@@ -2556,8 +2612,11 @@ fun mainContent(
                 onRunInTerminal = onRunInTerminal,
                 externalNewConversationRequestKey = externalNewConversationRequestKey,
                 consumeExternalNewConversationRequest = consumeExternalNewConversationRequest,
+                externalCommandRequest = externalAgentCommandRequest,
+                consumeExternalCommandRequest = consumeExternalAgentCommandRequest,
                 quickRunPanelState = quickRunPanelState,
                 onShowQuickRuns = onShowQuickRuns,
+                onEditorFindAvailabilityChange = onAgentEditorFindAvailabilityChange,
             )
 
             View.BOOKMARKS -> {

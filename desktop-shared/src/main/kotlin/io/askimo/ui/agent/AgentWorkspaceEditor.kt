@@ -48,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -57,6 +58,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -107,6 +109,8 @@ internal fun agentWorkspaceEditor(
     onCloseToRight: (String) -> Unit,
     onCloseAll: () -> Unit,
     onCursorChange: (AgentEditorCursor?) -> Unit = {},
+    revealRequest: AgentEditorRevealRequest? = null,
+    onRevealHandled: (Long, Boolean) -> Unit = { _, _ -> },
     onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)? = null,
     onAddFileToAgent: ((File) -> Unit)? = null,
     onAddPatchToAgent: ((AgentAttachment) -> Boolean)? = null,
@@ -114,6 +118,9 @@ internal fun agentWorkspaceEditor(
     canAddFileToAgent: Boolean = true,
     onOpenTerminal: ((File) -> Unit)? = null,
     onRunInTerminal: (directory: File, command: String, title: String) -> Unit = { _, _, _ -> },
+    searchCommand: AgentEditorSearchCommand? = null,
+    onSearchCommandHandled: (Long) -> Unit = {},
+    onFindAvailabilityChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val vcsSnapshot by vcs.snapshot.collectAsState()
@@ -129,12 +136,35 @@ internal fun agentWorkspaceEditor(
     val activePath = tabs.activePath
     val activeEditor = activePath?.let { remember(it) { AgentDocumentEditorRegistry.forFile(File(it)) } }
     var editorModes by remember { mutableStateOf<Map<String, AgentDocumentEditorMode>>(emptyMap()) }
-    var searchRequestId by remember(activePath) { mutableStateOf(0) }
+    var searchRequest by remember(activePath) { mutableStateOf<AgentEditorSearchRequest?>(null) }
     val activeEditorMode = activePath?.let { path ->
         activeEditor?.let { editorModes[path] ?: it.defaultMode }
     }
+
+    // Find only works in the text editor, so a Markdown preview switches to Edit.
+    fun requestSearch(path: String, request: AgentEditorSearchRequest) {
+        editorModes = editorModes + (path to AgentDocumentEditorMode.EDIT)
+        searchRequest = request
+    }
+    LaunchedEffect(searchCommand?.id) {
+        val command = searchCommand ?: return@LaunchedEffect
+        onSearchCommandHandled(command.id)
+        activePath?.let { requestSearch(it, command.request) }
+    }
+    val currentOnFindAvailabilityChange by rememberUpdatedState(onFindAvailabilityChange)
+    DisposableEffect(Unit) {
+        onDispose { currentOnFindAvailabilityChange(false) }
+    }
     LaunchedEffect(activePath, activeEditorMode) {
         if (activeEditorMode != AgentDocumentEditorMode.EDIT) onCursorChange(null)
+    }
+    // A search result can only be selected in the text editor, so a Markdown preview switches to Edit.
+    val pendingRevealPath = revealRequest?.path?.takeIf { it == activePath }
+    LaunchedEffect(revealRequest?.id, pendingRevealPath) {
+        val path = pendingRevealPath ?: return@LaunchedEffect
+        if (activeEditor?.modes?.contains(AgentDocumentEditorMode.EDIT) == true && activeEditorMode != AgentDocumentEditorMode.EDIT) {
+            editorModes = editorModes + (path to AgentDocumentEditorMode.EDIT)
+        }
     }
     var knownTabPaths by remember { mutableStateOf(tabs.paths.toSet()) }
 
@@ -613,6 +643,7 @@ internal fun agentWorkspaceEditor(
         }
 
         if (activePath == null) {
+            LaunchedEffect(Unit) { currentOnFindAvailabilityChange(false) }
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
@@ -637,6 +668,9 @@ internal fun agentWorkspaceEditor(
             val displayPath = activeFile.relativeTo(workDir).invariantSeparatorsPath
             val documentSession = remember(activePath) { AgentWorkspaceDocumentSessions.get(activePath) }
             val activeDocument by documentSession.state.collectAsState()
+            // Files too large to edit open in a read-only preview without a find bar.
+            val canFind = activeDocument.isLoaded && activeDocument.isEditable && activeDocument.loadError == null
+            LaunchedEffect(canFind) { currentOnFindAvailabilityChange(canFind) }
             LaunchedEffect(vcs, activePath, activeDocument.text, activeDocument.isLoaded, activeDocument.isDirty, activeDocument.isSaving) {
                 if (activeDocument.isLoaded && !activeDocument.isDirty && !activeDocument.isSaving) {
                     vcs.markStale(listOf(activeFile.toPath()))
@@ -668,8 +702,8 @@ internal fun agentWorkspaceEditor(
                         displayName = displayPath,
                         session = documentSession,
                         mode = activeEditorMode ?: editor.defaultMode,
-                        searchRequestId = searchRequestId,
-                        onSearchRequestHandled = { searchRequestId = 0 },
+                        searchRequest = searchRequest,
+                        onSearchRequestHandled = { searchRequest = null },
                         onCursorChange = onCursorChange,
                         onAddSelectionToAgent = onAddSelectionToAgent,
                         onAddFileToAgent = if (onAddFileToAgent != null) {
@@ -736,10 +770,9 @@ internal fun agentWorkspaceEditor(
                             null
                         },
                         canAddDiffToAgent = canAddPatchToAgent(displayPath),
-                        onOpenSearch = {
-                            editorModes = editorModes + (activePath to AgentDocumentEditorMode.EDIT)
-                            searchRequestId += 1
-                        },
+                        revealRequest = revealRequest?.takeIf { it.path == activePath },
+                        onRevealHandled = onRevealHandled,
+                        onOpenSearch = { request -> requestSearch(activePath, request) },
                     ),
                     modifier = Modifier.fillMaxSize(),
                 )

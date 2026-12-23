@@ -641,6 +641,39 @@ object AppColors {
         }
     }
 
+    /**
+     * Background for a search match. Always amber so a match looks the same in every theme;
+     * only the shade and opacity adapt to light or dark so the text on top stays readable.
+     */
+    @Composable
+    fun searchMatchHighlightColor(): Color = if (isDarkSurface()) Color(0xFFFFB300).copy(alpha = 0.35f) else Color(0xFFFFD54F).copy(alpha = 0.6f)
+
+    /**
+     * Background for the current search match (e.g. the one Enter jumps to). Same amber family as
+     * [searchMatchHighlightColor], stronger so it stands out among the other matches.
+     */
+    @Composable
+    fun searchActiveMatchHighlightColor(): Color = if (isDarkSurface()) Color(0xFFFF8F00).copy(alpha = 0.6f) else Color(0xFFFF8F00).copy(alpha = 0.5f)
+
+    /** Background for removed text in a replace preview or diff. Always red, adapted to light or dark. */
+    @Composable
+    fun diffRemovedColor(): Color = if (isDarkSurface()) Color(0xFFE57373).copy(alpha = 0.35f) else Color(0xFFE53935).copy(alpha = 0.22f)
+
+    /** Background for added text in a replace preview or diff. Always green, adapted to light or dark. */
+    @Composable
+    fun diffAddedColor(): Color = if (isDarkSurface()) Color(0xFF81C784).copy(alpha = 0.35f) else Color(0xFF43A047).copy(alpha = 0.25f)
+
+    /** Whole-line tint for a line containing removed text; fainter than [diffRemovedColor]. */
+    @Composable
+    fun diffRemovedLineColor(): Color = diffRemovedColor().let { it.copy(alpha = it.alpha * 0.4f) }
+
+    /** Whole-line tint for a line containing added text; fainter than [diffAddedColor]. */
+    @Composable
+    fun diffAddedLineColor(): Color = diffAddedColor().let { it.copy(alpha = it.alpha * 0.4f) }
+
+    @Composable
+    private fun isDarkSurface(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+
     /** Softly tinted raised surface for an event severity card. */
     @Composable
     fun eventSeverityContainerColor(severity: EventSeverity): Color {

@@ -8,6 +8,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.PointerMatcher
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,11 +74,15 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
@@ -165,6 +170,7 @@ internal fun workspaceFilesPanel(
     onFileRenamed: ((File, File) -> Unit)? = null,
     onFileDeleted: ((File) -> Unit)? = null,
     onOpenTerminal: (File) -> Unit = {},
+    onFindInFolder: ((File) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var rootChildren by remember(workDir, refreshKey) { mutableStateOf<List<WorkspaceNode>>(emptyList()) }
@@ -203,8 +209,8 @@ internal fun workspaceFilesPanel(
     // ── Multi-selection state ─────────────────────────────────────────────────
     val selectedPaths = remember(workDir) { mutableStateMapOf<String, Boolean>() }
     var lastSelectedPath by remember(workDir) { mutableStateOf<String?>(null) }
-    var selectedFolderPath by remember(workDir) { mutableStateOf<String?>(null) }
-    LaunchedEffect(openFilePath) { selectedFolderPath = null }
+    var selectedRowPath by remember(workDir) { mutableStateOf<String?>(null) }
+    LaunchedEffect(openFilePath) { selectedRowPath = null }
     val selectedCount = selectedPaths.values.count { it }
 
     LaunchedEffect(workDir, refreshKey, internalRefreshKey) {
@@ -224,7 +230,7 @@ internal fun workspaceFilesPanel(
         stalePaths.forEach { selectedPaths.remove(it) }
         lastSelectedPath?.let { path -> if (!File(path).exists()) lastSelectedPath = null }
         selectedFile?.let { file -> if (!file.exists()) selectedFile = null }
-        selectedFolderPath?.let { path -> if (!File(path).isDirectory) selectedFolderPath = null }
+        selectedRowPath?.let { path -> if (!File(path).exists()) selectedRowPath = null }
     }
 
     // ── Auto-refresh on filesystem changes (e.g. agent writing files) ─────────
@@ -282,7 +288,7 @@ internal fun workspaceFilesPanel(
             val dest = File(node.file.parentFile, trimmed)
             if (node.file.renameTo(dest)) {
                 if (selectedFile?.absolutePath == node.file.absolutePath) selectedFile = dest
-                if (selectedFolderPath == node.file.absolutePath) selectedFolderPath = dest.absolutePath
+                if (selectedRowPath == node.file.absolutePath) selectedRowPath = dest.absolutePath
                 onFileRenamed?.invoke(node.file, dest)
             }
         }
@@ -301,10 +307,10 @@ internal fun workspaceFilesPanel(
             ) {
                 selectedFile = null
             }
-            if (selectedFolderPath == node.file.absolutePath ||
-                selectedFolderPath?.startsWith(node.file.absolutePath + File.separator) == true
+            if (selectedRowPath == node.file.absolutePath ||
+                selectedRowPath?.startsWith(node.file.absolutePath + File.separator) == true
             ) {
-                selectedFolderPath = null
+                selectedRowPath = null
             }
             val deleted = node.file.deleteRecursively()
             if (deleted) onFileDeleted?.invoke(node.file)
@@ -726,8 +732,8 @@ internal fun workspaceFilesPanel(
                                     depth = item.depth,
                                     isExpanded = expandedPaths[path] ?: false,
                                     isWorkspaceRoot = item.node == rootNode,
-                                    isSelected = if (selectedFolderPath != null) {
-                                        selectedFolderPath == path
+                                    isSelected = if (selectedRowPath != null) {
+                                        selectedRowPath == path
                                     } else {
                                         item.node is WorkspaceFileNode &&
                                             (openFilePath?.let { File(it).absoluteFile.normalize().path } ?: selectedFile?.absolutePath) ==
@@ -739,9 +745,13 @@ internal fun workspaceFilesPanel(
                                     renameText = renameText,
                                     onRenameTextChange = { renameText = it },
                                     onToggleExpand = ::toggleExpand,
+                                    onPress = { node ->
+                                        selectedRowPath = node.file.absolutePath
+                                        selectedPaths.clear()
+                                    },
                                     onSelectFile = { node, kind ->
                                         if (kind == WorkspaceClickKind.SINGLE) {
-                                            selectedFolderPath = node.file.absolutePath.takeIf { node is WorkspaceFolderNode }
+                                            selectedRowPath = node.file.absolutePath
                                         }
                                         handleWorkspaceClick(
                                             node = node,
@@ -784,6 +794,7 @@ internal fun workspaceFilesPanel(
                                         newItemName = ""
                                     },
                                     onOpenTerminal = onOpenTerminal,
+                                    onFindInFolder = onFindInFolder,
                                     gitDecoration = vcsSnapshot.decorationFor(item.node),
                                 )
                             }
@@ -843,6 +854,7 @@ private fun workspaceNodeRow(
     onRenameTextChange: (String) -> Unit = {},
     onToggleExpand: (String) -> Unit,
     onSelectFile: (WorkspaceNode, WorkspaceClickKind) -> Unit = { _, _ -> },
+    onPress: (WorkspaceNode) -> Unit = {},
     onStartRename: (WorkspaceNode) -> Unit = {},
     onConfirmRename: (WorkspaceNode) -> Unit = {},
     onCancelRename: () -> Unit = {},
@@ -851,10 +863,15 @@ private fun workspaceNodeRow(
     onNewFileHere: (File) -> Unit = {},
     onNewSubfolderHere: (File) -> Unit = {},
     onOpenTerminal: (File) -> Unit = {},
+    onFindInFolder: ((File) -> Unit)? = null,
     gitDecoration: WorkspaceGitDecoration = WorkspaceGitDecoration.NONE,
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
     val renameFocusRequester = remember { FocusRequester() }
+    val currentOnPress by rememberUpdatedState(onPress)
+    // Shared and remembered: without an explicit source, `Modifier.onClick` resets its gesture
+    // detector on every recomposition, dropping a click whose press already changed selection.
+    val rowInteractionSource = remember { MutableInteractionSource() }
 
     LaunchedEffect(isRenaming) {
         if (isRenaming) renameFocusRequester.requestFocus()
@@ -874,17 +891,37 @@ private fun workspaceNodeRow(
                 )
                 .then(
                     if (!isRenaming) {
-                        // Plain click: expand/select a single item, clearing multi-selection.
+                        // Highlight on press, like VS Code/IntelliJ; the click below still runs on release.
+                        Modifier.pointerInput(node) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val modifiers = event.keyboardModifiers
+                                    if (event.type == PointerEventType.Press &&
+                                        event.buttons.isPrimaryPressed &&
+                                        !modifiers.isCtrlPressed &&
+                                        !modifiers.isMetaPressed &&
+                                        !modifiers.isShiftPressed
+                                    ) {
+                                        currentOnPress(node)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .then(
+                    if (!isRenaming) {
+                        // Plain click: select a single item, clearing multi-selection; folders also expand/collapse.
                         Modifier.onClick(
+                            interactionSource = rowInteractionSource,
                             matcher = PointerMatcher.mouse(PointerButton.Primary),
                             keyboardModifiers = { !isCtrlPressed && !isMetaPressed && !isShiftPressed },
-                            onDoubleClick = if (node is WorkspaceFolderNode) {
-                                { onToggleExpand(node.file.absolutePath) }
-                            } else {
-                                null
-                            },
                             onClick = {
                                 onSelectFile(node, WorkspaceClickKind.SINGLE)
+                                if (node is WorkspaceFolderNode) onToggleExpand(node.file.absolutePath)
                             },
                         )
                     } else {
@@ -895,6 +932,7 @@ private fun workspaceNodeRow(
                     if (!isRenaming) {
                         // Cmd/Ctrl+Click: toggle this item in/out of the multi-selection.
                         Modifier.onClick(
+                            interactionSource = rowInteractionSource,
                             matcher = PointerMatcher.mouse(PointerButton.Primary),
                             keyboardModifiers = { isCtrlPressed || isMetaPressed },
                             onClick = { onSelectFile(node, WorkspaceClickKind.TOGGLE) },
@@ -907,6 +945,7 @@ private fun workspaceNodeRow(
                     if (!isRenaming) {
                         // Shift+Click: select the range between the last-selected item and this one.
                         Modifier.onClick(
+                            interactionSource = rowInteractionSource,
                             matcher = PointerMatcher.mouse(PointerButton.Primary),
                             keyboardModifiers = { isShiftPressed },
                             onClick = { onSelectFile(node, WorkspaceClickKind.RANGE) },
@@ -918,6 +957,7 @@ private fun workspaceNodeRow(
                 .then(
                     if (!isRenaming) {
                         Modifier.onClick(
+                            interactionSource = rowInteractionSource,
                             matcher = PointerMatcher.mouse(PointerButton.Secondary),
                             onClick = { showContextMenu = true },
                         )
@@ -939,15 +979,7 @@ private fun workspaceNodeRow(
                         if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = null,
                         tint = AppColors.secondaryIconColor(),
-                        modifier = Modifier
-                            .size(14.dp)
-                            .onClick(
-                                matcher = PointerMatcher.mouse(PointerButton.Primary),
-                                onClick = {
-                                    onSelectFile(node, WorkspaceClickKind.SINGLE)
-                                    onToggleExpand(node.file.absolutePath)
-                                },
-                            ),
+                        modifier = Modifier.size(14.dp),
                     )
                     Icon(
                         if (isExpanded) Icons.Default.FolderOpen else Icons.Default.Folder,
@@ -1120,6 +1152,17 @@ private fun workspaceNodeRow(
                         },
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                     )
+                    if (onFindInFolder != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource("agents.search.findInFolder")) },
+                            leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                onFindInFolder(node.file)
+                                showContextMenu = false
+                            },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        )
+                    }
                     if (!isWorkspaceRoot) {
                         HorizontalDivider()
                         DropdownMenuItem(

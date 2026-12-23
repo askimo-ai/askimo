@@ -176,6 +176,14 @@ val manualThirdPartyNotices = listOf(
         licenses = setOf("MIT License"),
         urls = listOf("https://huggingface.co/ggerganov/whisper.cpp"),
     ),
+    // Bundled in the desktop app for Find in Files; version pinned by downloadRipgrep in
+    // desktop/build.gradle.kts (and askimo-app). Dual-licensed: MIT or the Unlicense.
+    ManualThirdPartyNotice(
+        name = "ripgrep (BurntSushi)",
+        version = "16.0.0",
+        licenses = setOf("MIT License", "The Unlicense"),
+        urls = listOf("https://github.com/BurntSushi/ripgrep"),
+    ),
 )
 
 // `compose.desktop.currentOs` resolves only the host's skiko-awt-runtime-<os>-<arch> jar, so the

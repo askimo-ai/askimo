@@ -509,9 +509,9 @@ private fun userMessageBubble(
                                     text = highlightSearchText(
                                         text = message.content,
                                         query = searchQuery,
-                                        highlightColor = Color(0xFFFFD54F), // amber-300 — visible on any bg
+                                        highlightColor = AppColors.searchMatchHighlightColor(),
                                         isActiveResult = isActiveSearchResult,
-                                        activeHighlightColor = Color(0xFFFF8F00), // amber-800 — bold active match
+                                        activeHighlightColor = AppColors.searchActiveMatchHighlightColor(),
                                     ),
                                     modifier = Modifier.padding(Spacing.medium),
                                     style = AppTextStyles.body,
@@ -842,9 +842,9 @@ private fun aiMessageBubble(
                                             text = highlightSearchText(
                                                 text = markdownToPlainText(message.content),
                                                 query = searchQuery,
-                                                highlightColor = Color(0xFFFFD54F),
+                                                highlightColor = AppColors.searchMatchHighlightColor(),
                                                 isActiveResult = isActiveSearchResult,
-                                                activeHighlightColor = Color(0xFFFF8F00),
+                                                activeHighlightColor = AppColors.searchActiveMatchHighlightColor(),
                                             ),
                                             modifier = Modifier.padding(start = Spacing.medium, end = 48.dp, top = Spacing.medium, bottom = Spacing.medium),
                                             style = AppTextStyles.body,

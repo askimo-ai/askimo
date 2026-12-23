@@ -5,7 +5,9 @@
 package io.askimo.ui.agent
 
 import io.askimo.core.config.AppConfig
+import io.askimo.core.search.workspace.TextEdit
 import io.askimo.test.extensions.AskimoTestHome
+import io.askimo.ui.agent.search.openDocumentBuffers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -38,6 +41,34 @@ class AgentWorkspaceDocumentsTest {
             session.dispose()
             scope.cancel()
             Files.deleteIfExists(file)
+        }
+    }
+
+    @Test
+    fun `search reads only loaded editable documents below the workspace`() = runBlocking {
+        AppConfig.updateField("editor.maxEditableFileSizeKb", 1)
+        val root = Files.createTempDirectory("agent-workspace")
+        val inside = root.resolve("src/A.kt")
+        val tooLarge = root.resolve("Big.kt")
+        val outside = Files.createTempFile("agent-document", ".kt")
+        Files.createDirectories(inside.parent)
+        Files.writeString(inside, "val a = 1")
+        Files.writeString(tooLarge, "x".repeat(1_100))
+        Files.writeString(outside, "val b = 2")
+        val paths = listOf(inside, tooLarge, outside).map { it.toString() }
+
+        try {
+            val sessions = paths.map(AgentWorkspaceDocumentSessions::get)
+            withTimeout(5_000) { sessions.forEach { session -> session.state.first { it.isLoaded } } }
+
+            val buffers = openDocumentBuffers(root)
+
+            assertEquals(listOf(inside.toAbsolutePath().normalize().toString()), buffers.map { it.path })
+            assertEquals("val a = 1", buffers.single().text)
+        } finally {
+            paths.forEach(AgentWorkspaceDocumentSessions::remove)
+            root.toFile().deleteRecursively()
+            Files.deleteIfExists(outside)
         }
     }
 
@@ -138,6 +169,38 @@ class AgentWorkspaceDocumentsTest {
             assertEquals("""{"external": true}""", session.state.value.text)
             assertFalse(session.state.value.isDirty)
             assertFalse(session.state.value.hasExternalChanges)
+        } finally {
+            session.dispose()
+            scope.cancel()
+            Files.deleteIfExists(file)
+        }
+    }
+
+    @Test
+    fun `recorded edits chain until the text changes another way`() = runBlocking {
+        val file = Files.createTempFile("agent-document", ".kt")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        Files.writeString(file, "a b")
+        val session = AgentWorkspaceDocumentSession(file.toString(), scope)
+
+        try {
+            session.state.first { it.isLoaded }
+            assertFalse(session.applyRecordedEdit("other", "x b", listOf(TextEdit(0, 1, "x"))), "the text must still be the expected text")
+            assertTrue(session.applyRecordedEdit("a b", "x b", listOf(TextEdit(0, 1, "x"))))
+            assertTrue(session.applyRecordedEdit("x b", "x y", listOf(TextEdit(2, 3, "y"))))
+
+            assertEquals("x y", session.state.value.text)
+            assertEquals(2, session.recordedEditChain("a b", "x y")?.size)
+            assertEquals(1, session.recordedEditChain("x b", "x y")?.size)
+
+            session.updateText("x y z")
+            assertNull(session.recordedEditChain("a b", "x y"), "the editor's own change clears the recorded edits")
+
+            Files.writeString(file, "external")
+            session.checkForExternalChanges()
+            assertTrue(session.state.value.hasExternalChanges)
+            assertFalse(session.applyRecordedEdit("x y z", "x y w", listOf(TextEdit(4, 5, "w"))))
+            assertEquals("x y z", session.state.value.text)
         } finally {
             session.dispose()
             scope.cancel()

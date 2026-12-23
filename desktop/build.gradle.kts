@@ -1,5 +1,14 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.time.Duration
 import java.time.Instant
 import java.time.Year
 import java.time.ZoneOffset
@@ -119,6 +128,207 @@ tasks.named<ProcessResources>("processResources") {
     filteringCharset = "UTF-8"
 }
 
+// ── Bundled ripgrep (Find in Files) ──────────────────────────────────────────
+// Downloads the official ripgrep release archive for the build host only, verifies it against
+// the committed gradle/ripgrep-<version>.sha256, and extracts rg / rg.exe into
+// build/ripgrep/<os>-<arch>/. Compose copies that folder into compose.application.resources.dir
+// for run, createDistributable and package*, where RipgrepLocator looks for it.
+// Keep the version, checksums and this task in sync with askimo-app/desktop/build.gradle.kts.
+val bundledRipgrepVersion = "16.0.0"
+
+abstract class DownloadRipgrep : DefaultTask() {
+    @get:Input
+    abstract val ripgrepVersion: Property<String>
+
+    @get:Input
+    abstract val hostOsName: Property<String>
+
+    @get:Input
+    abstract val hostOsArch: Property<String>
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val checksumFile: RegularFileProperty
+
+    @get:Internal
+    abstract val cacheDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @get:Inject
+    abstract val archiveOps: ArchiveOperations
+
+    @get:Inject
+    abstract val fileOps: FileSystemOperations
+
+    @TaskAction
+    fun download() {
+        val osName = hostOsName.get().lowercase()
+        val osArch = hostOsArch.get().lowercase()
+        val os =
+            when {
+                osName.contains("mac") || osName.contains("darwin") -> "macos"
+                osName.contains("win") -> "windows"
+                osName.contains("linux") -> "linux"
+                else -> null
+            }
+        val arch =
+            when (osArch) {
+                "aarch64", "arm64" -> "arm64"
+                "x86_64", "amd64", "x64" -> "x64"
+                else -> null
+            }
+        val releaseTarget =
+            when ("$os-$arch") {
+                "macos-arm64" -> "aarch64-apple-darwin.tar.gz"
+
+                "macos-x64" -> "x86_64-apple-darwin.tar.gz"
+
+                "windows-x64" -> "x86_64-pc-windows-msvc.zip"
+
+                "windows-arm64" -> "aarch64-pc-windows-msvc.zip"
+
+                "linux-x64" -> "x86_64-unknown-linux-musl.tar.gz"
+
+                "linux-arm64" -> "aarch64-unknown-linux-musl.tar.gz"
+
+                else -> throw GradleException(
+                    "No bundled ripgrep for this build host (os.name=${hostOsName.get()}, os.arch=${hostOsArch.get()}).",
+                )
+            }
+        val version = ripgrepVersion.get()
+        val archiveName = "ripgrep-$version-$releaseTarget"
+        val expectedSha256 =
+            checksumFile
+                .get()
+                .asFile
+                .readLines()
+                .map { it.trim().split(Regex("\\s+"), limit = 2) }
+                .firstOrNull { it.size == 2 && it[1].removePrefix("*") == archiveName }
+                ?.get(0)
+                ?.lowercase()
+                ?: throw GradleException("No SHA-256 for $archiveName in ${checksumFile.get().asFile}")
+
+        val archive = cacheDir.get().file(archiveName).asFile
+        if (archive.isFile && sha256(archive) == expectedSha256) {
+            logger.lifecycle("Using cached $archiveName")
+        } else {
+            val url = "https://github.com/BurntSushi/ripgrep/releases/download/$version/$archiveName"
+            logger.lifecycle("Downloading $url")
+            archive.parentFile.mkdirs()
+            val partial = File(archive.parentFile, "$archiveName.part")
+            fetch(url, partial)
+            val actualSha256 = sha256(partial)
+            if (actualSha256 != expectedSha256) {
+                partial.delete()
+                throw GradleException(
+                    "SHA-256 mismatch for $archiveName: expected $expectedSha256, got $actualSha256. " +
+                        "Refusing to bundle an unverified ripgrep binary.",
+                )
+            }
+            Files.move(
+                partial.toPath(),
+                archive.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        }
+
+        val executable = if (os == "windows") "rg.exe" else "rg"
+        val targetDir = outputDir.get().dir("$os-$arch").asFile
+        fileOps.delete { delete(outputDir.get().asFileTree.files) }
+        fileOps.copy {
+            from(if (archiveName.endsWith(".zip")) archiveOps.zipTree(archive) else archiveOps.tarTree(archive)) {
+                include("*/$executable")
+                eachFile { relativePath = RelativePath(true, executable) }
+                includeEmptyDirs = false
+            }
+            into(targetDir)
+            filePermissions { unix("rwxr-xr-x") }
+        }
+        val extracted = File(targetDir, executable)
+        if (!extracted.isFile) throw GradleException("$executable not found in $archiveName")
+        logger.lifecycle("Bundled ripgrep $version: $extracted")
+    }
+
+    private fun fetch(
+        url: String,
+        destination: File,
+    ) {
+        val client =
+            HttpClient
+                .newBuilder()
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .connectTimeout(Duration.ofSeconds(30))
+                .build()
+        val request =
+            HttpRequest
+                .newBuilder(URI(url))
+                .timeout(Duration.ofMinutes(5))
+                .build()
+        var lastError: Exception? = null
+        repeat(3) { attempt ->
+            try {
+                val response = client.send(request, HttpResponse.BodyHandlers.ofFile(destination.toPath()))
+                if (response.statusCode() == 200) return
+                lastError = IOException("HTTP ${response.statusCode()}")
+            } catch (e: IOException) {
+                lastError = e
+            }
+            if (attempt < 2) Thread.sleep(2_000L * (attempt + 1))
+        }
+        destination.delete()
+        throw GradleException("Failed to download $url: ${lastError?.message}", lastError)
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+}
+
+val downloadRipgrep =
+    tasks.register<DownloadRipgrep>("downloadRipgrep") {
+        group = "build"
+        description = "Downloads and verifies the ripgrep binary bundled for Find in Files on this host."
+        ripgrepVersion.set(bundledRipgrepVersion)
+        hostOsName.set(System.getProperty("os.name"))
+        hostOsArch.set(System.getProperty("os.arch"))
+        checksumFile.set(rootProject.layout.projectDirectory.file("gradle/ripgrep-$bundledRipgrepVersion.sha256"))
+        cacheDir.set(layout.buildDirectory.dir("ripgrep-cache"))
+        outputDir.set(layout.buildDirectory.dir("ripgrep"))
+    }
+
+tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(downloadRipgrep) }
+
+// Compose copies appResourcesRootDir into the app image with File.copyTo, which drops the
+// executable bit (seen with Compose 1.13.0). Restore it on the bundled ripgrep; the package*
+// tasks build installers from this app image, so they inherit the fix.
+tasks
+    .matching { it.name == "createDistributableImpl" || it.name == "createReleaseDistributableImpl" }
+    .configureEach {
+        doLast {
+            outputs.files.forEach { root ->
+                root
+                    .walk()
+                    .filter { it.isFile && it.name == "rg" && it.parentFile.name == "resources" }
+                    .forEach { rg ->
+                        if (!rg.setExecutable(true, false)) throw GradleException("Could not make $rg executable")
+                        logger.lifecycle("Bundled ripgrep is executable: $rg")
+                    }
+            }
+        }
+    }
+
 compose.desktop {
     application {
         mainClass = "io.askimo.desktop.MainKt"
@@ -143,6 +353,9 @@ compose.desktop {
             // Automatically include all Java modules to support dependencies
             // This ensures modules like java.sql, java.naming, etc. are available
             includeAllModules = true
+
+            // <os>-<arch>/rg from downloadRipgrep; ends up in compose.application.resources.dir.
+            appResourcesRootDir.set(downloadRipgrep.flatMap { it.outputDir })
 
             macOS {
                 bundleID = "io.askimo.askimo-personal"
@@ -1851,12 +2064,13 @@ tasks.register("signMacApp") {
                 }
         }
 
-        // 2) Sign loose dylibs under Contents/app (no entitlements needed)
+        // 2) Sign loose dylibs and executables (e.g. the bundled ripgrep under
+        //    Contents/app/resources) under Contents/app — no entitlements needed
         if (appLibDir.exists()) {
-            logger.lifecycle("🔧 Signing loose dylibs under Contents/app...")
+            logger.lifecycle("🔧 Signing loose dylibs and executables under Contents/app...")
             appLibDir
                 .walk()
-                .filter { it.extension == "dylib" && it.isFile }
+                .filter { it.isFile && (it.extension == "dylib" || (it.extension.isEmpty() && isMachOBinary(it))) }
                 .forEach { dylibFile ->
                     execOps.exec {
                         commandLine(

@@ -10,6 +10,7 @@ import io.askimo.core.config.AppConfig
 import io.askimo.core.config.FeatureFlags
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.util.AskimoHome
+import io.askimo.ui.common.AppMode
 import io.askimo.ui.common.theme.ThemeMode
 import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.util.Platform
@@ -22,6 +23,12 @@ import java.awt.MenuShortcut
 import java.awt.Window
 import java.awt.event.KeyEvent
 import java.net.URI
+
+internal val AppMode.newConversationMenuKey: String
+    get() = when (this) {
+        AppMode.CHAT -> "chat.new"
+        AppMode.AGENT -> "menu.new.agent.conversation"
+    }
 
 /**
  * Native menu bar handler that provides OS-specific menu implementations.
@@ -58,6 +65,16 @@ object NativeMenuBar {
         updateResourceCollectionsMenuItem?.invoke(isVisible)
     }
 
+    // Kept across menu rebuilds so a new Edit menu starts with the current state.
+    private var isEditorFindEnabled = false
+    private var editorFindMenuItems: List<MenuItem> = emptyList()
+
+    /** Enables Find and Replace only while the Agent editor shows a file they can search. */
+    fun updateEditorFindMenuItems(enabled: Boolean) {
+        isEditorFindEnabled = enabled
+        editorFindMenuItems.forEach { it.isEnabled = enabled }
+    }
+
     fun setup(
         frameWindowScope: FrameWindowScope,
         onShowAbout: () -> Unit,
@@ -92,16 +109,124 @@ object NativeMenuBar {
         onShowKeyboardShortcuts: () -> Unit = {},
         onNavigateToChat: (() -> Unit)? = null,
         onNavigateToAgents: (() -> Unit)? = null,
+        mode: AppMode = AppMode.CHAT,
+        onFind: () -> Unit = {},
+        onReplace: () -> Unit = {},
+        onFindInFiles: () -> Unit = {},
+        onReplaceInFiles: () -> Unit = {},
+        onGoToFile: () -> Unit = {},
     ) {
         val window = frameWindowScope.window
 
         // Use native AWT menu bar only on macOS to avoid CJK glyph issues on some platforms.
         if (Platform.isMac) {
-            setupAWTMenuBar(window, onShowAbout, onNewChat, onNewProject, onSearchInSessions, onShowSettings, onCheckForUpdates, onToggleFullScreen, onNavigateToDiscover, onToggleSidebar, onInvalidateCaches, onExportBackup, onImportBackup, onShowGettingStarted, onOpenTerminal, onClearPreferences, onClearAccountPreferences, onTogglePlans, onToggleAgents, onToggleProjects, onToggleResourceCollections, isPlansVisible, isAgentsVisible, isProjectsVisible, isResourceCollectionsVisible, isFullScreen, onShowSystemDiagnostics, onNavigateToBookmarks, onSupportAskimo, onShareFeedback, onShowKeyboardShortcuts, onNavigateToChat, onNavigateToAgents)
+            setupAWTMenuBar(
+                window,
+                onShowAbout,
+                onNewChat,
+                onNewProject,
+                onSearchInSessions,
+                onShowSettings,
+                onCheckForUpdates,
+                onToggleFullScreen,
+                onNavigateToDiscover,
+                onToggleSidebar,
+                onInvalidateCaches,
+                onExportBackup,
+                onImportBackup,
+                onShowGettingStarted,
+                onOpenTerminal,
+                onClearPreferences,
+                onClearAccountPreferences,
+                onTogglePlans,
+                onToggleAgents,
+                onToggleProjects,
+                onToggleResourceCollections,
+                isPlansVisible,
+                isAgentsVisible,
+                isProjectsVisible,
+                isResourceCollectionsVisible,
+                isFullScreen,
+                onShowSystemDiagnostics,
+                onNavigateToBookmarks,
+                onSupportAskimo,
+                onShareFeedback,
+                onShowKeyboardShortcuts,
+                onNavigateToChat,
+                onNavigateToAgents,
+                mode,
+                onFind,
+                onReplace,
+                onFindInFiles,
+                onReplaceInFiles,
+                onGoToFile,
+            )
 
             // Register About handler in the macOS application menu.
             setupMacAboutHandler(onShowAbout)
         }
+    }
+
+    /**
+     * Edit menu. It only holds Agent items for now, so it is omitted (null) in Chat mode.
+     * Cut/Copy/Paste will later go here for both modes, with the Agent items still mode-gated.
+     */
+    private fun buildEditMenu(
+        mode: AppMode,
+        onFind: () -> Unit,
+        onReplace: () -> Unit,
+        onFindInFiles: () -> Unit,
+        onReplaceInFiles: () -> Unit,
+        onGoToFile: () -> Unit,
+    ): Menu? {
+        val editMenu = Menu(menuLabel("menu.edit"))
+        editorFindMenuItems = emptyList()
+
+        if (mode == AppMode.AGENT) {
+            val findItem = MenuItem(
+                menuLabel("menu.find"),
+                MenuShortcut(KeyEvent.VK_F), // Cmd+F
+            )
+            findItem.addActionListener { onFind() }
+            editMenu.add(findItem)
+
+            val replaceItem = MenuItem(
+                menuLabel("menu.replace"),
+                MenuShortcut(KeyEvent.VK_R), // Cmd+R
+            )
+            replaceItem.addActionListener { onReplace() }
+            editMenu.add(replaceItem)
+
+            editorFindMenuItems = listOf(findItem, replaceItem)
+            updateEditorFindMenuItems(isEditorFindEnabled)
+
+            editMenu.addSeparator()
+
+            val findInFilesItem = MenuItem(
+                menuLabel("menu.find.in.files"),
+                MenuShortcut(KeyEvent.VK_F, true), // Shift+Cmd+F
+            )
+            findInFilesItem.addActionListener { onFindInFiles() }
+            editMenu.add(findInFilesItem)
+
+            val replaceInFilesItem = MenuItem(
+                menuLabel("menu.replace.in.files"),
+                MenuShortcut(KeyEvent.VK_R, true), // Shift+Cmd+R
+            )
+            replaceInFilesItem.addActionListener { onReplaceInFiles() }
+            editMenu.add(replaceInFilesItem)
+
+            editMenu.addSeparator()
+
+            val goToFileItem = MenuItem(
+                menuLabel("menu.go.to.file"),
+                MenuShortcut(KeyEvent.VK_O), // Cmd+O
+            )
+            goToFileItem.addActionListener { onGoToFile() }
+            editMenu.add(goToFileItem)
+        }
+
+        return editMenu.takeIf { it.itemCount > 0 }
     }
 
     private fun setupMacAboutHandler(onShowAbout: () -> Unit) {
@@ -152,6 +277,12 @@ object NativeMenuBar {
         onShowKeyboardShortcuts: () -> Unit,
         onNavigateToChat: (() -> Unit)?,
         onNavigateToAgents: (() -> Unit)?,
+        mode: AppMode,
+        onFind: () -> Unit,
+        onReplace: () -> Unit,
+        onFindInFiles: () -> Unit,
+        onReplaceInFiles: () -> Unit,
+        onGoToFile: () -> Unit,
     ) {
         if (window is Frame) {
             val menuBar = MenuBar()
@@ -159,7 +290,7 @@ object NativeMenuBar {
             val fileMenu = Menu(menuLabel("menu.file"))
 
             val newChatItem = MenuItem(
-                menuLabel("chat.new"),
+                menuLabel(mode.newConversationMenuKey),
                 MenuShortcut(KeyEvent.VK_N),
             )
             newChatItem.addActionListener {
@@ -167,27 +298,30 @@ object NativeMenuBar {
             }
             fileMenu.add(newChatItem)
 
-            val newProjectItem = MenuItem(
-                menuLabel("menu.new.project"),
-                MenuShortcut(KeyEvent.VK_N, true), // Shift+Ctrl+N (or Shift+Cmd+N on Mac)
-            )
-            newProjectItem.addActionListener {
-                onNewProject()
+            if (mode == AppMode.CHAT) {
+                val newProjectItem = MenuItem(
+                    menuLabel("menu.new.project"),
+                    MenuShortcut(KeyEvent.VK_N, true), // Shift+Ctrl+N (or Shift+Cmd+N on Mac)
+                )
+                newProjectItem.addActionListener {
+                    onNewProject()
+                }
+                fileMenu.add(newProjectItem)
             }
-            fileMenu.add(newProjectItem)
 
             fileMenu.addSeparator()
 
-            val searchSessionsItem = MenuItem(
-                menuLabel("menu.search.sessions"),
-                MenuShortcut(KeyEvent.VK_F, true), // Shift+Ctrl+F (or Shift+Cmd+F on Mac)
-            )
-            searchSessionsItem.addActionListener {
-                onSearchInSessions()
+            if (mode == AppMode.CHAT) {
+                val searchSessionsItem = MenuItem(
+                    menuLabel("menu.search.sessions"),
+                    MenuShortcut(KeyEvent.VK_F, true), // Shift+Ctrl+F (or Shift+Cmd+F on Mac)
+                )
+                searchSessionsItem.addActionListener {
+                    onSearchInSessions()
+                }
+                fileMenu.add(searchSessionsItem)
+                fileMenu.addSeparator()
             }
-            fileMenu.add(searchSessionsItem)
-
-            fileMenu.addSeparator()
 
             val exportBackupItem = MenuItem(
                 menuLabel("menu.export.backup"),
@@ -237,6 +371,8 @@ object NativeMenuBar {
             fileMenu.add(settingsItem)
 
             menuBar.add(fileMenu)
+
+            buildEditMenu(mode, onFind, onReplace, onFindInFiles, onReplaceInFiles, onGoToFile)?.let(menuBar::add)
 
             val viewMenu = Menu(menuLabel("menu.view"))
 
@@ -366,7 +502,6 @@ object NativeMenuBar {
                 } else {
                     menuLabel("menu.view.fullscreen")
                 },
-                MenuShortcut(KeyEvent.VK_F, true), // Ctrl+Cmd+F on Mac, Ctrl+F on others
             )
             fullScreenItem.addActionListener {
                 onToggleFullScreen()
