@@ -204,7 +204,6 @@ internal fun agentWorkspaceSwitcher(
                                 addWorkspaceDialogTitle,
                                 style = AppTextStyles.caption,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }

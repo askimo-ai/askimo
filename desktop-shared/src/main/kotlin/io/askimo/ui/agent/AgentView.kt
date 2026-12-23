@@ -206,6 +206,9 @@ fun agentsView(
         var isQuickFileOpenVisible by remember(currentWorkspace.path) { mutableStateOf(false) }
         var attachments by remember(currentWorkspace.path) { mutableStateOf(AgentAttachmentSet(workDir)) }
         var excludedActiveFilePath by remember(currentWorkspace.path) { mutableStateOf<String?>(null) }
+        LaunchedEffect(tabs.activePath) {
+            excludedActiveFilePath = null
+        }
         var attachmentSearchRequestKey by remember(currentWorkspace.path) { mutableIntStateOf(0) }
         var focusAgentInputRequestKey by remember { mutableIntStateOf(0) }
         var revealOpenFileRequestKey by remember(currentWorkspace.path) { mutableIntStateOf(0) }

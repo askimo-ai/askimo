@@ -114,6 +114,29 @@ internal data class AgentAttachmentContext(
             return if (attachments.items.any { it.key == ranged.key }) file else ranged
         }
 
+    val isActiveAttachmentPinned: Boolean
+        get() = activeAttachment?.let { active -> attachments.items.any { it.key == active.key } } == true
+
+    val canPinActiveAttachment: Boolean
+        get() = isActiveAttachmentPinned || !attachments.isFull
+
+    fun pinActiveAttachment() {
+        val active = activeAttachment ?: return
+        if (canPinActiveAttachment) {
+            onAttachmentsChange(attachments.addSelection(active))
+        }
+    }
+
+    /** Keeps whole-file attachments for [files]; picking the excluded active file includes it again. */
+    fun pinFiles(files: List<File>) {
+        if (files.isEmpty()) return
+        onAttachmentsChange(attachments.addAll(files))
+        val activePath = activeFilePath?.let { File(it).absoluteFile.normalize().path }
+        if (!isActiveFileSelected && files.any { it.absoluteFile.normalize().path == activePath }) {
+            onResetActiveFileSelection()
+        }
+    }
+
     /**
      * Attachments other than the active-file chip. A pinned whole file remains separate while the active chip is a
      * live selection, so both can be included.

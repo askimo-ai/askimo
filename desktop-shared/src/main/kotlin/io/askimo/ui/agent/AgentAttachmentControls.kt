@@ -6,7 +6,6 @@ package io.askimo.ui.agent
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,11 +20,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckBox
-import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenuItem
@@ -417,10 +415,13 @@ private fun attachSearchMessage(message: String) {
 internal fun agentAttachmentChips(
     attachments: List<AgentAttachment>,
     activeAttachment: AgentAttachment?,
+    isActiveAttachmentPinned: Boolean,
     isActiveAttachmentSelected: Boolean,
+    canPinActiveAttachment: Boolean,
     enabled: Boolean,
     onRemove: (AgentAttachment) -> Unit,
     onToggleActiveAttachment: () -> Unit,
+    onPinActiveAttachment: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     FlowRow(
@@ -429,42 +430,70 @@ internal fun agentAttachmentChips(
         verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
     ) {
         if (activeAttachment != null) {
-            val isSelected = isActiveAttachmentSelected
             themedTooltip(text = activeAttachment.displayPath) {
                 Surface(
                     shape = MaterialTheme.shapes.small,
                     color = AppColors.surfaceColor(AppColors.Elevation.RECESSED),
                     border = BorderStroke(1.dp, AppColors.codeBlockBorderColor()),
-                    modifier = Modifier
-                        .clickable(enabled = enabled, onClick = onToggleActiveAttachment)
-                        .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default),
                 ) {
                     Row(
                         modifier = Modifier
-                            .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall)
-                            .alpha(if (isSelected) 1f else 0.45f),
+                            .padding(start = Spacing.small, end = Spacing.micro)
+                            .alpha(if (isActiveAttachmentSelected || isActiveAttachmentPinned) 1f else 0.45f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                     ) {
-                        Icon(
-                            imageVector = if (isSelected) {
-                                Icons.Default.CheckBox
-                            } else {
-                                Icons.Default.CheckBoxOutlineBlank
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = if (isSelected) MaterialTheme.colorScheme.primary else AppColors.secondaryIconColor(),
-                        )
                         fileTypeIcon(fileName = activeAttachment.fileName, size = 14.dp)
                         Text(
                             text = activeAttachment.displayName,
                             style = AppTextStyles.caption,
-                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else AppTextStyles.secondaryContent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.widthIn(max = 220.dp),
                         )
+                        if (isActiveAttachmentPinned) {
+                            IconButton(
+                                onClick = { onRemove(activeAttachment) },
+                                enabled = enabled,
+                                modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource("agents.attach.unpin.active"),
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        } else {
+                            themedTooltip(text = stringResource("agents.attach.keep.active")) {
+                                IconButton(
+                                    onClick = onPinActiveAttachment,
+                                    enabled = enabled && canPinActiveAttachment,
+                                    modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = stringResource("agents.attach.keep.active"),
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                            themedTooltip(text = stringResource("agents.attach.exclude.active")) {
+                                IconButton(
+                                    onClick = onToggleActiveAttachment,
+                                    enabled = enabled,
+                                    modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = stringResource("agents.attach.exclude.active"),
+                                        modifier = Modifier.size(14.dp),
+                                        tint = AppColors.secondaryIconColor(),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

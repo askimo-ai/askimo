@@ -79,6 +79,9 @@ import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
@@ -200,6 +203,8 @@ internal fun workspaceFilesPanel(
     // ── Multi-selection state ─────────────────────────────────────────────────
     val selectedPaths = remember(workDir) { mutableStateMapOf<String, Boolean>() }
     var lastSelectedPath by remember(workDir) { mutableStateOf<String?>(null) }
+    var selectedFolderPath by remember(workDir) { mutableStateOf<String?>(null) }
+    LaunchedEffect(openFilePath) { selectedFolderPath = null }
     val selectedCount = selectedPaths.values.count { it }
 
     LaunchedEffect(workDir, refreshKey, internalRefreshKey) {
@@ -219,6 +224,7 @@ internal fun workspaceFilesPanel(
         stalePaths.forEach { selectedPaths.remove(it) }
         lastSelectedPath?.let { path -> if (!File(path).exists()) lastSelectedPath = null }
         selectedFile?.let { file -> if (!file.exists()) selectedFile = null }
+        selectedFolderPath?.let { path -> if (!File(path).isDirectory) selectedFolderPath = null }
     }
 
     // ── Auto-refresh on filesystem changes (e.g. agent writing files) ─────────
@@ -276,6 +282,7 @@ internal fun workspaceFilesPanel(
             val dest = File(node.file.parentFile, trimmed)
             if (node.file.renameTo(dest)) {
                 if (selectedFile?.absolutePath == node.file.absolutePath) selectedFile = dest
+                if (selectedFolderPath == node.file.absolutePath) selectedFolderPath = dest.absolutePath
                 onFileRenamed?.invoke(node.file, dest)
             }
         }
@@ -293,6 +300,11 @@ internal fun workspaceFilesPanel(
                 selectedFile?.absolutePath?.startsWith(node.file.absolutePath + File.separator) == true
             ) {
                 selectedFile = null
+            }
+            if (selectedFolderPath == node.file.absolutePath ||
+                selectedFolderPath?.startsWith(node.file.absolutePath + File.separator) == true
+            ) {
+                selectedFolderPath = null
             }
             val deleted = node.file.deleteRecursively()
             if (deleted) onFileDeleted?.invoke(node.file)
@@ -714,11 +726,13 @@ internal fun workspaceFilesPanel(
                                     depth = item.depth,
                                     isExpanded = expandedPaths[path] ?: false,
                                     isWorkspaceRoot = item.node == rootNode,
-                                    isSelected = (
-                                        openFilePath?.let { File(it).absoluteFile.normalize().path }
-                                            ?: selectedFile?.absolutePath
-                                        ) == File(path).absoluteFile.normalize().path &&
-                                        item.node is WorkspaceFileNode,
+                                    isSelected = if (selectedFolderPath != null) {
+                                        selectedFolderPath == path
+                                    } else {
+                                        item.node is WorkspaceFileNode &&
+                                            (openFilePath?.let { File(it).absoluteFile.normalize().path } ?: selectedFile?.absolutePath) ==
+                                            File(path).absoluteFile.normalize().path
+                                    },
                                     isMultiSelected = selectedPaths[path] == true,
                                     selectedCount = selectedCount,
                                     isRenaming = renamingPath == path,
@@ -726,6 +740,9 @@ internal fun workspaceFilesPanel(
                                     onRenameTextChange = { renameText = it },
                                     onToggleExpand = ::toggleExpand,
                                     onSelectFile = { node, kind ->
+                                        if (kind == WorkspaceClickKind.SINGLE) {
+                                            selectedFolderPath = node.file.absolutePath.takeIf { node is WorkspaceFolderNode }
+                                        }
                                         handleWorkspaceClick(
                                             node = node,
                                             kind = kind,
@@ -909,7 +926,9 @@ private fun workspaceNodeRow(
                     },
                 )
                 .padding(start = (depth * 14 + 8).dp, top = Spacing.micro, bottom = Spacing.micro, end = Spacing.small)
-                .pointerHoverIcon(PointerIcon.Hand),
+                .pointerHoverIcon(PointerIcon.Hand)
+                .semantics { selected = isSelected || isMultiSelected }
+                .testTag("workspace-node:${node.file.absolutePath}"),
 
             horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
             verticalAlignment = Alignment.CenterVertically,
@@ -920,7 +939,15 @@ private fun workspaceNodeRow(
                         if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = null,
                         tint = AppColors.secondaryIconColor(),
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier
+                            .size(14.dp)
+                            .onClick(
+                                matcher = PointerMatcher.mouse(PointerButton.Primary),
+                                onClick = {
+                                    onSelectFile(node, WorkspaceClickKind.SINGLE)
+                                    onToggleExpand(node.file.absolutePath)
+                                },
+                            ),
                     )
                     Icon(
                         if (isExpanded) Icons.Default.FolderOpen else Icons.Default.Folder,
