@@ -9,6 +9,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
+import io.askimo.core.search.workspace.TextEdit
 import io.askimo.ui.common.ui.CodeHighlighter
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -167,5 +168,34 @@ class AgentCodeEditorTest {
         addStyle(keywordStyle, 0, 3)
         addStyle(identifierStyle, 4, 8)
         addStyle(numberStyle, 11, 12)
+    }
+
+    @Test
+    fun `each replace made outside the editor is one undo step and the caret moves with the text`() {
+        val original = "val needle = needle + 1"
+        val replaced = "val pin = pin + 1"
+        val edited = "val pin = pin + 2"
+        val replace = AgentRecordedEdit(original, replaced, listOf(TextEdit(4, 10, "pin"), TextEdit(13, 19, "pin")))
+        val second = AgentRecordedEdit(replaced, edited, listOf(TextEdit(16, 17, "2")))
+
+        val (history, selection) = recordEditsInHistory(listOf(replace, second), TextRange(22), emptyList(), limit = 10, maxChars = 1_000)
+
+        assertEquals(TextRange(16), selection)
+        assertEquals(listOf(EditorHistoryEntry(original, TextRange(22)), EditorHistoryEntry(replaced, TextRange(16))), history)
+        val undone = undoEditorHistory(EditorHistoryEntry(edited, selection), history, emptyList(), limit = 10, maxChars = 1_000)
+        assertEquals(replaced, undone?.value?.text)
+        val undoneTwice = undoEditorHistory(undone!!.value, undone.undoHistory, undone.redoHistory, limit = 10, maxChars = 1_000)
+        assertEquals(EditorHistoryEntry(original, TextRange(22)), undoneTwice?.value)
+    }
+
+    @Test
+    fun `an offset inside a replaced range stays within the replacement`() {
+        val edits = listOf(TextEdit(4, 10, "pin"))
+
+        assertEquals(4, mapOffsetThroughEdits(4, edits))
+        assertEquals(6, mapOffsetThroughEdits(6, edits))
+        assertEquals(7, mapOffsetThroughEdits(9, edits))
+        assertEquals(7, mapOffsetThroughEdits(10, edits))
+        assertEquals(11, mapOffsetThroughEdits(14, edits))
     }
 }

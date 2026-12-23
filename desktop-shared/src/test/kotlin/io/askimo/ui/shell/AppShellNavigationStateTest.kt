@@ -4,9 +4,11 @@
  */
 package io.askimo.ui.shell
 
+import io.askimo.ui.agent.AgentShellCommand
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class AppShellNavigationStateTest {
@@ -44,5 +46,21 @@ class AppShellNavigationStateTest {
         assertEquals(2, state.agentNewConversationRequestKey)
         assertTrue(state.consumeNewAgentConversationRequest(2))
         assertFalse(state.consumeNewAgentConversationRequest(2))
+    }
+
+    @Test
+    fun `Agent command requests are consumed once and repeated commands are delivered again`() {
+        val state = AppShellNavigationState()
+
+        state.requestAgentCommand(AgentShellCommand.GO_TO_FILE)
+        val first = assertNotNull(state.agentCommandRequest)
+        assertTrue(state.consumeAgentCommandRequest(first))
+        // Agent view remounting with the same request must not run it again.
+        assertFalse(state.consumeAgentCommandRequest(first))
+
+        state.requestAgentCommand(AgentShellCommand.GO_TO_FILE)
+        val second = assertNotNull(state.agentCommandRequest)
+        assertEquals(AgentShellCommand.GO_TO_FILE, second.command)
+        assertTrue(state.consumeAgentCommandRequest(second))
     }
 }

@@ -2,7 +2,7 @@ Askimo — Third-Party Software Notices
 This file lists every third-party dependency bundled in Askimo's distributed artifacts (CLI, desktop app) across all modules, deduplicated, along with its license.
 ================================================================================
 
-Total unique dependencies: 325
+Total unique dependencies: 326
 
 * androidx.annotation:annotation-jvm:1.11.0
   URL: https://developer.android.com/jetpack/androidx/releases/annotation#1.11.0
@@ -1266,6 +1266,10 @@ Total unique dependencies: 325
 * org.yaml:snakeyaml:2.5
   URL: https://bitbucket.org/snakeyaml/snakeyaml
   License(s): Apache License, Version 2.0
+
+* ripgrep (BurntSushi):16.0.0
+  URL: https://github.com/BurntSushi/ripgrep
+  License(s): MIT License OR The Unlicense
 
 * whisper.cpp (ggerganov):unpinned
   URL: https://github.com/ggerganov/whisper.cpp

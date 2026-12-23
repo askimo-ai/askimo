@@ -10,6 +10,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import io.askimo.core.i18n.LocalizationManager
+import io.askimo.ui.common.AppMode
 
 /**
  * Centralized keyboard shortcut manager for the Askimo Desktop application.
@@ -26,6 +27,7 @@ object KeyMapManager {
     enum class AppShortcut(
         val descriptionKey: String,
         val key: Key,
+        val modes: Set<AppMode> = AppMode.entries.toSet(),
         val requiresPrimaryModifier: Boolean = false,
         val requiresShift: Boolean = false,
         val requiresAlt: Boolean = false,
@@ -34,7 +36,35 @@ object KeyMapManager {
         // Global shortcuts
         NEW_CHAT("shortcut.new.chat", Key.N, requiresPrimaryModifier = true),
         SEARCH_IN_CHAT("shortcut.search.in.chat", Key.F, requiresPrimaryModifier = true),
-        GLOBAL_SEARCH("shortcut.global.search", Key.F, requiresPrimaryModifier = true, requiresShift = true),
+        GLOBAL_SEARCH(
+            "shortcut.global.search",
+            Key.F,
+            modes = setOf(AppMode.CHAT),
+            requiresPrimaryModifier = true,
+            requiresShift = true,
+        ),
+        FIND_IN_FILES(
+            "shortcut.find.in.files",
+            Key.F,
+            modes = setOf(AppMode.AGENT),
+            requiresPrimaryModifier = true,
+            requiresShift = true,
+        ),
+        REPLACE_IN_FILES(
+            "shortcut.replace.in.files",
+            Key.R,
+            modes = setOf(AppMode.AGENT),
+            requiresPrimaryModifier = true,
+            requiresShift = true,
+        ),
+
+        // Handled only by the focused Agent editor, so Ctrl+R still reaches the terminal's reverse search.
+        REPLACE_IN_EDITOR(
+            "shortcut.replace.in.editor",
+            Key.R,
+            modes = setOf(AppMode.AGENT),
+            requiresPrimaryModifier = true,
+        ),
         QUICK_OPEN_SESSION("shortcut.quick.open.session", Key.K, requiresPrimaryModifier = true),
         TOGGLE_CHAT_HISTORY("shortcut.toggle.chat.history", Key.H, requiresPrimaryModifier = true),
         OPEN_SETTINGS("shortcut.open.settings", Key.Comma, requiresPrimaryModifier = true),
@@ -55,7 +85,13 @@ object KeyMapManager {
         NAVIGATE_TO_BOOKMARKS("shortcut.navigate.to.bookmarks", Key.B, requiresPrimaryModifier = true, requiresShift = true),
 
         // Project shortcuts
-        CREATE_PROJECT("shortcut.create.project", Key.N, requiresPrimaryModifier = true, requiresShift = true),
+        CREATE_PROJECT(
+            "shortcut.create.project",
+            Key.N,
+            modes = setOf(AppMode.CHAT),
+            requiresPrimaryModifier = true,
+            requiresShift = true,
+        ),
 
         // Terminal shortcuts
         NEW_TERMINAL("shortcut.new.terminal", Key.T, requiresPrimaryModifier = true, requiresShift = true),
@@ -132,9 +168,12 @@ object KeyMapManager {
     /**
      * Handles a key event and returns the matching shortcut, if any
      */
-    fun handleKeyEvent(keyEvent: KeyEvent): AppShortcut? {
+    fun handleKeyEvent(keyEvent: KeyEvent, mode: AppMode? = null): AppShortcut? {
         if (keyEvent.type != KeyEventType.KeyDown) return null
-        return AppShortcut.entries.firstOrNull { it.matches(keyEvent) }
+        val activeMode = mode ?: AppMode.CHAT
+        return AppShortcut.entries.firstOrNull {
+            activeMode in it.modes && it.matches(keyEvent)
+        }
     }
 
     /**
@@ -185,6 +224,9 @@ object KeyMapManager {
             AppShortcut.FOCUS_MESSAGE_LIST,
         ),
         LocalizationManager.getString("shortcut.category.agent") to listOf(
+            AppShortcut.FIND_IN_FILES,
+            AppShortcut.REPLACE_IN_FILES,
+            AppShortcut.REPLACE_IN_EDITOR,
             AppShortcut.NEXT_AGENT_TAB,
             AppShortcut.PREVIOUS_AGENT_TAB,
             AppShortcut.CLOSE_AGENT_TAB,

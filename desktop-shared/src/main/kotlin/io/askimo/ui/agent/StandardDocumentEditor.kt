@@ -23,7 +23,7 @@ internal object StandardDocumentEditor : AgentDocumentEditor {
             path = context.path,
             displayName = context.displayName,
             session = context.session,
-            openSearchRequestId = context.searchRequestId,
+            openSearchRequest = context.searchRequest,
             onSearchRequestHandled = context.onSearchRequestHandled,
             onCursorChange = context.onCursorChange,
             onAddSelectionToAgent = context.onAddSelectionToAgent,
@@ -40,6 +40,8 @@ internal object StandardDocumentEditor : AgentDocumentEditor {
             onRevertToHead = context.onRevertToHead,
             onAddDiffToAgent = context.onAddDiffToAgent,
             canAddDiffToAgent = context.canAddDiffToAgent,
+            revealRequest = context.revealRequest,
+            onRevealHandled = context.onRevealHandled,
             modifier = modifier,
         )
     }

@@ -21,6 +21,8 @@ import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.rememberWindowState
 import io.askimo.core.chat.dto.ChatMessageDTO
 import io.askimo.core.chat.dto.FileAttachmentDTO
+import io.askimo.ui.agent.AgentShellCommand
+import io.askimo.ui.agent.AgentShellCommandRequest
 import io.askimo.ui.common.theme.BackgroundImage
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.LayoutDensity
@@ -80,6 +82,28 @@ class AppShellNavigationState {
         if (requestKey <= lastHandledAgentConversationRequestKey) return false
         lastHandledAgentConversationRequestKey = requestKey
         return true
+    }
+
+    var agentCommandRequest by mutableStateOf<AgentShellCommandRequest?>(null)
+        private set
+    private var lastHandledAgentCommandRequestId = 0
+
+    fun requestAgentCommand(command: AgentShellCommand) {
+        agentCommandRequest = AgentShellCommandRequest(id = (agentCommandRequest?.id ?: 0) + 1, command = command)
+    }
+
+    fun consumeAgentCommandRequest(request: AgentShellCommandRequest): Boolean {
+        if (request.id <= lastHandledAgentCommandRequestId) return false
+        lastHandledAgentCommandRequestId = request.id
+        return true
+    }
+
+    /** Whether the Agent editor shows a file that Edit > Find and Replace can search. */
+    var isAgentEditorFindAvailable by mutableStateOf(false)
+        private set
+
+    fun updateAgentEditorFindAvailability(available: Boolean) {
+        isAgentEditorFindAvailable = available
     }
 }
 

@@ -1011,6 +1011,36 @@ data class GitStatusConfig(
     }
 }
 
+/**
+ * Find in Files for the Agents workspace. Lives under the `workspace_search:` key in askimo.yml.
+ *
+ * Both caps count individual matches, not lines. The searchable file size is the editor's
+ * [EditorConfig.maxEditableFileSizeKb], so every result can be opened and replaced.
+ * [maxConcurrentScans] and [regexTimeoutMillisPerFile] apply only to the JVM fallback used
+ * when the bundled ripgrep cannot start.
+ */
+data class WorkspaceSearchConfig(
+    val maxResults: Int = 20_000,
+    val maxMatchesPerFile: Int = 1_000,
+    val debounceMillis: Int = 300,
+    val extraExcludeGlobs: List<String> = emptyList(),
+    val maxConcurrentScans: Int = 4,
+    val regexTimeoutMillisPerFile: Int = 2_000,
+) {
+    companion object {
+        const val MIN_RESULTS = 1
+        const val MAX_RESULTS = 100_000
+        const val MIN_MATCHES_PER_FILE = 1
+        const val MAX_MATCHES_PER_FILE = 100_000
+        const val MIN_DEBOUNCE_MILLIS = 0
+        const val MAX_DEBOUNCE_MILLIS = 5_000
+        const val MIN_CONCURRENT_SCANS = 1
+        const val MAX_CONCURRENT_SCANS = 16
+        const val MIN_REGEX_TIMEOUT_MILLIS = 100
+        const val MAX_REGEX_TIMEOUT_MILLIS = 60_000
+    }
+}
+
 data class AppConfigData(
     val embedding: EmbeddingConfig = EmbeddingConfig(),
     val retry: RetryConfig = RetryConfig(),
@@ -1030,6 +1060,7 @@ data class AppConfigData(
     val suggestions: SuggestionsConfig = SuggestionsConfig(),
     val editor: EditorConfig = EditorConfig(),
     val gitStatus: GitStatusConfig = GitStatusConfig(),
+    val workspaceSearch: WorkspaceSearchConfig = WorkspaceSearchConfig(),
     val context: AppContextParams = AppContextParams.noOp(),
     val currentLocale: String? = null,
 )
@@ -1050,6 +1081,9 @@ object AppConfig {
 
     /** Git status decorations in the workspace file tree. See [GitStatusConfig]. */
     val gitStatus: GitStatusConfig get() = delegate.gitStatus
+
+    /** Find in Files in the Agents workspace. See [WorkspaceSearchConfig]. */
+    val workspaceSearch: WorkspaceSearchConfig get() = delegate.workspaceSearch
 
     /**
      * Raw web search configuration **without** keychain lookup.
@@ -1361,6 +1395,14 @@ object AppConfig {
           max_concurrent_processes: 2
           command_timeout_millis: 5000
 
+        workspace_search:
+          max_results: 20000
+          max_matches_per_file: 1000
+          debounce_millis: 300
+          extra_exclude_globs: []
+          max_concurrent_scans: 4
+          regex_timeout_millis_per_file: 2000
+
         context:
           current_instance_id: ""
           provider_instances: []
@@ -1402,6 +1444,7 @@ object AppConfig {
                     memory = normalizeMemoryConfig(loaded.memory),
                     editor = normalizeEditorConfig(loaded.editor),
                     gitStatus = normalizeGitStatusConfig(loaded.gitStatus),
+                    workspaceSearch = normalizeWorkspaceSearchConfig(loaded.workspaceSearch),
                 )
 
                 if (migratedProviders || migratedLocalLlm || migratedVoice) {
@@ -1779,6 +1822,8 @@ object AppConfig {
                 "editor" -> current.copy(editor = updateEditorField(current.editor, field, value))
 
                 "gitStatus" -> current.copy(gitStatus = updateGitStatusField(current.gitStatus, field, value))
+
+                "workspaceSearch" -> current.copy(workspaceSearch = updateWorkspaceSearchField(current.workspaceSearch, field, value))
 
                 else -> {
                     log.error("Unknown config section: $section", null)
@@ -2427,5 +2472,49 @@ object AppConfig {
             log.error("Unknown gitStatus field: $field", null)
             config
         }
+    }
+
+    private fun normalizeWorkspaceSearchConfig(config: WorkspaceSearchConfig): WorkspaceSearchConfig = config.copy(
+        maxResults = config.maxResults.coerceIn(WorkspaceSearchConfig.MIN_RESULTS, WorkspaceSearchConfig.MAX_RESULTS),
+        maxMatchesPerFile = config.maxMatchesPerFile.coerceIn(
+            WorkspaceSearchConfig.MIN_MATCHES_PER_FILE,
+            WorkspaceSearchConfig.MAX_MATCHES_PER_FILE,
+        ),
+        debounceMillis = config.debounceMillis.coerceIn(
+            WorkspaceSearchConfig.MIN_DEBOUNCE_MILLIS,
+            WorkspaceSearchConfig.MAX_DEBOUNCE_MILLIS,
+        ),
+        extraExcludeGlobs = config.extraExcludeGlobs.map(String::trim).filter(String::isNotEmpty),
+        maxConcurrentScans = config.maxConcurrentScans.coerceIn(
+            WorkspaceSearchConfig.MIN_CONCURRENT_SCANS,
+            WorkspaceSearchConfig.MAX_CONCURRENT_SCANS,
+        ),
+        regexTimeoutMillisPerFile = config.regexTimeoutMillisPerFile.coerceIn(
+            WorkspaceSearchConfig.MIN_REGEX_TIMEOUT_MILLIS,
+            WorkspaceSearchConfig.MAX_REGEX_TIMEOUT_MILLIS,
+        ),
+    )
+
+    /** Updates a single [WorkspaceSearchConfig] field by name; unknown fields are ignored. */
+    private fun updateWorkspaceSearchField(config: WorkspaceSearchConfig, field: String, value: Any): WorkspaceSearchConfig {
+        val updated = when (field) {
+            "maxResults" -> config.copy(maxResults = (value as Number).toInt())
+
+            "maxMatchesPerFile" -> config.copy(maxMatchesPerFile = (value as Number).toInt())
+
+            "debounceMillis" -> config.copy(debounceMillis = (value as Number).toInt())
+
+            "extraExcludeGlobs" -> config.copy(extraExcludeGlobs = (value as List<*>).map { it.toString() })
+
+            "maxConcurrentScans" -> config.copy(maxConcurrentScans = (value as Number).toInt())
+
+            "regexTimeoutMillisPerFile" -> config.copy(regexTimeoutMillisPerFile = (value as Number).toInt())
+
+            else -> {
+                log.error("Unknown workspaceSearch field: $field", null)
+                return config
+            }
+        }
+        return normalizeWorkspaceSearchConfig(updated)
     }
 }

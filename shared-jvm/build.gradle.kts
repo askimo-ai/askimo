@@ -101,6 +101,10 @@ tasks.test {
 
     // Enable Vector API for better JVector performance
     jvmArgs("--add-modules", "jdk.incubator.vector")
+
+    // Find in Files tests that run ripgrep need a binary: -Paskimo.search.rg=<path> or ASKIMO_SEARCH_RG.
+    val ripgrep = providers.gradleProperty("askimo.search.rg").orElse(providers.environmentVariable("ASKIMO_SEARCH_RG")).orNull
+    if (ripgrep != null) systemProperty("askimo.search.rg", ripgrep)
 }
 kotlin {
     jvmToolchain((property("jvmVersion") as String).toInt())
