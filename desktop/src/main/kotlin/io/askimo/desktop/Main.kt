@@ -1425,6 +1425,9 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                             appShellNavigationState.collapseAgentSidebar()
                                                             currentView = View.AGENTS
                                                         },
+                                                        onNavigateToDiscover = {
+                                                            currentView = View.DISCOVER
+                                                        },
                                                         externalNewConversationRequestKey =
                                                         appShellNavigationState.agentNewConversationRequestKey,
                                                         consumeExternalNewConversationRequest =
@@ -2372,6 +2375,7 @@ fun mainContent(
     onNavigateToProjects: () -> Unit = {},
     onNavigateToPlans: () -> Unit = {},
     onNavigateToSkills: () -> Unit = {},
+    onNavigateToDiscover: () -> Unit = {},
     externalNewConversationRequestKey: Int = 0,
     consumeExternalNewConversationRequest: (Int) -> Boolean = { it > 0 },
     externalAgentCommandRequest: AgentShellCommandRequest? = null,
@@ -2463,6 +2467,9 @@ fun mainContent(
                     },
                     onNavigateToMcpSettings = onNavigateToMcpSettings,
                     onNavigateToResourceCollections = onNavigateToResourceCollections,
+                    onNavigateToPlans = onNavigateToPlans,
+                    onNavigateToAgents = onNavigateToSkills,
+                    onNavigateToDiscover = onNavigateToDiscover,
                     onMoveSessionToNewProject = { _ -> onNewProject() },
                     userAvatarPath = userAvatarPath,
                     projectSidePanelSlot = { proj, ragStatus, ragPct, indexedPaths, expanded, onExpandedChange, onAddToChat ->

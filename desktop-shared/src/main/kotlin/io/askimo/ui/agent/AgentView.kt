@@ -94,6 +94,9 @@ private val MIN_EDITOR_WIDTH = 160.dp
 private val COLLAPSED_PANEL_WIDTH = 56.dp
 private val PANEL_RESIZE_HANDLE_WIDTH = 4.dp
 
+/** Height of each column's header (Files/Search, editor tabs, Agents), so their dividers line up. */
+internal val AGENT_COLUMN_HEADER_HEIGHT = 38.dp
+
 private fun maxPanelWidth(totalWidth: Dp, otherPanelsWidth: Dp, minWidth: Dp): Dp = (totalWidth - otherPanelsWidth - MIN_EDITOR_WIDTH).coerceAtLeast(minWidth)
 
 @Composable
@@ -767,7 +770,7 @@ private fun agentWorkspacePanelSkeleton(width: Dp, isExpanded: Boolean) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(40.dp)
+                            .height(AGENT_COLUMN_HEADER_HEIGHT)
                             .padding(horizontal = Spacing.small),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -816,7 +819,7 @@ private fun agentEditorSkeleton() {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .height(AGENT_COLUMN_HEADER_HEIGHT)
                 .background(AppColors.contentSurfaceColor())
                 .padding(horizontal = Spacing.medium),
             horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
@@ -865,7 +868,7 @@ private fun agentRunPanelSkeleton(width: Dp, isExpanded: Boolean) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(40.dp)
+                            .height(AGENT_COLUMN_HEADER_HEIGHT)
                             .background(AppColors.contentSurfaceColor())
                             .padding(horizontal = Spacing.small),
                         verticalAlignment = Alignment.CenterVertically,

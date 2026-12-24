@@ -86,6 +86,7 @@ import io.askimo.core.chat.domain.Project
 import io.askimo.core.chat.dto.ChatMessageDTO
 import io.askimo.core.chat.dto.FileAttachmentDTO
 import io.askimo.core.config.AppConfig
+import io.askimo.core.config.FeatureFlags
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.error.AppErrorEvent
@@ -101,6 +102,7 @@ import io.askimo.core.rag.RagIndexer
 import io.askimo.core.rag.container.IndexingContainerType
 import io.askimo.core.util.TimeUtil.formatDisplay
 import io.askimo.core.util.formatFileSize
+import io.askimo.ui.common.components.linkButton
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
@@ -151,6 +153,9 @@ fun chatView(
     onNavigateToProject: ((String) -> Unit)? = null,
     onNavigateToMcpSettings: (() -> Unit)? = null,
     onNavigateToResourceCollections: (() -> Unit)? = null,
+    onNavigateToPlans: (() -> Unit)? = null,
+    onNavigateToAgents: (() -> Unit)? = null,
+    onNavigateToDiscover: (() -> Unit)? = null,
     onMoveSessionToNewProject: (sessionId: String) -> Unit = {},
     userAvatarPath: String? = null,
     serverBaseUrl: String? = null,
@@ -1290,6 +1295,11 @@ fun chatView(
                                 )
                                 memoryBanners()
                                 inputField(Modifier.fillMaxWidth())
+                                chatWelcomeLinks(
+                                    onNavigateToPlans = onNavigateToPlans,
+                                    onNavigateToAgents = onNavigateToAgents,
+                                    onNavigateToDiscover = onNavigateToDiscover,
+                                )
                             }
                         }
                     } else {
@@ -1616,6 +1626,42 @@ private fun memoryPressureBanner(
                     tint = fg,
                     modifier = Modifier.size(14.dp),
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Links under the empty-chat input that point to the other ways of working in Askimo, one per row.
+ * Each link is hidden when its feature is turned off or the host app doesn't provide the navigation.
+ */
+@Composable
+internal fun chatWelcomeLinks(
+    onNavigateToPlans: (() -> Unit)?,
+    onNavigateToAgents: (() -> Unit)?,
+    onNavigateToDiscover: (() -> Unit)?,
+) {
+    val links = buildList {
+        if (FeatureFlags.plansEnabled && onNavigateToPlans != null) {
+            add(stringResource("chat.welcome.plans") to onNavigateToPlans)
+        }
+        if (FeatureFlags.agentsEnabled && onNavigateToAgents != null) {
+            add(stringResource("chat.welcome.agents") to onNavigateToAgents)
+        }
+        if (onNavigateToDiscover != null) {
+            add(stringResource("chat.welcome.explore") to onNavigateToDiscover)
+        }
+    }
+    if (links.isEmpty()) return
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+    ) {
+        links.forEach { (label, onClick) ->
+            linkButton(onClick = onClick) {
+                Text(label, style = AppTextStyles.caption)
             }
         }
     }

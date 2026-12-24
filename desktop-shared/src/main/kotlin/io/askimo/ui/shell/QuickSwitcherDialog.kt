@@ -81,7 +81,6 @@ fun quickSwitcherDialog(
         onCloseRequest = onDismiss,
         width = 560.dp,
         maxHeightFraction = 0.6f,
-        actions = {},
         stickyHeader = {
             OutlinedTextField(
                 value = query,

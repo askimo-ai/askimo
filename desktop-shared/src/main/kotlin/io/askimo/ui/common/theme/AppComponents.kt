@@ -984,10 +984,11 @@ object AppComponents {
         }
     }
 
+    /** Like [scaffoldDialog], with a lazy list body. Pass no [actions] to drop the bottom action bar. */
     @Composable
     fun scaffoldDialogLazyColumn(
         onDismissRequest: () -> Unit,
-        actions: @Composable RowScope.() -> Unit,
+        actions: (@Composable RowScope.() -> Unit)? = null,
         modifier: Modifier = Modifier,
         width: Dp = 650.dp,
         maxHeightFraction: Float = 0.85f,
@@ -1064,16 +1065,18 @@ object AppComponents {
                                 )
                             }
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = dialogActionBarMinHeight)
-                                    .padding(horizontal = contentPadding)
-                                    .padding(top = sectionSpacing),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                                content = actions,
-                            )
+                            if (actions != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = dialogActionBarMinHeight)
+                                        .padding(horizontal = contentPadding)
+                                        .padding(top = sectionSpacing),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                    content = actions,
+                                )
+                            }
                         }
                     }
                 }

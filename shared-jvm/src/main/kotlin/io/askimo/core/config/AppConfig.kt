@@ -962,8 +962,8 @@ data class SuggestionsConfig(
 )
 
 data class EditorConfig(
-    val maxEditableFileSizeKb: Int = 512,
-    val maxSyntaxHighlightFileSizeKb: Int = 512,
+    val maxEditableFileSizeKb: Int = 2048,
+    val maxSyntaxHighlightFileSizeKb: Int = 2048,
     val maxSearchMatches: Int = 1_000,
     val undoGroupingMillis: Int = 700,
     val undoHistoryLimit: Int = 50,

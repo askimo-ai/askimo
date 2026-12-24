@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
  * code             ← labelSmall     + code font         (inline path / key snippet)
  * codeSecondary    ← bodySmall      + code font + ambient @ 70 % (code blocks, stack traces)
  * editor           ← body           + code font         (editable code / text-file body)
+ * editorGutter     ← bodySmall      + code font         (line numbers, git blame)
  * heading(level)   ← headlineMedium … titleSmall        (markdown h1–h6)
  * ```
  *
@@ -371,8 +372,17 @@ object AppTextStyles {
         @Composable get() = codeStyle(body)
 
     /**
+     * Editor gutter annotations (line numbers, git blame). One size for every gutter column so
+     * they read as a single quiet strip beside [editor] text. Color is left to the caller.
+     *
+     * Typography: `bodySmall` + current code font
+     */
+    val editorGutter: TextStyle
+        @Composable get() = codeStyle(MaterialTheme.typography.bodySmall)
+
+    /**
      * Applies the user's code font to [base]. Use for any code text that needs a size other
-     * than the code tokens (for example `codeStyle(caption)` for line numbers).
+     * than the code tokens (for example `codeStyle(caption)` for search result previews).
      */
     @Composable
     fun codeStyle(base: TextStyle): TextStyle = base.copy(fontFamily = LocalCodeFontFamily.current)
