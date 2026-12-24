@@ -562,18 +562,25 @@ fun chatInputField(
     }
 
     // ── Rotating placeholder hints ─────────────────────────────────────────────
-    // Cycles discoverability hints (web search, URL, attach) while input is empty
+    // Cycles discoverability hints (attach, directives, collections) while input is empty
     // and the AI isn't responding.
-    val placeholderHints = listOf(
-        placeholder,
-        stringResource(
-            "chat.input.placeholder.hint.attach",
-            KeyMapManager.AppShortcut.ATTACH_FILE.getDisplayString(),
-        ),
-    )
+    val placeholderHints = buildList {
+        add(placeholder)
+        add(
+            stringResource(
+                "chat.input.placeholder.hint.attach",
+                KeyMapManager.AppShortcut.ATTACH_FILE.getDisplayString(),
+            ),
+        )
+        add(stringResource("chat.input.placeholder.hint.directive"))
+        // Same condition as the Collections chip, so the hint never points at a hidden control.
+        if (onActiveResourceCollectionsChange != null && !isProjectSession) {
+            add(stringResource("chat.input.placeholder.hint.collection"))
+        }
+    }
     var placeholderIndex by remember { mutableStateOf(0) }
     val activePlaceholder = if (inputText.text.isEmpty() && !isLoading && !isThinking) {
-        placeholderHints[placeholderIndex]
+        placeholderHints[placeholderIndex % placeholderHints.size]
     } else {
         placeholder
     }

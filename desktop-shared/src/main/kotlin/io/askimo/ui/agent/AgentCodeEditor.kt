@@ -1199,8 +1199,8 @@ private fun editableDocument(
             null -> if (gitBlameEnabled) stringResource("agents.editor.gitBlame.loading") else null
             else -> null
         }
-        val lineNumberStyle = AppTextStyles.editor
-        val blameTextStyle = AppTextStyles.codeStyle(AppTextStyles.caption)
+        val lineNumberStyle = AppTextStyles.editorGutter
+        val blameTextStyle = AppTextStyles.editorGutter
         val blameTextColor = MaterialTheme.colorScheme.onSurfaceVariant
         val uncommittedBlameLabel = stringResource("agents.editor.gitBlame.uncommitted")
         val blameDisplayTexts = remember(blameLines, uncommittedBlameLabel) {
@@ -1367,6 +1367,8 @@ private fun editableDocument(
                                         if (lineStarts.getOrNull(logicalLine) != lineOffset) continue
                                         val lineTop = EDITOR_VERTICAL_PADDING.toPx() + layout.getLineTop(visualLine) -
                                             scrollState.value
+                                        val lineBaseline = EDITOR_VERTICAL_PADDING.toPx() +
+                                            layout.getLineBaseline(visualLine) - scrollState.value
                                         val marker = lineMarkers[logicalLine]
                                         if (marker != null) {
                                             val markerHeight = (layout.getLineBottom(visualLine) - layout.getLineTop(visualLine))
@@ -1404,7 +1406,7 @@ private fun editableDocument(
                                             )
                                             translate(
                                                 left = blameLeftPaddingPx,
-                                                top = lineTop,
+                                                top = lineBaseline - blameLayout.firstBaseline,
                                             ) {
                                                 blameLayout.multiParagraph.paint(
                                                     drawContext.canvas,
@@ -1421,8 +1423,7 @@ private fun editableDocument(
                                             if (logicalLine == activeLine) activeLineNumberColor else lineNumberColor
                                         translate(
                                             left = labelRight - labelLayout.size.width,
-                                            top = EDITOR_VERTICAL_PADDING.toPx() + layout.getLineTop(visualLine) -
-                                                scrollState.value,
+                                            top = lineBaseline - labelLayout.firstBaseline,
                                         ) {
                                             labelLayout.multiParagraph.paint(drawContext.canvas, labelColor)
                                         }

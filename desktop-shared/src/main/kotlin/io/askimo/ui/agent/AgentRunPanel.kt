@@ -142,8 +142,9 @@ private fun agentRunPanelHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .height(AGENT_COLUMN_HEADER_HEIGHT)
             .background(AppColors.contentSurfaceColor())
-            .padding(start = Spacing.small, end = Spacing.extraSmall, top = Spacing.extraSmall, bottom = Spacing.extraSmall),
+            .padding(start = Spacing.small, end = Spacing.extraSmall),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
     ) {

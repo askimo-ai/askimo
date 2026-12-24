@@ -12,7 +12,10 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -78,6 +81,38 @@ class WorkspaceFilesPanelTest {
             waitForIdle()
             onNodeWithTag(tag(readme)).assertIsSelected()
             onNodeWithTag(tag(folder)).assertIsNotSelected()
+        }
+    }
+
+    @Test
+    fun `deleting a file inside an expanded folder removes its row`(@TempDir tempDir: Path) {
+        val folder = Files.createDirectories(tempDir.resolve("src")).toFile()
+        val child = Files.writeString(folder.toPath().resolve("App.kt"), "").toFile()
+        val sibling = Files.writeString(folder.toPath().resolve("Util.kt"), "").toFile()
+
+        runComposeUiTest {
+            setContent {
+                askimoTheme(lightColorScheme(), FontSettings()) {
+                    workspaceFilesPanel(
+                        workDir = tempDir.toFile(),
+                        vcs = NoOpWorkspaceVcsStatusProvider,
+                        onOpenFile = {},
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { exists(folder) }
+            onNodeWithTag(tag(folder)).performMouseInput { click() }
+            waitUntil(timeoutMillis = 5_000) { exists(child) }
+
+            onNodeWithTag(tag(child)).performMouseInput { rightClick() }
+            onNodeWithText("Delete").performClick()
+            onNodeWithText("Delete \"App.kt\"?").assertExists()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Delete").fetchSemanticsNodes().size == 1 }
+            onNodeWithText("Delete").performClick()
+
+            waitUntil(timeoutMillis = 5_000) { !child.exists() }
+            waitUntil(timeoutMillis = 5_000) { !exists(child) }
+            assertTrue(exists(sibling))
         }
     }
 

@@ -686,7 +686,15 @@ internal fun workspaceFilesPanel(
                 }
 
                 else -> {
-                    val renderItems = remember(rootNode, rootChildren, expandedPaths.keys.toSet(), expandedPaths.values.toList()) {
+                    // Expanded folders are listed while building, so rebuild on every reload even when the
+                    // root listing is unchanged (e.g. a file deleted inside an expanded folder).
+                    val renderItems = remember(
+                        rootNode,
+                        rootChildren,
+                        internalRefreshKey,
+                        expandedPaths.keys.toSet(),
+                        expandedPaths.values.toList(),
+                    ) {
                         buildWorkspaceTree(rootNode, rootChildren, expandedPaths)
                     }
                     // Tell the git provider which rows are on screen; collapsed or scrolled-away rows are never queried.

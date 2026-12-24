@@ -57,6 +57,7 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.focusRequesterAutoFocus
+import io.askimo.ui.terminal.freezeTerminalWhileShown
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -152,6 +153,9 @@ internal fun agentFilePickerDialog(
         results.getOrNull(selectedIndex)?.let { onPickFile(it.file) }
     }
 
+    // The terminal is a Swing component that would otherwise paint over the bottom of this dialog.
+    freezeTerminalWhileShown()
+
     AppComponents.scaffoldDialogLazyColumn(
         onDismissRequest = onDismiss,
         onCloseRequest = onDismiss,
@@ -166,7 +170,6 @@ internal fun agentFilePickerDialog(
             )
         },
         modifier = modifier,
-        actions = {},
         stickyHeader = {
             OutlinedTextField(
                 value = query,

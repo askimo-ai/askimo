@@ -276,7 +276,7 @@ internal fun agentWorkspaceEditor(
                     .background(AppColors.contentSurfaceColor()),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().height(38.dp),
+                    modifier = Modifier.fillMaxWidth().height(AGENT_COLUMN_HEADER_HEIGHT),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     LazyRow(
@@ -306,7 +306,7 @@ internal fun agentWorkspaceEditor(
                                         Column(
                                             modifier = Modifier
                                                 .widthIn(min = 104.dp, max = 240.dp)
-                                                .height(38.dp)
+                                                .height(AGENT_COLUMN_HEADER_HEIGHT)
                                                 .background(
                                                     if (isActive) {
                                                         AppColors.contentSurfaceColor()
