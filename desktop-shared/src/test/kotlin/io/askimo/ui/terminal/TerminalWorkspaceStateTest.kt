@@ -9,6 +9,7 @@ import io.askimo.core.db.DatabaseManager
 import io.askimo.ui.agent.state.WorkspaceStateContext
 import io.askimo.ui.agent.state.WorkspaceStateStore
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -51,9 +52,9 @@ class TerminalWorkspaceStateTest {
               "panelOpen": true,
               "panelHeightDp": 5000,
               "tabs": [
-                {"id": "", "title": "No id", "directory": "${root.absolutePath}"},
-                {"id": "kept", "title": " ", "directory": "${tempDir.resolve("missing")}"},
-                {"id": "kept", "title": "Duplicate", "directory": "${root.absolutePath}"}
+                {"id": "", "title": "No id", "directory": ${jsonString(root.absolutePath)}},
+                {"id": "kept", "title": " ", "directory": ${jsonString(tempDir.resolve("missing").toString())}},
+                {"id": "kept", "title": "Duplicate", "directory": ${jsonString(root.absolutePath)}}
               ],
               "selectedTabId": "unknown"
             }
@@ -161,4 +162,7 @@ class TerminalWorkspaceStateTest {
             databaseManager.close()
         }
     }
+
+    /** Quotes and escapes [value] so Windows paths (backslashes) stay valid inside JSON. */
+    private fun jsonString(value: String): String = JsonPrimitive(value).toString()
 }

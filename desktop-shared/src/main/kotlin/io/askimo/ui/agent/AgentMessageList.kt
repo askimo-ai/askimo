@@ -123,20 +123,20 @@ fun agentMessageList(
 
 internal fun resolveAgentLinkFile(destination: String, workspaceRoot: File): File? {
     if (!isLocalFileLink(destination)) return null
-    val path = if (destination.startsWith("file://", ignoreCase = true)) {
-        try {
-            parseFileUrl(destination).filePath
+    if (destination.startsWith("file://", ignoreCase = true)) {
+        // file:// URLs are always absolute, even when Windows sees no drive letter (e.g. file:///tmp/a.md).
+        return try {
+            File(parseFileUrl(destination).filePath).absoluteFile.normalize()
         } catch (_: IllegalArgumentException) {
-            return null
+            null
         }
-    } else {
-        val pathPart = destination.substringBefore('#').substringBefore('?')
-        if (pathPart.isBlank()) return null
-        try {
-            URLDecoder.decode(pathPart.replace("+", "%2B"), Charsets.UTF_8)
-        } catch (_: IllegalArgumentException) {
-            return null
-        }
+    }
+    val pathPart = destination.substringBefore('#').substringBefore('?')
+    if (pathPart.isBlank()) return null
+    val path = try {
+        URLDecoder.decode(pathPart.replace("+", "%2B"), Charsets.UTF_8)
+    } catch (_: IllegalArgumentException) {
+        return null
     }
     val target = File(path)
     return (if (target.isAbsolute) target else File(workspaceRoot, path)).absoluteFile.normalize()

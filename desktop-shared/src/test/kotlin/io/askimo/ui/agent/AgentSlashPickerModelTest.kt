@@ -73,7 +73,7 @@ class AgentSlashPickerModelTest {
 
         assertEquals(AgentSlashSource.ASKIMO, entries.first().source)
         assertEquals("Askimo skill", entries.first().description)
-        assertEquals("/skills/reviews/code-reviewer", entries.first().location)
+        assertEquals(Path.of("/skills/reviews/code-reviewer").toString(), entries.first().location)
         assertEquals(AgentSlashSource.AGENT_PROJECT, entries.last().source)
     }
 
