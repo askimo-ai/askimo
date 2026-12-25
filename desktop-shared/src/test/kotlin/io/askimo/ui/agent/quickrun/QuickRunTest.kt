@@ -239,4 +239,64 @@ class QuickRunTest {
             databaseManager.close()
         }
     }
+
+    @Test
+    fun `usage section round trips and skips malformed entries`(@TempDir tempDir: Path) {
+        val context = WorkspaceStateContext("workspace", tempDir.toFile())
+
+        val restored = QuickRunUsageSection.decode(
+            """{"lastRunAt": {"a": 10, "b": "20", " ": 30, "c": 30, "d": {}, "e": 1.5}}""",
+            1,
+            context,
+        )
+
+        assertEquals(mapOf("a" to 10L, "c" to 30L), restored)
+        assertEquals(restored, QuickRunUsageSection.decode(QuickRunUsageSection.encode(restored), 1, context))
+    }
+
+    @Test
+    fun `sorting by last run puts recent runs first and keeps saved order for the rest`() {
+        val items = listOf("a", "b", "c", "d").map { QuickRun(it, it, "make") }
+
+        assertEquals(
+            listOf("c", "a", "b", "d"),
+            items.sortedByLastRun(mapOf("a" to 10L, "c" to 30L)).map { it.id },
+        )
+    }
+
+    @Test
+    fun `quick run store persists last run times and prunes deleted quick runs`(@TempDir tempDir: Path) = runBlocking {
+        val databaseManager = DatabaseManager.getInMemoryTestInstance(this@QuickRunTest)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val root = Files.createDirectories(tempDir.resolve("a")).toFile().canonicalFile
+            val workspace = databaseManager.getWorkspaceRepository().upsertByPath(root)
+            val repository = databaseManager.getAgentWorkspaceStateRepository()
+            val workspaceStore = WorkspaceStateStore(repository)
+            val store = QuickRunStore(workspaceStore, MutableStateFlow(workspace), scope)
+            withTimeout(5_000) { store.isReady.first { it } }
+            val build = QuickRun("build", "Build", "make")
+            val serve = QuickRun("serve", "Serve", "make serve")
+            val test = QuickRun("test", "Test", "make test")
+            store.save(listOf(build, serve, test))
+
+            store.recordRun("build")
+            store.recordRun("serve")
+            store.recordRun("test")
+            store.recordRun("missing")
+            assertEquals(listOf(test, serve, build), store.state.value.items.sortedByLastRun(store.lastRunAt.value))
+
+            store.save(listOf(build, test))
+            assertEquals(setOf("build", "test"), store.lastRunAt.value.keys)
+            workspaceStore.flush()
+
+            val reloaded = QuickRunStore(WorkspaceStateStore(repository), MutableStateFlow(workspace), scope)
+            withTimeout(5_000) { reloaded.isReady.first { it } }
+            assertEquals(setOf("build", "test"), reloaded.lastRunAt.value.keys)
+            assertEquals(listOf(test, build), reloaded.state.value.items.sortedByLastRun(reloaded.lastRunAt.value))
+        } finally {
+            scope.cancel()
+            databaseManager.close()
+        }
+    }
 }

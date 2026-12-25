@@ -184,7 +184,7 @@ fun newResourceCollectionDialog(
                 )
                 Text(
                     text = stringResource("resourcecollection.new.dialog.success.title"),
-                    style = AppTextStyles.pageTitle,
+                    style = AppTextStyles.dialogTitle,
                     textAlign = TextAlign.Center,
                 )
                 Text(
@@ -204,7 +204,6 @@ fun newResourceCollectionDialog(
             title = {
                 Text(
                     text = stringResource("resourcecollection.new.dialog.title"),
-                    style = AppTextStyles.pageTitle,
                 )
             },
             // Name + description are pinned above the scroll viewport so they're

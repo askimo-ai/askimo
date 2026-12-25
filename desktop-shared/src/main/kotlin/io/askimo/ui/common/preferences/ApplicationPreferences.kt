@@ -167,6 +167,12 @@ object ApplicationPreferences {
     fun getSidebarSessionsGroupOption(): String? = safeGet(SIDEBAR_SESSIONS_GROUP_OPTION_KEY, null)
     fun setSidebarSessionsGroupOption(value: String) = safePut(SIDEBAR_SESSIONS_GROUP_OPTION_KEY, value)
 
+    private const val DISCOVER_RECENT_FILTER_KEY = "ui.discover.recent_filter"
+
+    /** Raw persisted value for the Discover Recent filter tab (see `RecentFilter`). */
+    fun getDiscoverRecentFilter(): String? = safeGet(DISCOVER_RECENT_FILTER_KEY, null)
+    fun setDiscoverRecentFilter(value: String) = safePut(DISCOVER_RECENT_FILTER_KEY, value)
+
     // ============================================================
     // LIFECYCLE
     // ============================================================

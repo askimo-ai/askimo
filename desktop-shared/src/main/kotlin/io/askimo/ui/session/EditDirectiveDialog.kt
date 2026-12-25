@@ -22,7 +22,6 @@ import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
-import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 
 @Composable
@@ -46,7 +45,6 @@ fun editDirectiveDialog(
         title = {
             Text(
                 text = stringResource("directive.edit.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         actions = {

@@ -10,7 +10,10 @@ import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import io.askimo.ui.util.Platform
+import androidx.compose.ui.input.pointer.isCtrlPressed as isPointerCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed as isPointerMetaPressed
 
 /**
  * The modifier-key requirements declared by an [KeyMapManager.AppShortcut], expressed in
@@ -45,6 +48,15 @@ sealed interface KeyModifierScheme {
     /** Human-readable label for the shortcut's non-modifier key (Enter, Escape, N, ...). */
     fun keyLabel(key: Key): String
 
+    /** The primary modifier on its own, as in "⌘-click" or "Ctrl-click". */
+    val primaryModifierLabel: String
+
+    /** The physical keys of the primary modifier, for tracking it while no other key is pressed. */
+    val primaryModifierKeys: Set<Key>
+
+    /** Whether the primary modifier is held during a pointer event, as for ⌘-click / Ctrl-click. */
+    fun isPrimaryPressed(modifiers: PointerKeyboardModifiers): Boolean
+
     companion object {
         /** The scheme matching the OS this JVM is currently running on. */
         fun forCurrentPlatform(): KeyModifierScheme = if (Platform.isMac) MacKeyModifierScheme else StandardKeyModifierScheme
@@ -78,8 +90,14 @@ internal object MacKeyModifierScheme : KeyModifierScheme {
         Key.Escape -> "⎋"
         Key.Comma -> ","
         Key.Slash -> "/"
-        else -> key.keyCode.toInt().toChar().uppercaseChar().toString()
+        else -> functionKeyLabel(key) ?: key.keyCode.toInt().toChar().uppercaseChar().toString()
     }
+
+    override val primaryModifierLabel: String get() = Platform.modifierKey
+
+    override val primaryModifierKeys = setOf(Key.MetaLeft, Key.MetaRight)
+
+    override fun isPrimaryPressed(modifiers: PointerKeyboardModifiers): Boolean = modifiers.isPointerMetaPressed
 }
 
 /**
@@ -112,6 +130,20 @@ internal object StandardKeyModifierScheme : KeyModifierScheme {
         Key.Escape -> "Esc"
         Key.Comma -> ","
         Key.Slash -> "/"
-        else -> key.keyCode.toInt().toChar().uppercaseChar().toString()
+        else -> functionKeyLabel(key) ?: key.keyCode.toInt().toChar().uppercaseChar().toString()
     }
+
+    override val primaryModifierLabel = "Ctrl"
+
+    override val primaryModifierKeys = setOf(Key.CtrlLeft, Key.CtrlRight)
+
+    override fun isPrimaryPressed(modifiers: PointerKeyboardModifiers): Boolean = modifiers.isPointerCtrlPressed
 }
+
+private val functionKeys = listOf(
+    Key.F1, Key.F2, Key.F3, Key.F4, Key.F5, Key.F6,
+    Key.F7, Key.F8, Key.F9, Key.F10, Key.F11, Key.F12,
+)
+
+/** "F1"…"F12"; their key codes aren't characters, so they can't use the generic label. */
+private fun functionKeyLabel(key: Key): String? = functionKeys.indexOf(key).takeIf { it >= 0 }?.let { "F${it + 1}" }

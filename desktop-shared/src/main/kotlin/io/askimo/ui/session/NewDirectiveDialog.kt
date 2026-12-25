@@ -52,7 +52,6 @@ fun newDirectiveDialog(
         title = {
             Text(
                 text = stringResource("directive.new.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         actions = {

@@ -10,6 +10,8 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
+import io.askimo.core.language.CodeLanguage
+import io.askimo.core.language.FoldStyle
 
 internal data class EditorFoldRegion(
     val id: String,
@@ -64,28 +66,11 @@ private data class FoldOpener(val char: Char, val line: Int)
 
 private data class BracketFold(val startLine: Int, val endLine: Int, val opener: Char, val closeOffset: Int)
 
-private val braceLanguages = setOf(
-    "c",
-    "cpp",
-    "csharp",
-    "go",
-    "java",
-    "javascript",
-    "json",
-    "kotlin",
-    "php",
-    "python",
-    "rs",
-    "shell",
-    "swift",
-    "typescript",
-)
-
-internal fun findEditorFoldRegions(text: String, language: String): List<EditorFoldRegion> {
-    if (text.isEmpty()) return emptyList()
+/** Foldable regions of [text], using the fold styles and comment syntax of [language]. */
+internal fun findEditorFoldRegions(text: String, language: CodeLanguage?): List<EditorFoldRegion> {
+    if (text.isEmpty() || language == null || language.folding.isEmpty()) return emptyList()
 
     val starts = lineStartOffsets(text)
-    val normalizedLanguage = normalizeFoldLanguage(language)
     val regions = mutableListOf<EditorFoldRegion>()
     val idOccurrences = mutableMapOf<String, Int>()
 
@@ -102,7 +87,7 @@ internal fun findEditorFoldRegions(text: String, language: String): List<EditorF
         val occurrence = idOccurrences.getOrDefault(occurrenceKey, 0)
         idOccurrences[occurrenceKey] = occurrence + 1
         regions += EditorFoldRegion(
-            id = "$normalizedLanguage|$occurrenceKey|$occurrence",
+            id = "${language.id}|$occurrenceKey|$occurrence",
             startLine = startLine,
             endLine = endLine,
             startOffset = starts[startLine],
@@ -113,13 +98,13 @@ internal fun findEditorFoldRegions(text: String, language: String): List<EditorF
         )
     }
 
-    if (normalizedLanguage in braceLanguages) {
-        findBracketFoldRegions(text, normalizedLanguage, starts).forEach { fold ->
+    if (FoldStyle.BRACKETS in language.folding) {
+        findBracketFoldRegions(text, language, starts).forEach { fold ->
             addRegion(fold.startLine, fold.endLine, "bracket", fold.opener.toString(), fold.closeOffset)
         }
     }
-    if (normalizedLanguage == "python" || normalizedLanguage == "yaml") {
-        findIndentFoldRegions(text, normalizedLanguage, starts).forEach { (startLine, endLine) ->
+    if (FoldStyle.INDENTATION in language.folding) {
+        findIndentFoldRegions(text, language, starts).forEach { (startLine, endLine) ->
             addRegion(startLine, endLine, "indent", ":")
         }
     }
@@ -131,16 +116,13 @@ internal fun findEditorFoldRegions(text: String, language: String): List<EditorF
 
 private fun findBracketFoldRegions(
     text: String,
-    language: String,
+    language: CodeLanguage,
     lineStarts: IntArray,
 ): List<BracketFold> {
-    val lineComment = when (language) {
-        "json" -> null
-        "python", "yaml", "ruby", "shell", "toml" -> "#"
-        "sql" -> "--"
-        else -> "//"
-    }
-    val supportsBlockComments = language !in setOf("json", "python", "yaml", "ruby", "shell", "toml", "sql")
+    val comments = language.comments
+    val lineComment = comments?.line
+    val blockStart = comments?.blockStart
+    val blockEnd = comments?.blockEnd
     val stack = mutableListOf<FoldOpener>()
     val regions = mutableListOf<BracketFold>()
     var index = 0
@@ -150,13 +132,13 @@ private fun findBracketFoldRegions(
             index = text.indexOf('\n', index).let { if (it < 0) text.length else it }
             continue
         }
-        if (supportsBlockComments && text.startsWith("/*", index)) {
-            index = skipBlockComment(text, index, language)
+        if (blockStart != null && blockEnd != null && text.startsWith(blockStart, index)) {
+            index = skipBlockComment(text, index, blockStart, blockEnd, comments.nestedBlocks)
             continue
         }
 
         val char = text[index]
-        if (language == "rs" && char == '\'' && isRustLifetime(text, index)) {
+        if (language == CodeLanguage.RUST && char == '\'' && isRustLifetime(text, index)) {
             index++
             continue
         }
@@ -194,20 +176,19 @@ private fun isRustLifetime(text: String, apostropheIndex: Int): Boolean {
     return text.getOrNull(index) != '\''
 }
 
-private fun skipBlockComment(text: String, start: Int, language: String): Int {
-    val supportsNestedComments = language == "kotlin" || language == "rs"
+private fun skipBlockComment(text: String, start: Int, blockStart: String, blockEnd: String, nested: Boolean): Int {
     var depth = 1
-    var index = start + 2
+    var index = start + blockStart.length
     while (index < text.length) {
         when {
-            supportsNestedComments && text.startsWith("/*", index) -> {
+            nested && text.startsWith(blockStart, index) -> {
                 depth++
-                index += 2
+                index += blockStart.length
             }
 
-            text.startsWith("*/", index) -> {
+            text.startsWith(blockEnd, index) -> {
                 depth--
-                index += 2
+                index += blockEnd.length
                 if (depth == 0) return index
             }
 
@@ -242,7 +223,7 @@ private fun skipQuotedText(
 
 private fun findIndentFoldRegions(
     text: String,
-    language: String,
+    language: CodeLanguage,
     lineStarts: IntArray,
 ): List<Pair<Int, Int>> {
     val lines = lineStarts.indices.map { line ->
@@ -253,7 +234,7 @@ private fun findIndentFoldRegions(
     lines.forEachIndexed { index, line ->
         val content = codeLines[index].trimEnd()
         val isBlockHeader = when (language) {
-            "python" -> content.endsWith(':')
+            CodeLanguage.PYTHON -> content.endsWith(':')
 
             else -> content.endsWith(':') ||
                 content.trimStart().startsWith("- ") ||
@@ -276,7 +257,8 @@ private fun findIndentFoldRegions(
     return regions
 }
 
-private fun indentationCodeLines(lines: List<String>, language: String): List<String> {
+private fun indentationCodeLines(lines: List<String>, language: CodeLanguage): List<String> {
+    val lineComment = language.comments?.line
     var multilineDelimiter: String? = null
     return lines.map { line ->
         val code = StringBuilder()
@@ -298,10 +280,10 @@ private fun indentationCodeLines(lines: List<String>, language: String): List<St
             }
 
             val char = line[index]
-            if (char == '#') break
+            if (lineComment != null && line.startsWith(lineComment, index)) break
             if (char == '"' || char == '\'') {
                 val triple = "$char$char$char"
-                if (language == "python" && line.startsWith(triple, index)) {
+                if (language == CodeLanguage.PYTHON && line.startsWith(triple, index)) {
                     val closingIndex = line.indexOf(triple, index + triple.length)
                     if (closingIndex < 0) {
                         multilineDelimiter = triple
@@ -317,7 +299,7 @@ private fun indentationCodeLines(lines: List<String>, language: String): List<St
                         text = line,
                         openingIndex = index,
                         delimiter = char.toString(),
-                        doubledSingleQuoteEscapes = language == "yaml",
+                        doubledSingleQuoteEscapes = language == CodeLanguage.YAML,
                     )
                     code.append(" ".repeat(end - index))
                     index = end
@@ -348,22 +330,6 @@ private fun lineContentEnd(text: String, lineStarts: IntArray, line: Int): Int {
     var end = if (nextStart > lineStarts[line] && text[nextStart - 1] == '\n') nextStart - 1 else nextStart
     if (end > lineStarts[line] && text[end - 1] == '\r') end--
     return end
-}
-
-private fun normalizeFoldLanguage(language: String): String = when (language.lowercase()) {
-    "kt", "kts" -> "kotlin"
-    "py", "python3" -> "python"
-    "js", "jsx", "node" -> "javascript"
-    "ts", "tsx" -> "typescript"
-    "cc", "cxx", "h", "hh", "hpp" -> "cpp"
-    "cjs", "mjs" -> "javascript"
-    "cts", "mts" -> "typescript"
-    "c#", "cs" -> "csharp"
-    "golang" -> "go"
-    "rust" -> "rs"
-    "yml" -> "yaml"
-    "bash", "sh", "zsh", "fish" -> "shell"
-    else -> language.lowercase()
 }
 
 /**

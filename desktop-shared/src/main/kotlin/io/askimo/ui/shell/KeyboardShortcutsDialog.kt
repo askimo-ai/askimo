@@ -13,7 +13,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppComponents
-import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.settings.keyboardShortcutsList
 
 /**
@@ -36,7 +35,6 @@ fun keyboardShortcutsDialog(onDismiss: () -> Unit) {
         title = {
             Text(
                 text = stringResource("settings.shortcuts"),
-                style = AppTextStyles.pageTitle,
             )
         },
     ) {

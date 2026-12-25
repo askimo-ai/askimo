@@ -122,6 +122,7 @@ import io.askimo.desktop.shell.footerBar
 import io.askimo.desktop.shell.navigationSidebar
 import io.askimo.desktop.shell.telemetryPanel
 import io.askimo.desktop.user.userProfileDialog
+import io.askimo.ui.agent.AgentOpenRequest
 import io.askimo.ui.agent.AgentShellCommand
 import io.askimo.ui.agent.AgentShellCommandRequest
 import io.askimo.ui.agent.agentsView
@@ -844,6 +845,12 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
     val onGoToFileMenuAction: () -> Unit = {
         if (currentView == View.AGENTS) appShellNavigationState.requestAgentCommand(AgentShellCommand.GO_TO_FILE)
     }
+    val onGoToDefinitionMenuAction: () -> Unit = {
+        if (currentView == View.AGENTS) appShellNavigationState.requestAgentCommand(AgentShellCommand.GO_TO_DEFINITION)
+    }
+    val onFindUsagesMenuAction: () -> Unit = {
+        if (currentView == View.AGENTS) appShellNavigationState.requestAgentCommand(AgentShellCommand.FIND_USAGES)
+    }
     val onShowSettingsMenuAction = {
         previousView = currentView
         currentView = View.SETTINGS
@@ -989,6 +996,8 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                 onFindInFiles = onFindInFilesMenuAction,
                 onReplaceInFiles = onReplaceInFilesMenuAction,
                 onGoToFile = onGoToFileMenuAction,
+                onGoToDefinition = onGoToDefinitionMenuAction,
+                onFindUsages = onFindUsagesMenuAction,
             )
             NativeMenuBar.updateSidebarMenuLabel(effectiveSidebarExpanded)
         }
@@ -1098,6 +1107,8 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                     onFindInFiles = onFindInFilesMenuAction,
                                     onReplaceInFiles = onReplaceInFilesMenuAction,
                                     onGoToFile = onGoToFileMenuAction,
+                                    onGoToDefinition = onGoToDefinitionMenuAction,
+                                    onFindUsages = onFindUsagesMenuAction,
                                 )
                             }
 
@@ -1425,9 +1436,21 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                             appShellNavigationState.collapseAgentSidebar()
                                                             currentView = View.AGENTS
                                                         },
+                                                        onNewAgentTask = { workspacePath ->
+                                                            appShellNavigationState.requestAgentOpen(workspacePath, newConversation = true)
+                                                            appShellNavigationState.collapseAgentSidebar()
+                                                            currentView = View.AGENTS
+                                                        },
+                                                        onOpenAgentConversation = { workspacePath, conversationId ->
+                                                            appShellNavigationState.requestAgentOpen(workspacePath, conversationId = conversationId)
+                                                            appShellNavigationState.collapseAgentSidebar()
+                                                            currentView = View.AGENTS
+                                                        },
                                                         onNavigateToDiscover = {
                                                             currentView = View.DISCOVER
                                                         },
+                                                        externalAgentOpenRequest = appShellNavigationState.agentOpenRequest,
+                                                        consumeExternalAgentOpenRequest = appShellNavigationState::consumeAgentOpenRequest,
                                                         externalNewConversationRequestKey =
                                                         appShellNavigationState.agentNewConversationRequestKey,
                                                         consumeExternalNewConversationRequest =
@@ -1721,7 +1744,6 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                             title = {
                                 Text(
                                     text = stringResource("provider.setup.required.title"),
-                                    style = AppTextStyles.pageTitle,
                                 )
                             },
                         ) {
@@ -1950,8 +1972,6 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                             title = {
                                 Text(
                                     text = stringResource("session.export.success.title"),
-                                    style = AppTextStyles.viewTitle,
-                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                             },
                             text = {
@@ -1984,8 +2004,6 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                             title = {
                                 Text(
                                     text = stringResource("file.overwrite.title"),
-                                    style = AppTextStyles.viewTitle,
-                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                             },
                             text = {
@@ -2375,7 +2393,11 @@ fun mainContent(
     onNavigateToProjects: () -> Unit = {},
     onNavigateToPlans: () -> Unit = {},
     onNavigateToSkills: () -> Unit = {},
+    onNewAgentTask: (workspacePath: String?) -> Unit = {},
+    onOpenAgentConversation: (workspacePath: String, conversationId: String) -> Unit = { _, _ -> },
     onNavigateToDiscover: () -> Unit = {},
+    externalAgentOpenRequest: AgentOpenRequest? = null,
+    consumeExternalAgentOpenRequest: (AgentOpenRequest) -> Boolean = { true },
     externalNewConversationRequestKey: Int = 0,
     consumeExternalNewConversationRequest: (Int) -> Boolean = { it > 0 },
     externalAgentCommandRequest: AgentShellCommandRequest? = null,
@@ -2435,6 +2457,16 @@ fun mainContent(
                 onOpenSystemDiagnostics = onOpenSystemDiagnostics,
                 telemetry = appContext.telemetry,
                 labelsBySessionId = sessionsViewModel.labelsBySessionId,
+                onNewAgentTask = onNewAgentTask,
+                onOpenAgentConversation = onOpenAgentConversation,
+                onOpenPlan = { plan ->
+                    plansViewModel.selectPlan(plan)
+                    onNavigateToPlanDetail()
+                },
+                onOpenPlanRun = { plan, execution ->
+                    plansViewModel.openExecution(plan, execution)
+                    onNavigateToPlanDetail()
+                },
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -2624,6 +2656,8 @@ fun mainContent(
                 quickRunPanelState = quickRunPanelState,
                 onShowQuickRuns = onShowQuickRuns,
                 onEditorFindAvailabilityChange = onAgentEditorFindAvailabilityChange,
+                externalOpenRequest = externalAgentOpenRequest,
+                consumeExternalOpenRequest = consumeExternalAgentOpenRequest,
             )
 
             View.BOOKMARKS -> {

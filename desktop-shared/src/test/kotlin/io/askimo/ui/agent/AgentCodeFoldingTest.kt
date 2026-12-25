@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import io.askimo.core.language.CodeLanguage
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -28,7 +29,7 @@ class AgentCodeFoldingTest {
             }
         """.trimIndent()
 
-        val regions = findEditorFoldRegions(source, "kt")
+        val regions = findEditorFoldRegions(source, CodeLanguage.KOTLIN)
 
         assertEquals(listOf(0, 5), regions.map(EditorFoldRegion::startLine))
         assertEquals(listOf(8, 7), regions.map(EditorFoldRegion::endLine))
@@ -38,7 +39,7 @@ class AgentCodeFoldingTest {
     fun `Rust lifetimes are not treated as character literals`() {
         val source = "fn borrow<'a>(value: &'a str) {\n    let close = \"}\";\n}\n"
 
-        assertEquals(1, findEditorFoldRegions(source, "rs").size)
+        assertEquals(1, findEditorFoldRegions(source, CodeLanguage.RUST).size)
     }
 
     @Test
@@ -53,9 +54,9 @@ class AgentCodeFoldingTest {
         val yaml =
             "service:\n  api:\n    port: 8080\n  name: askimo\n  script: |\n    echo '# not a comment'\n    # script comment\nother: true"
 
-        assertEquals(listOf(0, 1), findEditorFoldRegions(python, "py").map(EditorFoldRegion::startLine))
-        assertEquals(listOf(0, 1, 4), findEditorFoldRegions(yaml, "yaml").map(EditorFoldRegion::startLine))
-        assertTrue(findEditorFoldRegions("# heading:\n- item\n", "md").isEmpty())
+        assertEquals(listOf(0, 1), findEditorFoldRegions(python, CodeLanguage.PYTHON).map(EditorFoldRegion::startLine))
+        assertEquals(listOf(0, 1, 4), findEditorFoldRegions(yaml, CodeLanguage.YAML).map(EditorFoldRegion::startLine))
+        assertTrue(findEditorFoldRegions("# heading:\n- item\n", CodeLanguage.MARKDOWN).isEmpty())
     }
 
     @Test
@@ -72,14 +73,14 @@ class AgentCodeFoldingTest {
 
         assertEquals(
             listOf(0, 5),
-            findEditorFoldRegions(python, "python").map(EditorFoldRegion::startLine),
+            findEditorFoldRegions(python, CodeLanguage.PYTHON).map(EditorFoldRegion::startLine),
         )
     }
 
     @Test
     fun `folded display hides source lines and maps offsets in both directions`() {
         val source = "fun main() {\n  val value = 1\n}\nnext()\n"
-        val region = findEditorFoldRegions(source, "kt").single()
+        val region = findEditorFoldRegions(source, CodeLanguage.KOTLIN).single()
         val transformation = foldEditorText(
             source = AnnotatedString(source),
             regions = listOf(region),
@@ -118,7 +119,7 @@ class AgentCodeFoldingTest {
     @Test
     fun `clicking the ellipsis maps the caret into the folded region so it can expand`() {
         val source = "fun main() {\n  val value = 1\n}\n"
-        val region = findEditorFoldRegions(source, "kt").single()
+        val region = findEditorFoldRegions(source, CodeLanguage.KOTLIN).single()
         val transformation = foldEditorText(
             source = AnnotatedString(source),
             regions = listOf(region),
@@ -139,7 +140,7 @@ class AgentCodeFoldingTest {
     @Test
     fun `nested fold remains available after its parent is expanded`() {
         val source = "fun outer() {\n    if (ready) {\n        run()\n    }\n}\nafter()\n"
-        val regions = findEditorFoldRegions(source, "kt")
+        val regions = findEditorFoldRegions(source, CodeLanguage.KOTLIN)
         val outer = regions.first { it.startLine == 0 }
         val inner = regions.first { it.startLine == 1 }
 
@@ -164,7 +165,7 @@ class AgentCodeFoldingTest {
 
     @Test
     fun `bracket folds keep the closing delimiter visible while indentation folds do not`() {
-        fun fold(source: String, language: String, startLine: Int): String {
+        fun fold(source: String, language: CodeLanguage, startLine: Int): String {
             val regions = findEditorFoldRegions(source, language)
             val region = regions.first { it.startLine == startLine }
             return foldEditorText(
@@ -179,15 +180,15 @@ class AgentCodeFoldingTest {
         val json = "{\n  \"items\": [\n    1,\n    2\n  ]\n}"
         val python = "def greet():\n    print('hi')\nafter()"
 
-        assertEquals("if (ready) { ⋯ } else {\n    stop()\n}\n", fold(ifElse, "kt", startLine = 0))
-        assertEquals("{\n  \"items\": [ ⋯ ]\n}", fold(json, "json", startLine = 1))
-        assertEquals("def greet(): ⋯\nafter()", fold(python, "py", startLine = 0))
+        assertEquals("if (ready) { ⋯ } else {\n    stop()\n}\n", fold(ifElse, CodeLanguage.KOTLIN, startLine = 0))
+        assertEquals("{\n  \"items\": [ ⋯ ]\n}", fold(json, CodeLanguage.JSON, startLine = 1))
+        assertEquals("def greet(): ⋯\nafter()", fold(python, CodeLanguage.PYTHON, startLine = 0))
     }
 
     @Test
     fun `block opening on a collapsed closing line has no separate gutter toggle`() {
         val source = "if (ready) {\n    run()\n    } else {\n    stop()\n}\n"
-        val regions = findEditorFoldRegions(source, "kt")
+        val regions = findEditorFoldRegions(source, CodeLanguage.KOTLIN)
         val ifRegion = regions.first { it.startLine == 0 }
         val elseRegion = regions.first { it.startLine == 2 }
 
@@ -205,7 +206,7 @@ class AgentCodeFoldingTest {
     @Test
     fun `unfolded display keeps identity text and offset mapping`() {
         val source = "fun main() {\n}\n"
-        val region = findEditorFoldRegions(source, "kt").single()
+        val region = findEditorFoldRegions(source, CodeLanguage.KOTLIN).single()
         val transformation = foldEditorText(
             source = AnnotatedString(source),
             regions = listOf(region),
@@ -219,7 +220,7 @@ class AgentCodeFoldingTest {
 
     @Test
     fun `deleting a placeholder reverts the edit and expands the fold`() {
-        val replacement = foldedReplacement("fun main() {\n  val value = 1\n}\nnext()\n", "kt")
+        val replacement = foldedReplacement("fun main() {\n  val value = 1\n}\nnext()\n", CodeLanguage.KOTLIN)
 
         assertEquals(
             EditorFoldEditImpact(revertEdit = true, regionIdsToExpand = setOf(replacement.regionId)),
@@ -234,7 +235,7 @@ class AgentCodeFoldingTest {
     @Test
     fun `replacing a selection that covers a fold keeps the edit`() {
         val source = "fun main() {\n  val value = 1\n}\nnext()\n"
-        val replacement = foldedReplacement(source, "kt")
+        val replacement = foldedReplacement(source, CodeLanguage.KOTLIN)
 
         assertEquals(
             EditorFoldEditImpact(revertEdit = false, regionIdsToExpand = emptySet()),
@@ -248,8 +249,8 @@ class AgentCodeFoldingTest {
 
     @Test
     fun `typing at a fold edge keeps the edit and expands the fold`() {
-        val bracket = foldedReplacement("fun main() {\n  val value = 1\n}\n", "kt")
-        val indent = foldedReplacement("def greet():\n    print('hi')\nafter()", "py")
+        val bracket = foldedReplacement("fun main() {\n  val value = 1\n}\n", CodeLanguage.KOTLIN)
+        val indent = foldedReplacement("def greet():\n    print('hi')\nafter()", CodeLanguage.PYTHON)
 
         assertEquals(
             EditorFoldEditImpact(revertEdit = false, regionIdsToExpand = setOf(bracket.regionId)),
@@ -265,7 +266,7 @@ class AgentCodeFoldingTest {
         )
     }
 
-    private fun foldedReplacement(source: String, language: String): EditorFoldReplacement {
+    private fun foldedReplacement(source: String, language: CodeLanguage): EditorFoldReplacement {
         val region = findEditorFoldRegions(source, language).first { it.startLine == 0 }
         return foldEditorText(
             AnnotatedString(source),

@@ -13,8 +13,11 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -33,8 +37,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.SmartToy
@@ -42,6 +50,7 @@ import androidx.compose.material.icons.filled.Token
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -51,6 +60,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,22 +74,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.askimo.core.AppConstants.DOMAIN
 import io.askimo.core.chat.domain.ChatSession
 import io.askimo.core.chat.domain.Label
 import io.askimo.core.config.FeatureFlags
 import io.askimo.core.i18n.LocalizationManager
+import io.askimo.core.plan.domain.PlanDef
+import io.askimo.core.plan.domain.PlanExecution
+import io.askimo.core.plan.domain.PlanExecutionStatus
 import io.askimo.core.telemetry.LlmInstanceStats
 import io.askimo.core.telemetry.TelemetryCollector
 import io.askimo.core.user.domain.UserProfile
 import io.askimo.core.util.TimeUtil
+import io.askimo.ui.agent.chooseWorkspaceDirectory
 import io.askimo.ui.common.components.clickableCard
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
@@ -90,6 +108,7 @@ import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.session.labelBadgeRow
 import io.askimo.ui.session.sessionTooltip
+import io.askimo.ui.terminal.freezeTerminalWhileShown
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.awt.Desktop
@@ -115,6 +134,19 @@ private fun abbreviateTokens(value: Long): String = when {
     else -> LocalizationManager.formatNumber(value)
 }
 
+/**
+ * The Discover start page: actions for each kind of work, what to continue, compact stats,
+ * a mixed Recent list, Explore cards for features not used yet, and token usage.
+ *
+ * Agent features appear only when [FeatureFlags.agentsEnabled] is on and [onNewAgentTask] is
+ * provided; plan features only when [FeatureFlags.plansEnabled] is on.
+ *
+ * @param recentSessions chat sessions without a project, newest first.
+ * @param onNewAgentTask starts a new agent conversation in the given folder (null = current workspace).
+ * @param onOpenAgentConversation opens a conversation in its workspace folder.
+ * @param onOpenPlan opens a plan's detail view.
+ * @param onOpenPlanRun opens a plan's detail view showing that run.
+ */
 @Composable
 fun discoverView(
     userProfile: UserProfile?,
@@ -132,6 +164,10 @@ fun discoverView(
     onOpenSystemDiagnostics: () -> Unit,
     telemetry: TelemetryCollector,
     labelsBySessionId: Map<String, List<Label>> = emptyMap(),
+    onNewAgentTask: ((workspacePath: String?) -> Unit)? = null,
+    onOpenAgentConversation: (workspacePath: String, conversationId: String) -> Unit = { _, _ -> },
+    onOpenPlan: (PlanDef) -> Unit = {},
+    onOpenPlanRun: (PlanDef, PlanExecution) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     // Optional override for the Token Usage card's content. When null (the default), the
     // built-in `tokenUsageSection` below is used. Callers that need a different data source
@@ -139,6 +175,27 @@ fun discoverView(
     tokenUsageContent: (@Composable () -> Unit)? = null,
 ) {
     val scrollState = rememberScrollState()
+
+    LaunchedEffect(viewModel) { viewModel.refresh() }
+
+    val enabledKinds = buildSet {
+        add(DiscoverKind.CHAT)
+        if (FeatureFlags.agentsEnabled && onNewAgentTask != null) add(DiscoverKind.AGENT)
+        if (FeatureFlags.plansEnabled) add(DiscoverKind.PLAN)
+    }
+    val activity = DiscoverActivity(
+        chats = recentSessions.take(DiscoverActivity.RECENT_LIMIT).map(DiscoverItem::Chat),
+        agentConversations = viewModel.agentConversations,
+        planRuns = viewModel.planRuns,
+    )
+    val lastUsedKind = activity.lastUsedKind(enabledKinds)
+    val openItem: (DiscoverItem) -> Unit = { item ->
+        when (item) {
+            is DiscoverItem.Chat -> onResumeSession(item.session.id)
+            is DiscoverItem.AgentConversation -> if (item.folderExists) onOpenAgentConversation(item.workspacePath, item.latestTurn.conversationId)
+            is DiscoverItem.PlanRun -> onOpenPlanRun(item.plan, item.execution)
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -152,19 +209,32 @@ fun discoverView(
                     .padding(start = Spacing.extraLarge, end = Spacing.scrollbarGutter, top = 32.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(Spacing.extraLarge),
             ) {
-                headerSection(
-                    userProfile = userProfile,
-                    onNewChat = onNewChat,
-                    showTokenUsageCard = showTokenUsageCard,
-                    onToggleTokenUsageCard = onToggleTokenUsageCard,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.large)) {
+                    headerSection(
+                        userProfile = userProfile,
+                        showTokenUsageCard = showTokenUsageCard,
+                        onToggleTokenUsageCard = onToggleTokenUsageCard,
+                    )
+                    actionsSection(
+                        actions = orderedActions(lastUsedKind, enabledKinds),
+                        lastUsedKind = lastUsedKind,
+                        viewModel = viewModel,
+                        onNewChat = onNewChat,
+                        onNewAgentTask = onNewAgentTask,
+                        onNavigateToPlans = onNavigateToPlans,
+                        onOpenPlan = onOpenPlan,
+                    )
+                }
 
-                statCardsSection(
+                continueSection(items = activity.continueItems(enabledKinds), onOpen = openItem)
+
+                statsSection(
                     totalChats = viewModel.totalChats,
                     totalProjects = viewModel.totalProjects,
                     totalResourceCollections = viewModel.totalResourceCollections,
                     totalPlans = viewModel.totalPlans,
-                    totalJobRuns = viewModel.totalAgentRuns,
+                    totalAgentRuns = viewModel.totalAgentRuns,
+                    showAgentRuns = DiscoverKind.AGENT in enabledKinds,
                     onNavigateToSessions = onNavigateToSessions,
                     onNavigateToProjects = onNavigateToProjects,
                     onNavigateToPlans = onNavigateToPlans,
@@ -172,7 +242,30 @@ fun discoverView(
                     onNavigateToResourceCollections = onNavigateToResourceCollections,
                 )
 
-                exploreFeaturesSection()
+                val filter = effectiveFilter(viewModel.recentFilter, enabledKinds)
+                recentSection(
+                    items = activity.recentItems(filter, enabledKinds),
+                    filters = visibleFilters(enabledKinds),
+                    selectedFilter = filter,
+                    onSelectFilter = viewModel::selectRecentFilter,
+                    onOpen = openItem,
+                    labelsBySessionId = labelsBySessionId,
+                )
+
+                if (viewModel.isLoaded) {
+                    exploreFeaturesSection(
+                        isUsed = { feature ->
+                            when (feature) {
+                                DiscoverFeature.MCP -> (viewModel.mcpInstanceCount ?: 0) > 0
+                                DiscoverFeature.RESOURCE_COLLECTIONS -> (viewModel.totalResourceCollections ?: 0) > 0
+                                DiscoverFeature.PLANS -> (viewModel.totalPlanRuns ?: 0) > 0
+                                DiscoverFeature.AGENTS -> (viewModel.totalAgentRuns ?: 0) > 0
+                                else -> false
+                            }
+                        },
+                        showAgents = DiscoverKind.AGENT in enabledKinds,
+                    )
+                }
 
                 if (showTokenUsageCard) {
                     tokenUsageContent?.invoke() ?: tokenUsageSection(
@@ -180,12 +273,6 @@ fun discoverView(
                         onOpenSystemDiagnostics = onOpenSystemDiagnostics,
                     )
                 }
-
-                recentSessionsSection(
-                    sessions = recentSessions,
-                    onResumeSession = onResumeSession,
-                    labelsBySessionId = labelsBySessionId,
-                )
             }
         }
 
@@ -202,7 +289,6 @@ fun discoverView(
 @Composable
 private fun headerSection(
     userProfile: UserProfile?,
-    onNewChat: () -> Unit,
     showTokenUsageCard: Boolean,
     onToggleTokenUsageCard: (Boolean) -> Unit,
 ) {
@@ -225,71 +311,327 @@ private fun headerSection(
             style = AppTextStyles.pageTitle,
         )
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box {
-                IconButton(
-                    onClick = { showCustomizeMenu = true },
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(
-                        Icons.Default.Tune,
-                        contentDescription = stringResource("discover.customize"),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                AppComponents.dropdownMenu(
-                    expanded = showCustomizeMenu,
-                    onDismissRequest = { showCustomizeMenu = false },
-                ) {
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource("discover.customize.show_token_usage"),
-                                    style = AppTextStyles.body,
-                                )
-                                Spacer(modifier = Modifier.width(Spacing.large))
-                                Switch(
-                                    checked = showTokenUsageCard,
-                                    onCheckedChange = { onToggleTokenUsageCard(it) },
-                                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                )
-                            }
-                        },
-                        onClick = { onToggleTokenUsageCard(!showTokenUsageCard) },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
-                }
-            }
-
-            Button(
-                onClick = onNewChat,
+        Box {
+            IconButton(
+                onClick = { showCustomizeMenu = true },
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
             ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.size(6.dp))
-                Text(stringResource("chat.new"))
+                Icon(
+                    Icons.Default.Tune,
+                    contentDescription = stringResource("discover.customize"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            AppComponents.dropdownMenu(
+                expanded = showCustomizeMenu,
+                onDismissRequest = { showCustomizeMenu = false },
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource("discover.customize.show_token_usage"),
+                                style = AppTextStyles.body,
+                            )
+                            Spacer(modifier = Modifier.width(Spacing.large))
+                            Switch(
+                                checked = showTokenUsageCard,
+                                onCheckedChange = { onToggleTokenUsageCard(it) },
+                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                            )
+                        }
+                    },
+                    onClick = { onToggleTokenUsageCard(!showTokenUsageCard) },
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                )
             }
         }
     }
 }
 
-// ── Stat cards ────────────────────────────────────────────────────────────────
+// ── Actions ───────────────────────────────────────────────────────────────────
+
+/** Test tag of the main button for [kind]; its menu button adds [ACTION_MENU_TAG_SUFFIX]. */
+internal fun discoverActionTag(kind: DiscoverKind) = "discover.action.${kind.name}"
+
+internal const val ACTION_MENU_TAG_SUFFIX = ".menu"
 
 @Composable
-private fun statCardsSection(
+private fun actionsSection(
+    actions: List<DiscoverKind>,
+    lastUsedKind: DiscoverKind,
+    viewModel: DiscoverViewModel,
+    onNewChat: () -> Unit,
+    onNewAgentTask: ((String?) -> Unit)?,
+    onNavigateToPlans: () -> Unit,
+    onOpenPlan: (PlanDef) -> Unit,
+) {
+    val chooseFolderTitle = stringResource("agents.view.workspace.switcher.add")
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        actions.forEach { kind ->
+            val filled = kind == lastUsedKind
+            when (kind) {
+                DiscoverKind.CHAT -> discoverActionButton(
+                    label = stringResource("chat.new"),
+                    icon = Icons.Default.Add,
+                    filled = filled,
+                    tag = discoverActionTag(kind),
+                    onClick = onNewChat,
+                )
+
+                DiscoverKind.AGENT -> if (onNewAgentTask != null) {
+                    discoverActionButton(
+                        label = stringResource("discover.action.new_agent_task"),
+                        icon = Icons.Default.SmartToy,
+                        filled = filled,
+                        tag = discoverActionTag(kind),
+                        onClick = { onNewAgentTask(viewModel.lastUsedWorkspacePath) },
+                    ) { dismiss ->
+                        viewModel.recentWorkspaces.forEach { workspace ->
+                            AppComponents.menuItem(
+                                text = {
+                                    themedTooltip(text = workspace.path) {
+                                        Text(workspace.name, style = AppTextStyles.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                },
+                                leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    dismiss()
+                                    onNewAgentTask(workspace.path)
+                                },
+                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                            )
+                        }
+                        if (viewModel.recentWorkspaces.isNotEmpty()) HorizontalDivider()
+                        AppComponents.menuItem(
+                            text = { Text(stringResource("discover.action.open_folder"), style = AppTextStyles.body) },
+                            leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                dismiss()
+                                val start = viewModel.lastUsedWorkspacePath ?: System.getProperty("user.home")
+                                chooseWorkspaceDirectory(start, chooseFolderTitle)?.let { onNewAgentTask(it.path) }
+                            },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        )
+                    }
+                }
+
+                DiscoverKind.PLAN -> {
+                    val recentPlans = viewModel.recentPlans
+                    discoverActionButton(
+                        label = stringResource("discover.action.run_plan"),
+                        icon = Icons.Default.PlayCircle,
+                        filled = filled,
+                        tag = discoverActionTag(kind),
+                        onClick = onNavigateToPlans,
+                        menu = if (recentPlans.isEmpty()) {
+                            null
+                        } else {
+                            { dismiss ->
+                                recentPlans.forEach { plan ->
+                                    AppComponents.menuItem(
+                                        text = { Text(plan.name, style = AppTextStyles.body, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        leadingIcon = { Text(plan.icon.ifBlank { "📋" }) },
+                                        onClick = {
+                                            dismiss()
+                                            onOpenPlan(plan)
+                                        },
+                                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                                    )
+                                }
+                                HorizontalDivider()
+                                AppComponents.menuItem(
+                                    text = { Text(stringResource("discover.action.browse_plans"), style = AppTextStyles.body) },
+                                    leadingIcon = { Icon(Icons.Default.GridView, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        dismiss()
+                                        onNavigateToPlans()
+                                    },
+                                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                                )
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A filled (primary) or outlined button, split into a main part and a ▾ part when [menu] is set.
+ */
+@Composable
+private fun discoverActionButton(
+    label: String,
+    icon: ImageVector,
+    filled: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+    menu: (@Composable ColumnScope.(dismiss: () -> Unit) -> Unit)? = null,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val mainShape = if (menu == null) RoundedCornerShape(percent = 50) else RoundedCornerShape(topStartPercent = 50, bottomStartPercent = 50)
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        actionButtonPart(
+            filled = filled,
+            onClick = onClick,
+            shape = mainShape,
+            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+            modifier = Modifier.testTag(tag),
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.size(6.dp))
+            Text(label)
+        }
+        if (menu != null) {
+            Box {
+                actionButtonPart(
+                    filled = filled,
+                    onClick = { menuExpanded = true },
+                    shape = RoundedCornerShape(topEndPercent = 50, bottomEndPercent = 50),
+                    contentPadding = PaddingValues(start = 8.dp, end = 10.dp),
+                    modifier = Modifier.width(36.dp).testTag(tag + ACTION_MENU_TAG_SUFFIX),
+                ) {
+                    Icon(Icons.Default.ArrowDropDown, contentDescription = stringResource("discover.action.more"), modifier = Modifier.size(20.dp))
+                }
+                AppComponents.dropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    menu { menuExpanded = false }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun actionButtonPart(
+    filled: Boolean,
+    onClick: () -> Unit,
+    shape: Shape,
+    contentPadding: PaddingValues,
+    modifier: Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val buttonModifier = modifier.pointerHoverIcon(PointerIcon.Hand)
+    if (filled) {
+        Button(onClick = onClick, modifier = buttonModifier, shape = shape, contentPadding = contentPadding, content = content)
+    } else {
+        OutlinedButton(onClick = onClick, modifier = buttonModifier, shape = shape, contentPadding = contentPadding, content = content)
+    }
+}
+
+// ── Continue ──────────────────────────────────────────────────────────────────
+
+@Composable
+private fun continueSection(
+    items: List<DiscoverItem>,
+    onOpen: (DiscoverItem) -> Unit,
+) {
+    if (items.isEmpty()) return
+
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.medium)) {
+        Text(
+            text = stringResource("discover.continue.title"),
+            style = AppTextStyles.sectionTitle,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.large),
+        ) {
+            items.forEach { item ->
+                continueCard(item = item, onOpen = onOpen, modifier = Modifier.weight(1f).fillMaxHeight())
+            }
+            // Keep cards one third wide when some kinds have nothing to continue.
+            repeat(DiscoverKind.entries.size - items.size) { Spacer(modifier = Modifier.weight(1f)) }
+        }
+    }
+}
+
+@Composable
+private fun continueCard(
+    item: DiscoverItem,
+    onOpen: (DiscoverItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val enabled = item !is DiscoverItem.AgentConversation || item.folderExists
+    val card = @Composable {
+        clickableCard(
+            onClick = if (enabled) ({ onOpen(item) }) else null,
+            modifier = modifier.testTag("discover.continue.${item.key}").alpha(if (enabled) 1f else DISABLED_ALPHA),
+            colors = AppColors.cardColors(AppColors.Elevation.RAISED),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(Spacing.large),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                discoverFeatureIcon(item.feature, size = 32.dp)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(text = item.title, style = AppTextStyles.itemTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = "${item.subtitle()} · ${TimeUtil.formatDisplay(item.lastActivity)}",
+                        style = AppTextStyles.caption,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+    if (enabled) card() else themedTooltip(text = stringResource("discover.agent.folder_missing"), modifier = modifier) { card() }
+}
+
+private const val DISABLED_ALPHA = 0.5f
+
+private val DiscoverItem.feature: DiscoverFeature
+    get() = when (kind) {
+        DiscoverKind.CHAT -> DiscoverFeature.CHATS
+        DiscoverKind.AGENT -> DiscoverFeature.AGENTS
+        DiscoverKind.PLAN -> DiscoverFeature.PLANS
+    }
+
+private val DiscoverItem.title: String
+    get() = when (this) {
+        is DiscoverItem.Chat -> session.title
+        is DiscoverItem.AgentConversation -> latestTurn.title
+        is DiscoverItem.PlanRun -> plan.name
+    }
+
+@Composable
+private fun DiscoverItem.subtitle(): String = when (this) {
+    is DiscoverItem.Chat -> stringResource("discover.continue.chat")
+    is DiscoverItem.AgentConversation -> workspaceName
+    is DiscoverItem.PlanRun -> planStatusLabel(execution.status)
+}
+
+@Composable
+private fun planStatusLabel(status: PlanExecutionStatus): String = stringResource("discover.plan.status.${status.name.lowercase()}")
+
+// ── Stats ─────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun statsSection(
     totalChats: Int?,
     totalProjects: Int?,
     totalResourceCollections: Int?,
     totalPlans: Int?,
-    totalJobRuns: Int?,
+    totalAgentRuns: Int?,
+    showAgentRuns: Boolean,
     onNavigateToSessions: () -> Unit,
     onNavigateToProjects: () -> Unit,
     onNavigateToPlans: () -> Unit,
@@ -298,80 +640,40 @@ private fun statCardsSection(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.large),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
     ) {
-        statCard(
-            label = stringResource("discover.stat.chats"),
-            value = totalChats?.let { LocalizationManager.formatNumber(it) } ?: "—",
-            feature = DiscoverFeature.CHATS,
-            onClick = onNavigateToSessions,
-            modifier = Modifier.weight(1f),
-        )
-
+        statChip(stringResource("discover.stat.chats"), totalChats, DiscoverFeature.CHATS, onNavigateToSessions)
         if (FeatureFlags.projectsEnabled) {
-            statCard(
-                label = stringResource("discover.stat.projects"),
-                value = totalProjects?.let { LocalizationManager.formatNumber(it) } ?: "—",
-                feature = DiscoverFeature.PROJECTS,
-                onClick = onNavigateToProjects,
-                modifier = Modifier.weight(1f),
-            )
+            statChip(stringResource("discover.stat.projects"), totalProjects, DiscoverFeature.PROJECTS, onNavigateToProjects)
         }
-
         if (onNavigateToResourceCollections != null) {
-            statCard(
-                label = stringResource("discover.stat.resource_collections"),
-                value = totalResourceCollections?.let { LocalizationManager.formatNumber(it) } ?: "—",
-                feature = DiscoverFeature.RESOURCE_COLLECTIONS,
-                onClick = onNavigateToResourceCollections,
-                modifier = Modifier.weight(1f),
-            )
+            statChip(stringResource("discover.stat.resource_collections"), totalResourceCollections, DiscoverFeature.RESOURCE_COLLECTIONS, onNavigateToResourceCollections)
         }
-
         if (FeatureFlags.plansEnabled) {
-            statCard(
-                label = stringResource("discover.stat.plans"),
-                value = totalPlans?.let { LocalizationManager.formatNumber(it) } ?: "—",
-                feature = DiscoverFeature.PLANS,
-                onClick = onNavigateToPlans,
-                modifier = Modifier.weight(1f),
-            )
+            statChip(stringResource("discover.stat.plans"), totalPlans, DiscoverFeature.PLANS, onNavigateToPlans)
         }
-
-        if (FeatureFlags.agentsEnabled) {
-            statCard(
-                label = stringResource("discover.stat.agent_runs"),
-                value = totalJobRuns?.let { LocalizationManager.formatNumber(it) } ?: "—",
-                feature = DiscoverFeature.AGENTS,
-                onClick = onNavigateToAgents,
-                modifier = Modifier.weight(1f),
-            )
+        if (showAgentRuns) {
+            statChip(stringResource("discover.stat.agent_runs"), totalAgentRuns, DiscoverFeature.AGENTS, onNavigateToAgents)
         }
     }
 }
 
 @Composable
-private fun statCard(
+private fun statChip(
     label: String,
-    value: String,
+    value: Int?,
     feature: DiscoverFeature,
-    modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
 ) {
-    clickableCard(onClick = onClick, modifier = modifier) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(Spacing.large),
-            verticalArrangement = Arrangement.spacedBy(Spacing.medium),
+    clickableCard(onClick = onClick, colors = AppColors.cardColors(AppColors.Elevation.RAISED)) {
+        Row(
+            modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            discoverFeatureIcon(feature)
-            Text(
-                text = value,
-                style = AppTextStyles.pageTitle,
-            )
-            Text(
-                text = label,
-                style = AppTextStyles.body,
-            )
+            discoverFeatureIcon(feature, size = 24.dp)
+            Text(text = value?.let { LocalizationManager.formatNumber(it) } ?: "—", style = AppTextStyles.itemTitle)
+            Text(text = label, style = AppTextStyles.caption)
         }
     }
 }
@@ -493,6 +795,7 @@ fun tokenUsageCustomDateDialog(
         initialSelectedDateMillis = Clock.System.now().toEpochMilliseconds(),
     )
 
+    freezeTerminalWhileShown()
     if (step == 1) {
         DatePickerDialog(
             onDismissRequest = onDismiss,
@@ -898,31 +1201,35 @@ private enum class DiscoverFeature(
 private data class ExploreCardData(val feature: DiscoverFeature, val titleKey: String, val descKey: String, val url: String)
 
 @Composable
-private fun discoverFeatureIcon(feature: DiscoverFeature) {
+private fun discoverFeatureIcon(feature: DiscoverFeature, size: Dp = 40.dp) {
     val colors = AppColors.categoricalColors(feature.hue)
     Box(
         modifier = Modifier
-            .size(40.dp)
-            .background(colors.softContainer, RoundedCornerShape(12.dp)),
+            .size(size)
+            .background(colors.softContainer, RoundedCornerShape(size * 0.3f)),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = feature.icon,
             contentDescription = null,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(size * 0.55f),
             tint = colors.onSoftContainer,
         )
     }
 }
 
+/** Explore cards for enabled features not used yet; hidden entirely once every one is used. */
 @Composable
-private fun exploreFeaturesSection() {
+private fun exploreFeaturesSection(
+    isUsed: (DiscoverFeature) -> Boolean,
+    showAgents: Boolean,
+) {
     val enabledCards = buildList {
         if (FeatureFlags.mcpIntegrationEnabled) add(ExploreCardData(DiscoverFeature.MCP, "discover.explore.mcp.title", "discover.explore.mcp.desc", "https://$DOMAIN/docs/desktop/mcp-integration/"))
         if (FeatureFlags.ragEnabled) add(ExploreCardData(DiscoverFeature.RESOURCE_COLLECTIONS, "discover.explore.rag.title", "discover.explore.rag.desc", "https://$DOMAIN/docs/desktop/rag/"))
         if (FeatureFlags.plansEnabled) add(ExploreCardData(DiscoverFeature.PLANS, "discover.explore.plans.title", "discover.explore.plans.desc", "https://$DOMAIN/docs/desktop/plans/"))
-        if (FeatureFlags.agentsEnabled) add(ExploreCardData(DiscoverFeature.AGENTS, "discover.explore.agents.title", "discover.explore.agents.desc", "https://$DOMAIN/docs/desktop/skills/"))
-    }
+        if (showAgents) add(ExploreCardData(DiscoverFeature.AGENTS, "discover.explore.agents.title", "discover.explore.agents.desc", "https://$DOMAIN/docs/desktop/skills/"))
+    }.filterNot { isUsed(it.feature) }
     if (enabledCards.isEmpty()) return
 
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.medium)) {
@@ -940,7 +1247,7 @@ private fun exploreFeaturesSection() {
                     title = stringResource(card.titleKey),
                     description = stringResource(card.descKey),
                     url = card.url,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    modifier = Modifier.weight(1f).fillMaxHeight().testTag("discover.explore.${card.feature.name}"),
                 )
             }
         }
@@ -978,21 +1285,53 @@ private fun exploreCard(
     }
 }
 
-// ── Recent sessions ───────────────────────────────────────────────────────────
+// ── Recent ────────────────────────────────────────────────────────────────────
+
+/** Test tag of the Recent filter tab for [filter]. */
+internal fun recentFilterTag(filter: RecentFilter) = "discover.recent.filter.${filter.name}"
+
+private val RecentFilter.labelKey: String
+    get() = when (this) {
+        RecentFilter.ALL -> "discover.recent.filter.all"
+        RecentFilter.CHATS -> "discover.recent.filter.chats"
+        RecentFilter.AGENT -> "discover.recent.filter.agent"
+        RecentFilter.PLANS -> "discover.recent.filter.plans"
+    }
 
 @Composable
-private fun recentSessionsSection(
-    sessions: List<ChatSession>,
-    onResumeSession: (String) -> Unit,
-    labelsBySessionId: Map<String, List<Label>> = emptyMap(),
+private fun recentSection(
+    items: List<DiscoverItem>,
+    filters: List<RecentFilter>,
+    selectedFilter: RecentFilter,
+    onSelectFilter: (RecentFilter) -> Unit,
+    onOpen: (DiscoverItem) -> Unit,
+    labelsBySessionId: Map<String, List<Label>>,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.medium)) {
-        Text(
-            text = stringResource("discover.recent.title"),
-            style = AppTextStyles.sectionTitle,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource("discover.recent.title"),
+                style = AppTextStyles.sectionTitle,
+            )
+            if (filters.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
+                    filters.forEach { filter ->
+                        AppComponents.filterChip(
+                            label = stringResource(filter.labelKey),
+                            selected = filter == selectedFilter,
+                            onClick = { onSelectFilter(filter) },
+                            modifier = Modifier.testTag(recentFilterTag(filter)),
+                        )
+                    }
+                }
+            }
+        }
 
-        if (sessions.isEmpty()) {
+        if (items.isEmpty()) {
             Text(
                 text = stringResource("discover.recent.empty"),
                 style = AppTextStyles.bodySecondary,
@@ -1005,13 +1344,13 @@ private fun recentSessionsSection(
                 colors = AppColors.cardColors(AppColors.Elevation.RAISED),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    sessions.forEachIndexed { index, session ->
-                        recentSessionRow(
-                            session = session,
-                            onResumeSession = onResumeSession,
-                            labels = labelsBySessionId[session.id] ?: emptyList(),
-                        )
-                        if (index < sessions.lastIndex) {
+                    items.forEachIndexed { index, item ->
+                        when (item) {
+                            is DiscoverItem.Chat -> recentChatRow(item, onOpen, labelsBySessionId[item.session.id].orEmpty())
+                            is DiscoverItem.AgentConversation -> recentAgentRow(item, onOpen)
+                            is DiscoverItem.PlanRun -> recentPlanRunRow(item, onOpen)
+                        }
+                        if (index < items.lastIndex) {
                             HorizontalDivider(color = AppColors.codeBlockBorderColor())
                         }
                     }
@@ -1021,11 +1360,14 @@ private fun recentSessionsSection(
     }
 }
 
+/** A Recent row: kind icon, [title] content, optional [trailing] content before the time. */
 @Composable
-private fun recentSessionRow(
-    session: ChatSession,
-    onResumeSession: (String) -> Unit,
-    labels: List<Label> = emptyList(),
+private fun recentRow(
+    item: DiscoverItem,
+    icon: ImageVector,
+    enabled: Boolean,
+    onOpen: (DiscoverItem) -> Unit,
+    title: @Composable RowScope.() -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
@@ -1033,16 +1375,24 @@ private fun recentSessionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("discover.recent.${item.key}")
             .hoverable(interactionSource)
             .background(
-                if (isHovered) {
+                if (isHovered && enabled) {
                     AppColors.surfaceColor(AppColors.Elevation.RAISED)
                 } else {
                     Color.Transparent
                 },
             )
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onResumeSession(session.id) }
-            .pointerHoverIcon(PointerIcon.Hand)
+            .then(
+                if (enabled) {
+                    Modifier
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onOpen(item) }
+                        .pointerHoverIcon(PointerIcon.Hand)
+                } else {
+                    Modifier.alpha(DISABLED_ALPHA)
+                },
+            )
             .padding(horizontal = Spacing.large, vertical = Spacing.medium),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -1052,15 +1402,80 @@ private fun recentSessionRow(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.weight(1f),
         ) {
-            Icon(Icons.Default.ChatBubbleOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-            sessionTooltip(session = session, modifier = Modifier.weight(1f, fill = false)) {
-                Text(text = session.title, style = AppTextStyles.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (labels.isNotEmpty()) {
-                labelBadgeRow(labels = labels, modifier = Modifier.padding(start = Spacing.extraSmall))
-            }
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+            title()
         }
         Spacer(modifier = Modifier.width(Spacing.large))
-        Text(text = TimeUtil.formatDisplay(session.updatedAt), style = AppTextStyles.caption)
+        Text(text = TimeUtil.formatDisplay(item.lastActivity), style = AppTextStyles.caption)
+    }
+}
+
+@Composable
+private fun recentChatRow(
+    item: DiscoverItem.Chat,
+    onOpen: (DiscoverItem) -> Unit,
+    labels: List<Label>,
+) {
+    recentRow(item = item, icon = Icons.Default.ChatBubbleOutline, enabled = true, onOpen = onOpen) {
+        sessionTooltip(session = item.session, modifier = Modifier.weight(1f, fill = false)) {
+            Text(text = item.session.title, style = AppTextStyles.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (labels.isNotEmpty()) {
+            labelBadgeRow(labels = labels, modifier = Modifier.padding(start = Spacing.extraSmall))
+        }
+    }
+}
+
+@Composable
+private fun recentAgentRow(
+    item: DiscoverItem.AgentConversation,
+    onOpen: (DiscoverItem) -> Unit,
+) {
+    val row = @Composable {
+        recentRow(item = item, icon = Icons.Default.SmartToy, enabled = item.folderExists, onOpen = onOpen) {
+            Text(
+                text = item.latestTurn.title,
+                style = AppTextStyles.body,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Text(text = item.workspaceName, style = AppTextStyles.caption, maxLines = 1)
+        }
+    }
+    if (item.folderExists) row() else themedTooltip(text = stringResource("discover.agent.folder_missing")) { row() }
+}
+
+@Composable
+private fun recentPlanRunRow(
+    item: DiscoverItem.PlanRun,
+    onOpen: (DiscoverItem) -> Unit,
+) {
+    recentRow(item = item, icon = Icons.Default.PlayCircle, enabled = true, onOpen = onOpen) {
+        Text(
+            text = item.plan.name,
+            style = AppTextStyles.body,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        planStatusBadge(item.execution.status)
+    }
+}
+
+@Composable
+private fun planStatusBadge(status: PlanExecutionStatus) {
+    val color = when (status) {
+        PlanExecutionStatus.COMPLETED -> AppColors.categoricalColors(AppColors.CategoricalHue.GREEN).fill
+        PlanExecutionStatus.FAILED -> MaterialTheme.colorScheme.error
+        PlanExecutionStatus.RUNNING -> MaterialTheme.colorScheme.primary
+        PlanExecutionStatus.CANCELLED, PlanExecutionStatus.IDLE -> AppColors.tertiaryIconColor()
+    }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(modifier = Modifier.size(8.dp).background(color, CircleShape))
+        Text(text = planStatusLabel(status), style = AppTextStyles.caption)
     }
 }

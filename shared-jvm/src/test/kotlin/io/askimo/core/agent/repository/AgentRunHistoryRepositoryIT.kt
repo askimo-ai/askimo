@@ -293,6 +293,19 @@ class AgentRunHistoryRepositoryIT {
     }
 
     @Test
+    fun `recent conversations are represented by their latest turn, most recently active first`() {
+        val baseTime = Instant.parse("2024-01-01T00:00:00Z")
+        val quiet = newRecord(conversationId = "conv-quiet", userInput = "quiet 1", createdAt = baseTime)
+        val busyFirst = newRecord(conversationId = "conv-busy", userInput = "busy 1", createdAt = baseTime.plus(5.seconds))
+        val busyLast = newRecord(conversationId = "conv-busy", userInput = "busy 2", createdAt = baseTime.plus(20.seconds))
+        val middle = newRecord(conversationId = "conv-middle", userInput = "middle 1", createdAt = baseTime.plus(10.seconds))
+        listOf(busyLast, quiet, middle, busyFirst).forEach(historyRepository::save)
+
+        assertEquals(listOf(busyLast.id, middle.id, quiet.id), historyRepository.findRecentConversations(limit = 10).map { it.id })
+        assertEquals(listOf(busyLast.id, middle.id), historyRepository.findRecentConversations(limit = 2).map { it.id })
+    }
+
+    @Test
     fun `should find all turns for a conversation oldest first`() {
         val conversationId = "conv-thread-${System.nanoTime()}"
         val baseTime = Instant.parse("2024-01-01T00:00:00Z")

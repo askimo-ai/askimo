@@ -19,8 +19,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +41,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.theme.AppColors
+import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.themedTooltip
@@ -61,13 +61,12 @@ internal fun quickRunControl(
         onDispose { state.dismissQuickRunDialog() }
     }
 
-    val quickRunState by state.quickRuns.collectAsState()
     val isReady by state.quickRunsReady.collectAsState()
     val readyCursor = if (isReady) PointerIcon.Hand else PointerIcon.Default
     val dialogRequest = state.dialogRequest
     val sessions = state.sessions
-    val quickRuns = quickRunState.items
-    val runQuickRun = quickRuns.firstOrNull { it.id == state.lastUsedQuickRunId } ?: quickRuns.firstOrNull()
+    val quickRuns = state.recentQuickRuns()
+    val runQuickRun = quickRuns.firstOrNull()
     val background = MaterialTheme.colorScheme.surface.toAwtColor()
     val foreground = MaterialTheme.colorScheme.onSurface.toAwtColor()
     val activeColor = MaterialTheme.colorScheme.primary
@@ -123,7 +122,7 @@ internal fun quickRunControl(
                         contentDescription = stringResource("quickRun.action.menu"),
                     )
                 }
-                DropdownMenu(
+                AppComponents.dropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
                 ) {
@@ -132,15 +131,15 @@ internal fun quickRunControl(
                             it.quickRun.id == quickRun.id &&
                                 (it.status == QuickRunStatus.Starting || it.status == QuickRunStatus.Running)
                         }
-                        DropdownMenuItem(
-                            text = { Text(quickRun.name) },
+                        AppComponents.menuItem(
+                            text = { Text(quickRun.name, style = AppTextStyles.body) },
                             leadingIcon = {
                                 if (isRunning) {
                                     Canvas(Modifier.size(8.dp)) {
                                         drawCircle(activeColor)
                                     }
                                 } else {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 }
                             },
                             trailingIcon = {
@@ -185,18 +184,19 @@ internal fun quickRunControl(
                                 state.start(quickRun.id, background, foreground)
                                 onShowQuickRuns()
                             },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                            modifier = Modifier.testTag("quick-run-menu-item-${quickRun.id}"),
+                            colors = AppColors.menuItemColors(),
                         )
                     }
                     HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text(stringResource("quickRun.action.add")) },
-                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    AppComponents.menuItem(
+                        text = { Text(stringResource("quickRun.action.add"), style = AppTextStyles.body) },
+                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
                         onClick = {
                             menuExpanded = false
                             state.requestAddQuickRun()
                         },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        colors = AppColors.menuItemColors(),
                     )
                 }
             }

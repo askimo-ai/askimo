@@ -9,6 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AppShellNavigationStateTest {
@@ -62,5 +63,22 @@ class AppShellNavigationStateTest {
         val second = assertNotNull(state.agentCommandRequest)
         assertEquals(AgentShellCommand.GO_TO_FILE, second.command)
         assertTrue(state.consumeAgentCommandRequest(second))
+    }
+
+    @Test
+    fun `Agent open requests are consumed once and cleared`() {
+        val state = AppShellNavigationState()
+
+        state.requestAgentOpen(workspacePath = "/ws", conversationId = "conv-1")
+        val first = assertNotNull(state.agentOpenRequest)
+        assertEquals("conv-1", first.conversationId)
+        assertTrue(state.consumeAgentOpenRequest(first))
+        assertNull(state.agentOpenRequest)
+        assertFalse(state.consumeAgentOpenRequest(first))
+
+        state.requestAgentOpen(workspacePath = null, newConversation = true)
+        val second = assertNotNull(state.agentOpenRequest)
+        assertTrue(second.newConversation)
+        assertTrue(state.consumeAgentOpenRequest(second))
     }
 }

@@ -108,7 +108,6 @@ private fun newVersionDialog(
         title = {
             Text(
                 text = stringResource("update.dialog.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         text = {
@@ -266,7 +265,6 @@ private fun upToDateDialog(
         title = {
             Text(
                 text = stringResource("update.dialog.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         text = {
@@ -315,7 +313,6 @@ private fun errorDialog(
         title = {
             Text(
                 text = stringResource("update.check.failed"),
-                style = AppTextStyles.pageTitle,
                 color = MaterialTheme.colorScheme.error,
             )
         },

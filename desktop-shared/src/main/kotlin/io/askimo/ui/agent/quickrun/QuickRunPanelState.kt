@@ -7,6 +7,7 @@ package io.askimo.ui.agent.quickrun
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +83,7 @@ class QuickRunPanelState internal constructor(
 
     internal val quickRuns: StateFlow<QuickRunState> get() = quickRunStore.state
     internal val quickRunsReady: StateFlow<Boolean> get() = quickRunStore.isReady
+    internal val lastRunAt: StateFlow<Map<String, Long>> get() = quickRunStore.lastRunAt
     internal val sessions: List<QuickRunSession> get() = mutableSessions
     internal val activeWorkspaceContext: WorkspaceStateContext? get() = workspaceContext
     internal val workspaceRoot: File? get() = workspaceContext?.root
@@ -90,9 +92,6 @@ class QuickRunPanelState internal constructor(
         private set
 
     internal var selectedSessionId by mutableStateOf<String?>(null)
-        private set
-
-    internal var lastUsedQuickRunId by mutableStateOf<String?>(null)
         private set
 
     internal val selectedSession: QuickRunSession?
@@ -142,7 +141,7 @@ class QuickRunPanelState internal constructor(
             if (session != null && session.quickRun != quickRun) {
                 if (session.isActive) {
                     selectedSessionId = quickRunId
-                    lastUsedQuickRunId = quickRunId
+                    quickRunStore.recordRun(quickRunId)
                     return@withLock
                 }
                 removeSessionLocked(quickRunId, session)
@@ -161,7 +160,7 @@ class QuickRunPanelState internal constructor(
                 mutableSessions.add(session)
             }
             selectedSessionId = quickRunId
-            lastUsedQuickRunId = quickRunId
+            quickRunStore.recordRun(quickRunId)
             session.start()
             if (launches) onLaunch(QuickRunLaunch.Start)
         }
@@ -250,7 +249,7 @@ class QuickRunPanelState internal constructor(
                 mutableSessions.add(session)
             }
             selectedSessionId = quickRunId
-            lastUsedQuickRunId = quickRunId
+            quickRunStore.recordRun(quickRunId)
             session.restart()
             onLaunch(QuickRunLaunch.Restart)
         }
@@ -307,7 +306,6 @@ class QuickRunPanelState internal constructor(
         sessionsById.remove(quickRunId)
         mutableSessions.remove(session)
         if (selectedSessionId == quickRunId) selectedSessionId = mutableSessions.firstOrNull()?.quickRun?.id
-        if (lastUsedQuickRunId == quickRunId) lastUsedQuickRunId = null
     }
 
     private fun requireReadyWorkspace(): WorkspaceStateContext {
@@ -338,7 +336,6 @@ class QuickRunPanelState internal constructor(
         sessionsById.clear()
         mutableSessions.clear()
         selectedSessionId = null
-        lastUsedQuickRunId = null
     }
 
     private fun currentWorkspaceContext(): WorkspaceStateContext? = workspaceContext
@@ -371,6 +368,14 @@ private val QuickRunSession.isActive: Boolean
 /** Reports only the launch kind; command text, environment, and paths never leave the client. */
 private fun trackQuickRunLaunch(launch: QuickRunLaunch) {
     Analytics.track(AnalyticsEvent.QUICK_RUN_STARTED, mapOf("action" to launch.analyticsAction))
+}
+
+/** The active workspace's Quick Runs, most recently run first. */
+@Composable
+internal fun QuickRunPanelState.recentQuickRuns(): List<QuickRun> {
+    val quickRunState by quickRuns.collectAsState()
+    val runTimes by lastRunAt.collectAsState()
+    return remember(quickRunState.items, runTimes) { quickRunState.items.sortedByLastRun(runTimes) }
 }
 
 @Composable

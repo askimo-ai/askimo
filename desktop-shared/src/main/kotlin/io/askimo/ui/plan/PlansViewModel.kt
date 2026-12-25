@@ -297,6 +297,16 @@ class PlansViewModel(
         loadExecutionsForPlan(plan.id)
     }
 
+    /**
+     * Opens [plan] showing what [execution] produced, as when picked from the history panel.
+     * While a run is in progress only the plan is opened: the run writes into the same
+     * result state, so restoring an old run then would be overwritten or hide the live one.
+     */
+    fun openExecution(plan: PlanDef, execution: PlanExecution) {
+        selectPlan(plan)
+        if (!isRunning) restoreInputs(execution)
+    }
+
     fun clearSelection() {
         selectedPlan = null
         inputValues = emptyMap()

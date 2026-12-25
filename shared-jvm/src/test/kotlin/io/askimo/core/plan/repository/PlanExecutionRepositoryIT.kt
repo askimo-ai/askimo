@@ -22,6 +22,9 @@ import java.nio.file.Path
 import kotlin.collections.get
 import kotlin.text.get
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 /**
  * Integration tests for the SQLDelight-backed [PlanExecutionRepository] /
@@ -130,6 +133,31 @@ class PlanExecutionRepositoryIT {
         val found = repository.findById(created.id)!!
         assertEquals(PlanExecutionStatus.FAILED, found.status)
         assertEquals("boom", found.errorMessage)
+    }
+
+    @Test
+    fun `recent executions are ordered by last update and limited`() {
+        val first = repository.create(PlanExecution(id = "", planId = "plan-1", planName = "P1"))
+        Thread.sleep(2)
+        val second = repository.create(PlanExecution(id = "", planId = "plan-2", planName = "P2"))
+        Thread.sleep(2)
+        repository.updateStatus(first.id, PlanExecutionStatus.COMPLETED)
+
+        assertEquals(listOf(first.id, second.id), repository.findRecent(limit = 10).map { it.id })
+        assertEquals(listOf(first.id), repository.findRecent(limit = 1).map { it.id })
+        assertEquals(2, repository.count())
+    }
+
+    @Test
+    fun `recent plan ids are distinct, most recently run first`() {
+        val base = Instant.parse("2024-01-01T00:00:00Z")
+        repository.create(PlanExecution(id = "", planId = "plan-a", planName = "A", createdAt = base))
+        repository.create(PlanExecution(id = "", planId = "plan-b", planName = "B", createdAt = base.plus(1.minutes)))
+        repository.create(PlanExecution(id = "", planId = "plan-a", planName = "A", createdAt = base.plus(2.minutes)))
+        repository.create(PlanExecution(id = "", planId = "plan-c", planName = "C", createdAt = base.plus(30.seconds)))
+
+        assertEquals(listOf("plan-a", "plan-b", "plan-c"), repository.findRecentPlanIds(limit = 5))
+        assertEquals(listOf("plan-a", "plan-b"), repository.findRecentPlanIds(limit = 2))
     }
 
     @Test

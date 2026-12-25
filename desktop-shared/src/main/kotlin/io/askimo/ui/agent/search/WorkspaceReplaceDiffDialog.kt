@@ -61,7 +61,6 @@ internal fun workspaceReplaceDiffDialog(
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
                 Text(
                     text = stringResource("agents.search.replace.diff.title", diff.result.relativePath),
-                    style = AppTextStyles.sectionTitle,
                 )
                 Text(
                     text = stringResource("agents.search.replace.diff.subtitle", replacement.singleLine()),

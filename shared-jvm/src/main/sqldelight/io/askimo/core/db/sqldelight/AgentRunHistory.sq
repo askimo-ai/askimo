@@ -41,6 +41,17 @@ SELECT * FROM agent_run_history
 ORDER BY created_at DESC
 LIMIT :limit;
 
+selectRecentConversations:
+SELECT * FROM agent_run_history AS turn
+WHERE turn.id = (
+    SELECT latest.id FROM agent_run_history AS latest
+    WHERE latest.conversation_id = turn.conversation_id
+    ORDER BY latest.created_at DESC, latest.id DESC
+    LIMIT 1
+)
+ORDER BY turn.created_at DESC
+LIMIT :limit;
+
 selectByWorkspaceId:
 SELECT * FROM agent_run_history
 WHERE workspace_id = :workspaceId

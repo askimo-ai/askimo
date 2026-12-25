@@ -86,7 +86,7 @@ class QuickRunPanelStateTest {
             }
             await { harness.quickRunStore.loadedWorkspaceContext.value == contextB && harness.quickRunStore.isReady.value }
 
-            assertEquals(null, harness.panel.lastUsedQuickRunId)
+            assertTrue(harness.panel.lastRunAt.value.isEmpty())
             assertEquals(0, harness.panel.runningCount)
         } finally {
             closeHarness(harness)
@@ -167,6 +167,34 @@ class QuickRunPanelStateTest {
                 listOf(QuickRunLaunch.Start, QuickRunLaunch.Restart, QuickRunLaunch.Start),
                 harness.launches.toList(),
             )
+        } finally {
+            closeHarness(harness)
+        }
+    }
+
+    @Test
+    fun `starting focusing and restarting a quick run moves it to the top`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newHarness(tempDir, this@QuickRunPanelStateTest)
+        try {
+            awaitReady(harness)
+            harness.quickRunStore.save(listOf("a", "b", "c").map { quickRun(it, longRunningCommand()) })
+            await { harness.panel.quickRuns.value.items.size == 3 }
+            fun order() = harness.panel.quickRuns.value.items.sortedByLastRun(harness.panel.lastRunAt.value).map { it.id }
+
+            assertEquals(listOf("a", "b", "c"), order())
+            harness.panel.startAndJoin("a")
+            harness.panel.startAndJoin("b")
+            assertEquals(listOf("b", "a", "c"), order())
+
+            await { harness.panel.runningCount == 2 }
+            harness.panel.startAndJoin("a")
+            assertEquals(listOf("a", "b", "c"), order())
+
+            harness.panel.restart("b").join()
+            assertEquals(listOf("b", "a", "c"), order())
+
+            harness.panel.selectSession("a")
+            assertEquals(listOf("b", "a", "c"), order())
         } finally {
             closeHarness(harness)
         }

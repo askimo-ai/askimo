@@ -376,7 +376,6 @@ fun addMcpInstanceDialog(
                             "mcp.instance.add.dialog.title"
                         },
                     ),
-                    style = AppTextStyles.pageTitle,
                 )
                 Text(
                     text = stringResource(

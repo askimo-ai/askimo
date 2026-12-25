@@ -115,6 +115,7 @@ import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.LocalBackgroundActive
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
+import io.askimo.ui.common.theme.transcriptTheme
 import io.askimo.ui.common.ui.TooltipPlacement
 import io.askimo.ui.common.ui.focusRequesterAutoFocus
 import io.askimo.ui.common.ui.themedRichTooltip
@@ -1329,63 +1330,67 @@ fun chatView(
                                     }
 
                                     isSearchMode -> {
-                                        chatMessageList(
-                                            messages = searchResults,
-                                            isThinking = false,
-                                            thinkingElapsedSeconds = 0,
-                                            spinnerFrame = spinnerFrame.toString(),
-                                            isLoadingPrevious = false,
-                                            searchQuery = searchQuery,
-                                            currentSearchResultIndex = currentSearchResultIndex,
-                                            onMessageClick = onJumpToMessage,
-                                            onEditMessage = { message ->
-                                                if (message.isUser) {
-                                                    actions.startEditingMessage(message)
-                                                    inputText = TextFieldValue(text = message.content, selection = TextRange(0))
-                                                    attachments = message.attachments
-                                                } else {
-                                                    editingAIMessage = message
-                                                }
-                                            },
-                                            onDownloadAttachment = downloadAttachment,
-                                            userAvatarPainter = userAvatarPainter,
-                                            aiAvatarPainter = aiAvatarPainter,
-                                            onRetryMessage = { messageId -> actions.retryMessage(messageId, enabledMcpServerIds) },
-                                            viewportTopY = viewportBounds?.top,
-                                            projectId = project?.id,
-                                            onForkFromMessage = { messageId -> actions.forkFromMessage(messageId) },
-                                        )
+                                        transcriptTheme {
+                                            chatMessageList(
+                                                messages = searchResults,
+                                                isThinking = false,
+                                                thinkingElapsedSeconds = 0,
+                                                spinnerFrame = spinnerFrame.toString(),
+                                                isLoadingPrevious = false,
+                                                searchQuery = searchQuery,
+                                                currentSearchResultIndex = currentSearchResultIndex,
+                                                onMessageClick = onJumpToMessage,
+                                                onEditMessage = { message ->
+                                                    if (message.isUser) {
+                                                        actions.startEditingMessage(message)
+                                                        inputText = TextFieldValue(text = message.content, selection = TextRange(0))
+                                                        attachments = message.attachments
+                                                    } else {
+                                                        editingAIMessage = message
+                                                    }
+                                                },
+                                                onDownloadAttachment = downloadAttachment,
+                                                userAvatarPainter = userAvatarPainter,
+                                                aiAvatarPainter = aiAvatarPainter,
+                                                onRetryMessage = { messageId -> actions.retryMessage(messageId, enabledMcpServerIds) },
+                                                viewportTopY = viewportBounds?.top,
+                                                projectId = project?.id,
+                                                onForkFromMessage = { messageId -> actions.forkFromMessage(messageId) },
+                                            )
+                                        }
                                     }
 
                                     else -> {
-                                        chatMessageList(
-                                            messages = messages,
-                                            isThinking = isThinking,
-                                            thinkingElapsedSeconds = thinkingElapsedSeconds,
-                                            spinnerFrame = spinnerFrame.toString(),
-                                            isLoadingPrevious = isLoadingPrevious,
-                                            onEditMessage = { message ->
-                                                if (message.isUser) {
-                                                    actions.startEditingMessage(message)
-                                                    inputText = TextFieldValue(text = message.content, selection = TextRange(0))
-                                                    attachments = message.attachments
-                                                } else {
-                                                    editingAIMessage = message
-                                                }
-                                            },
-                                            onDownloadAttachment = downloadAttachment,
-                                            userAvatarPainter = userAvatarPainter,
-                                            aiAvatarPainter = aiAvatarPainter,
-                                            onRetryMessage = { messageId -> actions.retryMessage(messageId, enabledMcpServerIds) },
-                                            viewportTopY = viewportBounds?.top,
-                                            projectId = project?.id,
-                                            activeTimeline = activeTimeline,
-                                            completedGroupsByMessageId = completedTimelines,
-                                            bookmarkedMessageIds = bookmarkedMessageIds,
-                                            onToggleBookmark = { messageId -> actions.toggleBookmark(messageId) },
-                                            onForkFromMessage = { messageId -> actions.forkFromMessage(messageId) },
-                                            onDeleteMessage = { messageId -> actions.deleteMessage(messageId) },
-                                        )
+                                        transcriptTheme {
+                                            chatMessageList(
+                                                messages = messages,
+                                                isThinking = isThinking,
+                                                thinkingElapsedSeconds = thinkingElapsedSeconds,
+                                                spinnerFrame = spinnerFrame.toString(),
+                                                isLoadingPrevious = isLoadingPrevious,
+                                                onEditMessage = { message ->
+                                                    if (message.isUser) {
+                                                        actions.startEditingMessage(message)
+                                                        inputText = TextFieldValue(text = message.content, selection = TextRange(0))
+                                                        attachments = message.attachments
+                                                    } else {
+                                                        editingAIMessage = message
+                                                    }
+                                                },
+                                                onDownloadAttachment = downloadAttachment,
+                                                userAvatarPainter = userAvatarPainter,
+                                                aiAvatarPainter = aiAvatarPainter,
+                                                onRetryMessage = { messageId -> actions.retryMessage(messageId, enabledMcpServerIds) },
+                                                viewportTopY = viewportBounds?.top,
+                                                projectId = project?.id,
+                                                activeTimeline = activeTimeline,
+                                                completedGroupsByMessageId = completedTimelines,
+                                                bookmarkedMessageIds = bookmarkedMessageIds,
+                                                onToggleBookmark = { messageId -> actions.toggleBookmark(messageId) },
+                                                onForkFromMessage = { messageId -> actions.forkFromMessage(messageId) },
+                                                onDeleteMessage = { messageId -> actions.deleteMessage(messageId) },
+                                            )
+                                        }
                                     }
                                 }
                             }

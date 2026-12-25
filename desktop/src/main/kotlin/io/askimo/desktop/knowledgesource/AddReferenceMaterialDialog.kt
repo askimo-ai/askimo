@@ -85,7 +85,6 @@ fun addReferenceMaterialDialog(
         title = {
             Text(
                 text = stringResource("projects.sources.add.dialog.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         content = {

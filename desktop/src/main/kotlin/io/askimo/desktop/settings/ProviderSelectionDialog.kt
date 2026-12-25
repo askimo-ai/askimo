@@ -122,7 +122,7 @@ fun providerWizardDialog(viewModel: ProviderWizardViewModel) {
         width = 860.dp,
         showSectionDividers = true,
         title = {
-            Text(text = title, style = AppTextStyles.pageTitle)
+            Text(text = title)
         },
         stickyHeader = if (modelPickerReady) {
             {

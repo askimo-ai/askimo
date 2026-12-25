@@ -99,7 +99,6 @@ fun exportSessionDialog(
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
                 Text(
                     text = stringResource("session.export.title"),
-                    style = AppTextStyles.pageTitle,
                 )
                 Text(
                     text = sessionTitle,

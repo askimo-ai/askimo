@@ -6,6 +6,7 @@ package io.askimo.ui.common.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
+import io.askimo.core.language.CodeLanguage
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -103,6 +104,28 @@ class CodeHighlighterTest {
         assertEquals(theme.type, result.colorAt("%%f"))
         assertEquals(theme.type, result.colorAt("!COUNT!"))
         assertEquals(theme.type, result.colorAt("%%~nxf"))
+    }
+
+    @Test
+    fun `file extensions, file names, and aliases share the registry's highlighting`() {
+        val theme = CodeHighlighter.darkTheme()
+
+        assertEquals(theme.keyword, CodeHighlighter.highlight("class Widget {};", "h", theme).colorAt("class"))
+        assertEquals(theme.keyword, CodeHighlighter.highlight("<svg width=\"1\"/>", "svg", theme).colorAt("<svg"))
+        assertEquals(theme.keyword, CodeHighlighter.highlight("def build\nend", "Rakefile", theme).colorAt("def"))
+        assertEquals(
+            theme.keyword,
+            CodeHighlighter.highlight("val x = 1", CodeLanguage.KOTLIN, theme).colorAt("val"),
+        )
+        assertEquals(null, CodeHighlighter.highlight("plain words", "unknown", theme).colorAt("plain"))
+    }
+
+    @Test
+    fun `block comments follow the language's comment syntax`() {
+        val theme = CodeHighlighter.darkTheme()
+
+        assertEquals(theme.comment, CodeHighlighter.highlight("/* note\nfun x */", "kotlin", theme).colorAt("fun"))
+        assertEquals(theme.keyword, CodeHighlighter.highlight("/*\nif true", "python", theme).colorAt("if"))
     }
 
     private fun AnnotatedString.colorAt(fragment: String): Color? {

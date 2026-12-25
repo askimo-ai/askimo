@@ -62,6 +62,7 @@ import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.common.theme.appPopupTheme
 import io.askimo.ui.common.ui.clickableCard
+import io.askimo.ui.terminal.freezeTerminalWhileShown
 import java.util.Locale
 
 /** Steps that can appear in the onboarding wizard, in display order. */
@@ -122,6 +123,7 @@ fun onboardingWizardDialog(
 
     // Analytics step (final step) uses the shared nav bar like all other steps
 
+    freezeTerminalWhileShown()
     Dialog(
         onDismissRequest = { /* prevent accidental dismissal */ },
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -151,7 +153,7 @@ fun onboardingWizardDialog(
                     ) {
                         Text(
                             text = stringResource("onboarding.title"),
-                            style = AppTextStyles.pageTitle,
+                            style = AppTextStyles.dialogTitle,
                             textAlign = TextAlign.Center,
                         )
                         Spacer(modifier = Modifier.height(Spacing.extraSmall))

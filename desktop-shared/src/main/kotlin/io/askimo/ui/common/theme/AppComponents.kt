@@ -123,6 +123,7 @@ import androidx.compose.ui.window.PopupProperties
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.util.NumberFormatUtil
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.terminal.freezeTerminalWhileShown
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -584,6 +585,7 @@ object AppComponents {
         offset: DpOffset = DpOffset.Zero,
         content: @Composable ColumnScope.() -> Unit,
     ) {
+        if (expanded) freezeTerminalWhileShown()
         val border = AppColors.popupBorderStroke()
         appPopupTheme {
             DropdownMenu(
@@ -605,6 +607,9 @@ object AppComponents {
     /**
      * Material 3 alert dialog in the app's popup theme, with a close (✕) button at its top right.
      *
+     * The [title] slot gets [AppTextStyles.dialogTitle], so pass a plain `Text(title)` without a
+     * `style` or `color`.
+     *
      * The close button keeps every dialog dismissible even when its action buttons cannot be
      * reached (for example, when a Swing component paints over them). It calls [onCloseRequest],
      * which defaults to [onDismissRequest]; pass `null` to hide the button. A dialog whose
@@ -612,7 +617,8 @@ object AppComponents {
      * [onCloseRequest] that closes the whole dialog.
      *
      * The layout mirrors Material 3's `AlertDialog`, which cannot host the button itself because
-     * its content container is internal.
+     * its content container is internal. Like the other shared dialogs, menus and popups, it
+     * freezes the Swing terminal while shown so the terminal doesn't paint over it.
      */
     @Composable
     fun alertDialog(
@@ -632,6 +638,7 @@ object AppComponents {
         properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
         onCloseRequest: (() -> Unit)? = onDismissRequest,
     ) {
+        freezeTerminalWhileShown()
         val border = AppColors.popupBorderStroke()
         appPopupTheme {
             BasicAlertDialog(
@@ -717,7 +724,7 @@ object AppComponents {
         closeSpace: Dp,
         title: @Composable () -> Unit,
     ) {
-        alertDialogSlot(contentColor, MaterialTheme.typography.headlineSmall) {
+        alertDialogSlot(contentColor, AppTextStyles.dialogTitle) {
             Box(
                 Modifier
                     .padding(bottom = alertDialogTitleGap)
@@ -821,7 +828,10 @@ object AppComponents {
         )
     }
 
-    /** Shared title-bar + optional sticky-header slot used by both scaffold dialog variants. */
+    /**
+     * Shared title-bar + optional sticky-header slot used by both scaffold dialog variants. The
+     * title slot gets [AppTextStyles.dialogTitle], like [alertDialog]'s.
+     */
     @Composable
     private fun scaffoldDialogHeader(
         title: (@Composable () -> Unit)?,
@@ -836,7 +846,12 @@ object AppComponents {
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
                 Box(modifier = Modifier.weight(1f)) {
-                    title?.invoke()
+                    if (title != null) {
+                        CompositionLocalProvider(
+                            LocalTextStyle provides LocalTextStyle.current.merge(AppTextStyles.dialogTitle),
+                            content = title,
+                        )
+                    }
                 }
                 if (onCloseRequest != null) {
                     dialogCloseButton(onClick = onCloseRequest)
@@ -896,6 +911,7 @@ object AppComponents {
         showSectionDividers: Boolean = false,
         content: @Composable ColumnScope.() -> Unit,
     ) {
+        freezeTerminalWhileShown()
         val safeMaxHeightFraction = maxHeightFraction.coerceIn(0.35f, 1f)
         val resolvedProperties = DialogProperties(
             dismissOnBackPress = properties.dismissOnBackPress,
@@ -1005,6 +1021,7 @@ object AppComponents {
         stickyHeader: (@Composable ColumnScope.() -> Unit)? = null,
         content: LazyListScope.() -> Unit,
     ) {
+        freezeTerminalWhileShown()
         val safeMaxHeightFraction = maxHeightFraction.coerceIn(0.35f, 1f)
         val resolvedProperties = DialogProperties(
             dismissOnBackPress = properties.dismissOnBackPress,
@@ -1145,6 +1162,7 @@ object AppComponents {
         properties: PopupProperties = PopupProperties(focusable = true),
         content: @Composable ColumnScope.() -> Unit,
     ) {
+        freezeTerminalWhileShown()
         val border = AppColors.popupBorderStroke()
         Popup(
             popupPositionProvider = positionProvider,

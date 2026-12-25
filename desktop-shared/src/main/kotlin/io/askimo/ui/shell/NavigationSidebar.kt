@@ -426,6 +426,7 @@ private fun expandedNavigationSidebar(
                             label = { Text(stringResource("chat.new"), style = AppTextStyles.groupTitle) },
                             selected = false,
                             onClick = onNewChat,
+                            minContentHeight = sidebarRowContentHeight(),
                             modifier = Modifier
                                 .padding(horizontal = Spacing.small)
                                 .pointerHoverIcon(PointerIcon.Hand),
@@ -734,7 +735,7 @@ private fun collapsedNavigationSidebar(
 // ────────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun sidebarNavItemRow(item: SidebarNavItem) {
+internal fun sidebarNavItemRow(item: SidebarNavItem) {
     val interactionSource = remember(item.id) { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
@@ -755,10 +756,18 @@ private fun sidebarNavItemRow(item: SidebarNavItem) {
             selected = item.isSelected,
             onClick = item.onClick,
             badge = item.badge?.let { badgeFn -> { badgeFn(isHovered) } },
+            minContentHeight = sidebarRowContentHeight(),
             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
         )
     }
 }
+
+/**
+ * Content height shared by nav, project and session rows so they line up. The 24dp floor fits
+ * the nav icons; the scaled size fits a session row's hover menu button at larger font sizes.
+ */
+@Composable
+private fun sidebarRowContentHeight(): Dp = maxOf(24.dp, (24 * LocalFontScale.current).dp)
 
 @Composable
 private fun sidebarItem(
@@ -769,6 +778,7 @@ private fun sidebarItem(
     icon: (@Composable () -> Unit)? = null,
     badge: (@Composable () -> Unit)? = null,
     shape: Shape = AppComponents.navigationItemShape,
+    minContentHeight: Dp = Dp.Unspecified,
 ) {
     val containerColor = if (selected) AppColors.Selection.background() else Color.Transparent
     val contentColor = if (selected) AppColors.Selection.content() else MaterialTheme.colorScheme.onSurfaceVariant
@@ -784,7 +794,8 @@ private fun sidebarItem(
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .heightIn(min = minContentHeight),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1066,6 +1077,7 @@ private fun pinnedProjectItem(
                 },
                 selected = isSelected,
                 onClick = { onSelectProject(project.id) },
+                minContentHeight = sidebarRowContentHeight(),
                 modifier = Modifier
                     .pointerHoverIcon(PointerIcon.Hand),
             )
@@ -1897,7 +1909,7 @@ private fun sessionItemWithMenu(
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun sessionDrawerItemContent(
+internal fun sessionDrawerItemContent(
     session: ChatSession,
     isSelected: Boolean,
     isChatInProgress: Boolean,
@@ -1951,6 +1963,7 @@ private fun sessionDrawerItemContent(
                     onResumeSession(session.id)
                 }
             },
+            minContentHeight = sidebarRowContentHeight(),
             modifier = Modifier
                 .fillMaxWidth()
                 .pointerHoverIcon(PointerIcon.Hand),
@@ -1970,9 +1983,7 @@ private fun navigationItemLabelWithMenu(
     val fontScale = LocalFontScale.current
     val textColor = if (isSelected) AppColors.Selection.content() else MaterialTheme.colorScheme.onSurface
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = Spacing.extraSmall),
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1987,9 +1998,7 @@ private fun navigationItemLabelWithMenu(
             labelBadgeRow(labels = labels, modifier = Modifier.padding(start = Spacing.extraSmall))
         }
         Box(
-            modifier = Modifier
-                .padding(start = Spacing.extraSmall)
-                .heightIn(min = (24 * fontScale).dp),
+            modifier = Modifier.padding(start = Spacing.extraSmall),
             contentAlignment = Alignment.Center,
         ) {
             if (isHovered) {

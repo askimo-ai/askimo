@@ -55,6 +55,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.window.rememberPopupPositionProviderAtPosition
+import io.askimo.ui.terminal.freezeTerminalWhileShown
 
 open class AppContextMenuItem(
     label: String,
@@ -89,6 +90,7 @@ object AppContextMenuRepresentation : ContextMenuRepresentation {
             SideEffect(close)
             return
         }
+        freezeTerminalWhileShown()
 
         val keyNavigation = remember { MenuKeyNavigation() }
         Popup(

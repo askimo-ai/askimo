@@ -129,6 +129,14 @@ internal class AgentsViewModel(
         pendingHistoryRecord = record
     }
 
+    /** Loads the latest turn of [conversationId] and selects it, as if picked from history. */
+    fun openConversation(conversationId: String) {
+        scope.launch {
+            val latest = withContext(Dispatchers.IO) { historyRepo.findByConversationId(conversationId).maxByOrNull { it.createdAt } }
+            latest?.let(::selectHistoryRecord)
+        }
+    }
+
     fun consumePendingHistoryRecord() {
         pendingHistoryRecord = null
     }

@@ -58,7 +58,6 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.themedTooltip
-import io.askimo.ui.terminal.freezeTerminalWhileShown
 import java.io.File
 import java.nio.file.Files
 
@@ -348,9 +347,6 @@ private fun agentBreadcrumbFolderPopup(
 ) {
     var folder by remember(initialFolder) { mutableStateOf(initialFolder) }
     val activeFile = remember(activePath) { File(activePath).absoluteFile.normalize().toPath() }
-    // The popup opens upward from the footer, over the terminal panel.
-    freezeTerminalWhileShown()
-
     AppComponents.anchoredPopup(
         positionProvider = AgentBreadcrumbPopupPositionProvider,
         onDismissRequest = onDismiss,

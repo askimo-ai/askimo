@@ -231,7 +231,7 @@ fun newProjectDialog(
                 )
                 Text(
                     text = stringResource("project.new.dialog.success.title"),
-                    style = AppTextStyles.pageTitle,
+                    style = AppTextStyles.dialogTitle,
                     textAlign = TextAlign.Center,
                 )
                 Text(
@@ -260,7 +260,6 @@ fun newProjectDialog(
             title = {
                 Text(
                     text = stringResource("project.new.dialog.title"),
-                    style = AppTextStyles.pageTitle,
                 )
             },
             // Name + description are pinned above the scroll viewport so they're

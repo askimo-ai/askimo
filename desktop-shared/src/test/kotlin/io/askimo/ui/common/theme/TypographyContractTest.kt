@@ -36,6 +36,17 @@ class TypographyContractTest {
         val styles: Map<String, TextStyle>,
         val popupAmbient: TextStyle?,
         val headings: List<TextStyle>,
+        val transcript: Transcript,
+    )
+
+    private class Transcript(
+        val ambient: TextStyle,
+        val body: TextStyle,
+        val heading: TextStyle,
+        val code: TextStyle,
+        val input: TextStyle,
+        val nestedBody: TextStyle,
+        val popupBody: TextStyle,
     )
 
     private val scenarios = listOf(
@@ -52,6 +63,22 @@ class TypographyContractTest {
                 askimoTheme(lightColorScheme(), settings) {
                     var popupAmbient: TextStyle? = null
                     appPopupTheme { popupAmbient = LocalTextStyle.current }
+                    var transcript: Transcript? = null
+                    transcriptTheme {
+                        var nestedBody: TextStyle? = null
+                        var popupBody: TextStyle? = null
+                        transcriptTheme { nestedBody = AppTextStyles.body }
+                        appPopupTheme { popupBody = AppTextStyles.body }
+                        transcript = Transcript(
+                            ambient = LocalTextStyle.current,
+                            body = AppTextStyles.body,
+                            heading = AppTextStyles.heading(1),
+                            code = AppTextStyles.code,
+                            input = AppTextStyles.input,
+                            nestedBody = checkNotNull(nestedBody),
+                            popupBody = checkNotNull(popupBody),
+                        )
+                    }
                     result = Snapshot(
                         scale = LocalFontScale.current,
                         ambient = LocalTextStyle.current,
@@ -68,6 +95,7 @@ class TypographyContractTest {
                         ),
                         popupAmbient = popupAmbient,
                         headings = (1..6).map { AppTextStyles.heading(it) },
+                        transcript = checkNotNull(transcript),
                     )
                 }
             }
@@ -90,14 +118,47 @@ class TypographyContractTest {
     }
 
     @Test
-    fun `ambient and input style equal body`() {
+    fun `ambient style equals body`() {
         for (settings in scenarios) {
             val s = snapshot(settings)
             val body = s.styles.getValue("body")
             assertEquals(body.fontSize, s.ambient.fontSize, "ambient size at ${settings.effectiveScale}")
             assertEquals(body.fontSize, s.popupAmbient?.fontSize, "popup ambient size at ${settings.effectiveScale}")
-            assertEquals(body.fontSize, s.styles.getValue("input").fontSize, "input size at ${settings.effectiveScale}")
+        }
+    }
+
+    @Test
+    fun `transcript text is one notch smaller and input matches it`() {
+        for (settings in scenarios) {
+            val s = snapshot(settings)
+            val t = s.transcript
+            val at = "at ${settings.effectiveScale}"
+            val body = s.styles.getValue("body")
+            assertEquals(12f * settings.effectiveScale, t.body.fontSize.sp(), 0.01f, "transcript body $at")
+            assertEquals(
+                body.lineHeight.sp() * TRANSCRIPT_TEXT_SCALE,
+                t.body.lineHeight.sp(),
+                0.01f,
+                "transcript line height $at",
+            )
+            assertEquals(t.body.fontSize, t.ambient.fontSize, "transcript ambient $at")
+            assertEquals(
+                s.headings.first().fontSize.sp() * TRANSCRIPT_TEXT_SCALE,
+                t.heading.fontSize.sp(),
+                0.01f,
+                "transcript heading $at",
+            )
+            assertEquals(
+                s.styles.getValue("code").fontSize.sp() * TRANSCRIPT_TEXT_SCALE,
+                t.code.fontSize.sp(),
+                0.01f,
+                "transcript code $at",
+            )
+            assertEquals(t.body.fontSize, t.input.fontSize, "input inside transcript $at")
+            assertEquals(t.body.fontSize, s.styles.getValue("input").fontSize, "input outside transcript $at")
             assertEquals(body.fontFamily, s.styles.getValue("input").fontFamily)
+            assertEquals(t.body.fontSize, t.nestedBody.fontSize, "nested transcript must not compound $at")
+            assertEquals(body.fontSize, t.popupBody.fontSize, "popup from transcript returns to app size $at")
         }
     }
 
@@ -195,6 +256,14 @@ class TypographyContractTest {
         assertEquals(
             bodySize(),
             renderedFontSize("plain") { appPopupTheme { Text("plain") } },
+        )
+    }
+
+    @Test
+    fun `unstyled transcript text renders at transcript size`() {
+        assertEquals(
+            bodySize() * TRANSCRIPT_TEXT_SCALE,
+            renderedFontSize("message") { transcriptTheme { Text("message") } },
         )
     }
 }
