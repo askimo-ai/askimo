@@ -143,6 +143,7 @@ internal fun agenticRunArea(
     runHistory: List<AgentRunRecord> = emptyList(),
     onSelectHistoryRecord: (AgentRunRecord) -> Unit = {},
     onDeleteHistoryRecord: (AgentRunRecord) -> Unit = {},
+    onTogglePinHistoryRecord: (AgentRunRecord) -> Unit = {},
     onNavigateToSkillsSettings: () -> Unit = {},
     onAgentSkillCountChanged: (Int) -> Unit = {},
     attachmentContext: AgentAttachmentContext,
@@ -586,6 +587,7 @@ internal fun agenticRunArea(
                             agentNameById = { agentId -> viewModel.allAgents.firstOrNull { it.id == agentId }?.name },
                             onSelectRecord = onSelectHistoryRecord,
                             onDeleteRecord = onDeleteHistoryRecord,
+                            onTogglePinRecord = onTogglePinHistoryRecord,
                         )
                     }
                 }

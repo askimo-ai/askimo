@@ -111,7 +111,7 @@ internal class AgentsViewModel(
             runHistory = all
                 .groupBy { it.conversationId }
                 .map { (_, turns) -> turns.maxBy { it.createdAt } }
-                .sortedByDescending { it.createdAt }
+                .sortedWith(compareByDescending<AgentRunRecord> { it.pinned }.thenByDescending { it.createdAt })
         }
     }
 
@@ -139,6 +139,17 @@ internal class AgentsViewModel(
 
     fun consumePendingHistoryRecord() {
         pendingHistoryRecord = null
+    }
+
+    fun togglePinHistoryRecord(record: AgentRunRecord) {
+        val pinned = !record.pinned
+        runHistory = runHistory
+            .map { if (it.conversationId == record.conversationId) it.copy(pinned = pinned) else it }
+            .sortedWith(compareByDescending<AgentRunRecord> { it.pinned }.thenByDescending { it.createdAt })
+        scope.launch {
+            withContext(Dispatchers.IO) { historyRepo.setPinnedForConversation(record.conversationId, pinned) }
+            refreshHistory()
+        }
     }
 
     fun deleteHistoryRecord(record: AgentRunRecord) {
