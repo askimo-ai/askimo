@@ -151,7 +151,6 @@ fun editResourceCollectionDialog(
         title = {
             Text(
                 text = stringResource("resourcecollection.edit.dialog.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         stickyHeader = {

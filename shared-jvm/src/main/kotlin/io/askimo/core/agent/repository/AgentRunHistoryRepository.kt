@@ -117,6 +117,12 @@ class AgentRunHistoryRepository internal constructor(
     fun findAll(limit: Int = 200): List<AgentRunRecord> = queries.selectAll(limit.toLong()).executeAsList().map { it.toAgentRunRecord(json, log) }
 
     /**
+     * Returns the latest turn of up to [limit] conversations across all workspaces, most recently
+     * active first. The latest turn stands for its conversation, as in [findByWorkspaceId] lists.
+     */
+    fun findRecentConversations(limit: Int): List<AgentRunRecord> = queries.selectRecentConversations(limit.toLong()).executeAsList().map { it.toAgentRunRecord(json, log) }
+
+    /**
      * Returns up to [limit] run records for the given [workspaceId], newest first.
      */
     fun findByWorkspaceId(workspaceId: String, limit: Int = 200): List<AgentRunRecord> = queries.selectByWorkspaceId(workspaceId, limit.toLong()).executeAsList().map { it.toAgentRunRecord(json, log) }

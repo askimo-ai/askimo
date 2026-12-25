@@ -105,8 +105,10 @@ import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.common.theme.appPopupTheme
 import io.askimo.ui.common.theme.clickableRounded
+import io.askimo.ui.common.theme.transcriptTheme
 import io.askimo.ui.common.ui.AboveAnchorPopupPositionProvider
 import io.askimo.ui.common.ui.themedTooltip
+import io.askimo.ui.terminal.freezeTerminalWhileShown
 import io.askimo.ui.util.Platform
 import io.askimo.ui.voice.VoiceRecordingState
 import io.askimo.ui.voice.rememberVoiceRecordingController
@@ -557,15 +559,17 @@ internal fun agenticRunArea(
                         // collapsed into one group — is rendered by agentMessageList itself
                         // (liveTimelineGroups/isRunning below), keeping streaming content in
                         // chronological order.
-                        agentMessageList(
-                            messages = viewModel.messages,
-                            workspaceRoot = remember(workspace.path) { File(workspace.path) },
-                            isRunning = viewModel.isRunning,
-                            isWaitingForFirstEvent = viewModel.isWaitingForFirstEvent,
-                            thinkingElapsedSeconds = viewModel.elapsedSeconds,
-                            liveTimelineGroups = viewModel.timeline.grouped(),
-                            completedGroupsByMessageId = viewModel.completedGroups,
-                        )
+                        transcriptTheme {
+                            agentMessageList(
+                                messages = viewModel.messages,
+                                workspaceRoot = remember(workspace.path) { File(workspace.path) },
+                                isRunning = viewModel.isRunning,
+                                isWaitingForFirstEvent = viewModel.isWaitingForFirstEvent,
+                                thinkingElapsedSeconds = viewModel.elapsedSeconds,
+                                liveTimelineGroups = viewModel.timeline.grouped(),
+                                completedGroupsByMessageId = viewModel.completedGroups,
+                            )
+                        }
                     } else {
                         // ── Home screen: this workspace's run history — shown before the
                         // first message is sent, or after returning here via the back
@@ -1217,6 +1221,7 @@ internal fun skillsContextPill(
             }
 
             if (skillsListExpanded) {
+                freezeTerminalWhileShown()
                 val skillsListState = rememberLazyListState()
                 Popup(
                     alignment = Alignment.TopStart,

@@ -65,6 +65,20 @@ object KeyMapManager {
             modes = setOf(AppMode.AGENT),
             requiresPrimaryModifier = true,
         ),
+
+        // Handled by the focused Agent editor, which knows the caret; the window handlers skip them.
+        GO_TO_DEFINITION(
+            "shortcut.go.to.definition",
+            Key.B,
+            modes = setOf(AppMode.AGENT),
+            requiresPrimaryModifier = true,
+        ),
+        FIND_USAGES(
+            "shortcut.find.usages",
+            Key.F7,
+            modes = setOf(AppMode.AGENT),
+            requiresAlt = true,
+        ),
         QUICK_OPEN_SESSION("shortcut.quick.open.session", Key.K, requiresPrimaryModifier = true),
         TOGGLE_CHAT_HISTORY("shortcut.toggle.chat.history", Key.H, requiresPrimaryModifier = true),
         OPEN_SETTINGS("shortcut.open.settings", Key.Comma, requiresPrimaryModifier = true),
@@ -227,6 +241,8 @@ object KeyMapManager {
             AppShortcut.FIND_IN_FILES,
             AppShortcut.REPLACE_IN_FILES,
             AppShortcut.REPLACE_IN_EDITOR,
+            AppShortcut.GO_TO_DEFINITION,
+            AppShortcut.FIND_USAGES,
             AppShortcut.NEXT_AGENT_TAB,
             AppShortcut.PREVIOUS_AGENT_TAB,
             AppShortcut.CLOSE_AGENT_TAB,

@@ -20,6 +20,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import io.askimo.core.vcs.VcsBlame
 import io.askimo.core.vcs.diff.LineChange
+import io.askimo.ui.agent.navigation.AgentEditorNavigationAction
+import io.askimo.ui.agent.navigation.AgentEditorNavigationCommand
+import io.askimo.ui.agent.navigation.AgentEditorNavigationTarget
+import io.askimo.ui.agent.navigation.DefinitionPreview
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppContextMenuItem
 import io.askimo.ui.common.theme.AppContextSubmenuItem
@@ -72,6 +76,12 @@ internal data class AgentDocumentEditorContext(
     val revealRequest: AgentEditorRevealRequest? = null,
     /** Called with the request id and whether the match was selected. */
     val onRevealHandled: (Long, Boolean) -> Unit = { _, _ -> },
+    val navigationCommand: AgentEditorNavigationCommand? = null,
+    val onNavigationCommandHandled: (Long) -> Unit = {},
+    /** Go to Definition or Find Usages at the caret; null where code navigation isn't offered. */
+    val onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)? = null,
+    /** What Go to Definition would find, for the ⌘/Ctrl-hover tooltip; null shows no preview. */
+    val onPreviewDefinition: (suspend (AgentEditorNavigationTarget) -> DefinitionPreview)? = null,
 )
 
 internal interface AgentDocumentEditor {

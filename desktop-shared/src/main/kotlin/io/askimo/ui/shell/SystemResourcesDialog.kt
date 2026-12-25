@@ -70,7 +70,6 @@ fun systemResourcesDialog(
         title = {
             Text(
                 text = stringResource("system.diagnostics.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         stickyHeader = {

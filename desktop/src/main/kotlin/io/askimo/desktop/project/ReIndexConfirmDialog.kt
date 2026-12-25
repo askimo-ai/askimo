@@ -45,7 +45,6 @@ fun reIndexConfirmDialog(
                 warningIcon(size = 32.dp)
                 Text(
                     text = stringResource("panel.reindex.confirm.title"),
-                    style = AppTextStyles.pageTitle,
                 )
             }
         },

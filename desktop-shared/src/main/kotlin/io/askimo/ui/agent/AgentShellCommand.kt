@@ -21,6 +21,12 @@ enum class AgentShellCommand {
     FIND_IN_FILES,
     REPLACE_IN_FILES,
     GO_TO_FILE,
+
+    /** Go to the declaration of the symbol at the editor caret. */
+    GO_TO_DEFINITION,
+
+    /** List the usages of the symbol at the editor caret. */
+    FIND_USAGES,
 }
 
 /** [id] increases with every request, so a repeated command is delivered again. */

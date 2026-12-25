@@ -48,12 +48,17 @@ import androidx.compose.ui.unit.sp
  * ## Token hierarchy  (analogous to HTML headings)
  *
  * ```
- * pageTitle        ← headlineSmall  + Bold             (H1 — top of a settings page)
+ * pageTitle        ← headlineSmall  + Bold             (H1 — top of a settings page or full-page view)
+ * dialogTitle      ← titleLarge     + SemiBold          (dialog headline — applied by the shared dialogs)
+ * viewTitle        ← titleMedium                        (chat / agent run header above the transcript)
  * sectionTitle     ← titleMedium    + SemiBold          (H2 — named group within a page)
+ * sectionDescription ← bodySmall    + ambient @ 70 %    (one-liner below a sectionTitle)
  * groupTitle       ← labelLarge                         (H3 — sub-group inside a section)
+ * itemTitle        ← titleSmall     + SemiBold          (H3 — list / card item heading)
+ * sidebarSectionHeader ← labelSmall + SemiBold          (collapsible sidebar group label)
  * fieldLabel       ← labelMedium                        (H4 — label above a single control)
  * body             ← bodyMedium                         (primary readable text)
- * input            ← body                               (text typed into any text field)
+ * input            ← body in [transcriptTheme]          (text typed into the chat / agent input)
  * bodySecondary    ← bodyMedium     + ambient @ 70 %    (supporting / description)
  * caption          ← bodySmall      + ambient @ 70 %    (helper text below a field)
  * hint             ← labelSmall     + ambient @ 60 %    (empty-state, metadata, micro-text)
@@ -72,14 +77,22 @@ import androidx.compose.ui.unit.sp
  * 1. **Row content.** Primary text in any list row, message or card is [body]; its
  *    secondary line is [caption]. [hint] is only for non-essential decoration (badges,
  *    counters), never for content the user reads to identify an item.
- * 2. **Input equals body.** Typed text ([input]) renders at the same size as the messages
- *    it produces, so the two never drift apart.
- * 3. **Ambient default is [body].** [askimoTheme] and [appPopupTheme] provide it, and
+ * 2. **Input equals the messages it produces.** Chat and agent messages render inside
+ *    [transcriptTheme], which scales every token one notch below the surrounding UI (12sp
+ *    body at the default size). Typed text ([input]) uses that same transcript body size.
+ *    Popups, dialogs and tooltips opened from a message return to the app size.
+ * 3. **Ambient default is [body].** [askimoTheme], [transcriptTheme] and [appPopupTheme]
+ *    provide it, and
  *    `createCustomTypography` sizes `bodyLarge` like `bodyMedium`, so an unstyled `Text`,
  *    a text field and its placeholder or label all match [body] instead of Material's 16sp.
  * 4. **One font authority.** Only this package names a `FontFamily`, a `.sp` size or a
  *    `MaterialTheme.typography` slot. The code font comes from [LocalCodeFontFamily] via
  *    [codeStyle]. The `HardcodedTypography` detekt rule enforces this.
+ * 5. **Dialogs own their title style.** [AppComponents.alertDialog],
+ *    [AppComponents.scaffoldDialog] and [AppComponents.scaffoldDialogLazyColumn] give their
+ *    `title` slot [dialogTitle], so a title is a plain `Text(title)` with no `style` or
+ *    `color`. Only a subtitle inside the slot passes its own style ([caption],
+ *    [bodySecondary]).
  *
  * ## Color tokens
  *
@@ -140,7 +153,8 @@ object AppTextStyles {
     // ── Text styles — TYPOGRAPHY ONLY (see class doc for why color isn't baked in) ──
 
     /**
-     * Page-level heading — the top title of a settings screen or full page.
+     * Page-level heading — the top title of a settings screen or full page. Not for dialogs,
+     * which get [dialogTitle] from the shared dialog components.
      *
      * **H1 analog.** Typography: `headlineSmall` · Weight: `Bold`
      *
@@ -166,13 +180,29 @@ object AppTextStyles {
         )
 
     /**
-     * View or dialog title — names the view header (chat or agent run title) or a dialog
-     * headline. Smaller than [pageTitle], which is reserved for settings-style pages.
+     * Dialog title — the headline of a dialog. [AppComponents.alertDialog],
+     * [AppComponents.scaffoldDialog] and [AppComponents.scaffoldDialogLazyColumn] apply it to
+     * their `title` slot, so pass it explicitly only in a dialog those components can't host.
      *
-     * Typography: `titleLarge`
+     * Typography: `titleLarge` · Weight: `SemiBold`
+     *
+     * One step below [pageTitle] in size and weight: a dialog sits on top of a page and
+     * shouldn't outrank it.
+     */
+    val dialogTitle: TextStyle
+        @Composable get() = MaterialTheme.typography.titleLarge.copy(
+            fontWeight = FontWeight.SemiBold,
+        )
+
+    /**
+     * View title — the conversation title in the chat and agent run header, directly above
+     * the transcript. Sized to sit with the header's 28dp controls and the transcript's
+     * smaller text rather than to outrank a page.
+     *
+     * Typography: `titleMedium` (Medium weight, lighter than [sectionTitle]'s SemiBold)
      */
     val viewTitle: TextStyle
-        @Composable get() = MaterialTheme.typography.titleLarge
+        @Composable get() = MaterialTheme.typography.titleMedium
 
     /**
      * Section description — a one-liner describing what a section does, placed directly
@@ -240,11 +270,12 @@ object AppTextStyles {
         @Composable get() = MaterialTheme.typography.bodyMedium
 
     /**
-     * Text typed into a text field (chat input, agent input, settings fields). Identical to
-     * [body] so what the user types matches what is rendered.
+     * Text typed into the chat and agent input boxes. Same size as [body] inside
+     * [transcriptTheme], so a message keeps its size once sent, even though the input box
+     * itself sits outside the transcript.
      */
     val input: TextStyle
-        @Composable get() = body
+        @Composable get() = transcriptTypography.bodyMedium
 
     /**
      * Body text — secondary. Use for supporting descriptions or subtitles below a primary
@@ -364,7 +395,7 @@ object AppTextStyles {
 
     /**
      * Editable code or text-file body (agent editor, file viewer, prompt editors). Same size
-     * as [body]/[input] so editing and chatting feel alike.
+     * as [body] so editing and reading feel alike.
      *
      * Typography: `bodyMedium` + current code font
      */

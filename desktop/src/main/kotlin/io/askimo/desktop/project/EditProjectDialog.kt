@@ -116,7 +116,6 @@ fun editProjectDialog(
                 title = {
                     Text(
                         text = stringResource("project.edit.dialog.title"),
-                        style = AppTextStyles.pageTitle,
                     )
                 },
                 content = {
@@ -259,7 +258,6 @@ private fun editProjectFormDialog(
         title = {
             Text(
                 text = stringResource("project.edit.dialog.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         stickyHeader = {

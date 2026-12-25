@@ -21,6 +21,7 @@ import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.rememberWindowState
 import io.askimo.core.chat.dto.ChatMessageDTO
 import io.askimo.core.chat.dto.FileAttachmentDTO
+import io.askimo.ui.agent.AgentOpenRequest
 import io.askimo.ui.agent.AgentShellCommand
 import io.askimo.ui.agent.AgentShellCommandRequest
 import io.askimo.ui.common.theme.BackgroundImage
@@ -95,6 +96,30 @@ class AppShellNavigationState {
     fun consumeAgentCommandRequest(request: AgentShellCommandRequest): Boolean {
         if (request.id <= lastHandledAgentCommandRequestId) return false
         lastHandledAgentCommandRequestId = request.id
+        return true
+    }
+
+    /** Pending request to open a conversation or workspace in the Agent view; cleared once handled. */
+    var agentOpenRequest by mutableStateOf<AgentOpenRequest?>(null)
+        private set
+    private var lastAgentOpenRequestId = 0
+    private var lastHandledAgentOpenRequestId = 0
+
+    /** Asks the Agent view to open [conversationId], or a new conversation, in [workspacePath] (null = current workspace). */
+    fun requestAgentOpen(workspacePath: String?, conversationId: String? = null, newConversation: Boolean = false) {
+        agentOpenRequest = AgentOpenRequest(
+            id = ++lastAgentOpenRequestId,
+            workspacePath = workspacePath,
+            conversationId = conversationId,
+            newConversation = newConversation,
+        )
+    }
+
+    /** Marks [request] handled and clears it; returns false when it was already handled. */
+    fun consumeAgentOpenRequest(request: AgentOpenRequest): Boolean {
+        if (request.id <= lastHandledAgentOpenRequestId) return false
+        lastHandledAgentOpenRequestId = request.id
+        if (agentOpenRequest?.id == request.id) agentOpenRequest = null
         return true
     }
 

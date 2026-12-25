@@ -29,8 +29,6 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -51,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
+import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.panelAction
@@ -60,7 +59,6 @@ import io.askimo.ui.common.ui.panelTabRow
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.terminal.TerminalFreeze
 import io.askimo.ui.terminal.freezableContent
-import io.askimo.ui.terminal.freezeTerminalWhileShown
 import io.askimo.ui.terminal.snapshot
 import java.awt.Color as AwtColor
 
@@ -72,7 +70,7 @@ internal fun quickRunsView(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val quickRunState by state.quickRuns.collectAsState()
+    val quickRuns = state.recentQuickRuns()
     val quickRunsReady by state.quickRunsReady.collectAsState()
     val selectedSession = state.selectedSession
     val backgroundComposeColor = Color(
@@ -127,7 +125,7 @@ internal fun quickRunsView(
             quickRunStatusLine(selectedSession)
         } else {
             quickRunsEmptyState(
-                quickRuns = quickRunState.items,
+                quickRuns = quickRuns,
                 isReady = quickRunsReady,
                 onRun = { quickRun -> state.start(quickRun.id, backgroundColor, foregroundColor) },
                 modifier = Modifier
@@ -152,11 +150,11 @@ internal fun quickRunsHeader(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val quickRunState by state.quickRuns.collectAsState()
+    val quickRuns = state.recentQuickRuns()
     val quickRunsReady by state.quickRunsReady.collectAsState()
     val sessions = state.sessions
     val selectedSession = state.selectedSession
-    val canRun = quickRunsReady && quickRunState.items.isNotEmpty()
+    val canRun = quickRunsReady && quickRuns.isNotEmpty()
     var showRunMenu by remember { mutableStateOf(false) }
 
     panelHeader(
@@ -212,22 +210,21 @@ internal fun quickRunsHeader(
                     enabled = canRun,
                 )
                 if (showRunMenu) {
-                    freezeTerminalWhileShown()
-                    DropdownMenu(
+                    AppComponents.dropdownMenu(
                         expanded = true,
                         onDismissRequest = { showRunMenu = false },
                     ) {
-                        quickRunState.items.forEach { quickRun ->
-                            DropdownMenuItem(
-                                text = { Text(quickRun.name) },
+                        quickRuns.forEach { quickRun ->
+                            AppComponents.menuItem(
+                                text = { Text(quickRun.name, style = AppTextStyles.body) },
                                 leadingIcon = {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 },
                                 onClick = {
                                     showRunMenu = false
                                     state.start(quickRun.id, backgroundColor, foregroundColor)
                                 },
-                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                                colors = AppColors.menuItemColors(),
                             )
                         }
                     }

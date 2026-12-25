@@ -25,6 +25,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.nio.file.InvalidPathException
 import java.nio.file.Paths
@@ -278,16 +279,54 @@ internal object QuickRunSection : WorkspaceStateSection<QuickRunState> {
     private fun JsonObject.boolean(name: String): Boolean? = (this[name] as? JsonPrimitive)?.booleanOrNull
 }
 
+/**
+ * When each Quick Run was last started or restarted (epoch millis by Quick Run id), kept apart
+ * from [QuickRunSection] so running a Quick Run never changes its configuration.
+ */
+internal object QuickRunUsageSection : WorkspaceStateSection<Map<String, Long>> {
+    override val key = "quickRuns.usage"
+    override val version = 1
+
+    override fun default(context: WorkspaceStateContext): Map<String, Long> = emptyMap()
+
+    override fun encode(value: Map<String, Long>): String = buildJsonObject {
+        put(
+            "lastRunAt",
+            buildJsonObject {
+                value.forEach { (id, lastRunAt) -> put(id, JsonPrimitive(lastRunAt)) }
+            },
+        )
+    }.toString()
+
+    override fun decode(stateJson: String, version: Int, context: WorkspaceStateContext): Map<String, Long> {
+        require(version == 1) { "Unsupported Quick Run usage format v$version." }
+        val json = JsonUtils.json.parseToJsonElement(stateJson).jsonObject
+        val entries = json["lastRunAt"] as? JsonObject ?: return emptyMap()
+        return entries.mapNotNull { (id, value) ->
+            val lastRunAt = (value as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.longOrNull
+            if (id.isBlank() || lastRunAt == null) null else id to lastRunAt
+        }.toMap()
+    }
+}
+
+/** Most recently run first; Quick Runs that never ran keep their saved order after them. */
+internal fun List<QuickRun>.sortedByLastRun(lastRunAt: Map<String, Long>): List<QuickRun> = if (lastRunAt.isEmpty()) this else sortedByDescending { lastRunAt[it.id] ?: Long.MIN_VALUE }
+
 internal class QuickRunStore(
     private val workspaceStateStore: WorkspaceStateStore,
     private val activeWorkspace: StateFlow<Workspace?>,
     scope: CoroutineScope,
 ) {
     private val revision = AtomicLong()
+    private val usageLock = Any()
     private val mutableState = MutableStateFlow(QuickRunState())
+    private val mutableLastRunAt = MutableStateFlow<Map<String, Long>>(emptyMap())
     private val mutableIsReady = MutableStateFlow(false)
     private val loadedContext = MutableStateFlow<WorkspaceStateContext?>(null)
     val state: StateFlow<QuickRunState> = mutableState
+
+    /** When each Quick Run of the active workspace was last run (epoch millis by id). */
+    val lastRunAt: StateFlow<Map<String, Long>> = mutableLastRunAt.asStateFlow()
     val isReady: StateFlow<Boolean> = mutableIsReady.asStateFlow()
     internal val loadedWorkspaceContext: StateFlow<WorkspaceStateContext?> = loadedContext.asStateFlow()
 
@@ -298,13 +337,17 @@ internal class QuickRunStore(
                 mutableIsReady.value = false
                 loadedContext.value = null
                 mutableState.value = QuickRunState()
+                mutableLastRunAt.value = emptyMap()
                 if (context == null) return@collectLatest
 
                 val loadRevision = revision.get()
-                val loaded = withContext(Dispatchers.IO) {
-                    workspaceStateStore.get(QuickRunSection, context)
+                val (loaded, usage) = withContext(Dispatchers.IO) {
+                    workspaceStateStore.get(QuickRunSection, context) to
+                        workspaceStateStore.get(QuickRunUsageSection, context)
                 }
                 if (activeWorkspace.value?.let(::WorkspaceStateContext) == context && revision.get() == loadRevision) {
+                    val ids = loaded.items.mapTo(HashSet()) { it.id }
+                    mutableLastRunAt.value = usage.filterKeys { it in ids }
                     mutableState.value = loaded
                     loadedContext.value = context
                     mutableIsReady.value = true
@@ -341,6 +384,34 @@ internal class QuickRunStore(
         revision.incrementAndGet()
         workspaceStateStore.set(QuickRunSection, context, normalized)
         mutableState.value = normalized
+        pruneLastRunAt(context, normalized.items)
+    }
+
+    /** Marks [quickRunId] as run now so Quick Run lists show it first; a no-op while loading. */
+    fun recordRun(quickRunId: String) {
+        val context = activeWorkspace.value?.let(::WorkspaceStateContext) ?: return
+        synchronized(usageLock) {
+            if (!mutableIsReady.value || loadedContext.value != context) return
+            if (mutableState.value.items.none { it.id == quickRunId }) return
+            val current = mutableLastRunAt.value
+            val now = System.currentTimeMillis()
+            // Strictly increasing, so two runs in the same millisecond (or after a clock change) keep their order.
+            val runAt = current.values.maxOrNull()?.let { maxOf(now, it + 1) } ?: now
+            val updated = current + (quickRunId to runAt)
+            mutableLastRunAt.value = updated
+            workspaceStateStore.set(QuickRunUsageSection, context, updated)
+        }
+    }
+
+    private fun pruneLastRunAt(context: WorkspaceStateContext, items: List<QuickRun>) {
+        synchronized(usageLock) {
+            val current = mutableLastRunAt.value
+            val ids = items.mapTo(HashSet()) { it.id }
+            val pruned = current.filterKeys { it in ids }
+            if (pruned.size == current.size) return
+            mutableLastRunAt.value = pruned
+            workspaceStateStore.set(QuickRunUsageSection, context, pruned)
+        }
     }
 
     companion object {

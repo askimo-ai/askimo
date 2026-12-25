@@ -27,6 +27,15 @@ class FileTypeIconTest {
     }
 
     @Test
+    fun `language badges follow the shared language registry`() {
+        assertEquals(FileTypeIconSpec("C+", AppColors.FileTypeTone.C_FAMILY), fileTypeIconSpec("widget.h"))
+        assertEquals(FileTypeIconSpec("C", AppColors.FileTypeTone.C_FAMILY), fileTypeIconSpec("main.c"))
+        assertEquals(FileTypeIconSpec("Rb", AppColors.FileTypeTone.RUBY), fileTypeIconSpec("Rakefile"))
+        assertEquals(FileTypeIconSpec("$", AppColors.FileTypeTone.SCRIPT), fileTypeIconSpec("deploy.ksh"))
+        assertEquals(null, fileTypeIconSpec("build.bat"))
+    }
+
+    @Test
     fun `special project files are recognized case insensitively`() {
         assertEquals(FileTypeIconSpec("D", AppColors.FileTypeTone.DOCKER), fileTypeIconSpec("Dockerfile.dev"))
         assertEquals(FileTypeIconSpec("N", AppColors.FileTypeTone.NODE), fileTypeIconSpec("PACKAGE.JSON"))

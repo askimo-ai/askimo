@@ -83,6 +83,10 @@ import io.askimo.core.vcs.NoOpWorkspaceVcsStatusProvider
 import io.askimo.core.vcs.VcsFileStatus
 import io.askimo.core.vcs.VcsStatusSnapshot
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
+import io.askimo.ui.agent.navigation.AgentEditorNavigationAction
+import io.askimo.ui.agent.navigation.AgentEditorNavigationCommand
+import io.askimo.ui.agent.navigation.AgentEditorNavigationTarget
+import io.askimo.ui.agent.navigation.DefinitionPreview
 import io.askimo.ui.common.components.fileTypeIcon
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
@@ -121,6 +125,10 @@ internal fun agentWorkspaceEditor(
     searchCommand: AgentEditorSearchCommand? = null,
     onSearchCommandHandled: (Long) -> Unit = {},
     onFindAvailabilityChange: (Boolean) -> Unit = {},
+    navigationCommand: AgentEditorNavigationCommand? = null,
+    onNavigationCommandHandled: (Long) -> Unit = {},
+    onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)? = null,
+    onPreviewDefinition: (suspend (AgentEditorNavigationTarget) -> DefinitionPreview)? = null,
     modifier: Modifier = Modifier,
 ) {
     val vcsSnapshot by vcs.snapshot.collectAsState()
@@ -150,6 +158,11 @@ internal fun agentWorkspaceEditor(
         val command = searchCommand ?: return@LaunchedEffect
         onSearchCommandHandled(command.id)
         activePath?.let { requestSearch(it, command.request) }
+    }
+    // Code navigation needs the caret, which only the text editor has; elsewhere the command is dropped.
+    LaunchedEffect(navigationCommand?.id, activeEditorMode) {
+        val command = navigationCommand ?: return@LaunchedEffect
+        if (activeEditorMode != AgentDocumentEditorMode.EDIT) onNavigationCommandHandled(command.id)
     }
     val currentOnFindAvailabilityChange by rememberUpdatedState(onFindAvailabilityChange)
     DisposableEffect(Unit) {
@@ -773,6 +786,10 @@ internal fun agentWorkspaceEditor(
                         revealRequest = revealRequest?.takeIf { it.path == activePath },
                         onRevealHandled = onRevealHandled,
                         onOpenSearch = { request -> requestSearch(activePath, request) },
+                        navigationCommand = navigationCommand,
+                        onNavigationCommandHandled = onNavigationCommandHandled,
+                        onNavigate = onNavigate,
+                        onPreviewDefinition = onPreviewDefinition,
                     ),
                     modifier = Modifier.fillMaxSize(),
                 )

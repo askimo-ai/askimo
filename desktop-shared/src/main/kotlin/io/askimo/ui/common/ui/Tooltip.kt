@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupPositionProvider
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.theme.appTypographyTheme
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -116,7 +117,7 @@ private fun tooltipContainer(
                     placement = placement,
                 )
             },
-            tooltip = { tooltip() },
+            tooltip = { appTypographyTheme(tooltip) },
             state = tooltipState,
         ) {
             Box(

@@ -8,9 +8,10 @@ import androidx.compose.ui.text.TextRange
 import io.askimo.core.search.workspace.WorkspaceSearchOffsets
 
 /**
- * Asks the editor for [path] to select a Find in Files match. [line] is 1-based; the columns are
- * 0-based UTF-16 offsets within the line, without a leading BOM (see [WorkspaceSearchOffsets]).
- * [id] differs for every click, so revealing the same match twice still navigates.
+ * Asks the editor for [path] to select a Find in Files match or a code navigation location.
+ * [line] is 1-based; the columns are 0-based UTF-16 offsets within the line, without a leading
+ * BOM (see [WorkspaceSearchOffsets]). [id] differs for every click, so revealing the same match
+ * twice still navigates. [isCodeNavigation] tells which panel to mark stale when the text moved.
  */
 internal data class AgentEditorRevealRequest(
     val id: Long,
@@ -19,6 +20,7 @@ internal data class AgentEditorRevealRequest(
     val startColumn: Int,
     val endColumn: Int,
     val matchedText: String,
+    val isCodeNavigation: Boolean = false,
 )
 
 /**

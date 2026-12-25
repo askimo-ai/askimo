@@ -279,6 +279,42 @@ class QuickRunsViewTest {
     }
 
     @Test
+    fun `header control runs and lists the most recently run quick runs first`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newHarness(tempDir, this@QuickRunsViewTest)
+        try {
+            await { harness.quickRunStore.isReady.value && harness.panel.activeWorkspaceContext != null }
+            harness.quickRunStore.save(
+                listOf(
+                    QuickRun("build", "Build", "make"),
+                    QuickRun("lint", "Lint", "make lint"),
+                    QuickRun("serve", "Serve", "make serve"),
+                ),
+            )
+            harness.quickRunStore.recordRun("lint")
+            harness.quickRunStore.recordRun("serve")
+
+            runComposeUiTest {
+                setContent {
+                    askimoTheme(lightColorScheme(), FontSettings()) {
+                        quickRunControl(harness.panel, onShowQuickRuns = {})
+                    }
+                }
+
+                onNodeWithTag("quick-run-header-run").assert(hasText("Serve", substring = true))
+                onNodeWithTag("quick-run-header-menu").performClick()
+                waitForIdle()
+                val tops = listOf("serve", "lint", "build").map { id ->
+                    onNodeWithTag("quick-run-menu-item-$id").fetchSemanticsNode().positionInRoot.y
+                }
+                assertEquals(3, tops.distinct().size)
+                assertEquals(tops.sorted(), tops)
+            }
+        } finally {
+            closeHarness(harness)
+        }
+    }
+
+    @Test
     fun `header control stays hidden without quick run state`(@TempDir tempDir: Path) = runBlocking {
         runComposeUiTest {
             setContent {

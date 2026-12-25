@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.text.BasicTextField
@@ -40,7 +39,9 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallMade
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ManageSearch
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -50,7 +51,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -67,10 +67,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -91,11 +93,15 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -119,12 +125,19 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import io.askimo.core.config.AppConfig
 import io.askimo.core.event.EventSeverity
+import io.askimo.core.language.CodeLanguage
+import io.askimo.core.navigation.CodeSymbols
+import io.askimo.core.navigation.SymbolHint
 import io.askimo.core.search.workspace.TextEdit
 import io.askimo.core.search.workspace.WorkspaceReplaceEdits
 import io.askimo.core.vcs.VcsBlame
 import io.askimo.core.vcs.VcsBlameLine
 import io.askimo.core.vcs.diff.LineChange
 import io.askimo.core.vcs.diff.LineChangeType
+import io.askimo.ui.agent.navigation.AgentEditorNavigationAction
+import io.askimo.ui.agent.navigation.AgentEditorNavigationCommand
+import io.askimo.ui.agent.navigation.AgentEditorNavigationTarget
+import io.askimo.ui.agent.navigation.DefinitionPreview
 import io.askimo.ui.common.AppMode
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
@@ -157,7 +170,6 @@ private val SEARCH_BAR_ICON_SIZE = 18.dp
 private val GIT_BLAME_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault())
 private val GIT_BLAME_TOOLTIP_DATE_FORMAT =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
-private const val GIT_BLAME_TOOLTIP_DELAY_MILLIS = 400L
 
 @Composable
 internal fun agentCodeEditor(
@@ -183,6 +195,10 @@ internal fun agentCodeEditor(
     canAddDiffToAgent: Boolean = true,
     revealRequest: AgentEditorRevealRequest? = null,
     onRevealHandled: (Long, Boolean) -> Unit = { _, _ -> },
+    navigationCommand: AgentEditorNavigationCommand? = null,
+    onNavigationCommandHandled: (Long) -> Unit = {},
+    onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)? = null,
+    onPreviewDefinition: (suspend (AgentEditorNavigationTarget) -> DefinitionPreview)? = null,
     modifier: Modifier = Modifier,
 ) {
     val document by session.state.collectAsState()
@@ -199,6 +215,9 @@ internal fun agentCodeEditor(
             // Nothing can be selected in the read-only preview.
             LaunchedEffect(revealRequest?.id) {
                 revealRequest?.takeIf { it.path == path }?.let { onRevealHandled(it.id, false) }
+            }
+            LaunchedEffect(navigationCommand?.id) {
+                navigationCommand?.let { onNavigationCommandHandled(it.id) }
             }
             filePreviewPane(
                 path = path,
@@ -231,6 +250,10 @@ internal fun agentCodeEditor(
             canAddDiffToAgent = canAddDiffToAgent,
             revealRequest = revealRequest,
             onRevealHandled = onRevealHandled,
+            navigationCommand = navigationCommand,
+            onNavigationCommandHandled = onNavigationCommandHandled,
+            onNavigate = onNavigate,
+            onPreviewDefinition = onPreviewDefinition,
             modifier = modifier,
         )
     }
@@ -382,6 +405,10 @@ private fun editableDocument(
     canAddDiffToAgent: Boolean,
     revealRequest: AgentEditorRevealRequest?,
     onRevealHandled: (Long, Boolean) -> Unit,
+    navigationCommand: AgentEditorNavigationCommand?,
+    onNavigationCommandHandled: (Long) -> Unit,
+    onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)?,
+    onPreviewDefinition: (suspend (AgentEditorNavigationTarget) -> DefinitionPreview)?,
     modifier: Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -414,7 +441,7 @@ private fun editableDocument(
     val editorConfig = AppConfig.editor
     val searchFocusRequester = remember { FocusRequester() }
     val replaceFocusRequester = remember { FocusRequester() }
-    val language = File(path).extension.lowercase()
+    val language = remember(path) { CodeLanguage.fromFileName(File(path).name) }
     var isSearchFieldFocused by remember { mutableStateOf(false) }
     var isReplaceFieldFocused by remember { mutableStateOf(false) }
     var searchBarFocusRequest by remember(path) { mutableIntStateOf(0) }
@@ -425,6 +452,18 @@ private fun editableDocument(
     val density = LocalDensity.current
     val editorHorizontalStartPaddingPx = with(density) { Spacing.small.toPx() }
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var textCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    // Read through state: the pointer handler below outlives the composition that created it.
+    val currentOnNavigate by rememberUpdatedState(onNavigate)
+    val navigationLanguage = language?.takeIf { it.isNavigable }
+    // Where the context menu was opened, so its navigation items act on the clicked symbol.
+    var contextMenuOffset by remember(path) { mutableStateOf<Int?>(null) }
+    var contextMenuAnchor by remember(path) { mutableStateOf<IntOffset?>(null) }
+    // ⌘/Ctrl-hover underlines the symbol a click would act on and explains the shortcuts.
+    val navigationHover = remember(path) { EditorNavigationHover() }
+    var isNavigationHintVisible by remember(path) { mutableStateOf(false) }
+    var definitionPreview by remember(path) { mutableStateOf<DefinitionPreview?>(null) }
+    val currentOnPreviewDefinition by rememberUpdatedState(onPreviewDefinition)
     // Fold plan that produced [textLayout]; composition can briefly be one plan ahead of the layout.
     var layoutFolding by remember {
         mutableStateOf<EditorFoldingTransformation?>(null, referentialEqualityPolicy())
@@ -450,6 +489,10 @@ private fun editableDocument(
 
     val addSelectionLabel = stringResource("agents.attach.selection.add")
     val addSelectionShortcut = KeyMapManager.AppShortcut.ADD_SELECTION_TO_AGENT.getDisplayString()
+    val goToDefinitionLabel = stringResource("menu.go.to.definition")
+    val goToDefinitionShortcut = KeyMapManager.AppShortcut.GO_TO_DEFINITION.getDisplayString()
+    val findUsagesLabel = stringResource("menu.find.usages")
+    val findUsagesShortcut = KeyMapManager.AppShortcut.FIND_USAGES.getDisplayString()
     val fileMenuItems = rememberAgentFileContextMenuItems(
         onAddFileToAgent = onAddFileToAgent,
         canAddFileToAgent = canAddFileToAgent,
@@ -595,6 +638,7 @@ private fun editableDocument(
     }
 
     val searchMatchColor = AppColors.searchMatchHighlightColor()
+    val navigationUnderlineColor = MaterialTheme.colorScheme.primary
     val activeSearchMatchColor = AppColors.searchActiveMatchHighlightColor()
     val visualSource = remember(
         editorText,
@@ -733,6 +777,92 @@ private fun editableDocument(
         val request = openSearchRequest ?: return@LaunchedEffect
         openSearch(replace = request == AgentEditorSearchRequest.REPLACE)
         onSearchRequestHandled()
+    }
+
+    /** The text layout and the fold plan that produced it, or null while the two disagree. */
+    fun currentLayout(): Pair<TextLayoutResult, EditorFoldingTransformation>? {
+        val layout = textLayout ?: return null
+        val folding = layoutFolding ?: return null
+        return (layout to folding).takeIf { layout.layoutInput.text.text == folding.text.text }
+    }
+
+    /** The bottom-left of the caret at [offset] in window coordinates, where a chooser can open. */
+    fun anchorInWindow(offset: Int): IntOffset? {
+        val coordinates = textCoordinates?.takeIf { it.isAttached } ?: return null
+        val (layout, folding) = currentLayout() ?: return null
+        val displayed = folding.offsetMapping.originalToTransformed(offset.coerceIn(0, textState.text.length))
+        val rect = layout.getCursorRect(displayed.coerceIn(0, layout.layoutInput.text.length))
+        val point = coordinates.localToWindow(Offset(rect.left, rect.bottom))
+        return IntOffset(point.x.roundToInt(), point.y.roundToInt())
+    }
+
+    /** The document offset under [position] in the text, or null when it is past the end of its line. */
+    fun offsetAt(position: Offset): Int? {
+        val (layout, folding) = currentLayout() ?: return null
+        val displayed = layout.getOffsetForPosition(position)
+        val line = layout.getLineForOffset(displayed)
+        if (position.x > layout.getLineRight(line) || position.y > layout.getLineBottom(line)) return null
+        return folding.offsetMapping.transformedToOriginal(displayed)
+    }
+
+    fun isSymbolAt(offset: Int): Boolean = CodeSymbols.at(textState.text, offset, navigationLanguage) != null
+
+    /** The symbol a ⌘/Ctrl-click at [pointerInWindow] would act on, found the same way as the click. */
+    fun navigationHintAt(pointerInWindow: Offset): SymbolHint? {
+        val coordinates = textCoordinates?.takeIf { it.isAttached } ?: return null
+        val offset = offsetAt(coordinates.windowToLocal(pointerInWindow)) ?: return null
+        return CodeSymbols.hintAt(textState.text, offset, navigationLanguage)
+    }
+
+    fun updateNavigationHover() {
+        if (currentOnNavigate == null) navigationHover.clear() else navigationHover.update(::navigationHintAt)
+    }
+
+    val windowInfo = LocalWindowInfo.current
+    // The window's modifiers also change while focus is elsewhere, e.g. ⌘ pressed in the chat input.
+    LaunchedEffect(path, windowInfo) {
+        snapshotFlow { windowInfo.keyboardModifiers }.collect {
+            navigationHover.onModifiers(it)
+            updateNavigationHover()
+        }
+    }
+    val isWindowFocused = windowInfo.isWindowFocused
+    LaunchedEffect(isWindowFocused, onNavigate != null) {
+        if (!isWindowFocused || onNavigate == null) navigationHover.clear()
+    }
+    val hoveredSymbol = navigationHover.hint?.symbol
+    LaunchedEffect(hoveredSymbol) {
+        isNavigationHintVisible = false
+        definitionPreview = null
+        if (hoveredSymbol == null) return@LaunchedEffect
+        delay(EDITOR_TOOLTIP_DELAY_MILLIS.milliseconds)
+        isNavigationHintVisible = true
+        val hint = navigationHover.hint?.takeIf { it.symbol == hoveredSymbol && it.canGoToDefinition && !it.isDeclaration }
+        val preview = currentOnPreviewDefinition
+        if (hint != null && preview != null) {
+            // A cached answer returns without suspending, so "Searching" is never drawn for it.
+            definitionPreview = DefinitionPreview.Searching
+            definitionPreview = preview(AgentEditorNavigationTarget(path, textState.text.toString(), hoveredSymbol.start))
+        }
+    }
+
+    /** Asks for [action] at [offset]; true when navigation is available, even if there is no symbol there. */
+    fun navigate(
+        action: AgentEditorNavigationAction,
+        offset: Int = textState.selection.start,
+        anchor: IntOffset? = null,
+    ): Boolean {
+        val callback = currentOnNavigate ?: return false
+        if (isSymbolAt(offset)) {
+            callback(action, AgentEditorNavigationTarget(path, textState.text.toString(), offset, anchor ?: anchorInWindow(offset)))
+        }
+        return true
+    }
+
+    LaunchedEffect(navigationCommand?.id) {
+        val command = navigationCommand ?: return@LaunchedEffect
+        onNavigationCommandHandled(command.id)
+        navigate(command.action)
     }
 
     fun closeSearch() {
@@ -912,6 +1042,12 @@ private fun editableDocument(
                         openSearch(replace = true)
                         true
                     }
+
+                    KeyMapManager.AppShortcut.GO_TO_DEFINITION ->
+                        !isSearchFieldFocused && !isReplaceFieldFocused && navigate(AgentEditorNavigationAction.GO_TO_DEFINITION)
+
+                    KeyMapManager.AppShortcut.FIND_USAGES ->
+                        !isSearchFieldFocused && !isReplaceFieldFocused && navigate(AgentEditorNavigationAction.FIND_USAGES)
 
                     KeyMapManager.AppShortcut.CLOSE_SEARCH -> {
                         if (!isSearchVisible) return@onPreviewKeyEvent false
@@ -1245,7 +1381,7 @@ private fun editableDocument(
         LaunchedEffect(hoveredBlameLine, gitBlameEnabled) {
             isBlameTooltipVisible = false
             if (gitBlameEnabled && hoveredBlameLine != null) {
-                delay(GIT_BLAME_TOOLTIP_DELAY_MILLIS.milliseconds)
+                delay(EDITOR_TOOLTIP_DELAY_MILLIS.milliseconds)
                 isBlameTooltipVisible = true
             }
         }
@@ -1532,6 +1668,26 @@ private fun editableDocument(
                             ContextMenuDataProvider(
                                 items = {
                                     buildList<ContextMenuItem> {
+                                        val menuOffset = contextMenuOffset ?: textState.selection.start
+                                        if (onNavigate != null && isSymbolAt(menuOffset)) {
+                                            val anchor = contextMenuAnchor.takeIf { contextMenuOffset != null }
+                                            add(
+                                                AppContextMenuItem(
+                                                    label = goToDefinitionLabel,
+                                                    icon = Icons.AutoMirrored.Filled.CallMade,
+                                                    shortcut = goToDefinitionShortcut,
+                                                    group = NAVIGATION_CONTEXT_MENU_GROUP,
+                                                ) { navigate(AgentEditorNavigationAction.GO_TO_DEFINITION, menuOffset, anchor) },
+                                            )
+                                            add(
+                                                AppContextMenuItem(
+                                                    label = findUsagesLabel,
+                                                    icon = Icons.AutoMirrored.Filled.ManageSearch,
+                                                    shortcut = findUsagesShortcut,
+                                                    group = NAVIGATION_CONTEXT_MENU_GROUP,
+                                                ) { navigate(AgentEditorNavigationAction.FIND_USAGES, menuOffset, anchor) },
+                                            )
+                                        }
                                         if (onAddSelectionToAgent != null && currentSelection() != null) {
                                             add(
                                                 AppContextMenuItem(
@@ -1558,9 +1714,87 @@ private fun editableDocument(
                                             top = EDITOR_VERTICAL_PADDING,
                                             bottom = EDITOR_VERTICAL_PADDING,
                                         )
+                                        .onGloballyPositioned {
+                                            textCoordinates = it
+                                            // Scrolling moves the text under a pointer that stands still.
+                                            updateNavigationHover()
+                                        }
+                                        .drawWithContent {
+                                            drawContent()
+                                            // Drawn over the text rather than styled into it, so hovering never re-lays out the document.
+                                            val symbol = navigationHover.hint?.symbol ?: return@drawWithContent
+                                            val (layout, folding) = currentLayout() ?: return@drawWithContent
+                                            val mapping = folding.offsetMapping
+                                            editorUnderlineSegments(
+                                                layout,
+                                                mapping.originalToTransformed(symbol.start),
+                                                mapping.originalToTransformed(symbol.end),
+                                                gap = 2.dp.toPx(),
+                                            ).forEach {
+                                                drawLine(
+                                                    color = navigationUnderlineColor,
+                                                    start = Offset(it.left, it.y),
+                                                    end = Offset(it.right, it.y),
+                                                    strokeWidth = 1.dp.toPx(),
+                                                )
+                                            }
+                                        }
+                                        .then(
+                                            if (onNavigate != null) {
+                                                Modifier
+                                                    .pointerHoverIcon(
+                                                        if (navigationHover.hint != null) PointerIcon.Hand else PointerIcon.Text,
+                                                        overrideDescendants = true,
+                                                    )
+                                                    .pointerInput(path) {
+                                                        awaitPointerEventScope {
+                                                            while (true) {
+                                                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                                val position = event.changes.firstOrNull()?.position
+                                                                val coordinates = textCoordinates?.takeIf { it.isAttached }
+                                                                navigationHover.onPointer(event, position?.let { coordinates?.localToWindow(it) })
+                                                                updateNavigationHover()
+                                                            }
+                                                        }
+                                                    }
+                                                    .pointerInput(path) {
+                                                        awaitEachGesture {
+                                                            var event = awaitPointerEvent(PointerEventPass.Initial)
+                                                            while (event.type != PointerEventType.Press) {
+                                                                event = awaitPointerEvent(PointerEventPass.Initial)
+                                                            }
+                                                            val change = event.changes.firstOrNull() ?: return@awaitEachGesture
+                                                            val offset = offsetAt(change.position)
+                                                            val anchor = textCoordinates?.takeIf { it.isAttached }?.localToWindow(change.position)
+                                                                ?.let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) }
+                                                            when {
+                                                                event.buttons.isSecondaryPressed -> {
+                                                                    contextMenuOffset = offset
+                                                                    contextMenuAnchor = anchor
+                                                                }
+
+                                                                event.buttons.isPrimaryPressed &&
+                                                                    event.keyboardModifiers.isNavigationClick() &&
+                                                                    offset != null &&
+                                                                    isSymbolAt(offset) -> {
+                                                                    contextMenuOffset = null
+                                                                    change.consume()
+                                                                    navigate(AgentEditorNavigationAction.GO_TO_DEFINITION, offset, anchor)
+                                                                }
+
+                                                                else -> contextMenuOffset = null
+                                                            }
+                                                        }
+                                                    }
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
                                         .focusRequester(editorFocusRequester)
                                         .testTag("agent-editor-text")
                                         .onPreviewKeyEvent { event ->
+                                            navigationHover.onKey(event)
+                                            updateNavigationHover()
                                             val hasShortcutModifier = event.isCtrlPressed || event.isMetaPressed
                                             if (event.type != KeyEventType.KeyDown || !hasShortcutModifier) {
                                                 false
@@ -1596,6 +1830,7 @@ private fun editableDocument(
                                         layoutFolding = currentFoldingTransformation.takeIf {
                                             layout?.layoutInput?.text?.text == it.text.text
                                         }
+                                        updateNavigationHover()
                                     },
                                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                     outputTransformation = outputTransformation,
@@ -1641,6 +1876,16 @@ private fun editableDocument(
                                         },
                                 )
                             }
+
+                            val navigationHint = navigationHover.hint
+                            val navigationPointer = navigationHover.pointerInWindow
+                            if (isNavigationHintVisible && navigationHint != null && navigationPointer != null) {
+                                navigationHintTooltip(
+                                    hint = navigationHint,
+                                    pointerInWindow = IntOffset(navigationPointer.x.roundToInt(), navigationPointer.y.roundToInt()),
+                                    definitionPreview = definitionPreview,
+                                )
+                            }
                         }
                         VerticalScrollbar(
                             adapter = rememberScrollbarAdapter(scrollState),
@@ -1672,7 +1917,7 @@ private fun editableDocument(
 
 internal suspend fun highlightEditorText(
     code: String,
-    language: String,
+    language: CodeLanguage?,
     theme: CodeHighlighter.Theme,
     codeFontFamily: FontFamily,
     maxBytes: Long,
@@ -1716,6 +1961,11 @@ internal fun reanchorEditorHighlight(previous: AnnotatedString, text: String): A
     }
 }
 
+private const val NAVIGATION_CONTEXT_MENU_GROUP = "navigation"
+
+/** ⌘-click on macOS and Ctrl-click elsewhere goes to the definition, as in IntelliJ and VS Code. */
+private fun PointerKeyboardModifiers.isNavigationClick(): Boolean = KeyMapManager.modifierScheme.isPrimaryPressed(this)
+
 internal fun lineStartOffsets(text: String): IntArray {
     val starts = mutableListOf(0)
     text.forEachIndexed { index, char ->
@@ -1732,35 +1982,24 @@ private fun gitBlameTooltip(annotation: VcsBlameLine, offset: IntOffset) {
         offset = offset + IntOffset(cursorGapPx, cursorGapPx),
         properties = PopupProperties(focusable = false),
     ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = MaterialTheme.shapes.small,
-            shadowElevation = 4.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 420.dp)
-                    .padding(Spacing.small),
-                verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-            ) {
-                Text(
-                    text = "${annotation.commitId.orEmpty().take(8)}  ${annotation.author}",
-                    style = AppTextStyles.caption.copy(fontWeight = FontWeight.SemiBold),
-                )
-                Text(
-                    text = GIT_BLAME_TOOLTIP_DATE_FORMAT.format(Instant.ofEpochSecond(annotation.authorTime)),
-                    style = AppTextStyles.caption,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (annotation.summary.isNotBlank()) {
-                    Text(text = annotation.summary, style = AppTextStyles.caption)
-                }
-                Text(
-                    text = stringResource("agents.editor.gitBlame.openCommitHint"),
-                    style = AppTextStyles.caption,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        editorTooltipSurface {
+            Text(
+                text = "${annotation.commitId.orEmpty().take(8)}  ${annotation.author}",
+                style = AppTextStyles.caption.copy(fontWeight = FontWeight.SemiBold),
+            )
+            Text(
+                text = GIT_BLAME_TOOLTIP_DATE_FORMAT.format(Instant.ofEpochSecond(annotation.authorTime)),
+                style = AppTextStyles.caption,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (annotation.summary.isNotBlank()) {
+                Text(text = annotation.summary, style = AppTextStyles.caption)
             }
+            Text(
+                text = stringResource("agents.editor.gitBlame.openCommitHint"),
+                style = AppTextStyles.caption,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

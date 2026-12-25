@@ -49,6 +49,7 @@ import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemeMode
 import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.common.ui.clickableCard
+import io.askimo.ui.terminal.freezeTerminalWhileShown
 import java.awt.Desktop
 import java.net.URI
 
@@ -103,6 +104,8 @@ fun composeTopMenuBar(
     onFindInFiles: () -> Unit = {},
     onReplaceInFiles: () -> Unit = {},
     onGoToFile: () -> Unit = {},
+    onGoToDefinition: () -> Unit = {},
+    onFindUsages: () -> Unit = {},
 ) {
     var expandedMenu by remember { mutableStateOf<TopMenu?>(null) }
 
@@ -196,6 +199,14 @@ fun composeTopMenuBar(
                     menuAction("menu.go.to.file", shortcut = "Ctrl+O") {
                         expandedMenu = null
                         onGoToFile()
+                    }
+                    menuAction("menu.go.to.definition", shortcut = "Ctrl+B", enabled = isFindEnabled) {
+                        expandedMenu = null
+                        onGoToDefinition()
+                    }
+                    menuAction("menu.find.usages", shortcut = "Alt+F7", enabled = isFindEnabled) {
+                        expandedMenu = null
+                        onFindUsages()
                     }
                 }
             }
@@ -376,6 +387,7 @@ private fun menuAnchor(
         )
 
         if (expanded) {
+            freezeTerminalWhileShown()
             // Popup escapes the parent's clipping bounds and renders as a real overlay.
             // alignment = TopStart + offset(0, anchorHeight) puts the top-left corner of
             // the popup panel flush against the bottom edge of the anchor label.

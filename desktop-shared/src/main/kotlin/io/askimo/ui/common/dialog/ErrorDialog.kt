@@ -82,7 +82,6 @@ fun errorDialog(
                 )
                 Text(
                     text = title,
-                    style = AppTextStyles.pageTitle,
                 )
             }
         },

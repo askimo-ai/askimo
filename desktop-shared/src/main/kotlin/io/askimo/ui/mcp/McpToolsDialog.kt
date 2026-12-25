@@ -144,7 +144,6 @@ fun mcpToolsDialog(
         title = {
             Text(
                 text = stringResource("mcp.tools.dialog.title", instance.name),
-                style = AppTextStyles.pageTitle,
             )
         },
         stickyHeader = {

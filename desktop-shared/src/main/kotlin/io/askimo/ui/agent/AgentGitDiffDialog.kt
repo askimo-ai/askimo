@@ -47,7 +47,6 @@ internal fun agentGitDiffDialog(
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
                 Text(
                     text = stringResource("agents.editor.gitDiff.title", filePath),
-                    style = AppTextStyles.sectionTitle,
                 )
                 Text(
                     text = stringResource("agents.editor.gitDiff.subtitle"),

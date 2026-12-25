@@ -86,7 +86,6 @@ fun sessionMemoryDialog(
         title = {
             Text(
                 text = stringResource("developer.session.memory.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         content = {

@@ -118,7 +118,6 @@ fun manageDirectivesDialog(
         title = {
             Text(
                 text = stringResource("directive.manage.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         content = {

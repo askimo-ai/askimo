@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.askimo.core.search.workspace.SearchMatch
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
+import io.askimo.ui.agent.navigation.CodeNavigationController
+import io.askimo.ui.agent.navigation.codeUsagesPanel
 import io.askimo.ui.agent.search.WorkspaceSearchController
 import io.askimo.ui.agent.search.WorkspaceSearchFileResult
 import io.askimo.ui.agent.search.workspaceSearchPanel
@@ -83,12 +85,20 @@ internal fun agenticWorkspacePanel(
     searchController: WorkspaceSearchController,
     onOpenSearchMatch: (WorkspaceSearchFileResult, SearchMatch) -> Unit,
     onFindInFolder: (File) -> Unit,
+    navigationController: CodeNavigationController,
+    onOpenUsage: (WorkspaceSearchFileResult, SearchMatch) -> Unit,
 ) {
     LaunchedEffect(workDirRefreshKey) {
         if (workDirRefreshKey > 0 && !isExpanded) onExpandedChange(true)
     }
     val currentOnPanelWidthChange by rememberUpdatedState(onPanelWidthChange)
     val currentOnPanelWidthChangeEnd by rememberUpdatedState(onPanelWidthChangeEnd)
+
+    val mode = when {
+        navigationController.isUsagesVisible && navigationController.hasUsages -> WorkspacePanelMode.USAGES
+        searchController.isVisible -> WorkspacePanelMode.SEARCH
+        else -> WorkspacePanelMode.FILES
+    }
 
     val targetWidth = if (isExpanded) panelWidth else 56.dp
     Card(
@@ -115,8 +125,11 @@ internal fun agenticWorkspacePanel(
                         ) {
                             workspacePanelModeTab(
                                 label = stringResource("agents.search.mode.files"),
-                                isSelected = !searchController.isVisible,
-                                onClick = searchController::hide,
+                                isSelected = mode == WorkspacePanelMode.FILES,
+                                onClick = {
+                                    navigationController.hideUsages()
+                                    searchController.hide()
+                                },
                             )
                             themedTooltip(
                                 text = "${stringResource("shortcut.find.in.files")} · ${KeyMapManager.AppShortcut.FIND_IN_FILES.getDisplayString()}",
@@ -124,9 +137,24 @@ internal fun agenticWorkspacePanel(
                             ) {
                                 workspacePanelModeTab(
                                     label = stringResource("agents.search.mode.search"),
-                                    isSelected = searchController.isVisible,
-                                    onClick = { searchController.show() },
+                                    isSelected = mode == WorkspacePanelMode.SEARCH,
+                                    onClick = {
+                                        navigationController.hideUsages()
+                                        searchController.show()
+                                    },
                                 )
+                            }
+                            if (navigationController.hasUsages) {
+                                themedTooltip(
+                                    text = "${stringResource("shortcut.find.usages")} · ${KeyMapManager.AppShortcut.FIND_USAGES.getDisplayString()}",
+                                    placement = TooltipPlacement.BOTTOM,
+                                ) {
+                                    workspacePanelModeTab(
+                                        label = stringResource("agents.search.mode.usages"),
+                                        isSelected = mode == WorkspacePanelMode.USAGES,
+                                        onClick = navigationController::showUsages,
+                                    )
+                                }
                             }
                         }
                         themedTooltip(
@@ -147,7 +175,7 @@ internal fun agenticWorkspacePanel(
                         }
                     }
                     HorizontalDivider(color = AppColors.codeBlockBorderColor())
-                    // The file tree stays composed while Search shows, so its expanded folders and scroll survive.
+                    // The file tree stays composed while Search or Usages shows, so its expanded folders and scroll survive.
                     Layout(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         content = {
@@ -167,10 +195,17 @@ internal fun agenticWorkspacePanel(
                                     onFindInFolder = onFindInFolder,
                                 )
                             }
-                            if (searchController.isVisible) {
-                                workspaceSearchPanel(
+                            when (mode) {
+                                WorkspacePanelMode.FILES -> Unit
+
+                                WorkspacePanelMode.SEARCH -> workspaceSearchPanel(
                                     controller = searchController,
                                     onOpenMatch = onOpenSearchMatch,
+                                )
+
+                                WorkspacePanelMode.USAGES -> codeUsagesPanel(
+                                    controller = navigationController,
+                                    onOpenMatch = onOpenUsage,
                                 )
                             }
                         },
@@ -232,6 +267,9 @@ internal fun agenticWorkspacePanel(
         }
     }
 }
+
+/** What the workspace panel shows below its header; Usages wins over Search while both are open. */
+private enum class WorkspacePanelMode { FILES, SEARCH, USAGES }
 
 @Composable
 private fun workspacePanelModeTab(

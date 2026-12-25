@@ -23,8 +23,11 @@ import kotlin.math.ceil
 
 /**
  * The terminal is a Swing component, which always paints over Compose content, popups included.
- * While a popup that opens over the terminal is shown, the terminal panel shows a still snapshot
- * in place of the live view so the popup stays visible. The shell keeps running meanwhile.
+ * While any dialog, menu or popup is shown, the terminal panel shows a still snapshot in place of
+ * the live view so the popup stays visible. The shell keeps running meanwhile.
+ *
+ * The shared `AppComponents` dialogs, menus and popups and the app context menu freeze it
+ * themselves; a raw `Dialog` or `Popup` must call [freezeTerminalWhileShown].
  */
 internal object TerminalFreeze {
     private var holders by mutableIntStateOf(0)
@@ -40,9 +43,12 @@ internal object TerminalFreeze {
     }
 }
 
-/** Keeps the terminal frozen for as long as the caller stays in the composition. */
+/**
+ * Keeps the terminal frozen for as long as the caller stays in the composition. Call it from a
+ * raw `Dialog` or `Popup`; the shared `AppComponents` ones already do.
+ */
 @Composable
-internal fun freezeTerminalWhileShown() {
+fun freezeTerminalWhileShown() {
     DisposableEffect(Unit) {
         TerminalFreeze.hold()
         onDispose(TerminalFreeze::release)

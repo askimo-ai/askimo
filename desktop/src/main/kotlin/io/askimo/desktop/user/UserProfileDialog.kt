@@ -131,7 +131,6 @@ fun userProfileDialog(
         title = {
             Text(
                 text = stringResource("user.profile.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         actions = {

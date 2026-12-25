@@ -132,7 +132,6 @@ fun mcpServerCatalogDialog(
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
                 Text(
                     text = stringResource("mcp.catalog.dialog.title"),
-                    style = AppTextStyles.pageTitle,
                 )
                 Text(
                     text = stringResource("mcp.catalog.dialog.description"),

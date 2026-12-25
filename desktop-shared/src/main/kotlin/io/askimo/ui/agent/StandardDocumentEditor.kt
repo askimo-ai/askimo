@@ -42,6 +42,10 @@ internal object StandardDocumentEditor : AgentDocumentEditor {
             canAddDiffToAgent = context.canAddDiffToAgent,
             revealRequest = context.revealRequest,
             onRevealHandled = context.onRevealHandled,
+            navigationCommand = context.navigationCommand,
+            onNavigationCommandHandled = context.onNavigationCommandHandled,
+            onNavigate = context.onNavigate,
+            onPreviewDefinition = context.onPreviewDefinition,
             modifier = modifier,
         )
     }

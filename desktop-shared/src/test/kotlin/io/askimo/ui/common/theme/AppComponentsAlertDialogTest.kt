@@ -14,16 +14,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
@@ -159,8 +164,37 @@ class AppComponentsAlertDialogTest {
         assertEquals(1, dismissed)
     }
 
+    @Test
+    fun `alert and scaffold dialogs render a plain title in the dialog title style`() = runComposeUiTest {
+        lateinit var expected: TextStyle
+        setContent {
+            themed {
+                expected = AppTextStyles.dialogTitle
+                sampleDialog(title = { Text("Delete session?", Modifier.testTag("alertTitle")) })
+                AppComponents.scaffoldDialog(
+                    onDismissRequest = {},
+                    title = { Text("Settings", Modifier.testTag("scaffoldTitle")) },
+                ) {
+                    Text("Content")
+                }
+            }
+        }
+
+        listOf("alertTitle", "scaffoldTitle").forEach { tag ->
+            val style = textStyle(onNodeWithTag(tag))
+            assertEquals(expected.fontSize, style.fontSize, tag)
+            assertEquals(FontWeight.SemiBold, style.fontWeight, tag)
+        }
+    }
+
     private fun ComposeUiTest.dialogBounds(): DpRect = onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle))
         .getUnclippedBoundsInRoot()
+
+    private fun textStyle(node: SemanticsNodeInteraction): TextStyle {
+        val results = mutableListOf<TextLayoutResult>()
+        node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        return results.single().layoutInput.style
+    }
 
     @Composable
     private fun themed(content: @Composable () -> Unit) {

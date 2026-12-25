@@ -170,6 +170,23 @@ class KeyMapManagerTest {
     }
 
     @Test
+    fun `Ctrl+B and Alt+F7 go to definition and find usages only in Agent mode`() {
+        val goToDefinition = keyEvent(Key.B, ctrl = true)
+        val findUsages = keyEvent(Key.F7, alt = true)
+        assertEquals(KeyMapManager.AppShortcut.GO_TO_DEFINITION, KeyMapManager.handleKeyEvent(goToDefinition, AppMode.AGENT))
+        assertEquals(KeyMapManager.AppShortcut.FIND_USAGES, KeyMapManager.handleKeyEvent(findUsages, AppMode.AGENT))
+        assertNull(KeyMapManager.handleKeyEvent(goToDefinition, AppMode.CHAT))
+        assertNull(KeyMapManager.handleKeyEvent(findUsages))
+    }
+
+    @Test
+    fun `function keys are labelled by name`() {
+        assertEquals("Alt+F7", KeyMapManager.AppShortcut.FIND_USAGES.getDisplayString())
+        assertEquals("Alt+F1", KeyMapManager.AppShortcut.REVEAL_OPEN_AGENT_FILE.getDisplayString())
+        assertEquals("F7", MacKeyModifierScheme.keyLabel(Key.F7))
+    }
+
+    @Test
     fun `getDisplayString does not duplicate the primary modifier on non-mac`() {
         // NEW_CHAT only requires the primary modifier (Ctrl on Windows/Linux) — the display
         // string must show "Ctrl+N", not something with a duplicated "Ctrl".

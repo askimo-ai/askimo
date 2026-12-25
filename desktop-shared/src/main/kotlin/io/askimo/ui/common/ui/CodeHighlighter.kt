@@ -11,17 +11,15 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import io.askimo.core.language.CodeLanguage
+import io.askimo.core.language.CommentSyntax
+import io.askimo.core.language.Highlighting
 
 /**
  * Lightweight syntax highlighter for code blocks.
- * Supports multiple programming languages with color-coded syntax.
+ * Keywords, comment syntax, and the special highlighters come from [CodeLanguage].
  */
 object CodeHighlighter {
-    private data class LanguageProfile(
-        val keywords: Set<String>,
-        val commentPrefix: String,
-    )
-
     data class Theme(
         val keyword: Color,
         val string: Color,
@@ -55,130 +53,7 @@ object CodeHighlighter {
         punctuation = Color(0xFF000000), // Black - maximum readability
     )
 
-    private val kotlinKeywords = setOf(
-        "abstract", "actual", "annotation", "as", "break", "by", "catch", "class", "companion",
-        "const", "constructor", "continue", "crossinline", "data", "delegate", "do", "else",
-        "enum", "expect", "external", "false", "field", "file", "final", "finally", "for",
-        "fun", "get", "if", "import", "in", "infix", "init", "inline", "inner", "interface",
-        "internal", "is", "lateinit", "noinline", "null", "object", "open", "operator", "out",
-        "override", "package", "param", "private", "property", "protected", "public", "receiver",
-        "reified", "return", "sealed", "set", "setparam", "super", "suspend", "tailrec", "this",
-        "throw", "true", "try", "typealias", "typeof", "val", "var", "vararg", "when", "where", "while",
-    )
-
-    private val javaKeywords = setOf(
-        "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class",
-        "const", "continue", "default", "do", "double", "else", "enum", "extends", "false",
-        "final", "finally", "float", "for", "goto", "if", "implements", "import", "instanceof",
-        "int", "interface", "long", "native", "new", "null", "package", "private", "protected",
-        "public", "return", "short", "static", "strictfp", "super", "switch", "synchronized",
-        "this", "throw", "throws", "transient", "true", "try", "void", "volatile", "while",
-    )
-
-    private val pythonKeywords = setOf(
-        "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",
-        "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global",
-        "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise",
-        "return", "try", "while", "with", "yield",
-    )
-
-    private val jsKeywords = setOf(
-        "abstract", "arguments", "await", "boolean", "break", "byte", "case", "catch", "char",
-        "class", "const", "continue", "debugger", "default", "delete", "do", "double", "else",
-        "enum", "eval", "export", "extends", "false", "final", "finally", "float", "for",
-        "function", "goto", "if", "implements", "import", "in", "instanceof", "int", "interface",
-        "let", "long", "native", "new", "null", "package", "private", "protected", "public",
-        "return", "short", "static", "super", "switch", "synchronized", "this", "throw",
-        "throws", "transient", "true", "try", "typeof", "var", "void", "volatile", "while",
-        "with", "yield", "async",
-    )
-
-    private val sqlKeywords = setOf(
-        "ADD", "ALL", "ALTER", "AND", "ANY", "AS", "ASC", "BACKUP", "BETWEEN", "CASE", "CHECK",
-        "COLUMN", "CONSTRAINT", "CREATE", "DATABASE", "DEFAULT", "DELETE", "DESC", "DISTINCT",
-        "DROP", "EXEC", "EXISTS", "FOREIGN", "FROM", "FULL", "GROUP", "HAVING", "IN", "INDEX",
-        "INNER", "INSERT", "INTO", "IS", "JOIN", "KEY", "LEFT", "LIKE", "LIMIT", "NOT", "NULL",
-        "OR", "ORDER", "OUTER", "PRIMARY", "PROCEDURE", "RIGHT", "ROWNUM", "SELECT", "SET",
-        "TABLE", "TOP", "TRUNCATE", "UNION", "UNIQUE", "UPDATE", "VALUES", "VIEW", "WHERE",
-    )
-
-    private val shellKeywords = setOf(
-        "if", "then", "else", "elif", "fi", "case", "esac", "for", "select", "while", "until",
-        "do", "done", "in", "function", "time", "coproc", "export", "readonly", "local",
-        "declare", "typeset", "unset", "set", "shift", "return", "exit", "break", "continue",
-        "test", "source", "alias", "unalias", "echo", "printf", "read", "cd", "pwd", "pushd",
-        "popd", "dirs", "let", "eval", "exec", "trap", "wait", "jobs", "bg", "fg", "kill",
-    )
-
-    private val goKeywords = setOf(
-        "break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough",
-        "for", "func", "go", "goto", "if", "import", "interface", "map", "package", "range",
-        "return", "select", "struct", "switch", "type", "var", "nil", "true", "false", "iota",
-    )
-
-    private val cKeywords = setOf(
-        "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else",
-        "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register",
-        "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef",
-        "union", "unsigned", "void", "volatile", "while", "_Bool", "_Complex", "_Imaginary",
-    )
-
-    private val cppKeywords = setOf(
-        "alignas", "alignof", "and", "asm", "auto", "bool", "break", "case", "catch", "char",
-        "class", "const", "constexpr", "continue", "decltype", "default", "delete", "do", "double",
-        "else", "enum", "explicit", "export", "extern", "false", "float", "for", "friend", "goto",
-        "if", "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "not", "nullptr",
-        "operator", "or", "private", "protected", "public", "register", "reinterpret_cast", "return",
-        "short", "signed", "sizeof", "static", "struct", "switch", "template", "this", "throw", "true",
-        "try", "typedef", "typeid", "typename", "union", "unsigned", "using", "virtual", "void", "volatile",
-        "wchar_t", "while",
-    )
-
-    private val csharpKeywords = setOf(
-        "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked", "class",
-        "const", "continue", "decimal", "default", "delegate", "do", "double", "else", "enum", "event",
-        "explicit", "extern", "false", "finally", "fixed", "float", "for", "foreach", "goto", "if",
-        "implicit", "in", "int", "interface", "internal", "is", "lock", "long", "namespace", "new", "null",
-        "object", "operator", "out", "override", "params", "private", "protected", "public", "readonly",
-        "ref", "return", "sbyte", "sealed", "short", "sizeof", "stackalloc", "static", "string", "struct",
-        "switch", "this", "throw", "true", "try", "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort",
-        "using", "virtual", "void", "volatile", "while", "async", "await", "var",
-    )
-
-    private val rustKeywords = setOf(
-        "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if",
-        "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self",
-        "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while", "async", "await",
-        "dyn",
-    )
-
-    private val rubyKeywords = setOf(
-        "BEGIN", "END", "alias", "and", "begin", "break", "case", "class", "def", "defined?", "do", "else",
-        "elsif", "end", "ensure", "false", "for", "if", "in", "module", "next", "nil", "not", "or", "redo",
-        "rescue", "retry", "return", "self", "super", "then", "true", "undef", "unless", "until", "when", "while",
-        "yield",
-    )
-
-    private val phpKeywords = setOf(
-        "abstract", "and", "array", "as", "break", "callable", "case", "catch", "class", "clone", "const",
-        "continue", "declare", "default", "do", "echo", "else", "elseif", "empty", "enddeclare", "endfor", "endforeach",
-        "endif", "endswitch", "endwhile", "eval", "exit", "extends", "final", "finally", "fn", "for", "foreach", "function",
-        "global", "goto", "if", "implements", "include", "include_once", "instanceof", "insteadof", "interface", "isset", "list",
-        "match", "namespace", "new", "null", "or", "print", "private", "protected", "public", "readonly", "require",
-        "require_once", "return", "static", "switch", "throw", "trait", "try", "unset", "use", "var", "while", "xor", "yield",
-        "true", "false",
-    )
-
-    private val swiftKeywords = setOf(
-        "associatedtype", "class", "deinit", "enum", "extension", "fileprivate", "func", "import", "init", "inout",
-        "internal", "let", "open", "operator", "private", "protocol", "public", "rethrows", "static", "struct", "subscript",
-        "typealias", "var", "break", "case", "continue", "default", "defer", "do", "else", "fallthrough", "for", "guard",
-        "if", "in", "repeat", "return", "switch", "where", "while", "as", "Any", "catch", "false", "is", "nil", "super",
-        "self", "Self", "throw", "throws", "true", "try",
-    )
-
     private val yamlKeywords = setOf("true", "false", "null", "yes", "no", "on", "off", "~")
-    private val tomlKeywords = setOf("true", "false")
     private val yamlKeyPattern =
         Regex("""^(\s*(?:-\s+)*)("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s#'"\[\]{},:](?:[^:#]|:(?=\S))*?)\s*:(?=\s|$)""")
     private val yamlListMarkerPattern = Regex("""^\s*(?:-(?:\s+|$))+""")
@@ -206,111 +81,60 @@ object CodeHighlighter {
     private val batchLabelReferencePattern = Regex("""(?<=\s):[a-zA-Z_][\w.-]*""")
     private val batchWordPattern = Regex("""\b\w+\b""")
 
-    private val languageProfiles = mapOf(
-        "kotlin" to LanguageProfile(kotlinKeywords, "//"),
-        "java" to LanguageProfile(javaKeywords, "//"),
-        "python" to LanguageProfile(pythonKeywords, "#"),
-        "javascript" to LanguageProfile(jsKeywords, "//"),
-        "typescript" to LanguageProfile(jsKeywords, "//"),
-        "sql" to LanguageProfile(sqlKeywords, "--"),
-        "shell" to LanguageProfile(shellKeywords, "#"),
-        "go" to LanguageProfile(goKeywords, "//"),
-        "c" to LanguageProfile(cKeywords, "//"),
-        "cpp" to LanguageProfile(cppKeywords, "//"),
-        "csharp" to LanguageProfile(csharpKeywords, "//"),
-        "rust" to LanguageProfile(rustKeywords, "//"),
-        "ruby" to LanguageProfile(rubyKeywords, "#"),
-        "php" to LanguageProfile(phpKeywords, "//"),
-        "swift" to LanguageProfile(swiftKeywords, "//"),
-        "toml" to LanguageProfile(tomlKeywords, "#"),
-    )
-
+    /** Highlights [code] as the language named by [language], such as a Markdown fence or an extension. */
     @Suppress("HardcodedTypography") // Default for non-Compose callers such as tests; UI passes LocalCodeFontFamily.
-    fun highlight(code: String, language: String?, theme: Theme, codeFontFamily: FontFamily = FontFamily.Monospace): AnnotatedString {
-        val lang = normalizeLanguage(language)
+    fun highlight(code: String, language: String?, theme: Theme, codeFontFamily: FontFamily = FontFamily.Monospace): AnnotatedString = highlight(code, CodeLanguage.resolve(language), theme, codeFontFamily)
 
-        languageProfiles[lang]?.let { (keywords, commentPrefix) ->
-            return highlightCode(
-                code = code,
-                keywords = keywords,
-                theme = theme,
-                commentPrefix = commentPrefix,
-                codeFontFamily = codeFontFamily,
-            )
-        }
+    /** Highlights [code] as [language]; plain text when it is null or has no highlighting. */
+    @Suppress("HardcodedTypography") // Default for non-Compose callers such as tests; UI passes LocalCodeFontFamily.
+    fun highlight(code: String, language: CodeLanguage?, theme: Theme, codeFontFamily: FontFamily = FontFamily.Monospace): AnnotatedString = when (val highlighting = language?.highlighting) {
+        is Highlighting.Keywords -> highlightCode(code, highlighting.words, language.comments, theme, codeFontFamily)
 
-        return when {
-            lang in listOf("json") -> highlightJSON(code, theme, codeFontFamily)
+        Highlighting.Json -> highlightJSON(code, theme, codeFontFamily)
 
-            lang in listOf("xml", "html") -> highlightXML(code, theme, codeFontFamily)
+        Highlighting.Markup -> highlightXML(code, theme, codeFontFamily)
 
-            lang == "yaml" -> highlightYaml(code, theme, codeFontFamily)
+        Highlighting.Yaml -> highlightYaml(code, theme, codeFontFamily)
 
-            lang == "properties" -> highlightProperties(code, theme, codeFontFamily)
+        Highlighting.Properties -> highlightProperties(code, theme, codeFontFamily)
 
-            lang == "batch" -> highlightBatch(code, theme, codeFontFamily)
+        Highlighting.Batch -> highlightBatch(code, theme, codeFontFamily)
 
-            else -> buildAnnotatedString {
-                withStyle(SpanStyle(fontFamily = codeFontFamily)) {
-                    append(code)
-                }
+        null -> buildAnnotatedString {
+            withStyle(SpanStyle(fontFamily = codeFontFamily)) {
+                append(code)
             }
-        }
-    }
-
-    private fun normalizeLanguage(language: String?): String {
-        val raw = language?.trim()?.lowercase().orEmpty()
-        if (raw.isEmpty()) return ""
-
-        // Support info strings like "go title=main.go" and aliases like "golang".
-        val token = raw
-            .substringBefore(' ')
-            .substringBefore('\t')
-            .substringBefore(',')
-            .substringBefore('{')
-
-        return when (token) {
-            "kt", "kts" -> "kotlin"
-            "py", "python3" -> "python"
-            "js", "jsx", "node" -> "javascript"
-            "ts", "tsx" -> "typescript"
-            "mysql", "postgres", "postgresql", "sqlite" -> "sql"
-            "bash", "sh", "zsh", "fish", "shellscript" -> "shell"
-            "golang" -> "go"
-            "c++", "cc", "cxx" -> "cpp"
-            "c#", "cs" -> "csharp"
-            "rb" -> "ruby"
-            "yml" -> "yaml"
-            "bat", "cmd", "dos", "batchfile" -> "batch"
-            else -> token
         }
     }
 
     private fun highlightCode(
         code: String,
         keywords: Set<String>,
+        comments: CommentSyntax?,
         theme: Theme,
-        commentPrefix: String = "//",
         codeFontFamily: FontFamily,
     ): AnnotatedString = buildAnnotatedString {
         val lines = code.split("\n")
+        val blockStart = comments?.blockStart
+        val blockEnd = comments?.blockEnd
+        val lineComment = comments?.line
         var inMultiLineComment = false
 
         lines.forEachIndexed { index, line ->
             if (index > 0) append("\n")
 
             // Check for multi-line comment start/end
-            if (line.trim().startsWith("/*")) inMultiLineComment = true
+            if (blockStart != null && line.trim().startsWith(blockStart)) inMultiLineComment = true
             if (inMultiLineComment) {
                 withStyle(SpanStyle(color = theme.comment, fontFamily = codeFontFamily)) {
                     append(line)
                 }
-                if (line.trim().endsWith("*/")) inMultiLineComment = false
+                if (blockEnd != null && line.trim().endsWith(blockEnd)) inMultiLineComment = false
                 return@forEachIndexed
             }
 
             // Single-line comment
-            val commentIndex = line.indexOf(commentPrefix)
+            val commentIndex = lineComment?.let { line.indexOf(it) } ?: -1
             val codeBeforeComment = if (commentIndex >= 0) line.substring(0, commentIndex) else line
             val comment = if (commentIndex >= 0) line.substring(commentIndex) else null
 

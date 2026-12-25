@@ -48,7 +48,6 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.themedTooltip
-import io.askimo.ui.terminal.freezeTerminalWhileShown
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
@@ -159,9 +158,6 @@ internal fun quickRunDialog(
             }
         }
     }
-
-    // The terminal is a Swing component that would otherwise paint over the bottom of this dialog.
-    freezeTerminalWhileShown()
 
     AppComponents.alertDialog(
         onDismissRequest = {

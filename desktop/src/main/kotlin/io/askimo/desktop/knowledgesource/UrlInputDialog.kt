@@ -135,7 +135,6 @@ fun urlInputDialog(
         title = {
             Text(
                 text = stringResource("knowledgesource.dialog.url.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         content = {

@@ -101,7 +101,6 @@ fun logViewerDialog(
             title = {
                 Text(
                     text = stringResource("settings.log.viewer.dialog.title"),
-                    style = AppTextStyles.pageTitle,
                 )
             },
             stickyHeader = {

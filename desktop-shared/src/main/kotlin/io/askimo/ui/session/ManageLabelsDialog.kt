@@ -115,7 +115,6 @@ fun manageLabelsDialog(
         title = {
             Text(
                 text = stringResource("label.manage.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         stickyHeader = {
@@ -520,7 +519,6 @@ private fun labelDeleteConfirmDialog(
                 )
                 Text(
                     text = stringResource("label.delete.confirm.title"),
-                    style = AppTextStyles.pageTitle,
                 )
             }
         },

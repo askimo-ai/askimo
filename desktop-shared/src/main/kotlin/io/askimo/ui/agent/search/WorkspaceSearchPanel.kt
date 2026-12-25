@@ -492,10 +492,11 @@ internal fun replaceIssueText(issue: WorkspaceReplaceIssue): String = when (issu
     WorkspaceReplaceProblem.WRITE_FAILED -> stringResource("agents.search.replace.issue.writeFailed", issue.detail ?: "-")
 }
 
-private enum class SearchNoticeKind { INFO, WARNING, ERROR }
+internal enum class SearchNoticeKind { INFO, WARNING, ERROR }
 
+/** One line of the panel's notices, with an optional [tooltip] and link-style action. */
 @Composable
-private fun searchNotice(
+internal fun searchNotice(
     text: String,
     kind: SearchNoticeKind,
     tooltip: String = "",
@@ -633,14 +634,15 @@ private fun searchResults(
 }
 
 /** A file row's Replace checkbox and the reason it can't be replaced, if any. */
-private class FileReplaceState(
+internal class FileReplaceState(
     val isIncluded: Boolean,
     val issue: String?,
     val onToggleIncluded: () -> Unit,
 )
 
+/** A collapsible file header of the results; also used by the Usages panel. */
 @Composable
-private fun searchFileRow(
+internal fun searchFileRow(
     result: WorkspaceSearchFileResult,
     isCollapsed: Boolean,
     isStale: Boolean,
@@ -740,13 +742,15 @@ private fun searchFileRow(
     }
 }
 
+/** A match under its file row: line number and preview, plus an optional trailing [badge]. */
 @Composable
-private fun searchMatchRow(
+internal fun searchMatchRow(
     relativePath: String,
     match: SearchMatch,
     replacement: String?,
     isSelected: Boolean,
     onClick: () -> Unit,
+    badge: String? = null,
 ) {
     val highlight = SearchHighlightColors(
         match = AppColors.searchMatchHighlightColor(),
@@ -782,6 +786,17 @@ private fun searchMatchRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        if (badge != null) {
+            Text(
+                text = badge,
+                style = AppTextStyles.badge,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                modifier = Modifier
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = Spacing.extraSmall),
+            )
+        }
     }
 }
 
@@ -923,8 +938,9 @@ private fun searchOptionToggle(
     }
 }
 
+/** A small icon button with a tooltip and a rounded, not circular, highlight. */
 @Composable
-private fun searchIconAction(
+internal fun searchIconAction(
     icon: ImageVector,
     description: String,
     onClick: () -> Unit,

@@ -47,6 +47,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.askimo.core.language.CodeLanguage
 import io.askimo.core.logging.currentFileLogger
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
@@ -252,7 +253,7 @@ fun filePreviewPane(
                         ),
                     )
                 } else {
-                    val language = File(path).extension.lowercase().takeIf { it.isNotEmpty() }
+                    val language = CodeLanguage.fromFileName(File(path).name)?.id
                     val vScrollState = rememberScrollState()
                     val hScrollState = rememberScrollState()
                     // Outer Box: stacks scrollable content + fixed scrollbar overlays

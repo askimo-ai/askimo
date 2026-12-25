@@ -115,6 +115,8 @@ object NativeMenuBar {
         onFindInFiles: () -> Unit = {},
         onReplaceInFiles: () -> Unit = {},
         onGoToFile: () -> Unit = {},
+        onGoToDefinition: () -> Unit = {},
+        onFindUsages: () -> Unit = {},
     ) {
         val window = frameWindowScope.window
 
@@ -160,6 +162,8 @@ object NativeMenuBar {
                 onFindInFiles,
                 onReplaceInFiles,
                 onGoToFile,
+                onGoToDefinition,
+                onFindUsages,
             )
 
             // Register About handler in the macOS application menu.
@@ -178,6 +182,8 @@ object NativeMenuBar {
         onFindInFiles: () -> Unit,
         onReplaceInFiles: () -> Unit,
         onGoToFile: () -> Unit,
+        onGoToDefinition: () -> Unit,
+        onFindUsages: () -> Unit,
     ): Menu? {
         val editMenu = Menu(menuLabel("menu.edit"))
         editorFindMenuItems = emptyList()
@@ -196,9 +202,6 @@ object NativeMenuBar {
             )
             replaceItem.addActionListener { onReplace() }
             editMenu.add(replaceItem)
-
-            editorFindMenuItems = listOf(findItem, replaceItem)
-            updateEditorFindMenuItems(isEditorFindEnabled)
 
             editMenu.addSeparator()
 
@@ -224,6 +227,22 @@ object NativeMenuBar {
             )
             goToFileItem.addActionListener { onGoToFile() }
             editMenu.add(goToFileItem)
+
+            val goToDefinitionItem = MenuItem(
+                menuLabel("menu.go.to.definition"),
+                MenuShortcut(KeyEvent.VK_B), // Cmd+B
+            )
+            goToDefinitionItem.addActionListener { onGoToDefinition() }
+            editMenu.add(goToDefinitionItem)
+
+            // AWT menu shortcuts always include Cmd, so Option+F7 is handled by the editor alone.
+            val findUsagesItem = MenuItem(menuLabel("menu.find.usages"))
+            findUsagesItem.addActionListener { onFindUsages() }
+            editMenu.add(findUsagesItem)
+
+            // These all act on the text editor, so they are disabled while it isn't showing.
+            editorFindMenuItems = listOf(findItem, replaceItem, goToDefinitionItem, findUsagesItem)
+            updateEditorFindMenuItems(isEditorFindEnabled)
         }
 
         return editMenu.takeIf { it.itemCount > 0 }
@@ -283,6 +302,8 @@ object NativeMenuBar {
         onFindInFiles: () -> Unit,
         onReplaceInFiles: () -> Unit,
         onGoToFile: () -> Unit,
+        onGoToDefinition: () -> Unit,
+        onFindUsages: () -> Unit,
     ) {
         if (window is Frame) {
             val menuBar = MenuBar()
@@ -372,7 +393,16 @@ object NativeMenuBar {
 
             menuBar.add(fileMenu)
 
-            buildEditMenu(mode, onFind, onReplace, onFindInFiles, onReplaceInFiles, onGoToFile)?.let(menuBar::add)
+            buildEditMenu(
+                mode,
+                onFind,
+                onReplace,
+                onFindInFiles,
+                onReplaceInFiles,
+                onGoToFile,
+                onGoToDefinition,
+                onFindUsages,
+            )?.let(menuBar::add)
 
             val viewMenu = Menu(menuLabel("menu.view"))
 

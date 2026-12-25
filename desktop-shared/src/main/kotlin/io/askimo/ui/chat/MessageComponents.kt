@@ -1248,7 +1248,6 @@ private fun aiMessageBubble(
             title = {
                 Text(
                     text = stringResource("code.run.dialog.title"),
-                    style = AppTextStyles.sectionTitle,
                 )
             },
             text = {
@@ -1918,7 +1917,6 @@ fun aiMessageEditDialog(
         title = {
             Text(
                 text = stringResource("message.ai.edit"),
-                style = AppTextStyles.pageTitle,
             )
         },
         actions = {

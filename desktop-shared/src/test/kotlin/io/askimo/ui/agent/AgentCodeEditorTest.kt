@@ -9,6 +9,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
+import io.askimo.core.language.CodeLanguage
 import io.askimo.core.search.workspace.TextEdit
 import io.askimo.ui.common.ui.CodeHighlighter
 import kotlinx.coroutines.runBlocking
@@ -55,7 +56,7 @@ class AgentCodeEditorTest {
 
         val highlighted = highlightEditorText(
             code = source,
-            language = "kt",
+            language = CodeLanguage.KOTLIN,
             theme = CodeHighlighter.darkTheme(),
             codeFontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
             maxBytes = 512 * 1024L,
@@ -70,7 +71,7 @@ class AgentCodeEditorTest {
     fun `highlighting skips documents above configured size`() = runBlocking {
         val result = highlightEditorText(
             code = "fun main() {}",
-            language = "kt",
+            language = CodeLanguage.KOTLIN,
             theme = CodeHighlighter.darkTheme(),
             codeFontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
             maxBytes = 1L,

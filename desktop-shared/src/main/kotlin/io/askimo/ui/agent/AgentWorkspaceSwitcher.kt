@@ -5,7 +5,11 @@
 package io.askimo.ui.agent
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,7 +17,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -21,25 +24,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
-import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -62,12 +63,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.db.DatabaseManager
@@ -81,6 +83,7 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppComponents.dropdownMenu
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.ui.TooltipPlacement
 import io.askimo.ui.common.ui.themedTooltip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -89,11 +92,13 @@ import java.awt.Desktop
 import java.io.File
 import javax.swing.JFileChooser
 
-private data class WorkspaceEntry(val workspace: Workspace, val isDirectory: Boolean)
+/** A saved workspace and whether its folder still exists. */
+internal data class WorkspaceEntry(val workspace: Workspace, val isDirectory: Boolean)
 
 private const val MAX_RECENT_WORKSPACES = 5
 
-private fun chooseWorkspaceDirectory(currentPath: String, dialogTitle: String): File? {
+/** Shows a folder chooser starting at [currentPath]; returns the chosen folder or null when cancelled. */
+internal fun chooseWorkspaceDirectory(currentPath: String, dialogTitle: String): File? {
     val chooser = JFileChooser().apply {
         fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
         currentDirectory = File(currentPath)
@@ -183,6 +188,10 @@ internal fun agentWorkspaceSwitcher(
                     width = currentWorkspaceWidth,
                     onDismiss = { showWorkspaceMenu = false },
                     onSelect = ::selectWorkspace,
+                    onRemove = { workspace ->
+                        showWorkspaceMenu = false
+                        removeTarget = workspace
+                    },
                     onShowAll = ::openGallery,
                 )
             }
@@ -232,175 +241,136 @@ internal fun agentWorkspaceSwitcher(
                 filtered
             }
         }
-        Dialog(
+        AppComponents.scaffoldDialogLazyColumn(
             onDismissRequest = { showGallery = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth(0.75f)
-                    .widthIn(max = 640.dp)
-                    .heightIn(max = 520.dp),
-                shape = MaterialTheme.shapes.extraLarge,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, AppColors.codeBlockBorderColor()),
-                tonalElevation = 6.dp,
-            ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(Spacing.medium)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                stringResource("agents.view.workspace.switcher.all", workspaces.size.toString()),
-                                style = AppTextStyles.sectionTitle,
-                            )
-                            Text(
-                                currentWorkspace.path,
-                                style = AppTextStyles.hint,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        TextButton(
-                            onClick = ::addWorkspace,
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(Spacing.extraSmall))
-                            Text(stringResource("agents.view.workspace.switcher.add"))
-                        }
-                        IconButton(
-                            onClick = { showGallery = false },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = stringResource("action.close"))
-                        }
+            modifier = Modifier.allWorkspacesDialogSize(),
+            width = ALL_WORKSPACES_DIALOG_MAX_WIDTH,
+            properties = DialogProperties(),
+            itemSpacing = Spacing.extraSmall,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(stringResource("agents.view.workspace.switcher.all", workspaces.size.toString()))
+                        Text(
+                            currentWorkspace.path,
+                            style = AppTextStyles.hint,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                    Spacer(Modifier.height(Spacing.medium))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                    TextButton(
+                        onClick = ::addWorkspace,
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                     ) {
-                        OutlinedTextField(
-                            value = searchText,
-                            onValueChange = { searchText = it },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            placeholder = { Text(stringResource("agents.view.workspace.switcher.search")) },
-                            leadingIcon = { Icon(Icons.Default.Search, null) },
-                            colors = AppColors.outlinedTextFieldColors(),
-                        )
-                        AppComponents.filterChip(
-                            label = stringResource("agents.view.workspace.switcher.filter.all"),
-                            selected = !showPinnedOnly,
-                            onClick = { showPinnedOnly = false },
-                        )
-                        AppComponents.filterChip(
-                            label = stringResource("agents.view.workspace.switcher.section.pinned"),
-                            selected = showPinnedOnly,
-                            onClick = { showPinnedOnly = true },
-                        )
-                        Box {
-                            TextButton(
-                                onClick = { sortMenuExpanded = true },
-                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                contentPadding = PaddingValues(horizontal = Spacing.small, vertical = Spacing.extraSmall),
-                            ) {
-                                Icon(Icons.Default.Sort, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(Spacing.extraSmall))
-                                Text(
-                                    stringResource(
-                                        "agents.view.workspace.switcher.sort",
-                                        stringResource(
-                                            if (sortByName) {
-                                                "agents.view.workspace.switcher.sort.name"
-                                            } else {
-                                                "agents.view.workspace.switcher.sort.recent"
-                                            },
-                                        ),
-                                    ),
-                                )
-                            }
-                            dropdownMenu(
-                                expanded = sortMenuExpanded,
-                                onDismissRequest = { sortMenuExpanded = false },
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource("agents.view.workspace.switcher.sort.recent")) },
-                                    onClick = {
-                                        sortByName = false
-                                        sortMenuExpanded = false
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource("agents.view.workspace.switcher.sort.name")) },
-                                    onClick = {
-                                        sortByName = true
-                                        sortMenuExpanded = false
-                                    },
-                                )
-                            }
-                        }
+                        Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(Spacing.extraSmall))
+                        Text(stringResource("agents.view.workspace.switcher.add"))
                     }
-                    Spacer(Modifier.height(Spacing.medium))
-                    if (filteredWorkspaces.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().height(160.dp),
-                            contentAlignment = Alignment.Center,
+                }
+            },
+            stickyHeader = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                ) {
+                    OutlinedTextField(
+                        value = searchText,
+                        onValueChange = { searchText = it },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        placeholder = { Text(stringResource("agents.view.workspace.switcher.search")) },
+                        leadingIcon = { Icon(Icons.Default.Search, null) },
+                        colors = AppColors.outlinedTextFieldColors(),
+                    )
+                    AppComponents.filterChip(
+                        label = stringResource("agents.view.workspace.switcher.filter.all"),
+                        selected = !showPinnedOnly,
+                        onClick = { showPinnedOnly = false },
+                    )
+                    AppComponents.filterChip(
+                        label = stringResource("agents.view.workspace.switcher.section.pinned"),
+                        selected = showPinnedOnly,
+                        onClick = { showPinnedOnly = true },
+                    )
+                    Box {
+                        TextButton(
+                            onClick = { sortMenuExpanded = true },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                            contentPadding = PaddingValues(horizontal = Spacing.small, vertical = Spacing.extraSmall),
                         ) {
+                            Icon(Icons.Default.Sort, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(Spacing.extraSmall))
                             Text(
-                                stringResource("agents.view.workspace.switcher.empty"),
-                                style = AppTextStyles.body,
-                                color = AppColors.tertiaryIconColor(),
+                                stringResource(
+                                    "agents.view.workspace.switcher.sort",
+                                    stringResource(
+                                        if (sortByName) {
+                                            "agents.view.workspace.switcher.sort.name"
+                                        } else {
+                                            "agents.view.workspace.switcher.sort.recent"
+                                        },
+                                    ),
+                                ),
                             )
                         }
-                    } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 200.dp),
-                            modifier = Modifier.weight(1f, fill = false).fillMaxWidth(),
-                            contentPadding = PaddingValues(Spacing.extraSmall),
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
-                            verticalArrangement = Arrangement.spacedBy(Spacing.medium),
+                        dropdownMenu(
+                            expanded = sortMenuExpanded,
+                            onDismissRequest = { sortMenuExpanded = false },
                         ) {
-                            items(filteredWorkspaces, key = { it.workspace.id }) { entry ->
-                                val isCurrent = entry.workspace.id == currentWorkspace.id
-                                val isRunning = AgentRunManager.isWorkspaceRunning(entry.workspace.id)
-                                workspaceGalleryCard(
-                                    entry = entry,
-                                    selected = isCurrent,
-                                    isRunning = isRunning,
-                                    canRemove = !isCurrent && !isRunning,
-                                    removeDisabledReason = if (isCurrent) {
-                                        stringResource("agents.view.workspace.switcher.remove.current.disabled")
-                                    } else if (isRunning) {
-                                        stringResource("agents.view.workspace.switcher.remove.running.disabled")
-                                    } else {
-                                        ""
-                                    },
-                                    onSelect = { selectWorkspace(entry.workspace) },
-                                    onPin = {
-                                        scope.launch {
-                                            withContext(Dispatchers.IO) {
-                                                workspaceRepository.setPinned(entry.workspace.id, !entry.workspace.pinned)
-                                            }
-                                            refreshKey++
-                                        }
-                                    },
-                                    onRename = {
-                                        renameText = entry.workspace.name
-                                        renameTarget = entry.workspace
-                                    },
-                                    onReveal = { Desktop.getDesktop().open(File(entry.workspace.path)) },
-                                    onRemove = { removeTarget = entry.workspace },
-                                )
-                            }
-                            item(key = "add-workspace") {
-                                workspaceAddCard(onClick = ::addWorkspace)
-                            }
+                            DropdownMenuItem(
+                                text = { Text(stringResource("agents.view.workspace.switcher.sort.recent")) },
+                                onClick = {
+                                    sortByName = false
+                                    sortMenuExpanded = false
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource("agents.view.workspace.switcher.sort.name")) },
+                                onClick = {
+                                    sortByName = true
+                                    sortMenuExpanded = false
+                                },
+                            )
                         }
                     }
                 }
+            },
+        ) {
+            if (filteredWorkspaces.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(160.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            stringResource("agents.view.workspace.switcher.empty"),
+                            style = AppTextStyles.body,
+                            color = AppColors.tertiaryIconColor(),
+                        )
+                    }
+                }
+            } else {
+                workspaceListItems(
+                    entries = filteredWorkspaces,
+                    currentWorkspaceId = currentWorkspace.id,
+                    onSelect = ::selectWorkspace,
+                    onPin = { workspace ->
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                workspaceRepository.setPinned(workspace.id, !workspace.pinned)
+                            }
+                            refreshKey++
+                        }
+                    },
+                    onRename = { workspace ->
+                        renameText = workspace.name
+                        renameTarget = workspace
+                    },
+                    onReveal = { workspace -> Desktop.getDesktop().open(File(workspace.path)) },
+                    onRemove = { workspace -> removeTarget = workspace },
+                )
             }
         }
     }
@@ -536,15 +506,28 @@ private fun currentWorkspaceHeader(
     }
 }
 
+/** Test tag of the remove button on a recent workspace row in [workspaceMenu]. */
+internal fun workspaceMenuRemoveTag(workspace: Workspace) = "agent.workspace.menu.remove.${workspace.id}"
+
+/**
+ * The workspace dropdown: recent workspaces (excluding the current one) and "All workspaces".
+ * Hovering a recent row shows its full path in a tooltip (the row cuts long paths off) and a remove
+ * button, disabled while that workspace's agent is running.
+ * [onRemove] should ask for confirmation before removing.
+ *
+ * @param isWorkspaceRunning whether an agent run is in progress in the workspace with the given id.
+ */
 @Composable
-private fun workspaceMenu(
+internal fun workspaceMenu(
     expanded: Boolean,
     recentWorkspaces: List<WorkspaceEntry>,
     totalCount: Int,
     width: androidx.compose.ui.unit.Dp,
     onDismiss: () -> Unit,
     onSelect: (Workspace) -> Unit,
+    onRemove: (Workspace) -> Unit,
     onShowAll: () -> Unit,
+    isWorkspaceRunning: (workspaceId: String) -> Boolean = AgentRunManager::isWorkspaceRunning,
 ) {
     dropdownMenu(
         expanded = expanded,
@@ -559,56 +542,69 @@ private fun workspaceMenu(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             recentWorkspaces.forEach { entry ->
-                val isRunning = AgentRunManager.isWorkspaceRunning(entry.workspace.id)
+                val isRunning = isWorkspaceRunning(entry.workspace.id)
                 val isMissing = !entry.isDirectory && !isRunning
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(
-                                entry.workspace.name,
-                                style = AppTextStyles.body,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                val hoverSource = remember { MutableInteractionSource() }
+                val isHovered by hoverSource.collectIsHoveredAsState()
+                // Anchored to the whole row so the tooltip sits beside the menu, clear of the remove button.
+                // The path is cut off when long, and hidden while running or missing.
+                themedTooltip(text = entry.workspace.path, placement = TooltipPlacement.RIGHT) {
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(
+                                    entry.workspace.name,
+                                    style = AppTextStyles.body,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    when {
+                                        isRunning -> stringResource("agents.view.workspace.switcher.running")
+                                        isMissing -> stringResource("agents.view.workspace.switcher.missing")
+                                        else -> entry.workspace.path
+                                    },
+                                    style = AppTextStyles.hint,
+                                    color = if (isMissing) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        },
+                        leadingIcon = {
+                            workspaceAvatarWithStatus(
+                                workspace = entry.workspace,
+                                isRunning = isRunning,
+                                isDirectory = entry.isDirectory,
+                                size = 24.dp,
                             )
-                            Text(
-                                when {
-                                    isRunning -> stringResource("agents.view.workspace.switcher.running")
-                                    isMissing -> stringResource("agents.view.workspace.switcher.missing")
-                                    else -> entry.workspace.path
-                                },
-                                style = AppTextStyles.hint,
-                                color = if (isMissing) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    },
-                    leadingIcon = {
-                        workspaceAvatarWithStatus(
-                            workspace = entry.workspace,
-                            isRunning = isRunning,
-                            isDirectory = entry.isDirectory,
-                            size = 24.dp,
-                        )
-                    },
-                    trailingIcon = if (entry.workspace.pinned) {
-                        {
-                            Icon(
-                                Icons.Default.PushPin,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    onClick = { onSelect(entry.workspace) },
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                )
+                        },
+                        trailingIcon = {
+                            // Fixed size so the row doesn't reflow when the remove button appears.
+                            Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                                if (isHovered) {
+                                    workspaceMenuRemoveButton(
+                                        workspace = entry.workspace,
+                                        isRunning = isRunning,
+                                        onRemove = { onRemove(entry.workspace) },
+                                    )
+                                } else if (entry.workspace.pinned) {
+                                    Icon(
+                                        Icons.Default.PushPin,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        },
+                        onClick = { onSelect(entry.workspace) },
+                        modifier = Modifier.hoverable(hoverSource).pointerHoverIcon(PointerIcon.Hand),
+                    )
+                }
             }
             HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.extraSmall))
         }
@@ -617,7 +613,7 @@ private fun workspaceMenu(
                 Text(stringResource("agents.view.workspace.switcher.all", totalCount.toString()))
             },
             leadingIcon = {
-                Icon(Icons.Default.GridView, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.ViewList, contentDescription = null, modifier = Modifier.size(18.dp))
             },
             onClick = onShowAll,
             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -626,7 +622,108 @@ private fun workspaceMenu(
 }
 
 @Composable
-private fun workspaceGalleryCard(
+private fun workspaceMenuRemoveButton(
+    workspace: Workspace,
+    isRunning: Boolean,
+    onRemove: () -> Unit,
+) {
+    val label = stringResource("action.remove")
+    themedTooltip(
+        text = if (isRunning) stringResource("agents.view.workspace.switcher.remove.running.disabled") else label,
+    ) {
+        IconButton(
+            onClick = onRemove,
+            enabled = !isRunning,
+            modifier = Modifier.size(24.dp).testTag(workspaceMenuRemoveTag(workspace)).pointerHoverIcon(PointerIcon.Hand),
+        ) {
+            Icon(
+                Icons.Default.Delete,
+                contentDescription = label,
+                modifier = Modifier.size(16.dp),
+                tint = if (isRunning) AppColors.tertiaryIconColor() else AppColors.destructiveIconColor(),
+            )
+        }
+    }
+}
+
+/**
+ * Size of the All workspaces dialog: fills the window width up to 640.dp, keeping a margin in narrow
+ * windows, and at most 520.dp tall.
+ */
+@Composable
+internal fun Modifier.allWorkspacesDialogSize(): Modifier = this
+    .padding(horizontal = Spacing.large)
+    .widthIn(max = ALL_WORKSPACES_DIALOG_MAX_WIDTH)
+    .fillMaxWidth()
+    .heightIn(max = 520.dp)
+
+private val ALL_WORKSPACES_DIALOG_MAX_WIDTH = 640.dp
+
+/** Test tag of a workspace row in [workspaceList]. */
+internal fun workspaceListRowTag(workspace: Workspace) = "agent.workspace.list.row.${workspace.id}"
+
+/**
+ * The All workspaces list: one row per workspace with its name, path (full path in a tooltip), status
+ * and a ⋮ menu to pin, rename, reveal or remove it. The current workspace is highlighted. Neither it nor
+ * a workspace whose agent is running can be removed.
+ *
+ * @param isWorkspaceRunning whether an agent run is in progress in the workspace with the given id.
+ */
+@Composable
+internal fun workspaceList(
+    entries: List<WorkspaceEntry>,
+    currentWorkspaceId: String,
+    onSelect: (Workspace) -> Unit,
+    onPin: (Workspace) -> Unit,
+    onRename: (Workspace) -> Unit,
+    onReveal: (Workspace) -> Unit,
+    onRemove: (Workspace) -> Unit,
+    modifier: Modifier = Modifier,
+    isWorkspaceRunning: (workspaceId: String) -> Boolean = AgentRunManager::isWorkspaceRunning,
+) {
+    LazyColumn(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+    ) {
+        workspaceListItems(entries, currentWorkspaceId, onSelect, onPin, onRename, onReveal, onRemove, isWorkspaceRunning)
+    }
+}
+
+/** The rows of [workspaceList], for hosting them in another lazy list. */
+internal fun LazyListScope.workspaceListItems(
+    entries: List<WorkspaceEntry>,
+    currentWorkspaceId: String,
+    onSelect: (Workspace) -> Unit,
+    onPin: (Workspace) -> Unit,
+    onRename: (Workspace) -> Unit,
+    onReveal: (Workspace) -> Unit,
+    onRemove: (Workspace) -> Unit,
+    isWorkspaceRunning: (workspaceId: String) -> Boolean = AgentRunManager::isWorkspaceRunning,
+) {
+    items(entries, key = { it.workspace.id }) { entry ->
+        val isCurrent = entry.workspace.id == currentWorkspaceId
+        val isRunning = isWorkspaceRunning(entry.workspace.id)
+        workspaceListRow(
+            entry = entry,
+            selected = isCurrent,
+            isRunning = isRunning,
+            canRemove = !isCurrent && !isRunning,
+            removeDisabledReason = when {
+                isCurrent -> stringResource("agents.view.workspace.switcher.remove.current.disabled")
+                isRunning -> stringResource("agents.view.workspace.switcher.remove.running.disabled")
+                else -> ""
+            },
+            onSelect = { onSelect(entry.workspace) },
+            onPin = { onPin(entry.workspace) },
+            onRename = { onRename(entry.workspace) },
+            onReveal = { onReveal(entry.workspace) },
+            onRemove = { onRemove(entry.workspace) },
+        )
+    }
+}
+
+@Composable
+private fun workspaceListRow(
     entry: WorkspaceEntry,
     selected: Boolean,
     isRunning: Boolean,
@@ -638,95 +735,76 @@ private fun workspaceGalleryCard(
     onReveal: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    Card(
+    val hoverSource = remember { MutableInteractionSource() }
+    val isHovered by hoverSource.collectIsHoveredAsState()
+    val tier = if (selected) AppColors.Elevation.SELECTED else AppColors.Elevation.RAISED
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(112.dp)
+            .testTag(workspaceListRowTag(entry.workspace))
             .clip(MaterialTheme.shapes.medium)
+            .background(if (selected || isHovered) AppColors.surfaceColor(tier) else Color.Transparent)
+            .hoverable(hoverSource)
             .clickable(onClick = onSelect)
-            .pointerHoverIcon(PointerIcon.Hand),
-        shape = MaterialTheme.shapes.medium,
-        colors = AppColors.cardColors(if (selected) AppColors.Elevation.SELECTED else AppColors.Elevation.RAISED),
-        border = BorderStroke(
-            if (selected) 2.dp else 1.dp,
-            if (selected) MaterialTheme.colorScheme.primary else AppColors.codeBlockBorderColor(),
-        ),
+            .pointerHoverIcon(PointerIcon.Hand)
+            .padding(horizontal = Spacing.medium, vertical = Spacing.small),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(Spacing.medium),
-            verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                workspaceAvatar(entry.workspace, size = 32.dp)
-                Spacer(Modifier.width(Spacing.small))
+        workspaceAvatar(entry.workspace, size = 32.dp)
+        themedTooltip(text = entry.workspace.path, modifier = Modifier.weight(1f)) {
+            Column {
                 Text(
                     entry.workspace.name,
-                    modifier = Modifier.weight(1f),
                     style = AppTextStyles.body,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (selected) AppColors.contentColorFor(tier) else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                workspaceOverflowMenu(
-                    workspace = entry.workspace,
-                    canRemove = canRemove,
-                    onPin = onPin,
-                    onRename = onRename,
-                    onReveal = onReveal,
-                    onRemove = onRemove,
-                    removeDisabledReason = removeDisabledReason,
-                )
-            }
-            Text(
-                entry.workspace.path,
-                style = AppTextStyles.hint,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (isRunning) {
                 Text(
-                    stringResource("agents.view.workspace.switcher.running"),
+                    entry.workspace.path,
                     style = AppTextStyles.hint,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            } else if (!entry.isDirectory) {
-                Text(
-                    stringResource("agents.view.workspace.switcher.missing"),
-                    style = AppTextStyles.hint,
-                    color = MaterialTheme.colorScheme.error,
+                    color = if (selected) {
+                        AppColors.secondaryContentColorFor(tier)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun workspaceAddCard(onClick: () -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(112.dp)
-            .clip(MaterialTheme.shapes.medium)
-            .clickable(onClick = onClick)
-            .pointerHoverIcon(PointerIcon.Hand),
-        shape = MaterialTheme.shapes.medium,
-        colors = AppColors.cardColors(AppColors.Elevation.RAISED),
-        border = BorderStroke(1.dp, AppColors.codeBlockBorderColor()),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(Spacing.medium),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Icon(Icons.Default.Add, null, tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(Spacing.extraSmall))
+        if (isRunning) {
             Text(
-                stringResource("agents.view.workspace.switcher.add"),
-                style = AppTextStyles.body,
+                stringResource("agents.view.workspace.switcher.running"),
+                style = AppTextStyles.hint,
                 color = MaterialTheme.colorScheme.primary,
             )
+        } else if (!entry.isDirectory) {
+            Text(
+                stringResource("agents.view.workspace.switcher.missing"),
+                style = AppTextStyles.hint,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
+        if (entry.workspace.pinned) {
+            Icon(
+                Icons.Default.PushPin,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = AppColors.secondaryIconColor(),
+            )
+        }
+        workspaceOverflowMenu(
+            workspace = entry.workspace,
+            canRemove = canRemove,
+            onPin = onPin,
+            onRename = onRename,
+            onReveal = onReveal,
+            onRemove = onRemove,
+            removeDisabledReason = removeDisabledReason,
+        )
     }
 }
 

@@ -497,7 +497,6 @@ private fun providerModelTypePickerDialog(
         title = {
             Text(
                 text = stringResource("settings.model.select.title") + " (${modelType.label})",
-                style = AppTextStyles.pageTitle,
             )
         },
         stickyHeader = if (modelsReady) {

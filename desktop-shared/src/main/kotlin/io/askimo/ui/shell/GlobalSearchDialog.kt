@@ -165,7 +165,6 @@ fun globalSearchDialog(
         title = {
             Text(
                 text = stringResource("global.search.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         stickyHeader = {

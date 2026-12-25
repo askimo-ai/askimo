@@ -65,8 +65,14 @@ import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.agent.repository.SkillRepository
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.OpenFileInEditorEvent
+import io.askimo.core.navigation.CodeLocation
 import io.askimo.core.search.workspace.SearchMatch
 import io.askimo.core.vcs.WorkspaceVcsStatus
+import io.askimo.ui.agent.navigation.AgentEditorNavigationAction
+import io.askimo.ui.agent.navigation.AgentEditorNavigationCommand
+import io.askimo.ui.agent.navigation.AgentEditorNavigationTarget
+import io.askimo.ui.agent.navigation.CodeNavigationController
+import io.askimo.ui.agent.navigation.definitionChooserPopup
 import io.askimo.ui.agent.quickrun.QuickRunPanelState
 import io.askimo.ui.agent.quickrun.quickRunControl
 import io.askimo.ui.agent.search.WorkspaceSearchController
@@ -108,6 +114,8 @@ fun agentsView(
     consumeExternalNewConversationRequest: (Int) -> Boolean = { it > 0 },
     externalCommandRequest: AgentShellCommandRequest? = null,
     consumeExternalCommandRequest: (AgentShellCommandRequest) -> Boolean = { true },
+    externalOpenRequest: AgentOpenRequest? = null,
+    consumeExternalOpenRequest: (AgentOpenRequest) -> Boolean = { true },
     quickRunPanelState: QuickRunPanelState? = null,
     onShowQuickRuns: () -> Unit = {},
     onEditorFindAvailabilityChange: (Boolean) -> Unit = {},
@@ -226,6 +234,14 @@ fun agentsView(
         DisposableEffect(searchController) {
             onDispose { searchController.dispose() }
         }
+        val navigationController = remember(currentWorkspace.path) { CodeNavigationController(workDir, scope) }
+        DisposableEffect(navigationController) {
+            onDispose { navigationController.dispose() }
+        }
+        var editorNavigationCommand by remember(currentWorkspace.path) {
+            mutableStateOf<AgentEditorNavigationCommand?>(null)
+        }
+        var lastEditorNavigationCommandId by remember { mutableLongStateOf(0L) }
         var editorRevealRequest by remember(currentWorkspace.path) { mutableStateOf<AgentEditorRevealRequest?>(null) }
         var lastRevealRequestId by remember { mutableLongStateOf(0L) }
         var editorSearchCommand by remember(currentWorkspace.path) { mutableStateOf<AgentEditorSearchCommand?>(null) }
@@ -245,6 +261,31 @@ fun agentsView(
             if (consumeExternalNewConversationRequest(externalNewConversationRequestKey)) {
                 setChatPanelExpanded(true)
                 newConversationRequestKey++
+            }
+        }
+
+        // Switch workspace first (this effect restarts with the new id), then open; a new
+        // conversation must be requested after the switch because its key is per workspace.
+        var openRequestSwitchedId by remember { mutableIntStateOf(0) }
+        LaunchedEffect(externalOpenRequest, currentWorkspace.id) {
+            val request = externalOpenRequest ?: return@LaunchedEffect
+            val targetDir = request.workspacePath?.let { File(it).absoluteFile.normalize() }
+            val needsSwitch = targetDir != null && targetDir.path != File(currentWorkspace.path).absoluteFile.normalize().path
+            if (needsSwitch && openRequestSwitchedId != request.id) {
+                openRequestSwitchedId = request.id
+                if (targetDir.isDirectory) {
+                    viewModel.selectWorkspace(targetDir)
+                    return@LaunchedEffect
+                }
+            }
+            if (!consumeExternalOpenRequest(request) || needsSwitch) return@LaunchedEffect
+            when {
+                request.conversationId != null -> viewModel.openConversation(request.conversationId)
+
+                request.newConversation -> {
+                    setChatPanelExpanded(true)
+                    newConversationRequestKey++
+                }
             }
         }
 
@@ -277,10 +318,22 @@ fun agentsView(
 
                 AgentShellCommand.GO_TO_FILE -> showQuickFileOpen()
 
+                AgentShellCommand.GO_TO_DEFINITION,
+                AgentShellCommand.FIND_USAGES,
+                -> editorNavigationCommand = AgentEditorNavigationCommand(
+                    id = ++lastEditorNavigationCommandId,
+                    action = if (request.command == AgentShellCommand.GO_TO_DEFINITION) {
+                        AgentEditorNavigationAction.GO_TO_DEFINITION
+                    } else {
+                        AgentEditorNavigationAction.FIND_USAGES
+                    },
+                )
+
                 AgentShellCommand.FIND_IN_FILES,
                 AgentShellCommand.REPLACE_IN_FILES,
                 -> {
                     expandWorkspacePanel()
+                    navigationController.hideUsages()
                     searchController.show(
                         prefill = editorCursor?.takeIf { it.path == tabs.activePath }?.selection?.text,
                         replace = request.command == AgentShellCommand.REPLACE_IN_FILES,
@@ -289,8 +342,8 @@ fun agentsView(
             }
         }
 
-        fun openSearchMatch(result: WorkspaceSearchFileResult, match: SearchMatch) {
-            val file = File(result.path).absoluteFile.normalize()
+        fun openMatch(path: String, match: SearchMatch, isCodeNavigation: Boolean) {
+            val file = File(path).absoluteFile.normalize()
             updateTabs(tabs.open(file))
             editorRevealRequest = AgentEditorRevealRequest(
                 id = ++lastRevealRequestId,
@@ -299,13 +352,44 @@ fun agentsView(
                 startColumn = match.startColumn,
                 endColumn = match.endColumn,
                 matchedText = match.matchedText,
+                isCodeNavigation = isCodeNavigation,
             )
+        }
+
+        fun openSearchMatch(result: WorkspaceSearchFileResult, match: SearchMatch) {
+            openMatch(result.path, match, isCodeNavigation = false)
+        }
+
+        fun openUsage(result: WorkspaceSearchFileResult, match: SearchMatch) {
+            openMatch(result.path, match, isCodeNavigation = true)
+        }
+
+        fun openLocation(location: CodeLocation) {
+            openMatch(location.file.toString(), location.match, isCodeNavigation = true)
         }
 
         fun onEditorRevealHandled(id: Long, isRevealed: Boolean) {
             val request = editorRevealRequest?.takeIf { it.id == id } ?: return
-            if (!isRevealed) searchController.markStale(request.path)
+            if (!isRevealed) {
+                if (request.isCodeNavigation) {
+                    navigationController.markStale(request.path)
+                } else {
+                    searchController.markStale(request.path)
+                }
+            }
             editorRevealRequest = null
+        }
+
+        fun onEditorNavigate(action: AgentEditorNavigationAction, target: AgentEditorNavigationTarget) {
+            when (action) {
+                AgentEditorNavigationAction.GO_TO_DEFINITION -> navigationController.goToDefinition(target, ::openLocation)
+                AgentEditorNavigationAction.FIND_USAGES -> navigationController.findUsages(target)
+            }
+        }
+
+        // Any search that shows the Usages panel needs the workspace panel open to be seen.
+        LaunchedEffect(navigationController.searchCount) {
+            if (navigationController.searchCount > 0) expandWorkspacePanel()
         }
 
         LaunchedEffect(isQuickFileOpenVisible, isTabSwitcherVisible) {
@@ -559,8 +643,11 @@ fun agentsView(
                         onOpenSearchMatch = ::openSearchMatch,
                         onFindInFolder = { folder ->
                             expandWorkspacePanel()
+                            navigationController.hideUsages()
                             searchController.findInFolder(folder)
                         },
+                        navigationController = navigationController,
+                        onOpenUsage = ::openUsage,
                     )
 
                     Box(
@@ -617,7 +704,24 @@ fun agentsView(
                                 if (editorSearchCommand?.id == id) editorSearchCommand = null
                             },
                             onFindAvailabilityChange = onEditorFindAvailabilityChange,
+                            navigationCommand = editorNavigationCommand,
+                            onNavigationCommandHandled = { id ->
+                                if (editorNavigationCommand?.id == id) editorNavigationCommand = null
+                            },
+                            onNavigate = ::onEditorNavigate,
+                            onPreviewDefinition = navigationController::previewDefinition,
                         )
+                        navigationController.chooser?.let { chooser ->
+                            definitionChooserPopup(
+                                chooser = chooser,
+                                root = navigationController.root,
+                                onSelect = { location ->
+                                    navigationController.dismissChooser()
+                                    openLocation(location)
+                                },
+                                onDismiss = navigationController::dismissChooser,
+                            )
+                        }
                     }
                     agentRunPanel(
                         isExpanded = isChatPanelExpanded,

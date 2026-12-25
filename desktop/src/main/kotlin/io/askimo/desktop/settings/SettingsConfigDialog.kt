@@ -49,7 +49,6 @@ fun settingsConfigDialog(
         title = {
             Text(
                 text = stringResource("settings.configure.title", viewModel.provider?.name ?: ""),
-                style = AppTextStyles.pageTitle,
             )
         },
         text = {
