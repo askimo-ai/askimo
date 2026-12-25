@@ -14,6 +14,7 @@ import java.nio.file.Path
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class GitWorkspaceBlameTest {
@@ -21,7 +22,7 @@ class GitWorkspaceBlameTest {
     lateinit var tempDir: Path
 
     @Test
-    fun `blames live editor contents and rejects untracked and oversized files`() = runBlocking {
+    fun `blames live editor contents and rejects untracked and oversized files`() = runBlocking<Unit> {
         assumeTrue(GitCommandRunner(5_000).gitExecutable != null, "git not installed")
         val repo = tempDir.toRealPath()
         git(repo, "init", "-q", "-b", "main")
@@ -39,8 +40,11 @@ class GitWorkspaceBlameTest {
             assertEquals(2, blame.lines.size)
             assertEquals(commitId, blame.lines[0].commitId)
             assertEquals("Test Author", blame.lines[0].author)
+            assertEquals("tracked.txt", blame.lines[0].path)
+            assertNull(blame.lines[0].previousCommitId, "a root commit has no previous commit")
             assertTrue(blame.lines[1].uncommitted)
             assertEquals("Not Committed Yet", blame.lines[1].author)
+            assertEquals(commitId, blame.lines[1].previousCommitId)
             assertIs<VcsBlame.NotTracked>(provider.blame(repo.resolve("new.txt"), "new\n", 1024))
             assertIs<VcsBlame.TooLarge>(provider.blame(tracked, liveText, 1))
         }

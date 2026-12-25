@@ -111,12 +111,16 @@ internal fun rememberGitFileDiff(
         val startedAt = System.nanoTime()
         diffState = when (baseline) {
             is VcsBaseline.Text -> {
+                val limits = AppConfig.gitDiff
                 val result = withContext(Dispatchers.Default) {
                     LineDiff.computeUnified(
                         baseline = baseline.content,
                         current = text,
                         oldFileName = "a/$displayPath",
                         newFileName = "b/$displayPath",
+                        maxPatchChars = limits.maxPatchBytes,
+                        maxPatchLines = limits.maxPatchLines,
+                        maxEdits = limits.maxEditSteps,
                     )
                 }
                 if (result == null) {

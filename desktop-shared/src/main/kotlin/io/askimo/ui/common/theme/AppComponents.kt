@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -111,6 +112,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
@@ -1099,6 +1101,103 @@ object AppComponents {
                 }
             }
         }
+    }
+
+    /**
+     * Like [scaffoldDialog], with a fixed size taken from the window and a body that does not
+     * scroll. The body fills the rest of the dialog, so its own lazy lists can scroll. Small windows
+     * get [widthFraction] and [heightFraction]; large ones stop at [maxWidthCap] and [maxHeightCap].
+     */
+    @Composable
+    fun scaffoldDialogFixedBody(
+        onDismissRequest: () -> Unit,
+        modifier: Modifier = Modifier,
+        widthFraction: Float = 0.92f,
+        minWidth: Dp = 720.dp,
+        maxWidthCap: Dp = 1_280.dp,
+        heightFraction: Float = 0.9f,
+        maxHeightCap: Dp = 860.dp,
+        properties: DialogProperties = DialogProperties(dismissOnClickOutside = false),
+        shape: Shape = MaterialTheme.shapes.large,
+        containerColor: Color = MaterialTheme.colorScheme.surface,
+        tonalElevation: Dp = AppColors.popupSurfaceTonalElevation,
+        contentPadding: Dp = dialogContentPadding,
+        sectionSpacing: Dp = dialogSectionSpacing,
+        onCloseRequest: (() -> Unit)? = onDismissRequest,
+        title: @Composable (() -> Unit)? = null,
+        stickyHeader: (@Composable ColumnScope.() -> Unit)? = null,
+        content: @Composable BoxScope.() -> Unit,
+    ) {
+        freezeTerminalWhileShown()
+        val resolvedProperties = DialogProperties(
+            dismissOnBackPress = properties.dismissOnBackPress,
+            dismissOnClickOutside = properties.dismissOnClickOutside,
+            usePlatformDefaultWidth = false,
+        )
+        val border = AppColors.popupBorderStroke()
+        Dialog(onDismissRequest = onDismissRequest, properties = resolvedProperties) {
+            appPopupTheme {
+                BoxWithConstraints {
+                    val size = fixedDialogSize(
+                        windowSize = DpSize(maxWidth, maxHeight),
+                        widthFraction = widthFraction,
+                        minWidth = minWidth,
+                        maxWidthCap = maxWidthCap,
+                        heightFraction = heightFraction,
+                        maxHeightCap = maxHeightCap,
+                    )
+                    Surface(
+                        modifier = modifier
+                            .size(size)
+                            .border(border.width, border.brush, shape),
+                        shape = shape,
+                        color = containerColor,
+                        tonalElevation = tonalElevation,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(vertical = contentPadding),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = contentPadding)
+                                    .padding(bottom = sectionSpacing),
+                                verticalArrangement = Arrangement.spacedBy(sectionSpacing),
+                            ) {
+                                scaffoldDialogHeader(title, onCloseRequest, stickyHeader, sectionSpacing)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .padding(horizontal = contentPadding),
+                                content = content,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The size of a [scaffoldDialogFixedBody] in a window of [windowSize]: a fraction of the window,
+     * capped on large screens. The width never goes below [minWidth] unless the window is narrower.
+     */
+    internal fun fixedDialogSize(
+        windowSize: DpSize,
+        widthFraction: Float = 0.92f,
+        minWidth: Dp = 720.dp,
+        maxWidthCap: Dp = 1_280.dp,
+        heightFraction: Float = 0.9f,
+        maxHeightCap: Dp = 860.dp,
+    ): DpSize {
+        val width = (windowSize.width * widthFraction)
+            .coerceIn(minOf(minWidth, windowSize.width), maxWidthCap)
+        val height = minOf(windowSize.height * heightFraction, maxHeightCap)
+        return DpSize(width, height)
     }
 
     /**

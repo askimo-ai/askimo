@@ -9,7 +9,6 @@ import io.askimo.core.agent.AgentMode
 import io.askimo.core.agent.AgentRunOptions
 import io.askimo.core.agent.ExternalAgent
 import io.askimo.core.agent.domain.AgentKind
-import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.util.AskimoHome
@@ -133,7 +132,7 @@ class AgentRunViewModelModeTest {
             AskimoHome.withTestBase(root).use {
                 val database = DatabaseManager.getInMemoryTestInstance(this)
                 val viewModel = AgentRunViewModel(
-                    workspace = Workspace(name = "test", path = root.toString()),
+                    workspace = database.getWorkspaceRepository().upsertByPath(root.toFile(), "test"),
                     skills = emptyList(),
                     historyRepo = database.getAgentRunHistoryRepository(),
                     allAgents = listOf(agent),
@@ -141,6 +140,8 @@ class AgentRunViewModelModeTest {
                 try {
                     waitUntil { viewModel.selectedAgentReady }
                     block(viewModel, agent)
+                    // Run records are saved after isRunning clears; closing the database first leaks an error.
+                    waitUntil { !viewModel.isRunning && database.getAgentRunHistoryRepository().countAll() == agent.runs.size }
                 } finally {
                     viewModel.close()
                     database.close()

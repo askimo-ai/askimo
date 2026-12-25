@@ -41,7 +41,6 @@ import io.askimo.core.chat.dto.TurnTimelineGroup
 import io.askimo.core.chat.dto.appendDeduped
 import io.askimo.core.chat.dto.collapsedEffectiveTools
 import io.askimo.core.chat.dto.grouped
-import io.askimo.core.config.AppConfig
 import io.askimo.core.context.AppContext
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.event.EventBus
@@ -67,7 +66,9 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 
 private val log = currentFileLogger()
 
@@ -156,6 +157,7 @@ internal class AgentRunViewModel(
     private val onRunCompleted: () -> Unit = {},
     val allAgents: List<ExternalAgent> = ExternalAgentLoader.all(),
     initialSkillsLoaded: Boolean = true,
+    private val approvalTimeout: Duration = AGENT_APPROVAL_TIMEOUT,
 ) {
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val workDir: File = File(workspace.path)
@@ -661,7 +663,7 @@ internal class AgentRunViewModel(
                 approvalTurnByRequestId[request.requestId] = turnId
                 pendingAgentApprovals = pendingAgentApprovals + request
                 approvalTimeoutJobs[request.requestId] = scope.launch {
-                    delay(AppConfig.models.toolApprovalTimeoutMs.milliseconds)
+                    delay(approvalTimeout)
                     log.warn("Agent approval request {} timed out", request.requestId)
                     resolveAgentApproval(request.requestId, denyActionId(request))
                 }
@@ -1249,6 +1251,13 @@ internal class AgentRunViewModel(
         const val SLASH_DISCOVERY_RETRY_MS = 5_000L
     }
 }
+
+/**
+ * How long an agent approval card waits before it is denied. Longer than chat's
+ * `models.toolApprovalTimeoutMs`: nothing blocks while it waits, and the card can sit behind a
+ * modal dialog. Agents that withdraw a request still clear the card sooner.
+ */
+internal val AGENT_APPROVAL_TIMEOUT: Duration = 10.minutes
 
 internal fun Throwable.isAuthenticationRequired(): Boolean {
     val seen = mutableSetOf<Throwable>()
