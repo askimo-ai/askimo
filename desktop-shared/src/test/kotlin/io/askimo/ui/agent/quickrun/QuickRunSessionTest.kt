@@ -118,7 +118,8 @@ class QuickRunSessionTest {
         val scope = newScope()
         val root = tempDir.toFile()
         val command = if (ProcessBuilderExt.isWindows()) {
-            "[IO.File]::AppendAllText('runs.txt', \"run`n\")"
+            // Avoid embedded double quotes: they don't survive the PTY command line on Windows.
+            "[IO.File]::AppendAllText('runs.txt', 'run' + [Environment]::NewLine)"
         } else {
             "echo run >> runs.txt"
         }

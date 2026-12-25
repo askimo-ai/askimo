@@ -131,6 +131,8 @@ object SqlDelightSchemaMigrations {
         69L to { d -> addColumnIfMissing(d, "plan_executions", "synced_at", "TEXT") },
 
         71L to { d -> addColumnIfMissing(d, "agent_run_history", "attachments_json", "TEXT") },
+
+        74L to { d -> addColumnIfMissing(d, "agent_run_history", "pinned", "INTEGER NOT NULL DEFAULT 0") },
     )
 
     fun callbacks(): Array<AfterVersion> = migrationActions.map { (version, action) ->

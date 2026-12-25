@@ -6,6 +6,7 @@ package io.askimo.core.agent
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -47,7 +48,7 @@ class ClaudeControlProtocolTest {
         val protocol = protocol(AgentMode.PLAN)
 
         protocol.handle(canUseTool("r1", "Write", """{"file_path":"src/a.kt","content":"x"}"""))
-        protocol.handle(canUseTool("r2", "Write", """{"file_path":"${File(plansDir, "plan.md").path}","content":"x"}"""))
+        protocol.handle(canUseTool("r2", "Write", """{"file_path":${JsonPrimitive(File(plansDir, "plan.md").path)},"content":"x"}"""))
 
         assertTrue(cards.isEmpty())
         assertEquals(listOf("deny", "allow"), responses().map { it.behavior() })

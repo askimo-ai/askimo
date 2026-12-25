@@ -20,6 +20,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +60,7 @@ private fun skillRunHistoryPanelRow(
     agentName: String?,
     onClick: () -> Unit,
     onDelete: () -> Unit,
+    onTogglePin: () -> Unit,
 ) {
     val isError = record.error != null
     val timeLabel = TimeUtil.format(record.createdAt, RUN_TIME_PATTERN)
@@ -111,6 +114,14 @@ private fun skillRunHistoryPanelRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                 ) {
+                    if (record.pinned) {
+                        Icon(
+                            Icons.Default.PushPin,
+                            contentDescription = stringResource("agents.view.history.pinned"),
+                            modifier = Modifier.size(12.dp),
+                            tint = AppColors.tertiaryIconColor(),
+                        )
+                    }
                     Text(
                         timeLabel,
                         style = AppTextStyles.caption,
@@ -144,31 +155,54 @@ private fun skillRunHistoryPanelRow(
                 }
             }
             if (isHovered) {
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = "Delete record",
-                        tint = AppColors.destructiveIconColor(),
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
+                historyRowActions(pinned = record.pinned, onTogglePin = onTogglePin, onDelete = onDelete)
             }
         }
     }
 }
 
+/** Hover-only pin/unpin and delete buttons at the right edge of a history row. */
+@Composable
+private fun historyRowActions(pinned: Boolean, onTogglePin: () -> Unit, onDelete: () -> Unit) {
+    val pinLabel = stringResource(if (pinned) "agents.view.history.unpin" else "agents.view.history.pin")
+    themedTooltip(text = pinLabel) {
+        IconButton(
+            onClick = onTogglePin,
+            modifier = Modifier
+                .size(28.dp)
+                .pointerHoverIcon(PointerIcon.Hand),
+        ) {
+            Icon(
+                if (pinned) Icons.Outlined.PushPin else Icons.Default.PushPin,
+                contentDescription = pinLabel,
+                tint = AppColors.secondaryIconColor(),
+                modifier = Modifier.size(14.dp),
+            )
+        }
+    }
+    IconButton(
+        onClick = onDelete,
+        modifier = Modifier
+            .size(28.dp)
+            .pointerHoverIcon(PointerIcon.Hand),
+    ) {
+        Icon(
+            Icons.Default.Delete,
+            contentDescription = "Delete record",
+            tint = AppColors.destructiveIconColor(),
+            modifier = Modifier.size(14.dp),
+        )
+    }
+}
+
 /**
- * Rows for a workspace's run history — used to enter (or delete) a past conversation.
+ * Rows for a workspace's run history — used to enter, pin or delete a past conversation.
+ * Pinned conversations come first (see [AgentsViewModel.refreshHistory]).
  * Rendered directly inside an already-scrollable parent, such as the agentic-run "home"
  * screen (`agenticRunArea`'s empty-conversation state), so past runs are visible
  * immediately instead of hidden behind a side-panel History tab.
  *
- * Only the [COLLAPSED_HISTORY_LIMIT] most recent records are shown initially — a
+ * Only the [COLLAPSED_HISTORY_LIMIT] top records (pinned first, then most recent) are shown initially — a
  * "Show all" button reveals the rest, so a long-lived workspace's home screen doesn't
  * turn into an endless list by default.
  */
@@ -178,6 +212,7 @@ internal fun agentRunHistoryList(
     agentNameById: (String?) -> String? = { null },
     onSelectRecord: (AgentRunRecord) -> Unit = {},
     onDeleteRecord: (AgentRunRecord) -> Unit = {},
+    onTogglePinRecord: (AgentRunRecord) -> Unit = {},
 ) {
     if (runHistory.isEmpty()) {
         Column(
@@ -199,6 +234,7 @@ internal fun agentRunHistoryList(
                     agentName = agentNameById(record.agentId),
                     onClick = { onSelectRecord(record) },
                     onDelete = { onDeleteRecord(record) },
+                    onTogglePin = { onTogglePinRecord(record) },
                 )
             }
             if (!showAll && runHistory.size > COLLAPSED_HISTORY_LIMIT) {

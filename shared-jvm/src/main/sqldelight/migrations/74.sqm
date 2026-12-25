@@ -1,0 +1,1 @@
+-- agent_run_history.pinned — guarded ALTER TABLE ADD COLUMN via SqlDelightSchemaMigrations.callbacks() AfterVersion(74)

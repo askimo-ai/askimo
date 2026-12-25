@@ -37,6 +37,7 @@ private fun Agent_run_history.toAgentRunRecord(json: Json, log: Logger): AgentRu
     totalTokens = total_tokens?.toInt(),
     durationMs = duration_ms,
     createdAt = created_at,
+    pinned = pinned == 1L,
 )
 
 private fun encodeLog(entries: List<String>): String = entries.joinToString("\n") { it.replace("\n", "\\n") }
@@ -123,7 +124,8 @@ class AgentRunHistoryRepository internal constructor(
     fun findRecentConversations(limit: Int): List<AgentRunRecord> = queries.selectRecentConversations(limit.toLong()).executeAsList().map { it.toAgentRunRecord(json, log) }
 
     /**
-     * Returns up to [limit] run records for the given [workspaceId], newest first.
+     * Returns up to [limit] run records for the given [workspaceId] — turns of pinned
+     * conversations first, then newest first.
      */
     fun findByWorkspaceId(workspaceId: String, limit: Int = 200): List<AgentRunRecord> = queries.selectByWorkspaceId(workspaceId, limit.toLong()).executeAsList().map { it.toAgentRunRecord(json, log) }
 
@@ -145,6 +147,14 @@ class AgentRunHistoryRepository internal constructor(
     fun updateTitleForConversation(conversationId: String, newTitle: String) {
         queries.updateTitleForConversation(title = newTitle, conversationId = conversationId)
         log.debug("Updated title for conversation '{}'", conversationId)
+    }
+
+    /**
+     * Pins or unpins every turn of [conversationId]. New turns inherit the pin state on [save].
+     */
+    fun setPinnedForConversation(conversationId: String, pinned: Boolean) {
+        queries.updatePinnedForConversation(pinned = if (pinned) 1L else 0L, conversationId = conversationId)
+        log.debug("Set pinned={} for conversation '{}'", pinned, conversationId)
     }
 
     /**

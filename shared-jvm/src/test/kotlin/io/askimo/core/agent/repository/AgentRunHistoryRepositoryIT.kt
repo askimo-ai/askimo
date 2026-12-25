@@ -11,6 +11,7 @@ import io.askimo.core.util.AskimoHome
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
@@ -303,6 +304,39 @@ class AgentRunHistoryRepositoryIT {
 
         assertEquals(listOf(busyLast.id, middle.id, quiet.id), historyRepository.findRecentConversations(limit = 10).map { it.id })
         assertEquals(listOf(busyLast.id, middle.id), historyRepository.findRecentConversations(limit = 2).map { it.id })
+    }
+
+    @Test
+    fun `pinning applies to every turn of the conversation and survives new turns`() {
+        val baseTime = Instant.parse("2024-01-01T00:00:00Z")
+        val first = newRecord(conversationId = "conv-pin", createdAt = baseTime)
+        val other = newRecord(conversationId = "conv-other", createdAt = baseTime.plus(1.seconds))
+        listOf(first, other).forEach(historyRepository::save)
+
+        historyRepository.setPinnedForConversation("conv-pin", true)
+        historyRepository.save(newRecord(conversationId = "conv-pin", createdAt = baseTime.plus(2.seconds)))
+
+        assertTrue(historyRepository.findByConversationId("conv-pin").all { it.pinned })
+        assertFalse(historyRepository.findByConversationId("conv-other").single().pinned)
+
+        historyRepository.setPinnedForConversation("conv-pin", false)
+        historyRepository.save(newRecord(conversationId = "conv-pin", createdAt = baseTime.plus(3.seconds)))
+
+        assertTrue(historyRepository.findByConversationId("conv-pin").none { it.pinned })
+    }
+
+    @Test
+    fun `workspace history returns pinned conversations first even beyond the limit`() {
+        val baseTime = Instant.parse("2024-01-01T00:00:00Z")
+        val oldPinned = newRecord(conversationId = "conv-old", createdAt = baseTime)
+        val newer = (1..3).map { newRecord(conversationId = "conv-new-$it", createdAt = baseTime.plus((it * 10).seconds)) }
+        (newer + oldPinned).forEach(historyRepository::save)
+        historyRepository.setPinnedForConversation("conv-old", true)
+
+        assertEquals(
+            listOf(oldPinned.id, newer[2].id),
+            historyRepository.findByWorkspaceId(testWorkspaceId, limit = 2).map { it.id },
+        )
     }
 
     @Test

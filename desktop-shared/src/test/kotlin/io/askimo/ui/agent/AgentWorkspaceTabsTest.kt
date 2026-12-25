@@ -75,72 +75,72 @@ class AgentWorkspaceTabsTest {
 
     @Test
     fun `closing the active tab selects the tab to its right or left`() {
-        val first = File("/workspace/one.txt")
-        val second = File("/workspace/two.txt")
-        val third = File("/workspace/three.txt")
-        val state = AgentWorkspaceTabs().open(first).open(second).open(third)
+        val first = tabPath("one.txt")
+        val second = tabPath("two.txt")
+        val third = tabPath("three.txt")
+        val state = AgentWorkspaceTabs().open(File(first)).open(File(second)).open(File(third))
 
-        val afterMiddle = state.close(second.path)
-        assertEquals(listOf(first.path, third.path), afterMiddle.paths)
-        assertEquals(third.path, afterMiddle.activePath)
+        val afterMiddle = state.close(second)
+        assertEquals(listOf(first, third), afterMiddle.paths)
+        assertEquals(third, afterMiddle.activePath)
 
-        val afterLast = afterMiddle.close(third.path)
-        assertEquals(first.path, afterLast.activePath)
+        val afterLast = afterMiddle.close(third)
+        assertEquals(first, afterLast.activePath)
     }
 
     @Test
     fun `close others and close all update the active tab`() {
-        val first = File("/workspace/one.txt")
-        val second = File("/workspace/two.txt")
-        val third = File("/workspace/three.txt")
-        val state = AgentWorkspaceTabs().open(first).open(second).open(third)
+        val first = tabPath("one.txt")
+        val second = tabPath("two.txt")
+        val third = tabPath("three.txt")
+        val state = AgentWorkspaceTabs().open(File(first)).open(File(second)).open(File(third))
 
-        val onlySecond = state.closeOthers(second.path)
-        assertEquals(listOf(second.path), onlySecond.paths)
-        assertEquals(second.path, onlySecond.activePath)
+        val onlySecond = state.closeOthers(second)
+        assertEquals(listOf(second), onlySecond.paths)
+        assertEquals(second, onlySecond.activePath)
         val closedAll = onlySecond.closeAll()
         assertEquals(emptyList<String>(), closedAll.paths)
         assertEquals(null, closedAll.activePath)
-        assertEquals(second.path, closedAll.reopenLastClosed().activePath)
+        assertEquals(second, closedAll.reopenLastClosed().activePath)
     }
 
     @Test
     fun `closing tabs to the right keeps the selected tab active`() {
-        val first = File("/workspace/one.txt")
-        val second = File("/workspace/two.txt")
-        val third = File("/workspace/three.txt")
-        val state = AgentWorkspaceTabs().open(first).open(second).open(third)
+        val first = tabPath("one.txt")
+        val second = tabPath("two.txt")
+        val third = tabPath("three.txt")
+        val state = AgentWorkspaceTabs().open(File(first)).open(File(second)).open(File(third))
 
-        val updated = state.closeToRight(second.path)
+        val updated = state.closeToRight(second)
 
-        assertEquals(listOf(first.path, second.path), updated.paths)
-        assertEquals(second.path, updated.activePath)
+        assertEquals(listOf(first, second), updated.paths)
+        assertEquals(second, updated.activePath)
     }
 
     @Test
     fun `closing tabs to the left keeps the selected tab active`() {
-        val first = File("/workspace/one.txt")
-        val second = File("/workspace/two.txt")
-        val third = File("/workspace/three.txt")
-        val state = AgentWorkspaceTabs().open(first).open(second).open(third)
+        val first = tabPath("one.txt")
+        val second = tabPath("two.txt")
+        val third = tabPath("three.txt")
+        val state = AgentWorkspaceTabs().open(File(first)).open(File(second)).open(File(third))
 
-        val updated = state.closeToLeft(second.path)
+        val updated = state.closeToLeft(second)
 
-        assertEquals(listOf(second.path, third.path), updated.paths)
-        assertEquals(second.path, updated.activePath)
-        assertEquals(listOf(second.path, third.path), updated.recentFirstPaths())
-        assertEquals(first.path, updated.closedPaths.first())
+        assertEquals(listOf(second, third), updated.paths)
+        assertEquals(second, updated.activePath)
+        assertEquals(listOf(second, third), updated.recentFirstPaths())
+        assertEquals(first, updated.closedPaths.first())
     }
 
     @Test
     fun `renaming a file updates its path and active selection`() {
-        val original = File("/workspace/old.txt")
-        val renamed = File("/workspace/new.txt")
+        val original = tabPath("old.txt")
+        val renamed = tabPath("new.txt")
 
-        val state = AgentWorkspaceTabs().open(original).rename(original.path, renamed)
+        val state = AgentWorkspaceTabs().open(File(original)).rename(original, File(renamed))
 
-        assertEquals(listOf(renamed.path), state.paths)
-        assertEquals(renamed.path, state.activePath)
+        assertEquals(listOf(renamed), state.paths)
+        assertEquals(renamed, state.activePath)
     }
 
     @Test
@@ -236,4 +236,7 @@ class AgentWorkspaceTabsTest {
         assertEquals(second, reopened.activePath)
         assertEquals(emptyList<String>(), reopened.closedPaths)
     }
+
+    /** The path [AgentWorkspaceTabs] stores for `/workspace/[name]` — absolute, so it gains a drive letter on Windows. */
+    private fun tabPath(name: String): String = File("/workspace/$name").absoluteFile.normalize().path
 }

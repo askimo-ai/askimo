@@ -273,12 +273,14 @@ class WorkspaceSearchEngineTest {
     @EnumSource(SearchBackend::class)
     fun `cancelling stops the search`(backend: SearchBackend) {
         (1..300).forEach { write("d${it % 10}/f$it.txt", "needle\n".repeat(20)) }
+        // Ignore processes the JVM already had, such as the conhost.exe Windows attaches to it.
+        val preexisting = ProcessHandle.current().descendants().map { it.pid() }.toList().toSet()
 
         val events = runBlocking { withTimeout(30_000) { searcher(backend).search(request("needle")).take(2).toList() } }
 
         assertEquals(2, events.size)
         val deadline = System.currentTimeMillis() + 5_000
-        fun leftovers() = ProcessHandle.current().descendants().filter { it.isAlive }.count() +
+        fun leftovers() = ProcessHandle.current().descendants().filter { it.isAlive && it.pid() !in preexisting }.count() +
             Thread.getAllStackTraces().keys.count { it.isAlive && it.name.startsWith("askimo-search-") && it.name != "askimo-search-rg-stderr" }
         while (leftovers() > 0 && System.currentTimeMillis() < deadline) Thread.sleep(50)
         assertEquals(0, leftovers(), "no ripgrep process or search thread is left running")

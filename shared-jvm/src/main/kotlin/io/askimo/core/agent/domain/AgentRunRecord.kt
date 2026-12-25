@@ -57,6 +57,8 @@ import kotlin.time.Instant
  * @param totalTokens  Best-effort total token count reported by the agent, if any.
  * @param durationMs   Best-effort run duration (ms) reported by the agent itself, if any.
  * @param createdAt   When this run was recorded.
+ * @param pinned      Whether the user pinned this conversation to the top of its workspace's
+ *                    history. Shared by every turn of the same [conversationId], like [title].
  */
 data class AgentRunRecord(
     val id: String = UUID.randomUUID().toString(),
@@ -78,4 +80,5 @@ data class AgentRunRecord(
     val totalTokens: Int? = null,
     val durationMs: Long? = null,
     val createdAt: Instant = Clock.System.now(),
+    val pinned: Boolean = false,
 )

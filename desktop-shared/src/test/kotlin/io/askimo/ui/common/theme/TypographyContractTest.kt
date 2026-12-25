@@ -134,7 +134,7 @@ class TypographyContractTest {
             val t = s.transcript
             val at = "at ${settings.effectiveScale}"
             val body = s.styles.getValue("body")
-            assertEquals(12f * settings.effectiveScale, t.body.fontSize.sp(), 0.01f, "transcript body $at")
+            assertEquals(14f * settings.effectiveScale * TRANSCRIPT_TEXT_SCALE, t.body.fontSize.sp(), 0.01f, "transcript body $at")
             assertEquals(
                 body.lineHeight.sp() * TRANSCRIPT_TEXT_SCALE,
                 t.body.lineHeight.sp(),

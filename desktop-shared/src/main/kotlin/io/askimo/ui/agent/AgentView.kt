@@ -738,6 +738,7 @@ fun agentsView(
                             viewModel.selectHistoryRecord(it)
                         },
                         onDeleteHistoryRecord = { viewModel.deleteHistoryRecord(it) },
+                        onTogglePinHistoryRecord = { viewModel.togglePinHistoryRecord(it) },
                         newConversationRequestKey = newConversationRequestKey,
                         onNewConversation = { newConversationRequestKey++ },
                         attachmentContext = AgentAttachmentContext(
