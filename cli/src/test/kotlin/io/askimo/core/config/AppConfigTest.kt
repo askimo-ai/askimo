@@ -71,6 +71,42 @@ class AppConfigTest {
     }
 
     @Test
+    fun `missing git_diff section uses defaults`() {
+        assertEquals(GitDiffConfig(), AppConfig.gitDiff)
+    }
+
+    @Test
+    fun `git_diff values out of range are clamped on load`() {
+        val path = AskimoHome.base().resolve("askimo.yml")
+        Files.writeString(
+            path,
+            Files.readString(path) +
+                """
+                |
+                |git_diff:
+                |  max_patch_lines: 10
+                |  max_patch_bytes: 999999999
+                |  max_highlight_bytes: -5
+                |  max_line_chars: 50000
+                |  max_edit_steps: 100000
+                |
+                """.trimMargin(),
+        )
+        AppConfig.reset()
+
+        assertEquals(
+            GitDiffConfig(
+                maxPatchLines = GitDiffConfig.MIN_PATCH_LINES,
+                maxPatchBytes = GitDiffConfig.MAX_PATCH_BYTES,
+                maxHighlightBytes = 0,
+                maxLineChars = GitDiffConfig.MAX_LINE_CHARS,
+                maxEditSteps = GitDiffConfig.MAX_EDIT_STEPS,
+            ),
+            AppConfig.gitDiff,
+        )
+    }
+
+    @Test
     fun `editor settings update and clamp values`() {
         AppConfig.updateField("editor.maxEditableFileSizeKb", 1_024)
         AppConfig.updateField("editor.maxSyntaxHighlightFileSizeKb", 1_024)

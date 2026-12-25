@@ -28,7 +28,6 @@ import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppContextMenuItem
 import io.askimo.ui.common.theme.AppContextSubmenuItem
 import java.io.File
-import java.nio.file.Path
 
 internal enum class AgentDocumentEditorMode(
     val labelKey: String,
@@ -67,7 +66,7 @@ internal data class AgentDocumentEditorContext(
     val gitBlameEnabled: Boolean = false,
     val gitBlame: VcsBlame? = null,
     val onToggleGitBlame: (() -> Unit)? = null,
-    val onOpenGitCommit: (Path, String) -> Unit = { _, _ -> },
+    val onOpenGitCommit: (GitCommitRef) -> Unit = {},
     val onShowGitHistory: (() -> Unit)? = null,
     val onCompareWithHead: (() -> Unit)? = null,
     val onRevertToHead: (() -> Unit)? = null,

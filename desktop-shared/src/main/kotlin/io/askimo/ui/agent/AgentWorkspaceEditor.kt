@@ -81,6 +81,7 @@ import io.askimo.core.agent.domain.AgentAttachment
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.vcs.NoOpWorkspaceVcsStatusProvider
 import io.askimo.core.vcs.VcsFileStatus
+import io.askimo.core.vcs.VcsRepoInfo
 import io.askimo.core.vcs.VcsStatusSnapshot
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
 import io.askimo.ui.agent.navigation.AgentEditorNavigationAction
@@ -137,11 +138,17 @@ internal fun agentWorkspaceEditor(
     val scope = rememberCoroutineScope()
     val gitBlameEnabledPaths = remember { mutableStateMapOf<String, Boolean>() }
     var contextMenuPath by remember { mutableStateOf<String?>(null) }
-    var diffDialog by remember { mutableStateOf<AgentGitDiffDialogState?>(null) }
+    val gitDialog = remember { AgentGitDialogController() }
     var pendingRevert by remember { mutableStateOf<AgentGitRevertRequest?>(null) }
     var isOpenTabsMenuExpanded by remember { mutableStateOf(false) }
     var openTabsFilter by remember { mutableStateOf("") }
     val activePath = tabs.activePath
+    LaunchedEffect(activePath) { gitDialog.onActivePathChanged(activePath) }
+    // A line opened from the Git dialog is revealed here, without going through the caller.
+    val effectiveRevealRequest = gitDialog.revealRequest ?: revealRequest
+    fun onEffectiveRevealHandled(id: Long, isRevealed: Boolean) {
+        if (!gitDialog.onRevealHandled(id)) onRevealHandled(id, isRevealed)
+    }
     val activeEditor = activePath?.let { remember(it) { AgentDocumentEditorRegistry.forFile(File(it)) } }
     var editorModes by remember { mutableStateOf<Map<String, AgentDocumentEditorMode>>(emptyMap()) }
     var searchRequest by remember(activePath) { mutableStateOf<AgentEditorSearchRequest?>(null) }
@@ -172,8 +179,8 @@ internal fun agentWorkspaceEditor(
         if (activeEditorMode != AgentDocumentEditorMode.EDIT) onCursorChange(null)
     }
     // A search result can only be selected in the text editor, so a Markdown preview switches to Edit.
-    val pendingRevealPath = revealRequest?.path?.takeIf { it == activePath }
-    LaunchedEffect(revealRequest?.id, pendingRevealPath) {
+    val pendingRevealPath = effectiveRevealRequest?.path?.takeIf { it == activePath }
+    LaunchedEffect(effectiveRevealRequest?.id, pendingRevealPath) {
         val path = pendingRevealPath ?: return@LaunchedEffect
         if (activeEditor?.modes?.contains(AgentDocumentEditorMode.EDIT) == true && activeEditorMode != AgentDocumentEditorMode.EDIT) {
             editorModes = editorModes + (path to AgentDocumentEditorMode.EDIT)
@@ -699,6 +706,8 @@ internal fun agentWorkspaceEditor(
             )
             val readyDiff = (gitDiff as? AgentGitFileDiff.Ready)
                 ?.takeIf { it.result.patch.isNotEmpty() }
+            val changesSnapshot = readyDiff?.let { AgentGitChangesSnapshot(it.result, it.baseline, documentSession) }
+            val historyRepoRoot = gitHistoryRepo(activeFile, vcs, vcsSnapshot)?.root
             val gitBlameEnabled = gitBlameEnabledPaths[activePath] == true
             val gitBlame = rememberGitBlame(
                 vcs = vcs,
@@ -738,35 +747,42 @@ internal fun agentWorkspaceEditor(
                         } else {
                             { gitBlameEnabledPaths[activePath] = !gitBlameEnabled }
                         },
-                        onOpenGitCommit = { repoRoot, commitId ->
-                            if (GIT_COMMIT_ID.matches(commitId)) {
-                                onRunInTerminal(
-                                    repoRoot.toFile(),
-                                    "git show --format=fuller --no-renames $commitId",
-                                    LocalizationManager.getString(
-                                        "agents.editor.gitBlame.terminalTitle",
-                                        commitId.take(8),
+                        onOpenGitCommit = { ref ->
+                            gitDialog.open(
+                                AgentGitDialogRequest(
+                                    path = activePath,
+                                    displayPath = displayPath,
+                                    view = AgentGitDialogView.History(initialCommit = ref),
+                                    changes = changesSnapshot,
+                                    repoRoot = historyRepoRoot ?: ref.repoRoot,
+                                ),
+                            )
+                        },
+                        onShowGitHistory = historyRepoRoot?.let { repoRoot ->
+                            {
+                                gitDialog.open(
+                                    AgentGitDialogRequest(
+                                        path = activePath,
+                                        displayPath = displayPath,
+                                        view = AgentGitDialogView.History(),
+                                        changes = changesSnapshot,
+                                        repoRoot = repoRoot,
                                     ),
                                 )
                             }
                         },
-                        onShowGitHistory = gitHistoryCallback(
-                            file = activeFile,
-                            vcs = vcs,
-                            snapshot = vcsSnapshot,
-                            onRunInTerminal = onRunInTerminal,
-                        ),
-                        onCompareWithHead = if (readyDiff != null) {
+                        onCompareWithHead = changesSnapshot?.let { changes ->
                             {
-                                diffDialog = AgentGitDiffDialogState(
-                                    filePath = displayPath,
-                                    patch = readyDiff.result.patch,
-                                    baseline = readyDiff.baseline,
-                                    session = documentSession,
+                                gitDialog.open(
+                                    AgentGitDialogRequest(
+                                        path = activePath,
+                                        displayPath = displayPath,
+                                        view = AgentGitDialogView.Changes,
+                                        changes = changes,
+                                        repoRoot = historyRepoRoot,
+                                    ),
                                 )
                             }
-                        } else {
-                            null
                         },
                         onRevertToHead = if (readyDiff != null) {
                             {
@@ -783,8 +799,8 @@ internal fun agentWorkspaceEditor(
                             null
                         },
                         canAddDiffToAgent = canAddPatchToAgent(displayPath),
-                        revealRequest = revealRequest?.takeIf { it.path == activePath },
-                        onRevealHandled = onRevealHandled,
+                        revealRequest = effectiveRevealRequest?.takeIf { it.path == activePath },
+                        onRevealHandled = ::onEffectiveRevealHandled,
                         onOpenSearch = { request -> requestSearch(activePath, request) },
                         navigationCommand = navigationCommand,
                         onNavigationCommandHandled = onNavigationCommandHandled,
@@ -795,23 +811,46 @@ internal fun agentWorkspaceEditor(
                 )
             }
         }
-        diffDialog?.let { dialog ->
-            agentGitDiffDialog(
-                filePath = dialog.filePath,
-                patch = dialog.patch,
-                canAddToAgent = canAddPatchToAgent(dialog.filePath),
-                onAddToAgent = {
+        gitDialog.visibleRequest(activePath)?.let { dialog ->
+            val dialogFile = File(dialog.path)
+            agentGitDialog(
+                request = dialog,
+                vcs = vcs,
+                headOid = dialog.repoRoot?.let { vcsSnapshot.repos[it]?.headOid },
+                canAddToAgent = canAddPatchToAgent(dialog.displayPath),
+                onAddToAgent = { changes ->
                     val added = onAddPatchToAgent?.invoke(
-                        AgentAttachment.patch(dialog.filePath, dialog.patch),
+                        AgentAttachment.patch(dialog.displayPath, changes.diff.patch),
                     ) == true
-                    if (added) diffDialog = null
+                    if (added) gitDialog.close()
                     added
                 },
-                onRequestRevert = {
-                    pendingRevert = AgentGitRevertRequest(dialog.filePath, dialog.session, dialog.baseline)
-                    diffDialog = null
+                onRequestRevert = { changes ->
+                    gitDialog.close()
+                    pendingRevert = AgentGitRevertRequest(dialog.displayPath, changes.session, changes.baseline)
                 },
-                onDismiss = { diffDialog = null },
+                onOpenLine = gitDialog::openLine,
+                onOpenCommitInTerminal = { repoRoot, commit ->
+                    gitDialog.close()
+                    onRunInTerminal(
+                        repoRoot.toFile(),
+                        gitShowCommand(commit.id),
+                        LocalizationManager.getString("agents.editor.gitBlame.terminalTitle", commit.id.take(8)),
+                    )
+                },
+                onOpenHistoryInTerminal = if (vcs === NoOpWorkspaceVcsStatusProvider) {
+                    null
+                } else {
+                    {
+                        gitDialog.close()
+                        onRunInTerminal(
+                            dialogFile.parentFile ?: dialogFile,
+                            gitFileHistoryCommand(dialogFile.name),
+                            LocalizationManager.getString("agents.editor.gitHistory.terminalTitle", dialogFile.name),
+                        )
+                    }
+                },
+                onDismiss = gitDialog::close,
             )
         }
         pendingRevert?.let { request ->
@@ -835,13 +874,6 @@ internal fun agentWorkspaceEditor(
     }
 }
 
-private data class AgentGitDiffDialogState(
-    val filePath: String,
-    val patch: String,
-    val baseline: String,
-    val session: AgentWorkspaceDocumentSession,
-)
-
 private data class AgentGitRevertRequest(
     val filePath: String,
     val session: AgentWorkspaceDocumentSession,
@@ -852,28 +884,25 @@ private data class AgentGitRevertRequest(
 private val GIT_COMMIT_ID = Regex("(?:[0-9a-f]{40}|[0-9a-f]{64})")
 private val GIT_NO_HISTORY_STATUSES = setOf(VcsFileStatus.UNTRACKED, VcsFileStatus.ADDED)
 
-private fun gitHistoryCallback(
+/** The repository whose history [file] has: null for an untracked or newly added file, or a repository without commits. */
+private fun gitHistoryRepo(
     file: File,
     vcs: WorkspaceVcsStatusProvider,
     snapshot: VcsStatusSnapshot,
-    onRunInTerminal: (directory: File, command: String, title: String) -> Unit,
-): (() -> Unit)? {
+): VcsRepoInfo? {
     if (vcs === NoOpWorkspaceVcsStatusProvider) return null
 
     val path = file.toPath().toAbsolutePath().normalize()
     if (snapshot.statusOf(path) in GIT_NO_HISTORY_STATUSES) return null
-    val repo = snapshot.repos.values
+    return snapshot.repos.values
         .filter { path.startsWith(it.root) }
         .maxByOrNull { it.root.nameCount }
-        ?.takeIf { it.headOid != null } ?: return null
+        ?.takeIf { it.headOid != null }
+}
 
-    return {
-        onRunInTerminal(
-            file.parentFile ?: repo.root.toFile(),
-            gitFileHistoryCommand(file.name),
-            LocalizationManager.getString("agents.editor.gitHistory.terminalTitle", file.name),
-        )
-    }
+internal fun gitShowCommand(commitId: String): String {
+    require(GIT_COMMIT_ID.matches(commitId)) { "Not a commit id: $commitId" }
+    return "git show --format=fuller $commitId"
 }
 
 internal fun gitFileHistoryCommand(

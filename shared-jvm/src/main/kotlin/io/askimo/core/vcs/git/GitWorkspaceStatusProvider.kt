@@ -6,12 +6,18 @@ package io.askimo.core.vcs.git
 
 import io.askimo.core.analytics.Analytics
 import io.askimo.core.analytics.AnalyticsEvent
+import io.askimo.core.config.GitDiffConfig
 import io.askimo.core.config.GitStatusConfig
 import io.askimo.core.logging.logger
 import io.askimo.core.util.redactErrorText
 import io.askimo.core.vcs.VcsBaseline
 import io.askimo.core.vcs.VcsBlame
+import io.askimo.core.vcs.VcsCommit
+import io.askimo.core.vcs.VcsCommitPatch
 import io.askimo.core.vcs.VcsFileStatus
+import io.askimo.core.vcs.VcsHistoryCursor
+import io.askimo.core.vcs.VcsHistoryEnd
+import io.askimo.core.vcs.VcsHistoryEvent
 import io.askimo.core.vcs.VcsStatusSnapshot
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
 import kotlinx.coroutines.CancellationException
@@ -20,9 +26,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import java.nio.charset.StandardCharsets
@@ -66,6 +74,17 @@ internal class GitWorkspaceStatusProvider(
     private var runningBatches = 0
     private var gitAvailable: Boolean? = null
     private val baselineCache = BaselineCache(BASELINE_CACHE_SIZE)
+
+    /** History runs apart from status, so a long walk never delays status refreshes, and the other way round. */
+    private val historyExecutor = Executors.newFixedThreadPool(HISTORY_THREADS) { runnable ->
+        Thread(runnable, "git-history-worker").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }
+    }
+    private val historyDispatcher = historyExecutor.asCoroutineDispatcher()
+    private val historyRunner = GitCommandRunner(config.commandTimeoutMillis.toLong(), interactive = true)
+    private val history = GitFileHistory(historyRunner, historyDispatcher)
 
     @Volatile
     private var closed = false
@@ -122,6 +141,55 @@ internal class GitWorkspaceStatusProvider(
         } catch (e: RejectedExecutionException) {
             VcsBlame.Unavailable
         }
+    }
+
+    override fun fileHistory(file: Path, from: VcsHistoryCursor?, limit: Int): Flow<VcsHistoryEvent> {
+        if (closed) return flowOf(VcsHistoryEvent.End(VcsHistoryEnd.UNAVAILABLE, null))
+        val path = normalized(file)
+        return history.stream({ historyTarget(path) }, from, limit)
+    }
+
+    override suspend fun commit(repoRoot: Path, commitId: String, path: String): VcsCommit? = onHistoryThread(null) {
+        history.commit(normalized(repoRoot), commitId, path)
+    }
+
+    override suspend fun commitPatch(
+        repoRoot: Path,
+        commitId: String,
+        parentId: String?,
+        paths: List<String>,
+        limits: GitDiffConfig,
+    ): VcsCommitPatch = onHistoryThread(VcsCommitPatch.Unavailable) {
+        history.commitPatch(normalized(repoRoot), commitId, parentId, paths, limits)
+    }
+
+    private suspend fun <T> onHistoryThread(unavailable: T, block: () -> T): T {
+        if (closed || historyRunner.gitExecutable == null) return unavailable
+        return try {
+            runInterruptible(historyDispatcher) { block() }
+        } catch (e: RejectedExecutionException) {
+            log.debug("[git-history] request rejected; provider closed", e)
+            unavailable
+        }
+    }
+
+    /** Resolves [path] for a history walk. Runs on the history thread, because finding the repository may run git. */
+    private fun historyTarget(path: Path): GitHistoryTarget {
+        if (historyRunner.gitExecutable == null) return GitHistoryTarget.Unavailable
+        val repoRoot = locator.repoFor(path) ?: return GitHistoryTarget.Unavailable.also {
+            log.debug("[git-history] {} is not inside a Git repository", path)
+        }
+        val snapshot = snapshotState.value
+        val status = snapshot.statusOf(path)
+        if (status == VcsFileStatus.UNTRACKED || status == VcsFileStatus.ADDED) {
+            log.debug("[git-history] {} is {}; no history", path, status)
+            return GitHistoryTarget.NotTracked
+        }
+        val repoInfo = snapshot.repos[repoRoot]
+        if (repoInfo != null && repoInfo.headOid == null) return GitHistoryTarget.NotTracked
+        val relative = repoRoot.relativize(path).invariantSeparatorsPathString
+        if (relative.isEmpty()) return GitHistoryTarget.Unavailable
+        return GitHistoryTarget.Ready(repoRoot, relative, repoInfo?.headOid)
     }
 
     private fun loadBlame(path: Path, contents: String, maxBytes: Int): VcsBlame {
@@ -251,12 +319,15 @@ internal class GitWorkspaceStatusProvider(
     override fun close() {
         closed = true
         baselineCache.clear()
+        history.clear()
         log.debug("[git-status] provider closing for {} ({} batch(es) running)", workspaceRoot, runningBatches)
         commands.close()
         gitDirWatcher.close()
         scope.cancel()
         runner.killAll()
+        historyRunner.killAll()
         dispatcher.close()
+        historyDispatcher.close()
     }
 
     private suspend fun workerLoop() {
@@ -450,6 +521,7 @@ internal class GitWorkspaceStatusProvider(
 
         private const val LOG_SAMPLE_SIZE = 5
         private const val BASELINE_CACHE_SIZE = 16
+        private const val HISTORY_THREADS = 2
         private const val LOAD_FACTOR = 0.75f
         private const val SHORT_OID = 8
         private const val BINARY_PROBE_BYTES = 8_000

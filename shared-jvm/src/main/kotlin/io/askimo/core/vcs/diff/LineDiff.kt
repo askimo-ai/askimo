@@ -27,9 +27,16 @@ data class LineChange(
     val endLine: Int,
 )
 
+/**
+ * A unified patch and its line changes. When [truncated], [patch] was cut at the last full line
+ * within the patch limits; [added] and [removed] always count the whole change.
+ */
 data class UnifiedLineDiff(
     val changes: List<LineChange>,
     val patch: String,
+    val truncated: Boolean = false,
+    val added: Int = 0,
+    val removed: Int = 0,
 )
 
 /** Adapts java-diff-utils' Myers diff into the editor's simple gutter-marker model. */
@@ -40,13 +47,15 @@ object LineDiff {
     private const val UNIFIED_CONTEXT_LINES = 3
 
     /**
-     * Changes that turn [baseline] into [current], or null when either input exceeds [maxLines].
+     * Changes that turn [baseline] into [current], or null when either input exceeds [maxLines]
+     * or the change needs more than [maxEdits] edit steps.
      * CRLF and LF are treated identically; a terminal newline does not create an extra line.
      */
     fun compute(
         baseline: String,
         current: String,
         maxLines: Int = DEFAULT_MAX_LINES,
+        maxEdits: Int = DEFAULT_MAX_EDITS,
     ): List<LineChange>? {
         val oldLines = splitLines(baseline)
         val newLines = splitLines(current)
@@ -67,19 +76,7 @@ object LineDiff {
         val oldMiddle = oldLines.subList(prefix, oldLines.size - suffix)
         val newMiddle = newLines.subList(prefix, newLines.size - suffix)
         val patch = try {
-            DiffUtils.diff(
-                oldMiddle,
-                newMiddle,
-                object : DiffAlgorithmListener {
-                    override fun diffStart() = Unit
-
-                    override fun diffStep(steps: Int, totalSteps: Int) {
-                        if (steps > DEFAULT_MAX_EDITS) throw DiffLimitExceeded()
-                    }
-
-                    override fun diffEnd() = Unit
-                },
-            )
+            DiffUtils.diff(oldMiddle, newMiddle, editLimitListener(maxEdits))
         } catch (_: DiffLimitExceeded) {
             return null
         }
@@ -88,8 +85,10 @@ object LineDiff {
     }
 
     /**
-     * Builds a unified patch and its line changes, or null when the input exceeds configured
-     * limits. File names are display labels, not paths used to access files.
+     * Builds a unified patch and its line changes, or null when either input exceeds [maxLines]
+     * or the change needs more than [maxEdits] edit steps. A patch longer than [maxPatchLines] or
+     * [maxPatchChars] is cut at the last full line that fits and marked truncated. File names are
+     * display labels, not paths used to access files.
      */
     fun computeUnified(
         baseline: String,
@@ -98,6 +97,8 @@ object LineDiff {
         newFileName: String = oldFileName,
         maxLines: Int = DEFAULT_MAX_LINES,
         maxPatchChars: Int = DEFAULT_MAX_PATCH_CHARS,
+        maxPatchLines: Int = Int.MAX_VALUE,
+        maxEdits: Int = DEFAULT_MAX_EDITS,
     ): UnifiedLineDiff? {
         val oldLines = splitLines(baseline)
         val newLines = splitLines(current)
@@ -105,20 +106,26 @@ object LineDiff {
         if (oldLines == newLines) return UnifiedLineDiff(emptyList(), "")
 
         val patch = try {
-            DiffUtils.diff(oldLines, newLines, editLimitListener())
+            DiffUtils.diff(oldLines, newLines, editLimitListener(maxEdits))
         } catch (_: DiffLimitExceeded) {
             return null
         }
-        val unifiedPatch = UnifiedDiffUtils.generateUnifiedDiff(
+        val unifiedLines = UnifiedDiffUtils.generateUnifiedDiff(
             oldFileName.lineSafe(),
             newFileName.lineSafe(),
             oldLines,
             patch,
             UNIFIED_CONTEXT_LINES,
-        ).joinToString("\n", postfix = "\n")
-        if (unifiedPatch.length > maxPatchChars) return null
+        )
+        val (unifiedPatch, truncated) = joinWithinLimits(unifiedLines, maxPatchLines, maxPatchChars)
 
-        return UnifiedLineDiff(lineChanges(patch), unifiedPatch)
+        return UnifiedLineDiff(
+            changes = lineChanges(patch),
+            patch = unifiedPatch,
+            truncated = truncated,
+            added = patch.deltas.sumOf { it.target.lines.size },
+            removed = patch.deltas.sumOf { it.source.lines.size },
+        )
     }
 
     /** Every existing line in [text] is added when there is no committed version. */
@@ -133,14 +140,26 @@ object LineDiff {
         return if (text.endsWith('\n')) lines.dropLast(1) else lines
     }
 
-    private fun editLimitListener() = object : DiffAlgorithmListener {
+    private fun editLimitListener(maxEdits: Int) = object : DiffAlgorithmListener {
         override fun diffStart() = Unit
 
         override fun diffStep(steps: Int, totalSteps: Int) {
-            if (steps > DEFAULT_MAX_EDITS) throw DiffLimitExceeded()
+            if (steps > maxEdits) throw DiffLimitExceeded()
         }
 
         override fun diffEnd() = Unit
+    }
+
+    /** Joins [lines] with a newline after each, keeping only the full lines that fit both limits. */
+    private fun joinWithinLimits(lines: List<String>, maxLines: Int, maxChars: Int): Pair<String, Boolean> {
+        val builder = StringBuilder()
+        lines.forEachIndexed { index, line ->
+            if (index >= maxLines || builder.length + line.length + 1 > maxChars) {
+                return builder.toString() to true
+            }
+            builder.append(line).append('\n')
+        }
+        return builder.toString() to false
     }
 
     private fun lineChanges(

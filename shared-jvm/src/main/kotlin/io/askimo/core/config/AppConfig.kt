@@ -1012,6 +1012,33 @@ data class GitStatusConfig(
 }
 
 /**
+ * Limits for Git diff views in the Agents editor. Lives under the `git_diff:` key in askimo.yml.
+ * Hidden: no Settings UI and not in the default config template.
+ *
+ * Patches over [maxPatchLines] or [maxPatchBytes] are cut at the last full line and shown with a
+ * summary. [maxEditSteps] bounds the working-tree diff that feeds both the gutter markers and
+ * Compare with HEAD; its cost grows with the square of the value.
+ */
+data class GitDiffConfig(
+    val maxPatchLines: Int = 20_000,
+    val maxPatchBytes: Int = 2 * 1024 * 1024,
+    val maxHighlightBytes: Int = 512 * 1024,
+    val maxLineChars: Int = 2_000,
+    val maxEditSteps: Int = 4_000,
+) {
+    companion object {
+        const val MIN_PATCH_LINES = 1_000
+        const val MAX_PATCH_LINES = 200_000
+        const val MIN_PATCH_BYTES = 64 * 1024
+        const val MAX_PATCH_BYTES = 32 * 1024 * 1024
+        const val MIN_LINE_CHARS = 200
+        const val MAX_LINE_CHARS = 20_000
+        const val MIN_EDIT_STEPS = 500
+        const val MAX_EDIT_STEPS = 6_000
+    }
+}
+
+/**
  * Find in Files for the Agents workspace. Lives under the `workspace_search:` key in askimo.yml.
  *
  * Both caps count individual matches, not lines. The searchable file size is the editor's
@@ -1060,6 +1087,7 @@ data class AppConfigData(
     val suggestions: SuggestionsConfig = SuggestionsConfig(),
     val editor: EditorConfig = EditorConfig(),
     val gitStatus: GitStatusConfig = GitStatusConfig(),
+    val gitDiff: GitDiffConfig = GitDiffConfig(),
     val workspaceSearch: WorkspaceSearchConfig = WorkspaceSearchConfig(),
     val context: AppContextParams = AppContextParams.noOp(),
     val currentLocale: String? = null,
@@ -1081,6 +1109,9 @@ object AppConfig {
 
     /** Git status decorations in the workspace file tree. See [GitStatusConfig]. */
     val gitStatus: GitStatusConfig get() = delegate.gitStatus
+
+    /** Limits for Git diff views in the Agents editor. See [GitDiffConfig]. */
+    val gitDiff: GitDiffConfig get() = delegate.gitDiff
 
     /** Find in Files in the Agents workspace. See [WorkspaceSearchConfig]. */
     val workspaceSearch: WorkspaceSearchConfig get() = delegate.workspaceSearch
@@ -1444,6 +1475,7 @@ object AppConfig {
                     memory = normalizeMemoryConfig(loaded.memory),
                     editor = normalizeEditorConfig(loaded.editor),
                     gitStatus = normalizeGitStatusConfig(loaded.gitStatus),
+                    gitDiff = normalizeGitDiffConfig(loaded.gitDiff),
                     workspaceSearch = normalizeWorkspaceSearchConfig(loaded.workspaceSearch),
                 )
 
@@ -2459,6 +2491,17 @@ object AppConfig {
             GitStatusConfig.MAX_COMMAND_TIMEOUT_MILLIS,
         ),
     )
+
+    private fun normalizeGitDiffConfig(config: GitDiffConfig): GitDiffConfig {
+        val maxPatchBytes = config.maxPatchBytes.coerceIn(GitDiffConfig.MIN_PATCH_BYTES, GitDiffConfig.MAX_PATCH_BYTES)
+        return config.copy(
+            maxPatchLines = config.maxPatchLines.coerceIn(GitDiffConfig.MIN_PATCH_LINES, GitDiffConfig.MAX_PATCH_LINES),
+            maxPatchBytes = maxPatchBytes,
+            maxHighlightBytes = config.maxHighlightBytes.coerceIn(0, maxPatchBytes),
+            maxLineChars = config.maxLineChars.coerceIn(GitDiffConfig.MIN_LINE_CHARS, GitDiffConfig.MAX_LINE_CHARS),
+            maxEditSteps = config.maxEditSteps.coerceIn(GitDiffConfig.MIN_EDIT_STEPS, GitDiffConfig.MAX_EDIT_STEPS),
+        )
+    }
 
     /** Updates a single [GitStatusConfig] field by name; unknown fields are ignored. */
     private fun updateGitStatusField(config: GitStatusConfig, field: String, value: Any): GitStatusConfig = when (field) {

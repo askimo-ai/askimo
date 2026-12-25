@@ -671,6 +671,18 @@ object AppColors {
     @Composable
     fun diffAddedLineColor(): Color = diffAddedColor().let { it.copy(alpha = it.alpha * 0.4f) }
 
+    /** Solid red for the `-` marker of a removed diff line; dark enough to read on [diffRemovedColor]. */
+    @Composable
+    fun diffRemovedMarkerColor(): Color = if (isDarkSurface()) Color(0xFFE57373) else Color(0xFFC62828)
+
+    /** Solid green for the `+` marker of an added diff line; dark enough to read on [diffAddedColor]. */
+    @Composable
+    fun diffAddedMarkerColor(): Color = if (isDarkSurface()) Color(0xFF81C784) else Color(0xFF2E7D32)
+
+    /** Faint tint for a diff hunk header (`@@ … @@`) row so hunks stand apart from code. */
+    @Composable
+    fun diffHunkHeaderColor(): Color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkSurface()) 0.14f else 0.08f)
+
     @Composable
     private fun isDarkSurface(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 

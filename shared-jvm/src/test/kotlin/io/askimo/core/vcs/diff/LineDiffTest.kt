@@ -6,6 +6,7 @@ package io.askimo.core.vcs.diff
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -64,6 +65,7 @@ class LineDiffTest {
         val current = (0 until 1_100).joinToString("\n") { "new-$it" }
 
         assertNull(LineDiff.compute(baseline, current))
+        assertEquals(1, LineDiff.compute(baseline, current, maxEdits = 4_000)?.size)
     }
 
     @Test
@@ -96,17 +98,44 @@ class LineDiffTest {
     }
 
     @Test
-    fun `unified patch is empty for identical content and bounded by limits`() {
+    fun `unified patch is empty for identical content and bounded by input limits`() {
         assertEquals(UnifiedLineDiff(emptyList(), ""), LineDiff.computeUnified("same\n", "same\n", "a.txt"))
         assertNull(LineDiff.computeUnified("one\ntwo", "one\ntwo", "a.txt", maxLines = 1))
-        assertNull(LineDiff.computeUnified("old", "new", "a.txt", maxPatchChars = 1))
     }
 
     @Test
-    fun `unified patch rejects excessive edit distance`() {
+    fun `unified patch over the patch limits is cut at a full line and keeps full totals`() {
+        val baseline = (0 until 100).joinToString("\n", postfix = "\n") { "line-$it" }
+        val current = (0 until 100).joinToString("\n", postfix = "\n") { if (it % 10 == 0) "changed-$it" else "line-$it" }
+        val full = LineDiff.computeUnified(baseline, current, "a.txt")!!
+
+        val byChars = LineDiff.computeUnified(baseline, current, "a.txt", maxPatchChars = 200)!!
+        val byLines = LineDiff.computeUnified(baseline, current, "a.txt", maxPatchLines = 12)!!
+
+        assertFalse(full.truncated)
+        assertEquals(10, full.added)
+        assertEquals(10, full.removed)
+        assertTrue(byChars.truncated)
+        assertTrue(byChars.patch.length <= 200)
+        assertTrue(full.patch.startsWith(byChars.patch))
+        assertTrue(byChars.patch.endsWith("\n"))
+        assertTrue(byLines.truncated)
+        assertEquals(12, byLines.patch.lines().size - 1)
+        assertTrue(full.patch.startsWith(byLines.patch))
+        assertEquals(full.changes, byChars.changes)
+        assertEquals(10, byLines.added)
+        assertEquals(10, byLines.removed)
+    }
+
+    @Test
+    fun `unified patch rejects edit distance over the limit`() {
         val baseline = (0 until 1_100).joinToString("\n") { "old-$it" }
         val current = (0 until 1_100).joinToString("\n") { "new-$it" }
+        val rewrite2100 = (0 until 2_100).joinToString("\n") { "new-$it" }
+        val baseline2100 = (0 until 2_100).joinToString("\n") { "old-$it" }
 
         assertNull(LineDiff.computeUnified(baseline, current, "a.txt"))
+        assertEquals(1_100, LineDiff.computeUnified(baseline, current, "a.txt", maxEdits = 4_000)?.added)
+        assertNull(LineDiff.computeUnified(baseline2100, rewrite2100, "a.txt", maxEdits = 4_000))
     }
 }

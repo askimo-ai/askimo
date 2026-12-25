@@ -1,0 +1,134 @@
+/* SPDX-License-Identifier: AGPLv3
+ *
+ * Copyright (c) 2026 Askimo
+ */
+package io.askimo.ui.agent
+
+import io.askimo.core.agent.AgentApprovalAction
+import io.askimo.core.agent.AgentApprovalEffect
+import io.askimo.core.agent.AgentApprovalRequest
+import io.askimo.core.agent.AgentMode
+import io.askimo.core.agent.AgentRunOptions
+import io.askimo.core.agent.ExternalAgent
+import io.askimo.core.agent.domain.AgentKind
+import io.askimo.core.db.DatabaseManager
+import io.askimo.core.util.AskimoHome
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.fail
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+
+class AgentRunViewModelApprovalTest {
+
+    /** Asks for one approval and blocks until it is resolved or the run is cancelled. */
+    private class ApprovingAgent : ExternalAgent {
+        override val kind = AgentKind.CLAUDE
+        override val name = "Approving"
+        override val installUrl = ""
+        override val supportedModes: Set<AgentMode> = AgentMode.entries.toSet()
+        val decision = CompletableFuture<String>()
+
+        override fun isBinaryAvailable(): Boolean = true
+
+        override fun cancel() {
+            decision.complete("cancelled")
+        }
+
+        override fun run(
+            systemPrompt: String,
+            userInput: String,
+            workDir: File?,
+            resumeSessionId: String?,
+            onToken: (String) -> Unit,
+            onToolCall: (String, String?) -> Unit,
+            onStatus: (String) -> Unit,
+            onThinking: (String) -> Unit,
+            onApprovalRequest: ((AgentApprovalRequest) -> Unit)?,
+            options: AgentRunOptions,
+            onModeChanged: (AgentMode, String?) -> Unit,
+        ): Result<String> {
+            onApprovalRequest?.invoke(
+                AgentApprovalRequest(
+                    requestId = "edit-1",
+                    agentName = name,
+                    toolName = "edit",
+                    detail = null,
+                    actions = listOf(
+                        AgentApprovalAction("allow", "agents.approval.allow", AgentApprovalEffect.ALLOW),
+                        AgentApprovalAction("deny", "agents.approval.deny", AgentApprovalEffect.DENY),
+                    ),
+                    onResolve = { decision.complete(it) },
+                ),
+            )
+            decision.get(10, TimeUnit.SECONDS)
+            return Result.success("done")
+        }
+    }
+
+    @Test
+    fun `agent approval is denied after the agent timeout, not the chat setting`() {
+        withViewModel(approvalTimeout = 100.milliseconds) { viewModel, agent ->
+            viewModel.sendMessage(agent, "edit something")
+
+            // Chat's models.toolApprovalTimeoutMs is 120 s, far beyond this wait.
+            assertEquals("deny", agent.decision.get(5, TimeUnit.SECONDS))
+            waitUntil { viewModel.pendingAgentApprovals.isEmpty() }
+        }
+    }
+
+    @Test
+    fun `stop still denies a pending approval`() {
+        withViewModel(approvalTimeout = AGENT_APPROVAL_TIMEOUT) { viewModel, agent ->
+            viewModel.sendMessage(agent, "edit something")
+            waitUntil { viewModel.pendingAgentApprovals.isNotEmpty() }
+
+            viewModel.cancelRun()
+
+            assertEquals("deny", agent.decision.get(5, TimeUnit.SECONDS))
+            waitUntil { viewModel.pendingAgentApprovals.isEmpty() && !viewModel.isRunning }
+            assertTrue(agent.decision.isDone)
+        }
+    }
+
+    private fun withViewModel(approvalTimeout: Duration, block: (AgentRunViewModel, ApprovingAgent) -> Unit) {
+        val root = Files.createTempDirectory("askimo-agent-approval")
+        val agent = ApprovingAgent()
+        try {
+            AskimoHome.withTestBase(root).use {
+                val database = DatabaseManager.getInMemoryTestInstance(this)
+                val viewModel = AgentRunViewModel(
+                    workspace = database.getWorkspaceRepository().upsertByPath(root.toFile(), "test"),
+                    skills = emptyList(),
+                    historyRepo = database.getAgentRunHistoryRepository(),
+                    allAgents = listOf(agent),
+                    approvalTimeout = approvalTimeout,
+                )
+                try {
+                    waitUntil { viewModel.selectedAgentReady }
+                    block(viewModel, agent)
+                    // The run record is saved after isRunning clears; closing the database first leaks an error.
+                    waitUntil { !viewModel.isRunning && database.getAgentRunHistoryRepository().countAll() == 1 }
+                } finally {
+                    viewModel.close()
+                    database.close()
+                }
+            }
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    private fun waitUntil(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!condition()) {
+            if (System.nanoTime() > deadline) fail("Condition not met within 5 seconds")
+            Thread.sleep(10)
+        }
+    }
+}

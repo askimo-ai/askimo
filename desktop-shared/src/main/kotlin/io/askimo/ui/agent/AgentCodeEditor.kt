@@ -160,7 +160,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
-import java.nio.file.Path as NioPath
 
 private const val LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_MILLIS = 100L
 private const val LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_CHARS = 32 * 1024
@@ -187,7 +186,7 @@ internal fun agentCodeEditor(
     gitBlameEnabled: Boolean = false,
     gitBlame: VcsBlame? = null,
     onToggleGitBlame: (() -> Unit)? = null,
-    onOpenGitCommit: (NioPath, String) -> Unit = { _, _ -> },
+    onOpenGitCommit: (GitCommitRef) -> Unit = {},
     onShowGitHistory: (() -> Unit)? = null,
     onCompareWithHead: (() -> Unit)? = null,
     onRevertToHead: (() -> Unit)? = null,
@@ -397,7 +396,7 @@ private fun editableDocument(
     gitBlameEnabled: Boolean,
     gitBlame: VcsBlame?,
     onToggleGitBlame: (() -> Unit)?,
-    onOpenGitCommit: (NioPath, String) -> Unit,
+    onOpenGitCommit: (GitCommitRef) -> Unit,
     onShowGitHistory: (() -> Unit)?,
     onCompareWithHead: (() -> Unit)?,
     onRevertToHead: (() -> Unit)?,
@@ -1388,7 +1387,7 @@ private fun editableDocument(
         val blameClickModifier = if (gitBlameEnabled && blameLines.isNotEmpty()) {
             Modifier
                 .pointerHoverIcon(PointerIcon.Hand)
-                .pointerInput(blameLines, textLayout, lineStarts, blameColumnWidthPx, gitBlame, onOpenGitCommit) {
+                .pointerInput(blameLines, textLayout, lineStarts, blameColumnWidthPx, gitBlame, onOpenGitCommit, onCompareWithHead) {
                     awaitEachGesture {
                         var event = awaitPointerEvent(PointerEventPass.Initial)
                         while (event.type != PointerEventType.Press) {
@@ -1409,10 +1408,12 @@ private fun editableDocument(
                         if ((up.position - down.position).getDistance() > viewConfiguration.touchSlop) return@awaitEachGesture
                         val logicalLine = gutterLogicalLineAt(up.position.y) ?: return@awaitEachGesture
                         val annotation = blameLines[logicalLine] ?: return@awaitEachGesture
-                        val repoRoot = (gitBlame as? VcsBlame.Lines)?.repoRoot ?: return@awaitEachGesture
-                        val commitId = annotation.commitId ?: return@awaitEachGesture
                         isBlameTooltipVisible = false
-                        onOpenGitCommit(repoRoot, commitId)
+                        if (annotation.uncommitted) {
+                            onCompareWithHead?.invoke()
+                        } else {
+                            gitCommitRef((gitBlame as? VcsBlame.Lines)?.repoRoot, annotation)?.let(onOpenGitCommit)
+                        }
                     }
                 }
                 .pointerInput(blameColumnWidthPx) {
