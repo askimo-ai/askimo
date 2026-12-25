@@ -32,8 +32,9 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * File history against real repositories. The expected list is `git log --follow`, which Askimo must match
- * without using it for the walk (see [GitFileHistory]). The one exception: `--follow` follows one path in date order,
- * so it misses an edit to the old name on a side branch when that edit is newer than the rename. The walk lists it.
+ * without using it for the walk (see [GitFileHistory]). The one exception: older git's `--follow` follows one path in
+ * date order, so it misses an edit to the old name on a side branch when that edit is newer than the rename (newer git,
+ * e.g. 2.56, lists it). The walk always lists it.
  *
  * Why the walk must not page with `git log --follow --skip`: `--skip` counts the commits git walks, not the ones
  * it shows, so `--follow --skip=1 -n 2 -- b.txt` can skip a commit that never touched the file and return the
@@ -116,12 +117,15 @@ class GitWorkspaceHistoryTest {
     }
 
     @Test
-    fun `lists a side-branch edit of the old name that is newer than the rename, which git log --follow misses`() = runBlocking<Unit> {
+    fun `lists a side-branch edit of the old name that is newer than the rename, which some git versions' --follow misses`() = runBlocking<Unit> {
         val ids = sideEditOfOldName(sideFirst = false)
 
         provider().use { provider ->
-            assertEquals(ids.of("E", "R", "S", "A"), provider.allCommits(repo.resolve("new.txt")).map { it.id })
-            assertTrue(ids.getValue("S") !in followLog("new.txt"))
+            val commits = provider.allCommits(repo.resolve("new.txt")).map { it.id }
+
+            assertEquals(ids.of("E", "R", "S", "A"), commits)
+            // Older git omits S from `--follow`; newer git (e.g. 2.56) lists it. Either way the walk covers `--follow`.
+            assertTrue(commits.containsAll(followLog("new.txt")))
         }
     }
 

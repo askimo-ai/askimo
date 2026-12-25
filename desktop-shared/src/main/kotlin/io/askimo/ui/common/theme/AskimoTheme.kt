@@ -16,8 +16,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.isSpecified
 
 /**
- * Size of conversation text relative to the rest of the UI: 12sp instead of 14sp body text at
- * the default font size. See [transcriptTheme].
+ * Size of conversation text relative to the rest of the UI: about 12.8sp instead of 14sp body
+ * text at the default font size. See [transcriptTheme].
  */
 internal const val TRANSCRIPT_TEXT_SCALE = 11f / 12f
 
