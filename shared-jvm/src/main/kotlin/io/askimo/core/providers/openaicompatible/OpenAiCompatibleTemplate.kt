@@ -179,6 +179,16 @@ enum class OpenAiCompatibleTemplate(
         helpTextKey = "provider.template.llmtr.help",
     ),
 
+    HOPSCOTCH(
+        displayName = "Hopscotch",
+        initials = "HS",
+        taglineKey = "provider.template.hopscotch.tagline",
+        baseUrl = "https://api.hopscotchlabs.ai/v1",
+        apiKeyRequired = true,
+        apiKeyUrl = "https://platform.hopscotchlabs.ai/keys",
+        helpTextKey = "provider.template.hopscotch.help",
+    ),
+
     TOGETHER_AI(
         displayName = "Together AI",
         initials = "TA",
