@@ -236,6 +236,12 @@ interface WorkspaceVcsStatusProvider : AutoCloseable {
         limits: GitDiffConfig,
     ): VcsCommitPatch
 
+    /** Repository-level reads for the Repository dialog. */
+    val repository: WorkspaceVcsRepository get() = NoOpWorkspaceVcsRepository
+
+    /** Re-checks the status of [repoRoot], e.g. after a Git action changed it. */
+    fun markRepoStale(repoRoot: Path) = Unit
+
     override fun close()
 
     companion object {

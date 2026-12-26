@@ -19,6 +19,7 @@ import io.askimo.core.vcs.VcsHistoryCursor
 import io.askimo.core.vcs.VcsHistoryEnd
 import io.askimo.core.vcs.VcsHistoryEvent
 import io.askimo.core.vcs.VcsStatusSnapshot
+import io.askimo.core.vcs.WorkspaceVcsRepository
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -89,6 +90,8 @@ internal class GitWorkspaceStatusProvider(
     @Volatile
     private var isClosed = false
 
+    override val repository: WorkspaceVcsRepository = GitWorkspaceRepository(historyRunner, historyDispatcher, locator, { isClosed })
+
     override val snapshot: StateFlow<VcsStatusSnapshot> = snapshotState.asStateFlow()
 
     init {
@@ -115,6 +118,10 @@ internal class GitWorkspaceStatusProvider(
 
     override fun invalidateVisible() {
         commands.trySend(Command.Invalidate)
+    }
+
+    override fun markRepoStale(repoRoot: Path) {
+        commands.trySend(Command.RepoChanged(normalized(repoRoot)))
     }
 
     override suspend fun baselineContent(file: Path, maxBytes: Int): VcsBaseline {
