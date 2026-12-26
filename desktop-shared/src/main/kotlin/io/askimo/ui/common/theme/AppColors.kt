@@ -349,10 +349,13 @@ object AppColors {
     )
 
     @Composable
-    fun navigationRailItemColors(): NavigationRailItemColors = NavigationRailItemDefaults.colors(
-        selectedIconColor = Selection.content(),
+    fun navigationRailItemColors(
+        selectedIconColor: Color = Selection.content(),
+        indicatorColor: Color = Selection.background(),
+    ): NavigationRailItemColors = NavigationRailItemDefaults.colors(
+        selectedIconColor = selectedIconColor,
         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        indicatorColor = Selection.background(),
+        indicatorColor = indicatorColor,
     )
 
     // ── Buttons & Icons ───────────────────────────────────────────────────────

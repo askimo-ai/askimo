@@ -110,6 +110,7 @@ fun navigationSidebar(
             icon = Icons.Default.Workspaces,
             isSelected = isProjectsSelected,
             isVisible = showProjectsInSidebar,
+            selectionHue = AppColors.CategoricalHue.BLUE,
             onClick = onToggleProjects,
             badge = { isHovered ->
                 val bfs = LocalFontScale.current
@@ -138,6 +139,7 @@ fun navigationSidebar(
             icon = Icons.AutoMirrored.Filled.LibraryBooks,
             isSelected = currentView == View.RESOURCE_COLLECTIONS,
             isVisible = showResourceCollectionsInSidebar,
+            selectionHue = AppColors.CategoricalHue.AMBER,
             onClick = onNavigateToResourceCollections,
         ),
         SidebarNavItem(
@@ -146,6 +148,7 @@ fun navigationSidebar(
             icon = Icons.Default.PlayCircle,
             isSelected = currentView == View.PLANS || currentView == View.PLAN_DETAIL,
             isVisible = showPlansInSidebar,
+            selectionHue = AppColors.CategoricalHue.VIOLET,
             onClick = onNavigateToPlans,
         ),
         SidebarNavItem(
@@ -154,6 +157,7 @@ fun navigationSidebar(
             icon = Icons.Default.Extension,
             isSelected = currentView == View.AGENTS,
             isVisible = showSkillsInSidebar,
+            selectionHue = AppColors.CategoricalHue.GREEN,
             onClick = onNavigateToSkills,
         ),
     )

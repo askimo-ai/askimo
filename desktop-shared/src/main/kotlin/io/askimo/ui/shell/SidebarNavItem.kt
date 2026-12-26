@@ -6,6 +6,7 @@ package io.askimo.ui.shell
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
+import io.askimo.ui.common.theme.AppColors
 
 /**
  * Descriptor for a primary navigation item in the sidebar.
@@ -19,6 +20,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
  * @property icon       Material icon vector.
  * @property isSelected Whether this item is currently active/highlighted.
  * @property isVisible  When false the item is omitted entirely from the sidebar.
+ * @property selectionHue Categorical hue used for the selected icon and row tint.
  * @property onClick    Navigation action invoked when the item is clicked.
  * @property badge      Optional trailing composable rendered inside the item's badge slot
  *                      (expanded sidebar only). Receives [isHovered] so callers can show
@@ -30,6 +32,7 @@ data class SidebarNavItem(
     val icon: ImageVector,
     val isSelected: Boolean,
     val isVisible: Boolean = true,
+    val selectionHue: AppColors.CategoricalHue? = null,
     val onClick: () -> Unit,
     val badge: (@Composable (isHovered: Boolean) -> Unit)? = null,
 )
