@@ -11,10 +11,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -51,6 +54,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.awt.Color
 import java.nio.file.Files
 import java.nio.file.Path
+import androidx.compose.ui.graphics.Color as ComposeColor
 
 @OptIn(ExperimentalTestApi::class)
 class QuickRunsViewTest {
@@ -90,7 +94,26 @@ class QuickRunsViewTest {
                 host.panel = harness.panel
                 waitForIdle()
                 onNodeWithTag("bottom-panel-tool-terminal").assertExists()
+                listOf("bottom-panel-tool-terminal", "bottom-panel-tool-quick-runs").forEach { tag ->
+                    val bounds = onNodeWithTag(tag).getUnclippedBoundsInRoot()
+                    assertEquals(36.dp, bounds.right - bounds.left)
+                    assertEquals(36.dp, bounds.bottom - bounds.top)
+                }
+
+                fun indicatorColor(tag: String): ComposeColor {
+                    val image = onNodeWithTag(tag).captureToImage()
+                    return image.toPixelMap()[image.width / 8, image.height / 2]
+                }
+
+                val terminalSelectedColor = indicatorColor("bottom-panel-tool-terminal")
+                val quickRunsInactiveColor = indicatorColor("bottom-panel-tool-quick-runs")
+                assertTrue(terminalSelectedColor != quickRunsInactiveColor)
                 onNodeWithTag("bottom-panel-tool-quick-runs").performMouseInput { click() }
+                waitForIdle()
+                val quickRunsSelectedColor = indicatorColor("bottom-panel-tool-quick-runs")
+                val terminalInactiveColor = indicatorColor("bottom-panel-tool-terminal")
+                assertTrue(quickRunsSelectedColor != terminalInactiveColor)
+                assertTrue(quickRunsSelectedColor != terminalSelectedColor)
                 assertEquals(TerminalPanelTool.QUICK_RUNS, host.selectedTool)
                 onNodeWithTag("quick-run-running-badge").assertExists()
                 onNodeWithText("1").assertExists()

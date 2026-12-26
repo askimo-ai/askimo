@@ -18,17 +18,23 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.askimo.ui.agent.quickrun.QuickRunPanelState
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.TooltipPlacement
 import io.askimo.ui.common.ui.themedTooltip
@@ -45,6 +51,8 @@ internal fun bottomPanelToolRail(
     onSelectTool: (TerminalPanelTool) -> Unit,
 ) {
     val runningCount = quickRunPanelState.runningCount
+    val terminalColors = AppColors.categoricalColors(AppColors.CategoricalHue.BLUE)
+    val quickRunsColors = AppColors.categoricalColors(AppColors.CategoricalHue.AMBER)
     val terminalLabel = stringResource("quickRun.tool.terminal")
     val quickRunsLabel = stringResource("quickRun.tool.quickRuns")
     Column(
@@ -58,43 +66,25 @@ internal fun bottomPanelToolRail(
     ) {
         // Tooltips go above the icons: one beside them would be hidden by the Swing terminal.
         themedTooltip(text = terminalLabel, placement = TooltipPlacement.TOP) {
-            IconButton(
+            railToolButton(
                 onClick = { onSelectTool(TerminalPanelTool.TERMINAL) },
-                modifier = Modifier
-                    .size(36.dp)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .testTag("bottom-panel-tool-terminal"),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Terminal,
-                    contentDescription = terminalLabel,
-                    tint = if (selectedTool == TerminalPanelTool.TERMINAL) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
+                icon = Icons.Default.Terminal,
+                label = terminalLabel,
+                tag = "bottom-panel-tool-terminal",
+                selected = selectedTool == TerminalPanelTool.TERMINAL,
+                colors = terminalColors,
+            )
         }
         Box {
             themedTooltip(text = quickRunsLabel, placement = TooltipPlacement.TOP) {
-                IconButton(
+                railToolButton(
                     onClick = { onSelectTool(TerminalPanelTool.QUICK_RUNS) },
-                    modifier = Modifier
-                        .size(36.dp)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .testTag("bottom-panel-tool-quick-runs"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = quickRunsLabel,
-                        tint = if (selectedTool == TerminalPanelTool.QUICK_RUNS) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
+                    icon = Icons.Default.PlayArrow,
+                    label = quickRunsLabel,
+                    tag = "bottom-panel-tool-quick-runs",
+                    selected = selectedTool == TerminalPanelTool.QUICK_RUNS,
+                    colors = quickRunsColors,
+                )
             }
             // Outside the tooltip anchor, which merges the semantics of everything inside it.
             if (runningCount > 0) {
@@ -106,6 +96,30 @@ internal fun bottomPanelToolRail(
                     Text(runningCount.toString())
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun railToolButton(
+    onClick: () -> Unit,
+    icon: ImageVector,
+    label: String,
+    tag: String,
+    selected: Boolean,
+    colors: AppColors.CategoricalColors,
+) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 36.dp) {
+        IconButton(
+            onClick = onClick,
+            colors = IconButtonDefaults.iconButtonColors(containerColor = if (selected) colors.softContainer else Color.Transparent),
+            modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand).testTag(tag),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) colors.fill else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
