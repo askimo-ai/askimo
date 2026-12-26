@@ -49,7 +49,6 @@ import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Token
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Workspaces
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.DatePicker
@@ -204,7 +203,6 @@ fun discoverView(
         agentConversations = viewModel.agentConversations,
         planRuns = viewModel.planRuns,
     )
-    val lastUsedKind = activity.lastUsedKind(enabledKinds)
     val openItem: (DiscoverItem) -> Unit = { item ->
         when (item) {
             is DiscoverItem.Chat -> onResumeSession(item.session.id)
@@ -232,8 +230,7 @@ fun discoverView(
                         onToggleTokenUsageCard = onToggleTokenUsageCard,
                     )
                     actionsSection(
-                        actions = orderedActions(lastUsedKind, enabledKinds),
-                        lastUsedKind = lastUsedKind,
+                        actions = orderedActions(enabledKinds),
                         viewModel = viewModel,
                         onNewChat = onNewChat,
                         onNewAgentTask = onNewAgentTask,
@@ -379,7 +376,6 @@ internal const val ACTION_MENU_TAG_SUFFIX = ".menu"
 @Composable
 private fun actionsSection(
     actions: List<DiscoverKind>,
-    lastUsedKind: DiscoverKind,
     viewModel: DiscoverViewModel,
     onNewChat: () -> Unit,
     onNewAgentTask: ((String?) -> Unit)?,
@@ -393,12 +389,10 @@ private fun actionsSection(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         actions.forEach { kind ->
-            val isFilled = kind == lastUsedKind
             when (kind) {
                 DiscoverKind.CHAT -> discoverActionButton(
                     label = stringResource("chat.new"),
                     icon = Icons.Default.Add,
-                    filled = isFilled,
                     tag = discoverActionTag(kind),
                     onClick = onNewChat,
                 )
@@ -407,7 +401,6 @@ private fun actionsSection(
                     discoverActionButton(
                         label = stringResource("discover.action.new_agent_task"),
                         icon = Icons.Default.SmartToy,
-                        filled = isFilled,
                         tag = discoverActionTag(kind),
                         onClick = { onNewAgentTask(viewModel.lastUsedWorkspacePath) },
                     ) { dismiss ->
@@ -445,7 +438,6 @@ private fun actionsSection(
                     discoverActionButton(
                         label = stringResource("discover.action.run_plan"),
                         icon = Icons.Default.PlayCircle,
-                        filled = isFilled,
                         tag = discoverActionTag(kind),
                         onClick = onNavigateToPlans,
                         menu = if (recentPlans.isEmpty()) {
@@ -483,13 +475,12 @@ private fun actionsSection(
 }
 
 /**
- * A filled (primary) or outlined button, split into a main part and a ▾ part when [menu] is set.
+ * An outlined button, split into a main part and a ▾ part when [menu] is set.
  */
 @Composable
 private fun discoverActionButton(
     label: String,
     icon: ImageVector,
-    filled: Boolean,
     tag: String,
     onClick: () -> Unit,
     menu: (@Composable ColumnScope.(dismiss: () -> Unit) -> Unit)? = null,
@@ -502,7 +493,6 @@ private fun discoverActionButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         actionButtonPart(
-            filled = filled,
             onClick = onClick,
             shape = mainShape,
             contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
@@ -515,7 +505,6 @@ private fun discoverActionButton(
         if (menu != null) {
             Box {
                 actionButtonPart(
-                    filled = filled,
                     onClick = { isMenuExpanded = true },
                     shape = RoundedCornerShape(topEndPercent = 50, bottomEndPercent = 50),
                     contentPadding = PaddingValues(start = 8.dp, end = 10.dp),
@@ -536,19 +525,13 @@ private fun discoverActionButton(
 
 @Composable
 private fun actionButtonPart(
-    filled: Boolean,
     onClick: () -> Unit,
     shape: Shape,
     contentPadding: PaddingValues,
     modifier: Modifier,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val buttonModifier = modifier.pointerHoverIcon(PointerIcon.Hand)
-    if (filled) {
-        Button(onClick = onClick, modifier = buttonModifier, shape = shape, contentPadding = contentPadding, content = content)
-    } else {
-        OutlinedButton(onClick = onClick, modifier = buttonModifier, shape = shape, contentPadding = contentPadding, content = content)
-    }
+    OutlinedButton(onClick = onClick, modifier = modifier.pointerHoverIcon(PointerIcon.Hand), shape = shape, contentPadding = contentPadding, content = content)
 }
 
 // ── Continue ──────────────────────────────────────────────────────────────────
@@ -1317,6 +1300,14 @@ private val RecentFilter.labelKey: String
         RecentFilter.PLANS -> "discover.recent.filter.plans"
     }
 
+private val RecentFilter.hue: AppColors.CategoricalHue?
+    get() = when (this) {
+        RecentFilter.ALL -> null
+        RecentFilter.CHATS -> DiscoverFeature.CHATS.hue
+        RecentFilter.AGENT -> DiscoverFeature.AGENTS.hue
+        RecentFilter.PLANS -> DiscoverFeature.PLANS.hue
+    }
+
 @Composable
 private fun recentSection(
     items: List<DiscoverItem>,
@@ -1344,6 +1335,7 @@ private fun recentSection(
                             selected = filter == selectedFilter,
                             onClick = { onSelectFilter(filter) },
                             modifier = Modifier.testTag(recentFilterTag(filter)),
+                            hue = filter.hue,
                         )
                     }
                 }

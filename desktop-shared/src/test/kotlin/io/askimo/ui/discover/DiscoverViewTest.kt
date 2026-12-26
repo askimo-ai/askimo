@@ -4,10 +4,14 @@
  */
 package io.askimo.ui.discover
 
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -22,6 +26,7 @@ import io.askimo.core.plan.domain.PlanExecutionStatus
 import io.askimo.core.plan.repository.PlanDefRepository
 import io.askimo.core.telemetry.TelemetryCollector
 import io.askimo.core.util.AskimoHome
+import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
 import kotlinx.coroutines.CoroutineScope
@@ -123,9 +128,10 @@ class DiscoverViewTest {
         onNewAgentTask: ((String?) -> Unit)? = {},
         onOpenAgentConversation: (String, String) -> Unit = { _, _ -> },
         onOpenPlanRun: (String, String) -> Unit = { _, _ -> },
+        colorScheme: ColorScheme = lightColorScheme(),
     ) {
         setContent {
-            askimoTheme(lightColorScheme(), FontSettings()) {
+            askimoTheme(colorScheme, FontSettings()) {
                 discoverView(
                     userProfile = null,
                     recentSessions = listOf(chat),
@@ -194,7 +200,50 @@ class DiscoverViewTest {
     }
 
     @Test
-    fun `the last used kind comes first, agent UI needs a handler, and used features leave Explore`() {
+    fun `activity filters use their categorical colors in light and dark themes`() {
+        val filters = listOf(
+            RecentFilter.CHATS to AppColors.CategoricalHue.BLUE,
+            RecentFilter.AGENT to AppColors.CategoricalHue.VIOLET,
+            RecentFilter.PLANS to AppColors.CategoricalHue.AMBER,
+        )
+
+        listOf(false, true).forEach { isDark ->
+            runDiscoverTest {
+                showDiscover(viewModel(), colorScheme = if (isDark) darkColorScheme() else lightColorScheme())
+
+                filters.forEach { (filter, hue) ->
+                    val node = onNodeWithTag(recentFilterTag(filter)).performScrollTo()
+                    val unselected = node.captureToImage().let { it.toPixelMap()[it.height / 5, it.height / 2] }
+                    node.performClick()
+                    val selected = node.captureToImage().let { it.toPixelMap()[it.height / 5, it.height / 2] }
+                    val expected = hue.colors(isDark).fill
+                    assertTrue(kotlin.math.abs(selected.red - expected.red) < 0.02f)
+                    assertTrue(kotlin.math.abs(selected.green - expected.green) < 0.02f)
+                    assertTrue(kotlin.math.abs(selected.blue - expected.blue) < 0.02f)
+                    assertTrue(unselected != selected)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `actions stay in default order even when a plan is most recent`() {
+        seedAgentConversation("conv1", "project")
+        seedPlanRun()
+
+        runDiscoverTest {
+            showDiscover(viewModel())
+
+            val chat = onNodeWithTag(discoverActionTag(DiscoverKind.CHAT)).getUnclippedBoundsInRoot()
+            val agent = onNodeWithTag(discoverActionTag(DiscoverKind.AGENT)).getUnclippedBoundsInRoot()
+            val plan = onNodeWithTag(discoverActionTag(DiscoverKind.PLAN)).getUnclippedBoundsInRoot()
+            assertTrue(chat.right <= agent.left)
+            assertTrue(agent.right <= plan.left)
+        }
+    }
+
+    @Test
+    fun `agent UI needs a handler and used features leave Explore`() {
         seedPlanRun()
 
         runDiscoverTest {
@@ -202,7 +251,7 @@ class DiscoverViewTest {
 
             val plan = onNodeWithTag(discoverActionTag(DiscoverKind.PLAN)).getUnclippedBoundsInRoot()
             val chat = onNodeWithTag(discoverActionTag(DiscoverKind.CHAT)).getUnclippedBoundsInRoot()
-            assertTrue(plan.right <= chat.left)
+            assertTrue(chat.right <= plan.left)
 
             onAllNodesWithTag(discoverActionTag(DiscoverKind.AGENT)).assertCountEquals(0)
             onAllNodesWithTag(recentFilterTag(RecentFilter.AGENT)).assertCountEquals(0)
