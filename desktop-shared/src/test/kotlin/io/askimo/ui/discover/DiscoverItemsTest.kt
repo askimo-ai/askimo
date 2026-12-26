@@ -34,7 +34,7 @@ class DiscoverItemsTest {
         ),
         workspaceName = "ws",
         workspacePath = "/ws",
-        folderExists = true,
+        isFolderPresent = true,
     )
 
     private fun planRun(id: String, minute: Int) = DiscoverItem.PlanRun(

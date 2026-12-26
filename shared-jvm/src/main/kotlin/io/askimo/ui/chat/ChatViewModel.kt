@@ -35,12 +35,14 @@ import io.askimo.core.memory.MemoryPressureLevel
 import io.askimo.core.providers.ChatCompletionSignal
 import io.askimo.core.util.TextUtils
 import io.askimo.ui.session.SessionManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,13 +72,13 @@ object ChatMessageContentHooks {
  */
 class ChatViewModel(
     private val sessionManager: SessionManager,
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
     private val chatSessionService: ChatSessionService,
     private val chatDirectiveService: ChatDirectiveService,
 ) : ChatActions {
     private val log = logger<ChatViewModel>()
 
-    var messages by mutableStateOf(listOf<ChatMessageDTO>())
+    var messages by mutableStateOf(emptyList<ChatMessageDTO>())
         private set
 
     var isLoading by mutableStateOf(false)
@@ -181,6 +183,35 @@ class ChatViewModel(
     var editingMessage by mutableStateOf<ChatMessageDTO?>(null)
         private set
 
+    // Track the position where retry response should be inserted (null = append to end)
+    private var retryInsertPosition: Int? = null
+
+    private var currentJob: Job? = null
+    private var thinkingJob: Job? = null
+    private var animationJob: Job? = null
+    private var pressureSubscriptionJob: Job? = null
+
+    // Active subscription jobs keyed by threadId (not chatId), for proper cleanup.
+    private val activeSubscriptions = mutableMapOf<String, Job>()
+
+    // Tracks the latest in-flight persistence write per session for optimistic, order-sensitive
+    // settings (MCP servers, resource collections) so a slower earlier write can't clobber a
+    // faster later one — cancelling the previous job before launching a new one enforces
+    // last-write-wins ordering per session, matching the activeSubscriptions pattern above.
+    private val enabledMcpServersWriteJobs = mutableMapOf<String, Job>()
+    private val activeResourceCollectionsWriteJobs = mutableMapOf<String, Job>()
+
+    // Scope owned by this ViewModel, parented off the shared app-lifetime `scope` (never
+    // cancelled itself). All work here launches on viewModelScope so cleanup() can cancel
+    // everything in one shot when SessionManager evicts this instance.
+    private val viewModelJob = SupervisorJob(scope.coroutineContext[Job])
+    private val viewModelScope = CoroutineScope(scope.coroutineContext + viewModelJob)
+
+    private var currentCursor: Instant? = null
+    private val currentSessionId = MutableStateFlow<String?>(null)
+
+    private val spinnerFrames = charArrayOf('⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏')
+
     override fun startEditingMessage(message: ChatMessageDTO) {
         editingMessage = message
     }
@@ -208,7 +239,7 @@ class ChatViewModel(
             selectedDirective = selectedDirective,
             activeResourceCollectionIds = activeResourceCollectionIds,
             enabledMcpServerIds = enabledMcpServerIds,
-            sessionTitle = sessionTitle ?: "",
+            sessionTitle = sessionTitle.orEmpty(),
             project = project,
             activeTimeline = activeTimeline,
             pendingToolApproval = pendingToolApproval,
@@ -236,39 +267,13 @@ class ChatViewModel(
                     chatSessionService.getSessionById(sessionId)
                 }
                 sessionTitle = session?.title
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to refresh session title", e)
             }
         }
     }
-
-    // Track the position where retry response should be inserted (null = append to end)
-    private var retryInsertPosition: Int? = null
-
-    private var currentJob: Job? = null
-    private var thinkingJob: Job? = null
-    private var animationJob: Job? = null
-
-    // Active subscription jobs keyed by threadId (not chatId), for proper cleanup.
-    private val activeSubscriptions = mutableMapOf<String, Job>()
-
-    // Tracks the latest in-flight persistence write per session for optimistic, order-sensitive
-    // settings (MCP servers, resource collections) so a slower earlier write can't clobber a
-    // faster later one — cancelling the previous job before launching a new one enforces
-    // last-write-wins ordering per session, matching the activeSubscriptions pattern above.
-    private val enabledMcpServersWriteJobs = mutableMapOf<String, Job>()
-    private val activeResourceCollectionsWriteJobs = mutableMapOf<String, Job>()
-
-    // Scope owned by this ViewModel, parented off the shared app-lifetime `scope` (never
-    // cancelled itself). All work here launches on viewModelScope so cleanup() can cancel
-    // everything in one shot when SessionManager evicts this instance.
-    private val viewModelJob = SupervisorJob(scope.coroutineContext[Job])
-    private val viewModelScope = CoroutineScope(scope.coroutineContext + viewModelJob)
-
-    private var currentCursor: Instant? = null
-    private val currentSessionId = MutableStateFlow<String?>(null)
-
-    private val spinnerFrames = charArrayOf('⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏')
 
     companion object {
         private const val MESSAGE_PAGE_SIZE = 50
@@ -305,15 +310,17 @@ class ChatViewModel(
         viewModelScope.launch {
             EventBus.internalEvents
                 .filterIsInstance<DiagramFixedEvent>()
-                .collect { event ->
-                    val messageId = event.entityId
-                    val existing = messages.find { it.id == messageId } ?: return@collect
-                    val updatedContent = existing.content.replace(event.originalDiagram, event.fixedDiagram)
-                    if (updatedContent != existing.content) {
-                        log.debug("Persisting AI-fixed diagram for message {}", messageId)
-                        updateAIMessage(messageId, updatedContent)
-                    }
-                }
+                .collect { event -> persistFixedDiagram(event) }
+        }
+    }
+
+    private fun persistFixedDiagram(event: DiagramFixedEvent) {
+        val messageId = event.entityId
+        val existing = messages.find { it.id == messageId } ?: return
+        val updatedContent = existing.content.replace(event.originalDiagram, event.fixedDiagram)
+        if (updatedContent != existing.content) {
+            log.debug("Persisting AI-fixed diagram for message {}", messageId)
+            updateAIMessage(messageId, updatedContent)
         }
     }
 
@@ -350,6 +357,8 @@ class ChatViewModel(
                     project = updatedProject
                     log.debug("Project reloaded: {} with {} knowledge sources", updatedProject.name, updatedProject.knowledgeSources.size)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to reload project {}", projectId, e)
             }
@@ -366,8 +375,9 @@ class ChatViewModel(
      * AI message / appends (normal mode). Use for first-time placement of a new bubble.
      */
     private fun insertAiMessage(message: ChatMessageDTO) {
-        messages = if (retryInsertPosition != null) {
-            messages.toMutableList().apply { add(retryInsertPosition!!, message) }
+        val insertPosition = retryInsertPosition
+        messages = if (insertPosition != null) {
+            messages.toMutableList().apply { add(insertPosition, message) }
         } else {
             val last = messages.lastOrNull()
             if (last != null && !last.isUser) messages.dropLast(1) + message else messages + message
@@ -379,9 +389,9 @@ class ChatViewModel(
      * [insertAiMessage] if the bubble does not exist yet. Use inside `chunks.collect`.
      */
     private fun upsertStreamingAiMessage(message: ChatMessageDTO) {
-        messages = if (retryInsertPosition != null) {
+        val pos = retryInsertPosition
+        messages = if (pos != null) {
             val list = messages.toMutableList()
-            val pos = retryInsertPosition!!
             if (pos < list.size && !list[pos].isUser && list[pos].id == null) {
                 list[pos] = message
                 list
@@ -474,12 +484,12 @@ class ChatViewModel(
             // Single collector for the unified, chronological timeline (tokens, tool calls,
             // thinking) — see SessionManager.StreamingThread.timeline.
             subscriptionScope.launch {
-                var firstEventReceived = hasEvents
+                var hasReceivedFirstEvent = hasEvents
 
                 activeThread.timeline.collect { timeline ->
                     if (currentSessionId.value == sessionId && timeline.isNotEmpty()) {
-                        if (!firstEventReceived) {
-                            firstEventReceived = true
+                        if (!hasReceivedFirstEvent) {
+                            hasReceivedFirstEvent = true
                             isThinking = false
                             stopThinkingTimer()
                         }
@@ -514,8 +524,7 @@ class ChatViewModel(
 
             // Monitor completion in a separate job
             subscriptionScope.launch {
-                activeThread.isComplete.collect { isComplete ->
-                    if (!isComplete) return@collect
+                activeThread.isComplete.filter { isComplete -> isComplete }.collect { _ ->
                     val isActiveSession = currentSessionId.value == sessionId
 
                     if (isActiveSession) {
@@ -620,6 +629,7 @@ class ChatViewModel(
      * @param message The message text
      * @param attachments Optional list of file attachments
      * @param editingMessage The message being edited (null for normal send)
+     * @param enabledServerIds IDs of the MCP servers enabled for this message
      * @return The session ID after sending (or null if no session)
      */
     override fun sendOrEditMessage(
@@ -637,7 +647,7 @@ class ChatViewModel(
             val originalMessageId = editingMessage.id ?: return currentSessionId
 
             viewModelScope.launch {
-                editMessage(originalMessageId, message, attachments)
+                editMessage(originalMessageId)
                 sendMessage(projectId = project?.id, creationMode, message, attachments, enabledServerIds)
             }
             this.editingMessage = null
@@ -653,118 +663,14 @@ class ChatViewModel(
      * Marks the AI message and all newer messages as outdated, then resends the previous user message.
      *
      * @param messageId The AI message ID to retry
+     * @param enabledServerIds IDs of the MCP servers enabled for the resent message
      */
     override fun retryMessage(messageId: String, enabledServerIds: Set<String>) {
         viewModelScope.launch {
             try {
-                // 1. Find the AI message to retry
-                val aiMessageIndex = messages.indexOfFirst { it.id == messageId }
-                if (aiMessageIndex == -1) {
-                    log.error("Cannot retry: message not found")
-                    errorMessage = "Cannot retry: message not found"
-                    return@launch
-                }
-
-                val aiMessage = messages[aiMessageIndex]
-                if (aiMessage.isUser) {
-                    log.error("Cannot retry: message is not an AI message")
-                    errorMessage = "Cannot retry: not an AI message"
-                    return@launch
-                }
-
-                // 2. Find the last user message before the AI message
-                val userMessageIndex = messages.take(aiMessageIndex)
-                    .indexOfLast { it.isUser }
-                if (userMessageIndex == -1) {
-                    log.error("Cannot retry: no user message found before AI message")
-                    errorMessage = "Cannot retry: no user message found"
-                    return@launch
-                }
-
-                val userMessage = messages[userMessageIndex]
-
-                // Get session ID
-                val sessionId = currentSessionId.value ?: return@launch
-
-                // 3. Mark the AI message and all subsequent messages as outdated in database
-                withContext(Dispatchers.IO) {
-                    chatSessionService.markMessagesAsOutdatedAfter(sessionId, messageId)
-                }
-
-                // 4. Update UI to show messages as outdated
-                messages = messages.mapIndexed { index, message ->
-                    if (index >= aiMessageIndex) {
-                        message.copy(isOutdated = true)
-                    } else {
-                        message
-                    }
-                }
-
-                // 5. Set insert position for new response (right after the outdated AI message)
-                retryInsertPosition = aiMessageIndex + 1
-
-                // Cancel any ongoing requests
-                currentJob?.cancel()
-                currentJob = null
-
-                // Clear any previous error
-                errorMessage = null
-                isLoading = true
-                EventBus.post(ChatInProgressEvent(sessionId = sessionId))
-                currentResponse = ""
-                isThinking = true
-                thinkingElapsedSeconds = 0
-
-                // Clear tool chips and thinking content from the previous response before retrying
-                activeTimeline = emptyList()
-                pendingToolApproval = null
-
-                startThinkingTimer()
-
-                // 6. Resend the user message
-                currentJob = viewModelScope.launch {
-                    try {
-                        if (selectedDirective != null) {
-                            Analytics.track(AnalyticsEvent.DIRECTIVE_USED)
-                        }
-                        val threadId = sessionManager.sendMessage(
-                            projectId = project?.id,
-                            mode = CreationMode.Chat,
-                            sessionId = sessionId,
-                            userMessage = userMessage,
-                            willSaveUserMessage = false,
-                            enabledServerIds = enabledServerIds,
-                            directiveId = selectedDirective,
-                        )
-
-                        if (threadId == null) {
-                            errorMessage = "Please wait for the current response to complete before retrying."
-                            isLoading = false
-                            EventBus.post(ChatCompletedEvent(sessionId = sessionId, failed = true))
-                            ChatCompletionSignal.complete(sessionId)
-                            isThinking = false
-                            stopThinkingTimer()
-                            return@launch
-                        }
-
-                        subscribeToThread(sessionId)
-                    } catch (e: Exception) {
-                        log.error("Failed to retry message", e)
-                        if (currentSessionId.value == sessionId) {
-                            val renderedError = ExceptionHandler.handle(e, "retrying message")
-                            isLoading = false
-                            EventBus.post(ChatCompletedEvent(sessionId = sessionId, failed = true))
-                            ChatCompletionSignal.complete(sessionId)
-                            isThinking = false
-                            stopThinkingTimer()
-                            // The rendered error is shown inline as the failed message bubble
-                            // (via saveFailedPartialResponse + the retry icon in
-                            // MessageComponents), so it's not also surfaced in the below-input
-                            // errorMessage banner here.
-                            saveFailedPartialResponse(sessionId, renderedError)
-                        }
-                    }
-                }
+                retryAiMessage(messageId, enabledServerIds)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to retry message", e)
                 errorMessage = ExceptionHandler.handle(
@@ -776,12 +682,127 @@ class ChatViewModel(
         }
     }
 
+    private suspend fun retryAiMessage(messageId: String, enabledServerIds: Set<String>) {
+        // 1. Find the AI message to retry
+        val aiMessageIndex = messages.indexOfFirst { it.id == messageId }
+        if (aiMessageIndex == -1) {
+            log.error("Cannot retry: message not found")
+            errorMessage = "Cannot retry: message not found"
+            return
+        }
+
+        val aiMessage = messages[aiMessageIndex]
+        if (aiMessage.isUser) {
+            log.error("Cannot retry: message is not an AI message")
+            errorMessage = "Cannot retry: not an AI message"
+            return
+        }
+
+        // 2. Find the last user message before the AI message
+        val userMessageIndex = messages.take(aiMessageIndex)
+            .indexOfLast { it.isUser }
+        if (userMessageIndex == -1) {
+            log.error("Cannot retry: no user message found before AI message")
+            errorMessage = "Cannot retry: no user message found"
+            return
+        }
+
+        val userMessage = messages[userMessageIndex]
+
+        // Get session ID
+        val sessionId = currentSessionId.value ?: return
+
+        // 3. Mark the AI message and all subsequent messages as outdated in database
+        withContext(Dispatchers.IO) {
+            chatSessionService.markMessagesAsOutdatedAfter(sessionId, messageId)
+        }
+
+        // 4. Update UI to show messages as outdated
+        messages = messages.mapIndexed { index, message ->
+            if (index >= aiMessageIndex) {
+                message.copy(isOutdated = true)
+            } else {
+                message
+            }
+        }
+
+        // 5. Set insert position for new response (right after the outdated AI message)
+        retryInsertPosition = aiMessageIndex + 1
+
+        // Cancel any ongoing requests
+        currentJob?.cancel()
+        currentJob = null
+
+        // Clear any previous error
+        errorMessage = null
+        isLoading = true
+        EventBus.post(ChatInProgressEvent(sessionId = sessionId))
+        currentResponse = ""
+        isThinking = true
+        thinkingElapsedSeconds = 0
+
+        // Clear tool chips and thinking content from the previous response before retrying
+        activeTimeline = emptyList()
+        pendingToolApproval = null
+
+        startThinkingTimer()
+
+        // 6. Resend the user message
+        currentJob = viewModelScope.launch { resendRetriedUserMessage(sessionId, userMessage, enabledServerIds) }
+    }
+
+    private suspend fun resendRetriedUserMessage(sessionId: String, userMessage: ChatMessageDTO, enabledServerIds: Set<String>) {
+        try {
+            if (selectedDirective != null) {
+                Analytics.track(AnalyticsEvent.DIRECTIVE_USED)
+            }
+            val threadId = sessionManager.sendMessage(
+                projectId = project?.id,
+                mode = CreationMode.Chat,
+                sessionId = sessionId,
+                userMessage = userMessage,
+                willSaveUserMessage = false,
+                enabledServerIds = enabledServerIds,
+                directiveId = selectedDirective,
+            )
+
+            if (threadId == null) {
+                errorMessage = "Please wait for the current response to complete before retrying."
+                isLoading = false
+                EventBus.post(ChatCompletedEvent(sessionId = sessionId, hasFailed = true))
+                ChatCompletionSignal.complete(sessionId)
+                isThinking = false
+                stopThinkingTimer()
+                return
+            }
+
+            subscribeToThread(sessionId)
+        } catch (e: Exception) {
+            log.error("Failed to retry message", e)
+            if (currentSessionId.value == sessionId) {
+                val renderedError = ExceptionHandler.handle(e, "retrying message")
+                isLoading = false
+                EventBus.post(ChatCompletedEvent(sessionId = sessionId, hasFailed = true))
+                ChatCompletionSignal.complete(sessionId)
+                isThinking = false
+                stopThinkingTimer()
+                // The rendered error is shown inline as the failed message bubble
+                // (via saveFailedPartialResponse + the retry icon in
+                // MessageComponents), so it's not also surfaced in the below-input
+                // errorMessage banner here.
+                saveFailedPartialResponse(sessionId, renderedError)
+            }
+        }
+    }
+
     /**
      * Send a message to the AI.
      *
+     * @param projectId ID of the project the session belongs to, or null for a standalone chat
      * @param mode The creation mode (Chat, Image, etc.)
      * @param message The user's message
      * @param attachments Optional list of file attachments
+     * @param enabledServerIds IDs of the MCP servers enabled for this message
      */
     fun sendMessage(projectId: String?, mode: CreationMode, message: String, attachments: List<FileAttachmentDTO> = emptyList(), enabledServerIds: Set<String> = emptySet()) {
         if (message.isBlank() || isLoading) return
@@ -849,18 +870,17 @@ class ChatViewModel(
                 if (threadId == null) {
                     errorMessage = "Please wait for the current response to complete before asking another question."
                     isLoading = false
-                    EventBus.post(ChatCompletedEvent(sessionId = sessionId, failed = true))
+                    EventBus.post(ChatCompletedEvent(sessionId = sessionId, hasFailed = true))
                     ChatCompletionSignal.complete(sessionId)
                     isThinking = false
                     stopThinkingTimer()
-                    return@launch
-                }
+                } else {
+                    if (currentSessionId.value == null) {
+                        currentSessionId.value = sessionId
+                    }
 
-                if (currentSessionId.value == null) {
-                    currentSessionId.value = sessionId
+                    subscribeToThread(sessionId)
                 }
-
-                subscribeToThread(sessionId)
             } catch (e: Exception) {
                 if (currentSessionId.value == sessionId) {
                     val renderedError = ExceptionHandler.handle(e, "sending message")
@@ -871,7 +891,7 @@ class ChatViewModel(
                     EventBus.emit(SendMessageErrorEvent(e))
                 }
                 isLoading = false
-                EventBus.post(ChatCompletedEvent(sessionId = sessionId, failed = true))
+                EventBus.post(ChatCompletedEvent(sessionId = sessionId, hasFailed = true))
                 ChatCompletionSignal.complete(sessionId)
             }
         }
@@ -889,7 +909,7 @@ class ChatViewModel(
         isThinking = false
         stopThinkingTimer()
         if (sessionId != null) {
-            EventBus.post(ChatCompletedEvent(sessionId = sessionId, failed = false))
+            EventBus.post(ChatCompletedEvent(sessionId = sessionId, hasFailed = false))
             ChatCompletionSignal.complete(sessionId)
         }
 
@@ -944,6 +964,9 @@ class ChatViewModel(
      * message/response by overwriting `messages` with the still-empty DB state. Since
      * there's nothing to load yet, we just set the fields directly.
      *
+     * @param sessionId ID of the new session to bind to.
+     * @param title Title of the new session.
+     * @param project Project the session belongs to, or null for a standalone chat.
      * @param defaultDirectiveId Directive id to pre-select, already resolved by the caller
      *   on `Dispatchers.IO` (resolving it here would run blocking DB transactions, unsafe
      *   inside a Compose `Snapshot.withMutableSnapshot` block).
@@ -1002,7 +1025,7 @@ class ChatViewModel(
                     )
                 }
 
-                if (result.success) {
+                if (result.isSuccess) {
                     messages = result.messages
                     // Store pagination state
                     currentCursor = result.cursor
@@ -1065,6 +1088,8 @@ class ChatViewModel(
                     errorMessage = result.errorMessage
                     isLoading = false
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(e, "resuming session", "Failed to load session. Please try again.")
                 isLoading = false
@@ -1078,7 +1103,9 @@ class ChatViewModel(
      * Only loads if there are more messages available.
      */
     override fun loadPrevious() {
-        if (isLoadingPrevious || !hasMoreMessages || currentCursor == null || currentSessionId.value == null) {
+        val sessionId = currentSessionId.value
+        val cursor = currentCursor
+        if (isLoadingPrevious || !hasMoreMessages || cursor == null || sessionId == null) {
             return
         }
 
@@ -1088,8 +1115,8 @@ class ChatViewModel(
 
                 val (previousMessages, nextCursor) = withContext(Dispatchers.IO) {
                     chatSessionService.loadPreviousMessages(
-                        currentSessionId.value!!,
-                        currentCursor!!,
+                        sessionId,
+                        cursor,
                         MESSAGE_PAGE_SIZE,
                     )
                 }
@@ -1102,11 +1129,12 @@ class ChatViewModel(
                 // Update pagination state
                 currentCursor = nextCursor
                 hasMoreMessages = nextCursor != null
-
-                isLoadingPrevious = false
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to load previous messages", e)
                 errorMessage = ExceptionHandler.handle(e, "loading previous messages", "Failed to load previous messages. Please try again.")
+            } finally {
                 isLoadingPrevious = false
             }
         }
@@ -1118,9 +1146,7 @@ class ChatViewModel(
      * @param query The search query
      */
     override fun searchMessages(query: String) {
-        if (currentSessionId.value == null) {
-            return
-        }
+        val sessionId = currentSessionId.value ?: return
 
         searchQuery = query
 
@@ -1136,7 +1162,7 @@ class ChatViewModel(
                 isSearchMode = true
 
                 val results = withContext(Dispatchers.IO) {
-                    chatSessionService.searchMessages(currentSessionId.value!!, query, 100)
+                    chatSessionService.searchMessages(sessionId, query, 100)
                 }
 
                 searchResults = results
@@ -1153,11 +1179,12 @@ class ChatViewModel(
                         jumpToMessage(id, timestamp)
                     }
                 }
-
-                isSearching = false
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to search messages", e)
                 errorMessage = ExceptionHandler.handle(e, "searching messages", "Search failed. Please try again.")
+            } finally {
                 isSearching = false
             }
         }
@@ -1222,7 +1249,7 @@ class ChatViewModel(
      * @param messageTimestamp The timestamp of the message
      */
     fun jumpToMessage(messageId: String, messageTimestamp: Instant) {
-        if (currentSessionId.value == null) return
+        val sessionId = currentSessionId.value ?: return
 
         viewModelScope.launch {
             try {
@@ -1236,7 +1263,7 @@ class ChatViewModel(
 
                 val (beforeMessages, _) = withContext(Dispatchers.IO) {
                     chatSessionService.loadPreviousMessages(
-                        currentSessionId.value!!,
+                        sessionId,
                         messageTimestamp,
                         halfPageSize,
                     )
@@ -1245,7 +1272,7 @@ class ChatViewModel(
                 val afterMessages = withContext(Dispatchers.IO) {
                     // Load messages after the target
                     val (after, _) = chatSessionService.getMessagesPaginated(
-                        sessionId = currentSessionId.value!!,
+                        sessionId = sessionId,
                         limit = halfPageSize,
                         cursor = messageTimestamp,
                         direction = PaginationDirection.FORWARD,
@@ -1255,7 +1282,7 @@ class ChatViewModel(
 
                 // Get the target message itself
                 val allSessionMessages = withContext(Dispatchers.IO) {
-                    chatSessionService.getMessages(currentSessionId.value!!)
+                    chatSessionService.getMessages(sessionId)
                 }
                 val targetMessage = allSessionMessages.find { it.id == messageId }
 
@@ -1283,6 +1310,8 @@ class ChatViewModel(
                 isLoading = false
                 // Signal ChatView to scroll to the target message after recomposition
                 pendingScrollToMessageId = messageId
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(e, "jumping to message", "Failed to navigate to message. Please try again.")
                 isLoading = false
@@ -1308,6 +1337,8 @@ class ChatViewModel(
 
                 true
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             errorMessage = ExceptionHandler.handle(
                 e,
@@ -1320,17 +1351,16 @@ class ChatViewModel(
 
     /**
      * Edit a user message by marking the original and subsequent messages as outdated.
-     * Note: This does NOT create the new message - caller must call sendMessage() separately.
+     * Note: This does NOT create the new message - caller must call sendMessage() separately
+     * with the new content and attachments.
      *
      * @param messageId The ID of the original message to edit
-     * @param newContent The new content (not used, kept for compatibility)
-     * @param attachments Optional attachments (not used, kept for compatibility)
      */
-    suspend fun editMessage(messageId: String, newContent: String, attachments: List<FileAttachmentDTO> = emptyList()) {
+    suspend fun editMessage(messageId: String) {
         try {
-            val success = markOriginalAndSubsequentAsOutdated(messageId)
+            val isSuccess = markOriginalAndSubsequentAsOutdated(messageId)
 
-            if (success) {
+            if (isSuccess) {
                 // Update local state (mutableStateOf is thread-safe in Compose; no Dispatchers.Main needed).
                 messages = messages.map { message ->
                     // Find the index of the original message
@@ -1345,6 +1375,8 @@ class ChatViewModel(
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             errorMessage = ExceptionHandler.handle(
                 e,
@@ -1366,7 +1398,7 @@ class ChatViewModel(
         activeSubscriptions.clear()
         stopThinkingTimer()
 
-        messages = listOf()
+        messages = emptyList()
         errorMessage = null
         currentResponse = ""
         isLoading = false
@@ -1438,9 +1470,11 @@ class ChatViewModel(
                     withContext(Dispatchers.IO) {
                         chatSessionService.updateSessionDirective(sessionId, directiveId)
                     }
-                    log.debug("Updated directive for session $sessionId to $directiveId")
+                    log.debug("Updated directive for session $sessionId to ${directiveId ?: "none"}")
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    log.error("Failed to update session directive: ${e.message}", e)
+                    log.error("Failed to update session directive: ${e.message ?: e.javaClass.simpleName}", e)
                 }
             }
         }
@@ -1482,8 +1516,10 @@ class ChatViewModel(
                         chatSessionService.updateSessionActiveResourceCollections(sessionId, collectionIds)
                     }
                     log.debug("Updated active resource collections for session {} to {}", sessionId, collectionIds)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    log.error("Failed to update session active resource collections: ${e.message}", e)
+                    log.error("Failed to update session active resource collections: ${e.message ?: e.javaClass.simpleName}", e)
                 }
             }
         }
@@ -1507,8 +1543,10 @@ class ChatViewModel(
                         chatSessionService.updateSessionEnabledMcpServers(sessionId, serverIds.toList())
                     }
                     log.debug("Updated enabled MCP servers for session {} to {}", sessionId, serverIds)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    log.error("Failed to update session enabled MCP servers: ${e.message}", e)
+                    log.error("Failed to update session enabled MCP servers: ${e.message ?: e.javaClass.simpleName}", e)
                 }
             }
         }
@@ -1539,6 +1577,8 @@ class ChatViewModel(
                         message
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(
                     e,
@@ -1579,7 +1619,7 @@ class ChatViewModel(
         errorMessage = null
         searchResults = emptyList()
 
-        log.debug("Cleaned up ChatViewModel for session: ${currentSessionId.value}")
+        log.debug("Cleaned up ChatViewModel for session: ${currentSessionId.value ?: "none"}")
     }
 
     /**
@@ -1600,7 +1640,7 @@ class ChatViewModel(
 
         viewModelScope.launch {
             try {
-                val nowBookmarked = withContext(Dispatchers.IO) {
+                val isNowBookmarked = withContext(Dispatchers.IO) {
                     chatSessionService.toggleBookmark(messageId)
                 }
                 // Notify the sidebar so the bookmark-count badge updates immediately
@@ -1609,10 +1649,12 @@ class ChatViewModel(
                     EventBus.post(
                         BookmarkToggledEvent(
                             sessionId = sessionId,
-                            delta = if (nowBookmarked) +1 else -1,
+                            delta = if (isNowBookmarked) +1 else -1,
                         ),
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Roll back the optimistic update on failure
                 bookmarkedMessageIds = if (isAdding) {
@@ -1643,23 +1685,25 @@ class ChatViewModel(
                 val deletedIds = withContext(Dispatchers.IO) {
                     chatSessionService.deleteTurn(sessionId, messageId)
                 }.toSet()
-                if (deletedIds.isEmpty()) return@launch
+                if (deletedIds.isNotEmpty()) {
+                    // The live timeline belongs to the last AI message. If that message was deleted,
+                    // clear it so it isn't drawn on the previous AI message, which becomes the last one.
+                    if (messages.lastOrNull { !it.isUser }?.id in deletedIds) {
+                        activeTimeline = emptyList()
+                    }
+                    messages = messages.filterNot { it.id in deletedIds }
+                    if (editingMessage?.id in deletedIds) {
+                        editingMessage = null
+                    }
 
-                // The live timeline belongs to the last AI message. If that message was deleted,
-                // clear it so it isn't drawn on the previous AI message, which becomes the last one.
-                if (messages.lastOrNull { !it.isUser }?.id in deletedIds) {
-                    activeTimeline = emptyList()
+                    val hiddenBookmarks = bookmarkedMessageIds.count { it in deletedIds }
+                    if (hiddenBookmarks > 0) {
+                        bookmarkedMessageIds = bookmarkedMessageIds - deletedIds
+                        EventBus.post(BookmarkToggledEvent(sessionId = sessionId, delta = -hiddenBookmarks))
+                    }
                 }
-                messages = messages.filterNot { it.id in deletedIds }
-                if (editingMessage?.id in deletedIds) {
-                    editingMessage = null
-                }
-
-                val hiddenBookmarks = bookmarkedMessageIds.count { it in deletedIds }
-                if (hiddenBookmarks > 0) {
-                    bookmarkedMessageIds = bookmarkedMessageIds - deletedIds
-                    EventBus.post(BookmarkToggledEvent(sessionId = sessionId, delta = -hiddenBookmarks))
-                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to delete message {}", messageId, e)
                 errorMessage = ExceptionHandler.handle(
@@ -1696,6 +1740,8 @@ class ChatViewModel(
                 // switchToSession updates activeSessionId and resumes the new session's ViewModel.
                 sessionManager.switchToSession(forkedSession.id)
                 log.debug("Forked session {} → navigated to {}", sourceSessionId, forkedSession.id)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to fork session from message {}", messageId, e)
                 errorMessage = "Failed to fork conversation. Please try again."
@@ -1747,8 +1793,6 @@ class ChatViewModel(
         }
     }
 
-    private var pressureSubscriptionJob: Job? = null
-
     /**
      * Trigger an aggressive (COMPACT-mode) summarization on the current session's memory.
      * [isCompressing] is driven by [TokenAwareSummarizingMemory.isSummarizing] (see
@@ -1770,6 +1814,8 @@ class ChatViewModel(
                 } else {
                     log.warn("compressMemory: no memory in cache for session {}", sessionId)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("compressMemory failed for session {}", sessionId, e)
             }

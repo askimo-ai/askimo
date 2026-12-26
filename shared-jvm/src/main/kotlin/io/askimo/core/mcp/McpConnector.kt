@@ -7,19 +7,19 @@ package io.askimo.core.mcp
 import dev.langchain4j.mcp.client.transport.McpTransport
 
 /**
- * Base class for all MCP connectors.
+ * Base interface for all MCP connectors.
  * Handles the transport creation and lifecycle.
  */
-abstract class McpConnector {
+interface McpConnector {
     /**
      * Creates and returns the MCP transport instance
      */
-    abstract suspend fun createTransport(): McpTransport
+    suspend fun createTransport(): McpTransport
 
     /**
      * Validates the connector configuration
      */
-    abstract fun validate(): ValidationResult
+    fun validate(): ValidationResult
 
     /**
      * Optional pre-flight check run before [createTransport]/handshake.
@@ -30,15 +30,15 @@ abstract class McpConnector {
      * doomed launch (e.g. a process that crashes or exits before ever reaching the handshake)
      * should override this to return the real root cause instead.
      */
-    open suspend fun probeStartup(): ProbeResult = ProbeResult.Ok
+    suspend fun probeStartup(): ProbeResult = ProbeResult.Ok
 }
 
 /**
  * Result of a [McpConnector.probeStartup] pre-flight check.
  */
-sealed class ProbeResult {
-    object Ok : ProbeResult()
-    data class Failed(val message: String) : ProbeResult()
+sealed interface ProbeResult {
+    object Ok : ProbeResult
+    data class Failed(val message: String) : ProbeResult
 }
 
 /**
@@ -57,7 +57,7 @@ data class ValidationResult(
 /**
  * Result of connection test
  */
-sealed class TestResult {
-    data class Invalid(val errors: List<String>) : TestResult()
-    data class Failed(val message: String) : TestResult()
+sealed interface TestResult {
+    data class Invalid(val errors: List<String>) : TestResult
+    data class Failed(val message: String) : TestResult
 }

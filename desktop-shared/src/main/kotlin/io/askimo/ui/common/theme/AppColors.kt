@@ -249,7 +249,7 @@ object AppColors {
             minimumRatio = if (tier == Elevation.ACCENT) Selection.MINIMUM_CONTENT_CONTRAST else 4.5f,
         )
 
-        else -> MaterialTheme.colorScheme.onSurface
+        Elevation.RECESSED, Elevation.RAISED, Elevation.EMPHASIS -> MaterialTheme.colorScheme.onSurface
     }
 
     /**

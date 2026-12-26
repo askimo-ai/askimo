@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 
 /**
  * [LocalFoldersKnowledgeSourceConfig] is a data class, so `==` compares ALL properties,
- * including [LocalFoldersKnowledgeSourceConfig.watchForChanges]. This matters because
+ * including [LocalFoldersKnowledgeSourceConfig.shouldWatchForChanges]. This matters because
  * `RagIndexer.handleWatchToggleEvent` looks up the coordinator for a toggled source
  * via `coordinators.find { it.knowledgeSourceConfig == event.knowledgeSource }` — and
  * `event.knowledgeSource` is the ALREADY-toggled copy (new watchForChanges value), while
@@ -24,9 +24,9 @@ class LocalFoldersKnowledgeSourceConfigEqualityTest {
     fun `toggling watchForChanges via copy breaks full equality`() {
         val original = LocalFoldersKnowledgeSourceConfig(
             resourceIdentifier = "/Users/denisfrolkov/StudioProjects/askimo/test_rmd",
-            watchForChanges = true,
+            shouldWatchForChanges = true,
         )
-        val afterToggle = original.copy(watchForChanges = false)
+        val afterToggle = original.copy(shouldWatchForChanges = false)
 
         assertFalse(
             original == afterToggle,
@@ -40,9 +40,9 @@ class LocalFoldersKnowledgeSourceConfigEqualityTest {
     fun `resourceIdentifier stays equal across the toggle`() {
         val original = LocalFoldersKnowledgeSourceConfig(
             resourceIdentifier = "/Users/denisfrolkov/StudioProjects/askimo/test_rmd",
-            watchForChanges = true,
+            shouldWatchForChanges = true,
         )
-        val afterToggle = original.copy(watchForChanges = false)
+        val afterToggle = original.copy(shouldWatchForChanges = false)
 
         assertTrue(
             original.resourceIdentifier == afterToggle.resourceIdentifier,

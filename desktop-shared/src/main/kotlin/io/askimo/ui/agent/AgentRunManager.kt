@@ -61,10 +61,10 @@ object AgentRunManager {
         skills: List<SkillDefinition>,
         skillsLoaded: Boolean = true,
     ): AgentRunViewModel {
-        agentRunViewModels[workspace.id]?.let {
-            if (skillsLoaded) it.updateSkills(skills)
+        agentRunViewModels[workspace.id]?.let { runViewModel ->
+            if (skillsLoaded) runViewModel.updateSkills(skills)
             activeWorkspaceId = workspace.id
-            return it
+            return runViewModel
         }
 
         // Clean up inactive ViewModels before creating a new one (mirrors SessionManager pattern)

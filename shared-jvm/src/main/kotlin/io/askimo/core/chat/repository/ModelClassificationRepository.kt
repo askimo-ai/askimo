@@ -18,13 +18,13 @@ private fun Model_classifications.toModelClassification(): ModelClassification =
     id = id,
     provider = provider,
     modelName = model_name,
-    supportsText = supports_text == 1L,
-    supportsImage = supports_image == 1L,
-    supportsAudio = supports_audio == 1L,
-    supportsVideo = supports_video == 1L,
-    supportsTools = supports_tools == 1L,
-    supportsSampling = supports_sampling == 1L,
-    supportsStreaming = supports_streaming == 1L,
+    isTextSupported = supports_text == 1L,
+    isImageSupported = supports_image == 1L,
+    isAudioSupported = supports_audio == 1L,
+    isVideoSupported = supports_video == 1L,
+    areToolsSupported = supports_tools == 1L,
+    isSamplingSupported = supports_sampling == 1L,
+    isStreamingSupported = supports_streaming == 1L,
     description = description,
     createdAt = created_at,
     updatedAt = updated_at,
@@ -61,13 +61,13 @@ class ModelClassificationRepository internal constructor(
                     id = classificationWithId.id,
                     provider = classificationWithId.provider,
                     modelName = classificationWithId.modelName,
-                    supportsText = if (classificationWithId.supportsText) 1L else 0L,
-                    supportsImage = if (classificationWithId.supportsImage) 1L else 0L,
-                    supportsAudio = if (classificationWithId.supportsAudio) 1L else 0L,
-                    supportsVideo = if (classificationWithId.supportsVideo) 1L else 0L,
-                    supportsTools = if (classificationWithId.supportsTools) 1L else 0L,
-                    supportsSampling = if (classificationWithId.supportsSampling) 1L else 0L,
-                    supportsStreaming = if (classificationWithId.supportsStreaming) 1L else 0L,
+                    supportsText = if (classificationWithId.isTextSupported) 1L else 0L,
+                    supportsImage = if (classificationWithId.isImageSupported) 1L else 0L,
+                    supportsAudio = if (classificationWithId.isAudioSupported) 1L else 0L,
+                    supportsVideo = if (classificationWithId.isVideoSupported) 1L else 0L,
+                    supportsTools = if (classificationWithId.areToolsSupported) 1L else 0L,
+                    supportsSampling = if (classificationWithId.isSamplingSupported) 1L else 0L,
+                    supportsStreaming = if (classificationWithId.isStreamingSupported) 1L else 0L,
                     description = classificationWithId.description,
                     createdAt = classificationWithId.createdAt,
                     updatedAt = classificationWithId.updatedAt,
@@ -76,13 +76,13 @@ class ModelClassificationRepository internal constructor(
                 queries.updateClassification(
                     provider = classificationWithId.provider,
                     modelName = classificationWithId.modelName,
-                    supportsText = if (classificationWithId.supportsText) 1L else 0L,
-                    supportsImage = if (classificationWithId.supportsImage) 1L else 0L,
-                    supportsAudio = if (classificationWithId.supportsAudio) 1L else 0L,
-                    supportsVideo = if (classificationWithId.supportsVideo) 1L else 0L,
-                    supportsTools = if (classificationWithId.supportsTools) 1L else 0L,
-                    supportsSampling = if (classificationWithId.supportsSampling) 1L else 0L,
-                    supportsStreaming = if (classificationWithId.supportsStreaming) 1L else 0L,
+                    supportsText = if (classificationWithId.isTextSupported) 1L else 0L,
+                    supportsImage = if (classificationWithId.isImageSupported) 1L else 0L,
+                    supportsAudio = if (classificationWithId.isAudioSupported) 1L else 0L,
+                    supportsVideo = if (classificationWithId.isVideoSupported) 1L else 0L,
+                    supportsTools = if (classificationWithId.areToolsSupported) 1L else 0L,
+                    supportsSampling = if (classificationWithId.isSamplingSupported) 1L else 0L,
+                    supportsStreaming = if (classificationWithId.isStreamingSupported) 1L else 0L,
                     description = classificationWithId.description,
                     updatedAt = classificationWithId.updatedAt,
                     id = classificationWithId.id,
@@ -166,7 +166,7 @@ class ModelClassificationRepository internal constructor(
      * @param modelName The model name
      * @return true if the model supports images
      */
-    fun supportsImage(provider: String, modelName: String): Boolean = getByProviderAndModel(provider, modelName)?.supportsImage ?: false
+    fun supportsImage(provider: String, modelName: String): Boolean = getByProviderAndModel(provider, modelName)?.isImageSupported == true
 
     /**
      * Check if a model supports tools/function calling.
@@ -175,7 +175,7 @@ class ModelClassificationRepository internal constructor(
      * @param modelName The model name
      * @return true if the model supports tools
      */
-    fun supportsTools(provider: String, modelName: String): Boolean = getByProviderAndModel(provider, modelName)?.supportsTools ?: false
+    fun supportsTools(provider: String, modelName: String): Boolean = getByProviderAndModel(provider, modelName)?.areToolsSupported == true
 
     /**
      * Check if a model supports sampling parameters.
@@ -184,5 +184,5 @@ class ModelClassificationRepository internal constructor(
      * @param modelName The model name
      * @return true if the model supports sampling (default: true if not classified)
      */
-    fun supportsSampling(provider: String, modelName: String): Boolean = getByProviderAndModel(provider, modelName)?.supportsSampling ?: true
+    fun supportsSampling(provider: String, modelName: String): Boolean = getByProviderAndModel(provider, modelName)?.isSamplingSupported != false
 }

@@ -94,23 +94,23 @@ fun resourceCollectionView(
         GlobalContext.get().get<ResourceCollectionDetailViewModel> { parametersOf(scope, collectionId) }
     }
 
-    var showCollectionMenu by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
-    var showEditDialog by remember { mutableStateOf(false) }
-    var showReIndexConfirmDialog by remember { mutableStateOf(false) }
-    var showAddReferenceMaterialDialog by remember(collectionId) { mutableStateOf(false) }
+    var isCollectionMenuVisible by remember { mutableStateOf(false) }
+    var isDeleteDialogVisible by remember { mutableStateOf(false) }
+    var isEditDialogVisible by remember { mutableStateOf(false) }
+    var isReIndexConfirmDialogVisible by remember { mutableStateOf(false) }
+    var isAddReferenceMaterialDialogVisible by remember(collectionId) { mutableStateOf(false) }
     var selectedSourceForTree by remember(collectionId) { mutableStateOf<KnowledgeSourceConfig?>(null) }
 
     val currentCollection = viewModel.currentCollection
 
-    LaunchedEffect(collectionId, viewModel.embeddingModelConfigured, currentCollection) {
-        if (viewModel.embeddingModelConfigured && currentCollection != null) {
+    LaunchedEffect(collectionId, viewModel.isEmbeddingModelConfigured, currentCollection) {
+        if (viewModel.isEmbeddingModelConfigured && currentCollection != null) {
             EventBus.post(
                 IndexingRequestedEvent(
                     containerId = collectionId,
                     containerType = IndexingContainerType.RESOURCE_COLLECTION,
                     knowledgeSources = null,
-                    watchForChanges = true,
+                    shouldWatchForChanges = true,
                 ),
             )
             log.debug("Indexing requested for resource collection $collectionId")
@@ -168,16 +168,16 @@ fun resourceCollectionView(
                     if (currentCollection != null) {
                         collectionHeroCard(
                             currentCollection = currentCollection,
-                            showCollectionMenu = showCollectionMenu,
-                            onMenuStateChange = { showCollectionMenu = it },
-                            onEditClick = { showEditDialog = true },
-                            onDeleteClick = { showDeleteDialog = true },
+                            showCollectionMenu = isCollectionMenuVisible,
+                            onMenuStateChange = { isCollectionMenuVisible = it },
+                            onEditClick = { isEditDialogVisible = true },
+                            onDeleteClick = { isDeleteDialogVisible = true },
                             onReindexClick = {
-                                if (!viewModel.embeddingModelConfigured) {
+                                if (!viewModel.isEmbeddingModelConfigured) {
                                     // No-op: banner above already prompts the user to
                                     // configure an embedding model first.
                                 } else if (viewModel.indexProgress.status == IndexStatus.INDEXING) {
-                                    showReIndexConfirmDialog = true
+                                    isReIndexConfirmDialogVisible = true
                                 } else {
                                     EventBus.post(
                                         ReIndexEvent(
@@ -190,9 +190,9 @@ fun resourceCollectionView(
                             },
                         )
 
-                        if (!viewModel.embeddingModelConfigured && onNavigateToAiProviderSettings != null) {
+                        if (!viewModel.isEmbeddingModelConfigured && onNavigateToAiProviderSettings != null) {
                             embeddingModelNotConfiguredBanner(
-                                providerSupportsEmbedding = viewModel.embeddingSupportedByProvider,
+                                providerSupportsEmbedding = viewModel.isEmbeddingSupportedByProvider,
                                 onConfigureClick = onNavigateToAiProviderSettings,
                                 notConfiguredMessageKey = "resourcecollections.rag.embedding.not.configured",
                                 unsupportedProviderMessageKey = "resourcecollections.rag.embedding.unsupported.provider",
@@ -209,8 +209,8 @@ fun resourceCollectionView(
                             key = currentCollection.id,
                             knowledgeSources = currentCollection.knowledgeSources,
                             indexProgress = viewModel.indexProgress,
-                            embeddingModelConfigured = viewModel.embeddingModelConfigured,
-                            onShowAddDialog = { showAddReferenceMaterialDialog = true },
+                            embeddingModelConfigured = viewModel.isEmbeddingModelConfigured,
+                            onShowAddDialog = { isAddReferenceMaterialDialogVisible = true },
                             modifier = Modifier.padding(bottom = Spacing.medium),
                         ) { source ->
                             knowledgeSourceItemForCollection(
@@ -244,7 +244,7 @@ fun resourceCollectionView(
                             } else if (viewModel.errorMessage != null) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
                                     Text(
-                                        stringResource("resourcecollections.error", viewModel.errorMessage ?: ""),
+                                        stringResource("resourcecollections.error", viewModel.errorMessage.orEmpty()),
                                         style = AppTextStyles.body,
                                         color = MaterialTheme.colorScheme.error,
                                     )
@@ -306,9 +306,9 @@ fun resourceCollectionView(
                                 sources = listOf(source),
                                 indexedPaths = viewModel.indexedPaths,
                                 modifier = Modifier.fillMaxWidth().weight(1f),
-                                onRemove = {
+                                onRemove = { sourceToRemove ->
                                     selectedSourceForTree = null
-                                    viewModel.deleteKnowledgeSource(it)
+                                    viewModel.deleteKnowledgeSource(sourceToRemove)
                                 },
                                 onWatchToggle = { updatedSource, watch ->
                                     viewModel.toggleWatchForChanges(updatedSource, watch)
@@ -321,37 +321,37 @@ fun resourceCollectionView(
         }
     }
 
-    if (showDeleteDialog && currentCollection != null) {
+    if (isDeleteDialogVisible && currentCollection != null) {
         deleteResourceCollectionDialog(
             collectionName = currentCollection.name,
             onConfirm = {
-                showDeleteDialog = false
+                isDeleteDialogVisible = false
                 scope.launch {
                     viewModel.deleteCollection()
                     onBack()
                 }
             },
-            onDismiss = { showDeleteDialog = false },
+            onDismiss = { isDeleteDialogVisible = false },
         )
     }
 
-    if (showEditDialog && currentCollection != null) {
+    if (isEditDialogVisible && currentCollection != null) {
         editResourceCollectionDialog(
             collection = currentCollection,
-            onDismiss = { showEditDialog = false },
+            onDismiss = { isEditDialogVisible = false },
             onSave = { _, name, description, knowledgeSources ->
-                val saved = viewModel.updateCollection(name, description, knowledgeSources)
-                if (saved) showEditDialog = false
-                saved
+                val wasSaved = viewModel.updateCollection(name, description, knowledgeSources)
+                if (wasSaved) isEditDialogVisible = false
+                wasSaved
             },
         )
     }
 
     // Add reference material dialog — mirrors ProjectView's equivalent, but persistence
     // and indexing are delegated to the ViewModel instead of duplicating the logic here.
-    if (showAddReferenceMaterialDialog && currentCollection != null) {
+    if (isAddReferenceMaterialDialogVisible && currentCollection != null) {
         addReferenceMaterialDialog(
-            onDismiss = { showAddReferenceMaterialDialog = false },
+            onDismiss = { isAddReferenceMaterialDialogVisible = false },
             onAdd = { newSources ->
                 viewModel.addKnowledgeSources(buildKnowledgeSourceConfigs(newSources))
             },
@@ -360,11 +360,11 @@ fun resourceCollectionView(
 
     // Re-index confirmation dialog (shown when user requests re-index while the collection is
     // actively indexing)
-    if (showReIndexConfirmDialog && currentCollection != null) {
+    if (isReIndexConfirmDialogVisible && currentCollection != null) {
         reIndexConfirmDialog(
             projectName = currentCollection.name,
             onConfirm = {
-                showReIndexConfirmDialog = false
+                isReIndexConfirmDialogVisible = false
                 EventBus.post(
                     ReIndexEvent(
                         containerId = currentCollection.id,
@@ -373,7 +373,7 @@ fun resourceCollectionView(
                     ),
                 )
             },
-            onDismiss = { showReIndexConfirmDialog = false },
+            onDismiss = { isReIndexConfirmDialogVisible = false },
         )
     }
 }
@@ -411,7 +411,7 @@ private fun collectionHeroCard(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = currentCollection.name.firstOrNull()?.uppercaseChar()?.toString() ?: "C",
+                    text = currentCollection.name.firstOrNull()?.run { uppercaseChar().toString() } ?: "C",
                     style = AppTextStyles.pageTitle,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
@@ -492,7 +492,7 @@ private fun knowledgeSourceItemForCollection(
     onWatchToggle: (Boolean) -> Unit = {},
     onPriorityChange: (KnowledgeSourcePriority) -> Unit = {},
 ) {
-    var showMenu by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
@@ -531,7 +531,7 @@ private fun knowledgeSourceItemForCollection(
             if (source is LocalFoldersKnowledgeSourceConfig) {
                 themedTooltip(text = stringResource("projects.sources.watch.tooltip")) {
                     Checkbox(
-                        checked = source.watchForChanges,
+                        checked = source.shouldWatchForChanges,
                         onCheckedChange = onWatchToggle,
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                     )
@@ -541,7 +541,7 @@ private fun knowledgeSourceItemForCollection(
             Box {
                 themedTooltip(text = stringResource("projects.sources.more.tooltip")) {
                     IconButton(
-                        onClick = { showMenu = true },
+                        onClick = { isMenuVisible = true },
                         modifier = Modifier
                             .size(32.dp)
                             .pointerHoverIcon(PointerIcon.Hand),
@@ -554,11 +554,11 @@ private fun knowledgeSourceItemForCollection(
                         )
                     }
                 }
-                AppComponents.dropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                AppComponents.dropdownMenu(expanded = isMenuVisible, onDismissRequest = { isMenuVisible = false }) {
                     DropdownMenuItem(
                         text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
                         onClick = {
-                            showMenu = false
+                            isMenuVisible = false
                             onDelete()
                         },
                         leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },

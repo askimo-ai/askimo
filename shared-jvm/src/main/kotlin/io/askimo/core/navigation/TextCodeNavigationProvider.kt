@@ -46,11 +46,11 @@ class TextCodeNavigationProvider(
                     val locations = locations(request, file, event.matches, lines)
                     if (locations.isNotEmpty()) {
                         count += locations.size
-                        emit(UsageEvent.FileUsages(file, locations, event.fromOpenBuffer))
+                        emit(UsageEvent.FileUsages(file, locations, event.isFromOpenBuffer))
                     }
                 }
 
-                is WorkspaceSearchEvent.Completed -> emit(UsageEvent.Completed(count, event.truncated, event.warnings))
+                is WorkspaceSearchEvent.Completed -> emit(UsageEvent.Completed(count, event.isTruncated, event.warnings))
 
                 is WorkspaceSearchEvent.Failed -> emit(UsageEvent.Failed(event.message, event.cause))
 
@@ -67,7 +67,7 @@ class TextCodeNavigationProvider(
             when (event) {
                 is UsageEvent.FileUsages -> event.locations.filterTo(declarations) { it.kind == CodeLocationKind.DECLARATION }
                 is UsageEvent.Failed -> failure = event
-                else -> Unit
+                is UsageEvent.Started, is UsageEvent.Completed, is UsageEvent.Unavailable -> Unit
             }
         }
         failure?.let { return DefinitionResult.Failed(it.message, it.cause) }
@@ -87,9 +87,9 @@ class TextCodeNavigationProvider(
             root = request.root,
             query = name,
             mode = SearchMode.LITERAL,
-            caseSensitive = request.language?.navigation?.isCaseInsensitive != true,
+            isCaseSensitive = request.language?.navigation?.isCaseInsensitive != true,
             // Word boundaries only work for names made of word characters; others are checked afterwards.
-            wholeWord = name.all { it.isLetterOrDigit() || it == '_' },
+            isWholeWord = name.all { it.isLetterOrDigit() || it == '_' },
             includeGlobs = if (scope == UsageScope.FAMILY) request.language?.family?.includeGlobs.orEmpty() else emptyList(),
         )
     }
@@ -105,16 +105,24 @@ class TextCodeNavigationProvider(
     ): List<CodeLocation> {
         // A family member without navigation support (such as Scala for Kotlin) uses the request's rules.
         val language = CodeLanguage.fromPath(file)?.takeIf { it.isNavigable } ?: request.language
-        return matches.mapNotNull { match ->
-            val (before, after) = lines.split(file, match) ?: return@mapNotNull null
-            if (!isWholeSymbol(language, request.symbol.name, before, after)) return@mapNotNull null
-            val kind = if (DeclarationPatterns.isDeclaration(language, match.matchedText, before, after)) {
-                CodeLocationKind.DECLARATION
-            } else {
-                CodeLocationKind.USAGE
-            }
-            CodeLocation(file, match, kind)
+        return matches.mapNotNull { match -> location(request, language, file, match, lines) }
+    }
+
+    private fun location(
+        request: NavigationRequest,
+        language: CodeLanguage?,
+        file: Path,
+        match: SearchMatch,
+        lines: LineSource,
+    ): CodeLocation? {
+        val (before, after) = lines.split(file, match) ?: return null
+        if (!isWholeSymbol(language, request.symbol.name, before, after)) return null
+        val kind = if (DeclarationPatterns.isDeclaration(language, match.matchedText, before, after)) {
+            CodeLocationKind.DECLARATION
+        } else {
+            CodeLocationKind.USAGE
         }
+        return CodeLocation(file, match, kind)
     }
 
     /** Reads the text around matches whose preview doesn't hold the whole line. */
@@ -138,12 +146,14 @@ class TextCodeNavigationProvider(
                 else -> request.openBuffers.firstOrNull { it.path.toAbsolutePath().normalize() == file }?.text
                     ?: runCatching { String(Files.readAllBytes(file), StandardCharsets.UTF_8) }.getOrNull()
             }
-            text?.substring(WorkspaceSearchOffsets.leadingBomLength(text))?.split('\n')
+            text?.run { substring(WorkspaceSearchOffsets.leadingBomLength(text)).split('\n') }
         }
     }
 
     companion object {
         const val ID = "text"
+
+        private val PHP_PROPERTY = Regex("""\b(?:public|private|protected|var|static|readonly)\b[^=;(]*\$$""")
 
         /**
          * False when the text next to a match continues the identifier, such as `$foo` for
@@ -158,19 +168,25 @@ class TextCodeNavigationProvider(
             if (next != null && isPart(next)) return false
             return when (language) {
                 CodeLanguage.RUBY -> {
-                    val sigil = previous == '@' || (previous == '$' && !symbol.startsWith('$'))
-                    val suffix = next != null && next in "?!" && after.getOrNull(1) != '=' && symbol.last() !in "?!"
-                    !sigil && !suffix
+                    val hasSigil = previous == '@' || (previous == '$' && !symbol.startsWith('$'))
+                    val hasSuffix = next != null && next in "?!" && after.getOrNull(1) != '=' && symbol.last() !in "?!"
+                    !hasSigil && !hasSuffix
                 }
 
                 // `$foo` is a variable and `foo` a function, except in property declarations.
                 CodeLanguage.PHP -> previous != '$' || symbol.startsWith('$') || PHP_PROPERTY.containsMatchIn(before)
 
-                else -> true
+                CodeLanguage.KOTLIN, CodeLanguage.JAVA, CodeLanguage.JAVASCRIPT, CodeLanguage.TYPESCRIPT, CodeLanguage.PYTHON,
+                CodeLanguage.GO, CodeLanguage.RUST, CodeLanguage.C, CodeLanguage.CPP, CodeLanguage.CSHARP, CodeLanguage.SWIFT,
+                CodeLanguage.SHELL, CodeLanguage.SQL, CodeLanguage.JSON, CodeLanguage.XML, CodeLanguage.HTML, CodeLanguage.SVG,
+                CodeLanguage.YAML, CodeLanguage.TOML, CodeLanguage.PROPERTIES, CodeLanguage.BATCH, CodeLanguage.SCALA,
+                CodeLanguage.GROOVY, CodeLanguage.GRADLE, CodeLanguage.DART, CodeLanguage.VUE, CodeLanguage.SVELTE,
+                CodeLanguage.ASTRO, CodeLanguage.CSS, CodeLanguage.MARKDOWN, CodeLanguage.RESTRUCTURED_TEXT,
+                CodeLanguage.PLAIN_TEXT, CodeLanguage.OBJECTIVE_C, CodeLanguage.FSHARP, CodeLanguage.VISUAL_BASIC,
+                CodeLanguage.RAZOR, CodeLanguage.ERB, null,
+                -> true
             }
         }
-
-        private val PHP_PROPERTY = Regex("""\b(?:public|private|protected|var|static|readonly)\b[^=;(]*\$$""")
 
         /**
          * Same-file candidates first, from the nearest line above the caret, then the lines below;
@@ -179,11 +195,11 @@ class TextCodeNavigationProvider(
         internal fun rankDefinitions(request: NavigationRequest, locations: List<CodeLocation>): List<CodeLocation> {
             val folder = request.file.parent
             return locations.sortedWith(
-                compareBy<CodeLocation> {
+                compareBy<CodeLocation> { location ->
                     when {
-                        it.file == request.file && it.match.line <= request.line -> 0
-                        it.file == request.file -> 1
-                        it.file.parent == folder -> 2
+                        location.file == request.file && location.match.line <= request.line -> 0
+                        location.file == request.file -> 1
+                        location.file.parent == folder -> 2
                         else -> 3
                     }
                 }.thenBy { if (it.file == request.file && it.match.line <= request.line) request.line - it.match.line else 0 }

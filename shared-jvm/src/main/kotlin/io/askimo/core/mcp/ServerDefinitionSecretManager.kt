@@ -45,7 +45,7 @@ object ServerDefinitionSecretManager {
 
         val protectedDefinition = when (definition.transportType) {
             TransportType.HTTP -> {
-                val originalHeaders = definition.httpConfig?.headersTemplate ?: emptyMap()
+                val originalHeaders = definition.httpConfig?.headersTemplate.orEmpty()
                 val protectedHeaders = mutableMapOf<String, String>()
 
                 originalHeaders.forEach { (key, value) ->
@@ -70,7 +70,7 @@ object ServerDefinitionSecretManager {
             }
 
             TransportType.STDIO -> {
-                val originalEnv = definition.stdioConfig?.envTemplate ?: emptyMap()
+                val originalEnv = definition.stdioConfig?.envTemplate.orEmpty()
                 val protectedEnv = mutableMapOf<String, String>()
 
                 originalEnv.forEach { (key, value) ->
@@ -106,7 +106,7 @@ object ServerDefinitionSecretManager {
      */
     fun resolveSecrets(definition: McpServerDefinition): McpServerDefinition = when (definition.transportType) {
         TransportType.HTTP -> {
-            val headers = definition.httpConfig?.headersTemplate ?: emptyMap()
+            val headers = definition.httpConfig?.headersTemplate.orEmpty()
             val resolvedHeaders = resolveMapValues(headers)
 
             definition.copy(
@@ -115,7 +115,7 @@ object ServerDefinitionSecretManager {
         }
 
         TransportType.STDIO -> {
-            val env = definition.stdioConfig?.envTemplate ?: emptyMap()
+            val env = definition.stdioConfig?.envTemplate.orEmpty()
             val resolvedEnv = resolveMapValues(env)
 
             definition.copy(
@@ -132,7 +132,7 @@ object ServerDefinitionSecretManager {
     private fun resolveMapValues(map: Map<String, String>): Map<String, String> = map.mapValues { (_, value) ->
         if (isSecretReference(value)) {
             val secretKey = extractSecretKey(value)
-            SecureKeyManager.retrieveSecretKey(secretKey) ?: ""
+            SecureKeyManager.retrieveSecretKey(secretKey).orEmpty()
         } else {
             value
         }
@@ -153,7 +153,7 @@ object ServerDefinitionSecretManager {
         if (definition != null) {
             when (definition.transportType) {
                 TransportType.HTTP -> {
-                    definition.httpConfig?.headersTemplate?.forEach { (key, value) ->
+                    definition.httpConfig?.headersTemplate.orEmpty().forEach { (_, value) ->
                         if (isSecretReference(value)) {
                             val secretKey = extractSecretKey(value)
                             SecureKeyManager.removeSecretKey(secretKey)
@@ -162,7 +162,7 @@ object ServerDefinitionSecretManager {
                 }
 
                 TransportType.STDIO -> {
-                    definition.stdioConfig?.envTemplate?.forEach { (key, value) ->
+                    definition.stdioConfig?.envTemplate.orEmpty().forEach { (_, value) ->
                         if (isSecretReference(value)) {
                             val secretKey = extractSecretKey(value)
                             SecureKeyManager.removeSecretKey(secretKey)

@@ -99,6 +99,6 @@ class AgentSlashPickerModelTest {
         name = name,
         description = description,
         source = source,
-        invocable = source != AgentSlashSource.AGENT_BUILTIN,
+        isInvocable = source != AgentSlashSource.AGENT_BUILTIN,
     )
 }

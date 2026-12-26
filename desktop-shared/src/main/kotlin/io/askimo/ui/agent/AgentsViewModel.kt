@@ -43,7 +43,7 @@ internal class AgentsViewModel(
 
     // One row per conversation — the latest turn represents the whole thread in the list;
     // selecting it reconstructs the full multi-turn conversation (see AgentRunViewModel.preload).
-    var runHistory by mutableStateOf(listOf<AgentRunRecord>())
+    var runHistory by mutableStateOf(emptyList<AgentRunRecord>())
         private set
 
     var pendingHistoryRecord by mutableStateOf<AgentRunRecord?>(null)
@@ -111,7 +111,7 @@ internal class AgentsViewModel(
             runHistory = all
                 .groupBy { it.conversationId }
                 .map { (_, turns) -> turns.maxBy { it.createdAt } }
-                .sortedWith(compareByDescending<AgentRunRecord> { it.pinned }.thenByDescending { it.createdAt })
+                .sortedWith(compareByDescending<AgentRunRecord> { it.isPinned }.thenByDescending { it.createdAt })
         }
     }
 
@@ -142,12 +142,12 @@ internal class AgentsViewModel(
     }
 
     fun togglePinHistoryRecord(record: AgentRunRecord) {
-        val pinned = !record.pinned
+        val isPinned = !record.isPinned
         runHistory = runHistory
-            .map { if (it.conversationId == record.conversationId) it.copy(pinned = pinned) else it }
-            .sortedWith(compareByDescending<AgentRunRecord> { it.pinned }.thenByDescending { it.createdAt })
+            .map { if (it.conversationId == record.conversationId) it.copy(isPinned = isPinned) else it }
+            .sortedWith(compareByDescending<AgentRunRecord> { it.isPinned }.thenByDescending { it.createdAt })
         scope.launch {
-            withContext(Dispatchers.IO) { historyRepo.setPinnedForConversation(record.conversationId, pinned) }
+            withContext(Dispatchers.IO) { historyRepo.setPinnedForConversation(record.conversationId, isPinned) }
             refreshHistory()
         }
     }

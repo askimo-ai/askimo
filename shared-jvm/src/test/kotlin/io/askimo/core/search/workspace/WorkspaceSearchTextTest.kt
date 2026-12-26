@@ -51,7 +51,7 @@ class WorkspaceSearchTextTest {
         val result = scanText("a a a a", WorkspaceSearchPatterns.compile("a", SearchMode.LITERAL, false, false), maxMatches = 3, timeoutNanos = null)
 
         assertEquals(3, result.matches.size)
-        assertTrue(result.overflow)
+        assertTrue(result.hasOverflow)
     }
 
     @Test
@@ -60,7 +60,7 @@ class WorkspaceSearchTextTest {
         val pattern = WorkspaceSearchPatterns.compile("(?:.*a){12}b", SearchMode.REGEX, true, false)
         val result = scanText("a".repeat(60), pattern, maxMatches = 10, timeoutNanos = 50_000_000)
 
-        assertTrue(result.timedOut)
+        assertTrue(result.hasTimedOut)
         assertTrue(result.matches.isEmpty())
     }
 

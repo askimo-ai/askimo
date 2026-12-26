@@ -21,11 +21,11 @@ data class KnowledgeSourceWatchToggledEvent(
     val containerId: String,
     val containerType: IndexingContainerType,
     val knowledgeSource: LocalFoldersKnowledgeSourceConfig,
-    val watchForChanges: Boolean,
+    val shouldWatchForChanges: Boolean,
     override val timestamp: Instant = Clock.System.now(),
     override val source: EventSource = EventSource.SYSTEM,
 ) : Event {
     override val type = EventType.INTERNAL
 
-    override fun getDetails(): String = "Watch toggle requested for $containerType $containerId, source: ${knowledgeSource.resourceIdentifier} -> $watchForChanges"
+    override fun getDetails(): String = "Watch toggle requested for $containerType $containerId, source: ${knowledgeSource.resourceIdentifier} -> $shouldWatchForChanges"
 }

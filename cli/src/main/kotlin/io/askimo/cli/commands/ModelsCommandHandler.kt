@@ -44,6 +44,7 @@ class ModelsCommandHandler(
         val models = try {
             (factory as ChatModelFactory<ProviderSettings>).availableModels(settings)
         } catch (e: Exception) {
+            log.debug("Failed to list models for '$instanceLabel'", e)
             log.display("❌ No models available for '$instanceLabel'")
             log.display("\n💡 ${factory.getNoModelsHelpText()}")
             return

@@ -29,27 +29,27 @@ internal data class TerminalTabState(
 )
 
 internal enum class TerminalPanelTool(val storageKey: String) {
-    Terminal("terminal"),
-    QuickRuns("quickRuns"),
+    TERMINAL("terminal"),
+    QUICK_RUNS("quickRuns"),
     ;
 
     companion object {
-        fun fromStorageKey(key: String?): TerminalPanelTool = entries.firstOrNull { it.storageKey == key } ?: Terminal
+        fun fromStorageKey(key: String?): TerminalPanelTool = entries.firstOrNull { it.storageKey == key } ?: TERMINAL
     }
 }
 
 internal data class WorkspaceTerminalState(
-    val panelOpen: Boolean = false,
+    val isPanelOpen: Boolean = false,
     val panelHeightDp: Int = DEFAULT_TERMINAL_PANEL_HEIGHT_DP,
     val tabs: List<TerminalTabState> = emptyList(),
     val selectedTabId: String? = null,
-    val tool: TerminalPanelTool = TerminalPanelTool.Terminal,
+    val tool: TerminalPanelTool = TerminalPanelTool.TERMINAL,
 )
 
 /** Directory used when neither the workspace root nor a saved tab directory is usable. */
 internal fun terminalFallbackDirectory(): File = AskimoHome.base().resolve("workspace").toFile().apply { mkdirs() }
 
-internal fun terminalDefaultDirectory(context: WorkspaceStateContext?): File = context?.root?.absoluteFile?.normalize()?.takeIf(File::isDirectory) ?: terminalFallbackDirectory()
+internal fun terminalDefaultDirectory(context: WorkspaceStateContext?): File = context?.root?.absoluteFile?.run { normalize().takeIf(File::isDirectory) } ?: terminalFallbackDirectory()
 
 /** Terminal panel visibility, height, and tabs of a workspace. Shells restart fresh on restore. */
 internal object TerminalStateSection : WorkspaceStateSection<WorkspaceTerminalState> {
@@ -59,7 +59,7 @@ internal object TerminalStateSection : WorkspaceStateSection<WorkspaceTerminalSt
     override fun default(context: WorkspaceStateContext) = WorkspaceTerminalState()
 
     override fun encode(value: WorkspaceTerminalState): String = buildJsonObject {
-        put("panelOpen", JsonPrimitive(value.panelOpen))
+        put("panelOpen", JsonPrimitive(value.isPanelOpen))
         put("panelHeightDp", JsonPrimitive(value.panelHeightDp))
         put(
             "tabs",
@@ -74,7 +74,7 @@ internal object TerminalStateSection : WorkspaceStateSection<WorkspaceTerminalSt
             ),
         )
         put("selectedTabId", value.selectedTabId?.let { JsonPrimitive(it) } ?: JsonNull)
-        if (value.tool != TerminalPanelTool.Terminal) put("tool", JsonPrimitive(value.tool.storageKey))
+        if (value.tool != TerminalPanelTool.TERMINAL) put("tool", JsonPrimitive(value.tool.storageKey))
     }.toString()
 
     override fun decode(stateJson: String, version: Int, context: WorkspaceStateContext): WorkspaceTerminalState {
@@ -88,7 +88,7 @@ internal object TerminalStateSection : WorkspaceStateSection<WorkspaceTerminalSt
             ?: tabs.firstOrNull()?.id
 
         return WorkspaceTerminalState(
-            panelOpen = (json["panelOpen"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            isPanelOpen = (json["panelOpen"] as? JsonPrimitive)?.booleanOrNull == true,
             panelHeightDp = ((json["panelHeightDp"] as? JsonPrimitive)?.intOrNull ?: DEFAULT_TERMINAL_PANEL_HEIGHT_DP)
                 .coerceIn(MIN_TERMINAL_PANEL_HEIGHT_DP, MAX_TERMINAL_PANEL_HEIGHT_DP),
             tabs = tabs,
@@ -100,8 +100,7 @@ internal object TerminalStateSection : WorkspaceStateSection<WorkspaceTerminalSt
     private fun decodeTab(json: JsonObject, defaultDirectory: File): TerminalTabState? {
         val id = json.string("id")?.takeIf(String::isNotBlank) ?: return null
         val directory = json.string("directory")
-            ?.let { File(it) }
-            ?.takeIf(File::isDirectory)
+            ?.let { File(it).takeIf(File::isDirectory) }
             ?: defaultDirectory
         return TerminalTabState(
             id = id,

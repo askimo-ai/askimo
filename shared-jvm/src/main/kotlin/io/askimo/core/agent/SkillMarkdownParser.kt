@@ -31,7 +31,7 @@ import java.nio.file.Path
  */
 object SkillMarkdownParser {
 
-    private val FRONTMATTER_DELIMITER = "---"
+    private const val FRONTMATTER_DELIMITER = "---"
 
     /**
      * Parses [rawContent] (full file text) into a [SkillDefinition].
@@ -53,8 +53,8 @@ object SkillMarkdownParser {
 
         return SkillDefinition(
             relativePath = relativePath,
-            name = meta["name"]?.trim()?.takeIf { it.isNotBlank() } ?: fileBaseName,
-            description = meta["description"]?.trim() ?: "",
+            name = meta["name"]?.run { trim().takeIf { it.isNotBlank() } } ?: fileBaseName,
+            description = meta["description"]?.trim().orEmpty(),
             visibility = SkillVisibility.fromString(meta["visibility"]),
             content = body.trim(),
             absolutePath = absolutePath,
@@ -96,10 +96,8 @@ object SkillMarkdownParser {
         return frontmatter.lines()
             .mapNotNull { line ->
                 val colonIndex = line.indexOf(':')
-                if (colonIndex <= 0) return@mapNotNull null
-                val key = line.substring(0, colonIndex).trim()
-                val value = line.substring(colonIndex + 1).trim()
-                if (key.isBlank()) null else key to value
+                val key = if (colonIndex > 0) line.substring(0, colonIndex).trim() else ""
+                if (key.isBlank()) null else key to line.substring(colonIndex + 1).trim()
             }
             .toMap()
     }

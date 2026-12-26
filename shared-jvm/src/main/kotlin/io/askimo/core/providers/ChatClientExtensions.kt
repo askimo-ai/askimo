@@ -22,11 +22,26 @@ import io.askimo.core.config.AppConfig
 import io.askimo.core.context.AppContext
 import io.askimo.core.context.ChatContext
 import io.askimo.core.exception.AskimoException
+import io.askimo.core.exception.AttachmentException
+import io.askimo.core.exception.AuthenticationException
 import io.askimo.core.exception.ContextLengthException
+import io.askimo.core.exception.EmbeddingModelNotConfiguredException
 import io.askimo.core.exception.ExceptionHandler
 import io.askimo.core.exception.ExceptionMapper
+import io.askimo.core.exception.InsufficientCreditsException
+import io.askimo.core.exception.InvalidRequestException
+import io.askimo.core.exception.LocalServerException
 import io.askimo.core.exception.MalformedToolCallException
+import io.askimo.core.exception.MaxToolCallingRoundTripsExceededException
+import io.askimo.core.exception.ModelNotFoundChatException
+import io.askimo.core.exception.MultimodalNotSupportedException
+import io.askimo.core.exception.NetworkException
+import io.askimo.core.exception.ProviderNotConfiguredException
+import io.askimo.core.exception.RateLimitException
+import io.askimo.core.exception.RemoteServerException
 import io.askimo.core.exception.RetryPolicy
+import io.askimo.core.exception.SystemException
+import io.askimo.core.exception.TimeoutException
 import io.askimo.core.exception.ToolExecutionException
 import io.askimo.core.exception.UnsupportedSamplingException
 import io.askimo.core.i18n.LocalizationManager
@@ -77,7 +92,7 @@ private fun Throwable.causeChainContains(needle: String): Boolean {
  * Result of classifying a streaming error.
  * @see classifyStreamingError
  */
-internal sealed class StreamingErrorResult {
+internal sealed interface StreamingErrorResult {
     /**
      * Retry silently — no message shown to the user.
      *
@@ -85,10 +100,10 @@ internal sealed class StreamingErrorResult {
      * side effect (shrink context cache, disable sampling, etc.) without re-deriving
      * the classification itself via a second round of string-matching.
      */
-    data class Retryable(val exception: AskimoException) : StreamingErrorResult()
+    data class Retryable(val exception: AskimoException) : StreamingErrorResult
 
     /** Stop retrying — show [message] in the chat and mark the response as failed. */
-    data class Terminal(val message: String) : StreamingErrorResult()
+    data class Terminal(val message: String) : StreamingErrorResult
 }
 
 /**
@@ -110,7 +125,7 @@ internal sealed class StreamingErrorResult {
  * @param timeoutMs Timeout for waiting on the completion future
  */
 private fun notifyToolFinishedAndAwaitIfPossible(
-    onToolFinished: ((String, String, String?, String?, Boolean) -> Unit)?,
+    onToolFinished: (String, String, String?, String?, Boolean) -> Unit,
     onToolFinishedAwaitable: ((String, String, String?, String?, Boolean) -> CompletableFuture<Unit>?)?,
     id: String,
     toolName: String,
@@ -123,7 +138,7 @@ private fun notifyToolFinishedAndAwaitIfPossible(
         if (onToolFinishedAwaitable != null) {
             onToolFinishedAwaitable.invoke(id, toolName, arguments, result, hasFailed)?.get(timeoutMs, TimeUnit.MILLISECONDS)
         } else {
-            onToolFinished?.invoke(id, toolName, arguments, result, hasFailed)
+            onToolFinished.invoke(id, toolName, arguments, result, hasFailed)
         }
     } catch (e: Exception) {
         log.warn("Tool completion callback failed or timed out for $toolName", e)
@@ -195,13 +210,48 @@ internal fun classifyStreamingError(
  *   - Stage 1 (Pre-request): Detect user intent to attach relevant tools
  *   - Stage 2 (Post-response): Detect follow-up opportunities from AI response
  *
+ * @param projectId Optional project id stored in [ChatContext] on the calling thread so tool
+ * resolution (`ToolProviderImpl.provideTools()`) is scoped to that project.
  * @param userContents the contents sent by user
+ * @param enabledServerIds IDs of the MCP servers enabled for this session, stored in [ChatContext]
+ * for tool resolution.
  * @param onToken Optional callback function that is invoked for each token received from the model
  * @param onFollowUpSuggestion Optional callback for follow-up suggestions based on AI response
+ * @param onTokenUsage Optional callback invoked when the response completes, with the input, output
+ * and total token counts and the stream duration in milliseconds.
+ * @param onToolStarted Called before each tool executes, with its invocation id, tool name and arguments.
+ * `id` is [ToolExecutionRequest.id] — the model's unique id for this specific invocation, not
+ * just `toolName`. Needed because the model can call the same tool twice with identical
+ * arguments in one parallel batch, which `toolName`+arguments alone can't disambiguate.
+ * @param onToolFinished Called after each tool executes, with its invocation id, tool name, arguments,
+ * result and whether it failed.
+ * @param onThinkingToken Optional callback invoked for each reasoning/thinking token streamed by the model.
+ * @param resolvedTools Resolved [ToolConfig] list for the current session.
+ * Used to look up each tool's [io.askimo.core.intent.ToolApprovalPolicy] before execution.
+ * When empty, no approval checks are performed and all tools run automatically.
+ * @param onToolApprovalRequired Called in `beforeToolExecution` when the resolved approval policy for a tool is
+ * [ToolApprovalPolicy.REQUIRE_APPROVAL] (either explicitly set or implied by the tool's
+ * [io.askimo.core.intent.ToolCategory.defaultApprovalPolicy]).
+ * The callback **must** eventually invoke either `approve` or `deny` — failing to do so
+ * will stall the streaming thread until [toolApprovalTimeoutMs] elapses.
+ * Invoke `approve` to let the tool proceed; invoke `deny` to cancel the tool call (surfaces as a
+ * [ToolExecutionException]).
+ * @param onToolApprovalTimedOut Called when the approval wait in [onToolApprovalRequired] times out (neither `approve`
+ * nor `deny` was invoked). Lets the caller clear pending-approval UI state that its own
+ * `approve`/`deny` closures never got to run — e.g. `SessionManager.StreamingThread.clearApproval()`
+ * — otherwise an approval banner stays visible forever.
+ * @param toolApprovalTimeoutMs How long to wait for [onToolApprovalRequired] to invoke `approve`/`deny` before treating
+ * the request as timed out. Defaults to [io.askimo.core.config.ModelsConfig.toolApprovalTimeoutMs];
+ * overridable here mainly so tests can inject a much smaller value instead of waiting out
+ * the real (120s) default.
+ * @param chatMemory Session [ChatMemory]. On tool-approval denial/timeout, used to append a synthetic
+ * [ToolExecutionResultMessage] before throwing — otherwise the already-persisted `tool_use`
+ * is left without a matching `tool_result`, which Anthropic's API rejects on the next turn.
  * @param onToolFinishedAwaitable Awaitable variant of [onToolFinished], used instead of it on the
  * approval-timeout/denial paths: its [CompletableFuture] is awaited (bounded by [toolApprovalTimeoutMs])
  * before throwing, so callers like `SessionManager` can finish state updates (e.g. `markToolDone`)
  * before the tool is read as still RUNNING elsewhere.
+ * @param isCancelled Checked during the blocking wait and callbacks so Stop cancels the HTTP stream.
  * @return The complete response from the language model as a string
  */
 fun ChatClient.sendStreamingMessageWithCallback(
@@ -211,54 +261,15 @@ fun ChatClient.sendStreamingMessageWithCallback(
     onToken: (String) -> Unit = {},
     onFollowUpSuggestion: ((FollowUpSuggestion) -> Unit)? = null,
     onTokenUsage: ((inputTokens: Int, outputTokens: Int, totalTokens: Int, durationMs: Long) -> Unit)? = null,
-    /**
-     * `id` is [ToolExecutionRequest.id] — the model's unique id for this specific invocation, not
-     * just `toolName`. Needed because the model can call the same tool twice with identical
-     * arguments in one parallel batch, which `toolName`+arguments alone can't disambiguate.
-     */
     onToolStarted: ((id: String, toolName: String, arguments: String?) -> Unit)? = null,
     onToolFinished: ((id: String, toolName: String, arguments: String?, result: String?, hasFailed: Boolean) -> Unit)? = null,
     onThinkingToken: ((String) -> Unit)? = null,
-    /**
-     * Resolved [ToolConfig] list for the current session.
-     * Used to look up each tool's [io.askimo.core.intent.ToolApprovalPolicy] before execution.
-     * When empty, no approval checks are performed and all tools run automatically.
-     */
     resolvedTools: List<ToolConfig> = emptyList(),
-    /**
-     * Called in `beforeToolExecution` when the resolved approval policy for a tool is
-     * [ToolApprovalPolicy.REQUIRE_APPROVAL] (either explicitly set or implied by the tool's
-     * [io.askimo.core.intent.ToolCategory.defaultApprovalPolicy]).
-     *
-     * The callback **must** eventually invoke either `approve` or `deny` — failing to do so
-     * will stall the streaming thread until [toolApprovalTimeoutMs] elapses.
-     *
-     * - Invoke `approve` to let the tool proceed.
-     * - Invoke `deny` to cancel the tool call (surfaces as a [ToolExecutionException]).
-     */
     onToolApprovalRequired: ((toolName: String, arguments: String?, approve: () -> Unit, deny: () -> Unit) -> Unit)? = null,
-    /**
-     * Called when the approval wait in [onToolApprovalRequired] times out (neither `approve`
-     * nor `deny` was invoked). Lets the caller clear pending-approval UI state that its own
-     * `approve`/`deny` closures never got to run — e.g. `SessionManager.StreamingThread.clearApproval()`
-     * — otherwise an approval banner stays visible forever.
-     */
     onToolApprovalTimedOut: (() -> Unit)? = null,
-    /**
-     * How long to wait for [onToolApprovalRequired] to invoke `approve`/`deny` before treating
-     * the request as timed out. Defaults to [io.askimo.core.config.ModelsConfig.toolApprovalTimeoutMs];
-     * overridable here mainly so tests can inject a much smaller value instead of waiting out
-     * the real (120s) default.
-     */
     toolApprovalTimeoutMs: Long = AppConfig.models.toolApprovalTimeoutMs,
-    /**
-     * Session [ChatMemory]. On tool-approval denial/timeout, used to append a synthetic
-     * [ToolExecutionResultMessage] before throwing — otherwise the already-persisted `tool_use`
-     * is left without a matching `tool_result`, which Anthropic's API rejects on the next turn.
-     */
     chatMemory: ChatMemory? = null,
     onToolFinishedAwaitable: ((id: String, toolName: String, arguments: String?, result: String?, hasFailed: Boolean) -> CompletableFuture<Unit>?)? = null,
-    /** Checked during the blocking wait and callbacks so Stop cancels the HTTP stream. */
     isCancelled: () -> Boolean = { false },
 ): String {
     val log = logger<ChatClient>()
@@ -292,7 +303,7 @@ fun ChatClient.sendStreamingMessageWithCallback(
                     cancellation.check()
                     val sb = StringBuilder()
                     val done = CountDownLatch(1)
-                    var errorOccurred = false
+                    var hasErrorOccurred = false
                     // Non-null when the error is terminal: holds the rendered message already
                     // sent to the UI via onToken. Causes ConfigurationErrorException after done.await().
                     var terminalErrorMessage: String? = null
@@ -315,22 +326,24 @@ fun ChatClient.sendStreamingMessageWithCallback(
 
                     sendMessageStreaming(userContents)
                         .onPartialResponseWithContext { partial, context ->
-                            if (!cancellation.register(context.streamingHandle())) return@onPartialResponseWithContext
-                            val chunk = partial.text()
-                            sb.append(chunk)
-                            try {
-                                onToken(chunk)
-                            } catch (e: Exception) {
-                                log.warn("onToken callback threw", e)
+                            if (cancellation.register(context.streamingHandle())) {
+                                val chunk = partial.text()
+                                sb.append(chunk)
+                                try {
+                                    onToken(chunk)
+                                } catch (e: Exception) {
+                                    log.warn("onToken callback threw", e)
+                                }
                             }
                         }.onPartialThinkingWithContext { thinking, context ->
-                            if (!cancellation.register(context.streamingHandle())) return@onPartialThinkingWithContext
-                            val text = thinking.text()
-                            if (!text.isNullOrEmpty()) {
-                                try {
-                                    onThinkingToken?.invoke(text)
-                                } catch (e: Exception) {
-                                    log.warn("onThinkingToken callback threw", e)
+                            if (cancellation.register(context.streamingHandle())) {
+                                val text = thinking.text()
+                                if (!text.isNullOrEmpty()) {
+                                    try {
+                                        onThinkingToken?.invoke(text)
+                                    } catch (e: Exception) {
+                                        log.warn("onThinkingToken callback threw", e)
+                                    }
                                 }
                             }
                         }
@@ -424,13 +437,13 @@ fun ChatClient.sendStreamingMessageWithCallback(
 
                                 if (toolConfig?.requiresApproval() == true) {
                                     val latch = CountDownLatch(1)
-                                    var approved = false
+                                    var wasApproved = false
                                     try {
                                         onToolApprovalRequired.invoke(
                                             toolName,
                                             arguments,
                                             {
-                                                approved = true
+                                                wasApproved = true
                                                 latch.countDown()
                                             },
                                             { latch.countDown() },
@@ -462,11 +475,11 @@ fun ChatClient.sendStreamingMessageWithCallback(
                                             log.warn("onToolApprovalTimedOut callback threw", e)
                                         }
                                         terminatedRequests.forEach { req ->
-                                            notifyToolFinishedAndAwaitIfPossible(onToolFinished, onToolFinishedAwaitable, req.id(), req.name(), req.arguments(), msg, true, toolApprovalTimeoutMs)
+                                            notifyToolFinishedAndAwaitIfPossible(onToolFinished ?: { _, _, _, _, _ -> }, onToolFinishedAwaitable, req.id(), req.name(), req.arguments(), msg, true, toolApprovalTimeoutMs)
                                         }
                                         throw ToolExecutionException(toolName = toolName, errorDetails = msg)
                                     }
-                                    if (!approved) {
+                                    if (!wasApproved) {
                                         val msg = LocalizationManager.getString("chat.tool.approval.denied", toolName)
                                         // Same reasoning as the timeout branch above.
                                         val terminatedRequests = (pendingToolRequests.values + before.request()).distinctBy { it.id() }
@@ -475,7 +488,7 @@ fun ChatClient.sendStreamingMessageWithCallback(
                                         }
                                         pendingToolRequests.clear()
                                         terminatedRequests.forEach { req ->
-                                            notifyToolFinishedAndAwaitIfPossible(onToolFinished, onToolFinishedAwaitable, req.id(), req.name(), req.arguments(), msg, true, toolApprovalTimeoutMs)
+                                            notifyToolFinishedAndAwaitIfPossible(onToolFinished ?: { _, _, _, _, _ -> }, onToolFinishedAwaitable, req.id(), req.name(), req.arguments(), msg, true, toolApprovalTimeoutMs)
                                         }
                                         throw ToolExecutionException(toolName = toolName, errorDetails = msg)
                                     }
@@ -496,62 +509,78 @@ fun ChatClient.sendStreamingMessageWithCallback(
                         .onError { e ->
                             if (isCancelled()) {
                                 done.countDown()
-                                return@onError
-                            }
-                            errorOccurred = true
-                            capturedError = e
-
-                            val result = classifyStreamingError(e, provider, model, providerDisplayName)
-                            // Only apply the retry side effect (and actually retry) if there's
-                            // budget left — otherwise mutating the cache / disabling sampling
-                            // buys nothing since the outer catch won't loop again anyway, and
-                            // the user would be left without any terminal message on this attempt.
-                            val retriesRemain = contextRetryCount < maxContextRetries
-
-                            if (result is StreamingErrorResult.Retryable && retriesRemain) {
-                                // Apply the side effect specific to this retryable
-                                // classification, then countDown so the outer catch can loop.
-                                when (result.exception) {
-                                    is ContextLengthException -> {
-                                        val modelKey = ModelCapabilitiesCache.modelKey(provider, model)
-                                        val currentSize = ModelCapabilitiesCache.get(modelKey).contextSize
-                                        val newSize = ModelCapabilitiesCache.reduceContextSize(modelKey, currentSize)
-                                        log.warn("Context length exceeded for $modelKey (attempt $contextRetryCount/${maxContextRetries + 1}). Reducing context size: $currentSize → $newSize tokens. Retrying immediately...")
-                                    }
-
-                                    is UnsupportedSamplingException -> {
-                                        log.warn("Unsupported sampling parameters detected. Falling back to non-sampling settings.")
-                                        ModelCapabilitiesCache.setSamplingSupport(provider, model, false)
-                                    }
-
-                                    is MalformedToolCallException ->
-                                        log.warn("Model streamed a malformed tool call (${e.message}) — retrying immediately without penalty.")
-
-                                    else ->
-                                        log.warn("Retrying after ${result.exception::class.simpleName}: ${e.message}")
-                                }
-                                done.countDown()
                             } else {
-                                // Either genuinely Terminal, or Retryable but out of retry budget —
-                                // render a proper terminal message either way so the caller/user
-                                // sees feedback instead of a silent countDown followed by a bare
-                                // IllegalStateException further down.
-                                val message = when (result) {
-                                    is StreamingErrorResult.Terminal -> result.message
+                                hasErrorOccurred = true
+                                capturedError = e
 
-                                    is StreamingErrorResult.Retryable -> {
-                                        log.warn("Retry budget exhausted for ${result.exception::class.simpleName} (attempt $contextRetryCount/${maxContextRetries + 1}) — treating as terminal.")
-                                        ExceptionHandler.handle(result.exception)
+                                val result = classifyStreamingError(e, provider, model, providerDisplayName)
+                                // Only apply the retry side effect (and actually retry) if there's
+                                // budget left — otherwise mutating the cache / disabling sampling
+                                // buys nothing since the outer catch won't loop again anyway, and
+                                // the user would be left without any terminal message on this attempt.
+                                val hasRetriesRemaining = contextRetryCount < maxContextRetries
+
+                                if (result is StreamingErrorResult.Retryable && hasRetriesRemaining) {
+                                    // Apply the side effect specific to this retryable
+                                    // classification, then countDown so the outer catch can loop.
+                                    when (result.exception) {
+                                        is ContextLengthException -> {
+                                            val modelKey = ModelCapabilitiesCache.modelKey(provider, model)
+                                            val currentSize = ModelCapabilitiesCache.get(modelKey).contextSize
+                                            val newSize = ModelCapabilitiesCache.reduceContextSize(modelKey, currentSize)
+                                            log.warn("Context length exceeded for $modelKey (attempt $contextRetryCount/${maxContextRetries + 1}). Reducing context size: $currentSize → $newSize tokens. Retrying immediately...")
+                                        }
+
+                                        is UnsupportedSamplingException -> {
+                                            log.warn("Unsupported sampling parameters detected. Falling back to non-sampling settings.")
+                                            ModelCapabilitiesCache.setSamplingSupport(provider, model, false)
+                                        }
+
+                                        is MalformedToolCallException ->
+                                            log.warn("Model streamed a malformed tool call (${e.message ?: e.javaClass.simpleName}) — retrying immediately without penalty.")
+
+                                        is NetworkException,
+                                        is AuthenticationException,
+                                        is RateLimitException,
+                                        is TimeoutException,
+                                        is InvalidRequestException,
+                                        is MultimodalNotSupportedException,
+                                        is ToolExecutionException,
+                                        is InsufficientCreditsException,
+                                        is LocalServerException,
+                                        is AttachmentException,
+                                        is RemoteServerException,
+                                        is ModelNotFoundChatException,
+                                        is MaxToolCallingRoundTripsExceededException,
+                                        is ProviderNotConfiguredException,
+                                        is EmbeddingModelNotConfiguredException,
+                                        is SystemException,
+                                        ->
+                                            log.warn("Retrying after ${result.exception.javaClass.simpleName}: ${e.message ?: e.javaClass.simpleName}")
                                     }
+                                    done.countDown()
+                                } else {
+                                    // Either genuinely Terminal, or Retryable but out of retry budget —
+                                    // render a proper terminal message either way so the caller/user
+                                    // sees feedback instead of a silent countDown followed by a bare
+                                    // IllegalStateException further down.
+                                    val message = when (result) {
+                                        is StreamingErrorResult.Terminal -> result.message
+
+                                        is StreamingErrorResult.Retryable -> {
+                                            log.warn("Retry budget exhausted for ${result.exception.javaClass.simpleName} (attempt $contextRetryCount/${maxContextRetries + 1}) — treating as terminal.")
+                                            ExceptionHandler.handle(result.exception)
+                                        }
+                                    }
+                                    terminalErrorMessage = message
+                                    sb.append(message)
+                                    try {
+                                        onToken(message)
+                                    } catch (e2: Exception) {
+                                        log.warn("onToken callback threw", e2)
+                                    }
+                                    done.countDown()
                                 }
-                                terminalErrorMessage = message
-                                sb.append(message)
-                                try {
-                                    onToken(message)
-                                } catch (e2: Exception) {
-                                    log.warn("onToken callback threw", e2)
-                                }
-                                done.countDown()
                             }
                         }.start()
 
@@ -563,7 +592,7 @@ fun ChatClient.sendStreamingMessageWithCallback(
                         throw ConfigurationErrorException(result, cause = capturedError)
                     }
 
-                    if (errorOccurred) {
+                    if (hasErrorOccurred) {
                         val errorDetails = capturedError?.message ?: "Unknown streaming error"
                         throw IllegalStateException("Streaming error occurred: $errorDetails", capturedError)
                     }
@@ -588,10 +617,10 @@ fun ChatClient.sendStreamingMessageWithCallback(
 
                     result
                 }
-            } catch (e: Exception) {
+            } catch (e: ConfigurationErrorException) {
                 // ConfigurationErrorException is always terminal — never retry regardless of message content
-                if (e is ConfigurationErrorException) throw e
-
+                throw e
+            } catch (e: Exception) {
                 // Same classification the streaming path uses (ExceptionMapper is the single
                 // source of truth for retry policy) — covers the case where an error is thrown
                 // synchronously (not via onError) or wrapped as IllegalStateException above.
@@ -626,6 +655,7 @@ fun ChatClient.sendStreamingMessageWithCallback(
  * - Arrays that should be strings (joins with comma-space)
  * - Strings that should be arrays (splits by comma)
  *
+ * @param T The type to decode the cleaned-up JSON into
  * @param rawResponse The raw JSON string from the model
  * @param arrayKeys Keys whose values must be JSON arrays (converts comma-string → array)
  * @param stringKeys Keys whose values must be strings (converts array → comma-string)
@@ -657,14 +687,17 @@ private fun collapseKeyFactPairs(jsonText: String): String = runCatching {
     val root = lenientJson.parseToJsonElement(jsonText) as? JsonObject ?: return jsonText
     val pairs = root["keyFacts"] as? JsonArray ?: return jsonText
 
-    val facts = pairs.mapNotNull { entry ->
-        val obj = entry as? JsonObject ?: return@mapNotNull null
-        val name = (obj["name"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        name to (obj["value"] ?: JsonPrimitive(""))
-    }
+    val facts = pairs.mapNotNull(::keyFactPair)
 
     JsonObject(root + ("keyFacts" to JsonObject(facts.toMap()))).toString()
 }.getOrDefault(jsonText)
+
+/** A `{ "name": ..., "value": ... }` key-fact entry as a name/value pair, or null if it has no usable name. */
+private fun keyFactPair(entry: JsonElement): Pair<String, JsonElement>? {
+    val obj = entry as? JsonObject ?: return null
+    val name = (obj["name"] as? JsonPrimitive)?.run { content.takeIf { it.isNotBlank() } } ?: return null
+    return name to (obj["value"] ?: JsonPrimitive(""))
+}
 
 /**
  * Generates a structured summary of a conversation using LangChain4j's native
@@ -762,6 +795,7 @@ private fun Throwable.summarizeForLog(): String = (message ?: this::class.simple
  * Build the system prompt for conversation summarization.
  * Emphasizes quality, specificity, and actionable facts.
  *
+ * @param conversationText The conversation transcript to summarize, embedded in the prompt.
  * @param keyFactsAsPairs when true, describes `keyFacts` as a list of name/value objects to
  *   match the native JSON schema; otherwise as a plain object for the prompt-only fallback.
  */
@@ -927,27 +961,27 @@ internal fun repairTruncatedJson(jsonText: String): String {
     if (text.isParsableJson()) return text
 
     class Frame(val close: Char, val isObject: Boolean) {
-        var awaitingValue = false
+        var isAwaitingValue = false
     }
 
     val stack = ArrayDeque<Frame>()
     var safeCut = 0
     var safeClosers = ""
-    var inString = false
-    var escaped = false
-    var inLiteral = false
+    var isInString = false
+    var isEscaped = false
+    var isInLiteral = false
 
     fun closers() = stack.reversed().joinToString("") { it.close.toString() }
 
     // A value is "complete" only when it is not a pending object key waiting for its value.
     fun markComplete(end: Int) {
         val top = stack.lastOrNull()
-        val complete = if (top != null && top.isObject) {
-            top.awaitingValue.also { top.awaitingValue = false }
+        val isComplete = if (top != null && top.isObject) {
+            top.isAwaitingValue.also { top.isAwaitingValue = false }
         } else {
             true
         }
-        if (complete) {
+        if (isComplete) {
             safeCut = end
             safeClosers = closers()
         }
@@ -956,27 +990,27 @@ internal fun repairTruncatedJson(jsonText: String): String {
     for (i in text.indices) {
         val c = text[i]
 
-        if (inString) {
+        if (isInString) {
             when {
-                escaped -> escaped = false
+                isEscaped -> isEscaped = false
 
-                c == '\\' -> escaped = true
+                c == '\\' -> isEscaped = true
 
                 c == '"' -> {
-                    inString = false
+                    isInString = false
                     markComplete(i + 1)
                 }
             }
             continue
         }
 
-        if (inLiteral && (c.isWhitespace() || c == ',' || c == '}' || c == ']')) {
-            inLiteral = false
+        if (isInLiteral && (c.isWhitespace() || c == ',' || c == '}' || c == ']')) {
+            isInLiteral = false
             markComplete(i)
         }
 
         when (c) {
-            '"' -> inString = true
+            '"' -> isInString = true
 
             '{', '[' -> {
                 stack.addLast(Frame(if (c == '{') '}' else ']', c == '{'))
@@ -989,11 +1023,11 @@ internal fun repairTruncatedJson(jsonText: String): String {
                 markComplete(i + 1)
             }
 
-            ':' -> stack.lastOrNull()?.awaitingValue = true
+            ':' -> stack.lastOrNull()?.isAwaitingValue = true
 
             ',' -> Unit
 
-            else -> if (!c.isWhitespace()) inLiteral = true
+            else -> if (!c.isWhitespace()) isInLiteral = true
         }
     }
 
@@ -1049,7 +1083,7 @@ internal fun normalizeJsonFieldTypes(
                     JsonArray(parts.map { JsonPrimitive(it) })
                 }
 
-                else -> value
+                is JsonObject -> value
             }
 
             key in stringKeys || value is JsonArray -> when (value) {
@@ -1057,7 +1091,7 @@ internal fun normalizeJsonFieldTypes(
                     value.jsonArray.mapNotNull { (it as? JsonPrimitive)?.content }.joinToString(", "),
                 )
 
-                else -> value
+                is JsonObject, is JsonPrimitive -> value
             }
 
             // Recurse into nested objects so e.g. keyFacts values are also normalized

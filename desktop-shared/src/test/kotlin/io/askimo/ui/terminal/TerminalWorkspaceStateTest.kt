@@ -25,14 +25,14 @@ class TerminalWorkspaceStateTest {
         val root = Files.createDirectories(tempDir.resolve("workspace")).toFile()
         val nested = Files.createDirectories(tempDir.resolve("workspace/app")).toFile()
         val state = WorkspaceTerminalState(
-            panelOpen = true,
+            isPanelOpen = true,
             panelHeightDp = 420,
             tabs = listOf(
                 TerminalTabState("one", "Terminal 1", root.absolutePath),
                 TerminalTabState("two", "Build", nested.absolutePath),
             ),
             selectedTabId = "two",
-            tool = TerminalPanelTool.QuickRuns,
+            tool = TerminalPanelTool.QUICK_RUNS,
         )
 
         val restored = TerminalStateSection.decode(
@@ -65,8 +65,8 @@ class TerminalWorkspaceStateTest {
         assertEquals(listOf(TerminalTabState("kept", "Terminal", root.absolutePath)), restored.tabs)
         assertEquals("kept", restored.selectedTabId)
         assertEquals(MAX_TERMINAL_PANEL_HEIGHT_DP, restored.panelHeightDp)
-        assertTrue(restored.panelOpen)
-        assertEquals(TerminalPanelTool.Terminal, restored.tool)
+        assertTrue(restored.isPanelOpen)
+        assertEquals(TerminalPanelTool.TERMINAL, restored.tool)
     }
 
     @Test
@@ -86,7 +86,7 @@ class TerminalWorkspaceStateTest {
             panel.ensureTab()
             panel.addTab(rootA, "Build")
             panel.updateHeight(420.dp)
-            panel.selectTool(TerminalPanelTool.QuickRuns)
+            panel.selectTool(TerminalPanelTool.QUICK_RUNS)
 
             panel.bind(contextB, store.get(TerminalStateSection, contextB))
             assertFalse(panel.isOpen)
@@ -100,7 +100,7 @@ class TerminalWorkspaceStateTest {
             assertEquals(listOf(rootA.absolutePath, rootA.absolutePath), panel.tabs.map { it.directory })
             assertEquals("Build", panel.selectedTab?.title)
             assertEquals(420.dp, panel.panelHeight)
-            assertEquals(TerminalPanelTool.QuickRuns, panel.selectedTool)
+            assertEquals(TerminalPanelTool.QUICK_RUNS, panel.selectedTool)
         } finally {
             databaseManager.close()
         }

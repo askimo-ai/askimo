@@ -55,18 +55,6 @@ import kotlinx.coroutines.withContext
 import java.awt.Desktop
 import java.net.URI
 
-/** Pre-defined feedback categories shown in [feedbackPromptDialog]. */
-enum class FeedbackReason(val emoji: String, val i18nKey: String) {
-    INACCURATE("😕", "feedback.reason.inaccurate"),
-    SLOW("🐌", "feedback.reason.slow"),
-    MISSING_FEATURE("🧩", "feedback.reason.missing.feature"),
-    BROKEN("🐛", "feedback.reason.broken"),
-    HARD_TO_USE("😵", "feedback.reason.hard.to.use"),
-    INTEGRATION("🔌", "feedback.reason.integration"),
-    PRIVACY("🔒", "feedback.reason.privacy"),
-    OTHER("🤔", "feedback.reason.other"),
-}
-
 /**
  * Reasons that tend to be "how do I…" / "does Askimo support…" questions rather than
  * Askimo-specific bugs — these get a faster, more useful answer from the community forum
@@ -193,6 +181,18 @@ private fun sentimentButton(
     }
 }
 
+/** Pre-defined feedback categories shown in [feedbackPromptDialog]. */
+enum class FeedbackReason(val emoji: String, val i18nKey: String) {
+    INACCURATE("😕", "feedback.reason.inaccurate"),
+    SLOW("🐌", "feedback.reason.slow"),
+    MISSING_FEATURE("🧩", "feedback.reason.missing.feature"),
+    BROKEN("🐛", "feedback.reason.broken"),
+    HARD_TO_USE("😵", "feedback.reason.hard.to.use"),
+    INTEGRATION("🔌", "feedback.reason.integration"),
+    PRIVACY("🔒", "feedback.reason.privacy"),
+    OTHER("🤔", "feedback.reason.other"),
+}
+
 /**
  * Inline feedback dialog shown after neutral/unhappy sentiment, or opened directly from the Help menu.
  *
@@ -220,8 +220,8 @@ fun feedbackPromptDialog(
     var selectedReasons by remember { mutableStateOf(emptySet<FeedbackReason>()) }
     var comment by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
-    var submitted by remember { mutableStateOf(false) }
-    var showReminder by remember { mutableStateOf(false) }
+    var wasSubmitted by remember { mutableStateOf(false) }
+    var isReminderVisible by remember { mutableStateOf(false) }
 
     AppComponents.scaffoldDialog(
         onDismissRequest = {},
@@ -234,7 +234,7 @@ fun feedbackPromptDialog(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             when {
-                submitted -> {
+                wasSubmitted -> {
                     // ── Thank-you screen ───────────────────────────────────
                     Text(text = "🙏", style = AppTextStyles.emptyStateEmoji)
                     Column(
@@ -269,7 +269,7 @@ fun feedbackPromptDialog(
                     }
                 }
 
-                showReminder -> {
+                isReminderVisible -> {
                     // ── Skip reminder screen ───────────────────────────────
                     Text(text = "💡", style = AppTextStyles.emptyStateEmoji)
                     Column(
@@ -441,7 +441,7 @@ fun feedbackPromptDialog(
                                     AnalyticsEvent.USER_FEEDBACK_SKIPPED,
                                     mapOf("sentiment" to (pathSentiment ?: "menu")),
                                 )
-                                if (showReminderOnSkip) showReminder = true else onSnooze()
+                                if (showReminderOnSkip) isReminderVisible = true else onSnooze()
                             },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         ) {
@@ -459,7 +459,7 @@ fun feedbackPromptDialog(
                                     }
                                 }
                                 onSubmit(selectedReasons, comment.trim(), email.trim())
-                                submitted = true
+                                wasSubmitted = true
                             },
 
                             enabled = if (isNeutralPath) {
@@ -571,6 +571,8 @@ private fun feedbackReasonChip(
  *                        screen — before the optional reminder screen is shown. Track the skip
  *                        and persist any snooze state here so it isn't lost if the user never
  *                        clicks through the reminder's "Got it" button.
+ * @param showReminderOnMaybeLater Whether "Maybe later" shows the reminder screen; when false it
+ *                        calls [onDismiss] right away.
  */
 @Composable
 fun starPromptDialog(
@@ -581,8 +583,8 @@ fun starPromptDialog(
     showReminderOnMaybeLater: Boolean = true,
 ) {
     var starCount by remember { mutableStateOf<Int?>(null) }
-    var thanked by remember { mutableStateOf(false) }
-    var showReminder by remember { mutableStateOf(false) }
+    var wasThanked by remember { mutableStateOf(false) }
+    var isReminderVisible by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -599,7 +601,7 @@ fun starPromptDialog(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(Spacing.large),
         ) {
-            if (thanked) {
+            if (wasThanked) {
                 // ── Thank-you screen ───────────────────────────────────
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -623,7 +625,7 @@ fun starPromptDialog(
                         Text(text = stringResource("star.prompt.thanks.done"), style = AppTextStyles.caption)
                     }
                 }
-            } else if (showReminder) {
+            } else if (isReminderVisible) {
                 // ── Maybe-later reminder screen ────────────────────────
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -680,12 +682,12 @@ fun starPromptDialog(
                         description = stringResource("star.prompt.star.description"),
                         onClick = {
                             onStar()
-                            thanked = true
+                            wasThanked = true
                         },
                         modifier = Modifier.weight(1f),
                     )
                     shareActionCard(
-                        onShared = { thanked = true },
+                        onShared = { wasThanked = true },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -704,7 +706,7 @@ fun starPromptDialog(
                     TextButton(
                         onClick = {
                             onMaybeLater()
-                            if (showReminderOnMaybeLater) showReminder = true else onDismiss()
+                            if (showReminderOnMaybeLater) isReminderVisible = true else onDismiss()
                         },
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                     ) {
@@ -739,6 +741,8 @@ fun starPromptDialog(
  *                  screen — before the optional reminder screen is shown. Track the skip and
  *                  persist any snooze state here so it isn't lost if the user never clicks
  *                  through the reminder's "Got it" button.
+ * @param showReminderOnMaybeLater Whether "Maybe later" shows the reminder screen; when false it
+ *                  calls [onDismiss] right away.
  */
 @Composable
 fun sharePromptDialog(
@@ -748,8 +752,8 @@ fun sharePromptDialog(
     onMaybeLater: () -> Unit = {},
     showReminderOnMaybeLater: Boolean = true,
 ) {
-    var thanked by remember { mutableStateOf(false) }
-    var showReminder by remember { mutableStateOf(false) }
+    var wasThanked by remember { mutableStateOf(false) }
+    var isReminderVisible by remember { mutableStateOf(false) }
 
     AppComponents.scaffoldDialog(
         onDismissRequest = {},
@@ -762,7 +766,7 @@ fun sharePromptDialog(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             when {
-                thanked -> {
+                wasThanked -> {
                     // ── Thank-you screen ───────────────────────────────────
                     Text(text = "🙏", style = AppTextStyles.emptyStateEmoji)
                     Column(
@@ -787,7 +791,7 @@ fun sharePromptDialog(
                     }
                 }
 
-                showReminder -> {
+                isReminderVisible -> {
                     // ── Maybe-later reminder screen ────────────────────────
                     Text(text = "💡", style = AppTextStyles.emptyStateEmoji)
                     Column(
@@ -833,7 +837,7 @@ fun sharePromptDialog(
                     shareActionCard(
                         onShared = {
                             onShared()
-                            thanked = true
+                            wasThanked = true
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -842,7 +846,7 @@ fun sharePromptDialog(
                         TextButton(
                             onClick = {
                                 onMaybeLater()
-                                if (showReminderOnMaybeLater) showReminder = true else onDismiss()
+                                if (showReminderOnMaybeLater) isReminderVisible = true else onDismiss()
                             },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         ) {
@@ -863,11 +867,11 @@ private fun shareActionCard(
     onShared: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    var showMenu by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
 
     Box(modifier = modifier) {
         AppComponents.clickableCard(
-            onClick = { showMenu = true },
+            onClick = { isMenuVisible = true },
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
@@ -893,14 +897,14 @@ private fun shareActionCard(
         }
 
         AppComponents.dropdownMenu(
-            expanded = showMenu,
-            onDismissRequest = { showMenu = false },
+            expanded = isMenuVisible,
+            onDismissRequest = { isMenuVisible = false },
         ) {
             ShareTarget.entries.forEach { target ->
                 DropdownMenuItem(
                     text = { Text(ShareUtils.labelFor(target)) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         ShareUtils.share(target)
                         onShared()
                     },

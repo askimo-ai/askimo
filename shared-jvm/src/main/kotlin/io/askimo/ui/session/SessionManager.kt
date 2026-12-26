@@ -62,7 +62,7 @@ import kotlin.time.Clock
 
 /**
  * Manages ChatViewModel instances and streaming infrastructure together:
- * 1. ChatViewModel lifecycle (caching up to [maxCachedViewModels])
+ * 1. ChatViewModel lifecycle (caching up to `maxCachedViewModels`)
  * 2. Streaming thread management (one thread per active session)
  * 3. Session state coordination
  *
@@ -139,7 +139,7 @@ class SessionManager(
      * A single streaming thread for one question-answer pair; closes automatically on
      * completion or failure.
      *
-     * [_timeline] is the single source of truth for everything the model's stream reported —
+     * [timeline] is the single source of truth for everything the model's stream reported —
      * text tokens, tool calls (running → done), and thinking chunks — in true chronological
      * order (mirrors [io.askimo.core.chat.dto.TurnTimelineEntry]'s use in agentic runs). This
      * lets the UI render true interleaving (text → tool call → more text) instead of
@@ -149,29 +149,29 @@ class SessionManager(
         val threadId: String,
         val sessionId: String,
         var job: Job,
-        private val _timeline: MutableStateFlow<List<TurnTimelineEntry>>,
-        private val _isComplete: MutableStateFlow<Boolean>,
-        private val _hasFailed: MutableStateFlow<Boolean>,
-        private val _savedMessage: MutableStateFlow<ChatMessage?> = MutableStateFlow(null),
-        private val _pendingApproval: MutableStateFlow<ToolApprovalRequest?> = MutableStateFlow(null),
+        private val mutableTimeline: MutableStateFlow<List<TurnTimelineEntry>>,
+        private val mutableIsComplete: MutableStateFlow<Boolean>,
+        private val mutableHasFailed: MutableStateFlow<Boolean>,
+        private val mutableSavedMessage: MutableStateFlow<ChatMessage?> = MutableStateFlow(null),
+        private val mutablePendingApproval: MutableStateFlow<ToolApprovalRequest?> = MutableStateFlow(null),
         // Wall-clock time the thread started "thinking" (before the first chunk arrives).
         // Lets a re-subscribing ViewModel (after switching away and back) compute the
         // correct elapsed time instead of resetting the on-screen timer to 0.
         val startTimeMillis: Long = System.currentTimeMillis(),
     ) {
-        val timeline: StateFlow<List<TurnTimelineEntry>> = _timeline.asStateFlow()
-        val isComplete: StateFlow<Boolean> = _isComplete.asStateFlow()
-        val savedMessage: StateFlow<ChatMessage?> = _savedMessage.asStateFlow()
-        val pendingApproval: StateFlow<ToolApprovalRequest?> = _pendingApproval.asStateFlow()
+        val timeline: StateFlow<List<TurnTimelineEntry>> = mutableTimeline.asStateFlow()
+        val isComplete: StateFlow<Boolean> = mutableIsComplete.asStateFlow()
+        val savedMessage: StateFlow<ChatMessage?> = mutableSavedMessage.asStateFlow()
+        val pendingApproval: StateFlow<ToolApprovalRequest?> = mutablePendingApproval.asStateFlow()
 
         /** Sets the pending approval request, surfacing Approve/Deny buttons in the UI. */
         fun requestApproval(request: ToolApprovalRequest) {
-            _pendingApproval.value = request
+            mutablePendingApproval.value = request
         }
 
         /** Clears the pending approval request after the user has responded. */
         fun clearApproval() {
-            _pendingApproval.value = null
+            mutablePendingApproval.value = null
         }
 
         private val mutex = Mutex()
@@ -183,55 +183,59 @@ class SessionManager(
         private val eventQueue = OrderedEventQueue()
 
         /** Enqueues [action] to run on the single timeline-processing coroutine, preserving the caller's call order. Call synchronously from the callback that observed the event. */
-        fun enqueue(action: suspend () -> Unit) = eventQueue.enqueue(action)
+        fun enqueue(action: suspend () -> Unit) {
+            eventQueue.enqueue(action)
+        }
 
         /** Starts the single consumer draining this thread's event queue in FIFO order. */
         fun startEventProcessing(scope: CoroutineScope): Job = eventQueue.startProcessing(scope)
 
         /** Signals no more events will be enqueued; callers must still join [startEventProcessing]'s Job to await full drain. */
-        fun closeEventQueue() = eventQueue.close()
+        fun closeEventQueue() {
+            eventQueue.close()
+        }
 
         /** Appends a response-text chunk as a Token entry, at its true chronological position. */
         suspend fun appendChunk(chunk: String) {
             mutex.withLock {
-                _timeline.value += TurnTimelineEntry.Token(chunk)
+                mutableTimeline.value += TurnTimelineEntry.Token(chunk)
             }
         }
 
         suspend fun appendThinkingChunk(chunk: String) {
             mutex.withLock {
-                _timeline.value += TurnTimelineEntry.Thinking(chunk)
+                mutableTimeline.value += TurnTimelineEntry.Thinking(chunk)
             }
         }
 
         suspend fun markComplete() {
             mutex.withLock {
-                _isComplete.value = true
+                mutableIsComplete.value = true
             }
         }
 
         suspend fun markFailed() {
             mutex.withLock {
-                _hasFailed.value = true
+                mutableHasFailed.value = true
             }
         }
 
         suspend fun setSavedMessage(message: ChatMessage) {
             mutex.withLock {
-                _savedMessage.value = message
+                mutableSavedMessage.value = message
             }
         }
 
         /** Appends a RUNNING tool entry at its true chronological position. Deduplicates: no-op if already tracked as RUNNING under [id]. */
         suspend fun markToolRunning(id: String, toolName: String, arguments: String?) {
             mutex.withLock {
-                val alreadyRunning = _timeline.value.any {
-                    it is TurnTimelineEntry.Tool &&
-                        it.toolCall.requestId == id &&
-                        it.toolCall.status == ToolCallStatus.RUNNING
+                val isAlreadyRunning = mutableTimeline.value.any { entry ->
+                    entry is TurnTimelineEntry.Tool &&
+                        entry.toolCall.requestId == id &&
+                        entry.toolCall.status == ToolCallStatus.RUNNING
                 }
-                if (!alreadyRunning) {
-                    _timeline.value += TurnTimelineEntry.Tool(
+                if (!isAlreadyRunning) {
+                    mutableTimeline.value += TurnTimelineEntry.Tool(
                         // Full, untruncated arguments — only the persisted copy is capped
                         // (see truncatedForStorage()).
                         ToolCallInfo(toolName = toolName, status = ToolCallStatus.RUNNING, arguments = arguments, requestId = id),
@@ -243,18 +247,18 @@ class SessionManager(
         /** Flips the matching RUNNING tool entry to DONE in-place, preserving its original chronological position. */
         suspend fun markToolDone(id: String, toolName: String, arguments: String?, result: String?, hasFailed: Boolean) {
             mutex.withLock {
-                val list = _timeline.value
+                val list = mutableTimeline.value
                 // Matched on the request id — the model's unique id for this specific
                 // invocation — rather than (toolName, arguments), which collides when the
                 // model calls the same tool twice with identical arguments in one parallel batch.
-                val idx = list.indexOfLast {
-                    it is TurnTimelineEntry.Tool &&
-                        it.toolCall.requestId == id &&
-                        it.toolCall.status == ToolCallStatus.RUNNING
+                val idx = list.indexOfLast { entry ->
+                    entry is TurnTimelineEntry.Tool &&
+                        entry.toolCall.requestId == id &&
+                        entry.toolCall.status == ToolCallStatus.RUNNING
                 }
                 // Preserve the RUNNING entry's original start time (instead of "now") so a
                 // future "took Ns" label stays possible even after the live timer stops.
-                val startedAtMillis = (list.getOrNull(idx) as? TurnTimelineEntry.Tool)?.toolCall?.startedAtMillis
+                val startedAtMillis = (list.getOrNull(idx) as? TurnTimelineEntry.Tool)?.run { toolCall.startedAtMillis }
                     ?: System.currentTimeMillis()
                 val updated = TurnTimelineEntry.Tool(
                     // Full, untruncated arguments/result — see markToolRunning() above.
@@ -268,7 +272,7 @@ class SessionManager(
                         requestId = id,
                     ),
                 )
-                _timeline.value = if (idx >= 0) {
+                mutableTimeline.value = if (idx >= 0) {
                     list.toMutableList().also { it[idx] = updated }
                 } else {
                     list + updated
@@ -276,7 +280,7 @@ class SessionManager(
             }
         }
 
-        fun getCurrentContent(): String = _timeline.value.filterIsInstance<TurnTimelineEntry.Token>().joinToString("") { it.text }
+        fun getCurrentContent(): String = mutableTimeline.value.filterIsInstance<TurnTimelineEntry.Token>().joinToString("") { it.text }
     }
 
     /**
@@ -342,9 +346,9 @@ class SessionManager(
             threadId = threadId,
             sessionId = sessionId,
             job = Job(), // placeholder, replaced below before reservation
-            _timeline = MutableStateFlow(emptyList()),
-            _isComplete = MutableStateFlow(false),
-            _hasFailed = MutableStateFlow(false),
+            mutableTimeline = MutableStateFlow(emptyList()),
+            mutableIsComplete = MutableStateFlow(false),
+            mutableHasFailed = MutableStateFlow(false),
         )
 
         // Assigned after reservation succeeds — the LAZY coroutine below only reads this once started.
@@ -358,6 +362,9 @@ class SessionManager(
             // read below so persistence never misses or misorders an in-flight update.
             val eventProcessingJob = thread.startEventProcessing(streamingScope)
             var assistantMessageId = ""
+            // Set once the success or failure path below has taken over persisting the response;
+            // still false in `finally` means the stream was cancelled mid-flight.
+            var isSettled = false
             try {
                 if (mode is CreationMode.Chat) {
                     var capturedInputTokens: Int? = null
@@ -378,13 +385,13 @@ class SessionManager(
                     // into the outgoing proxy request. Safe here because
                     // sendStreamingMessageWithCallback blocks this thread until the stream
                     // completes.
-                    val needsMessageCorrelation = AppContext.getInstance().getActiveProvider() == ModelProvider.ASKIMO_PRO
-                    assistantMessageId = if (needsMessageCorrelation) UUID.randomUUID().toString() else ""
-                    if (needsMessageCorrelation) {
+                    val isMessageCorrelationNeeded = AppContext.getInstance().getActiveProvider() == ModelProvider.ASKIMO_PRO
+                    assistantMessageId = if (isMessageCorrelationNeeded) UUID.randomUUID().toString() else ""
+                    if (isMessageCorrelationNeeded) {
                         ProxyChatContext.set(
                             ProxyChatContext.Context(
                                 sessionId = sessionId,
-                                userMessageId = userMessage.id!!,
+                                userMessageId = requireNotNull(userMessage.id) { "A user message must have an id to be correlated" },
                                 assistantMessageId = assistantMessageId,
                                 collectionIds = chatSessionService.getActiveServerManagedCollectionIds(sessionId),
                             ),
@@ -470,7 +477,7 @@ class SessionManager(
                     } finally {
                         // Always clear the ThreadLocal — prevents leaking context into
                         // subsequent pooled-thread requests.
-                        if (needsMessageCorrelation) ProxyChatContext.clear()
+                        if (isMessageCorrelationNeeded) ProxyChatContext.clear()
                     }
 
                     // Close the queue then join its consumer — guarantees every in-flight
@@ -535,68 +542,22 @@ class SessionManager(
                     thread.setSavedMessage(savedMessage)
                 }
                 thread.markComplete()
+                isSettled = true
             } catch (e: CancellationException) {
-                withContext(NonCancellable) {
-                    thread.closeEventQueue()
-                    eventProcessingJob.join()
-                    val partialResponse = thread.getCurrentContent()
-                    if (partialResponse.isNotEmpty()) {
-                        val savedMessage = chatSessionService.saveAiResponse(
-                            sessionId = sessionId,
-                            response = partialResponse,
-                            messageId = assistantMessageId,
-                            contentBlocks = thread.timeline.value.collapsedEffectiveTools()
-                                .filter { it is TurnTimelineEntry.Tool || it is TurnTimelineEntry.Token },
-                        )
-                        thread.setSavedMessage(savedMessage)
-                    }
-                    thread.markComplete()
-                }
                 throw e
+            } catch (e: ConfigurationErrorException) {
+                isSettled = true
+                settleFailedStream(thread, eventProcessingJob, e) { e.displayMessage }
             } catch (e: Exception) {
-                log.error("Error while sending message to chat session $sessionId", e)
-                thread.markFailed()
-
-                // Same reason as the success path — updates may still be in flight.
-                thread.closeEventQueue()
-                eventProcessingJob.join()
-
-                val partialResponse = thread.getCurrentContent()
-                val failedResponse = if (e is ConfigurationErrorException) {
-                    e.displayMessage
-                } else if (e.isContextLengthError()) {
+                isSettled = true
+                settleFailedStream(thread, eventProcessingJob, e) { partialResponse ->
+                    val throwable = if (e.isContextLengthError()) ContextLengthException(cause = e) else e
                     ExceptionHandler.handleWithPartialContent(
-                        throwable = ContextLengthException(cause = e),
-                        partialContent = partialResponse,
-                        contextId = sessionId,
-                    )
-                } else {
-                    ExceptionHandler.handleWithPartialContent(
-                        throwable = e,
+                        throwable = throwable,
                         partialContent = partialResponse,
                         contextId = sessionId,
                     )
                 }
-
-                val savedMessage = chatSessionService.saveAiResponse(
-                    sessionId,
-                    failedResponse,
-                    isFailed = true,
-                    contentBlocks = thread.timeline.value.collapsedEffectiveTools()
-                        .filter { it is TurnTimelineEntry.Tool || it is TurnTimelineEntry.Token },
-                )
-                thread.setSavedMessage(savedMessage)
-
-                if (failedResponse != partialResponse && failedResponse.length > partialResponse.length) {
-                    val remainingContent = failedResponse.substring(partialResponse.length)
-                    if (remainingContent.isNotEmpty()) {
-                        thread.appendChunk(remainingContent)
-                    }
-                }
-
-                // Mark as complete so ChatViewModel's completion monitoring triggers and
-                // replaces the temporary message with the saved one from the database.
-                thread.markComplete()
             } finally {
                 // Safety net: idempotent (close/join on an already-closed queue/completed job
                 // are no-ops), so this drains any branch above that doesn't explicitly do so
@@ -607,6 +568,23 @@ class SessionManager(
                 withContext(NonCancellable) {
                     thread.closeEventQueue()
                     eventProcessingJob.join()
+
+                    // Cancelled mid-stream: persist whatever streamed so far (not reported as a
+                    // failure) and mark complete so ChatViewModel's completion monitoring fires.
+                    if (!isSettled) {
+                        val partialResponse = thread.getCurrentContent()
+                        if (partialResponse.isNotEmpty()) {
+                            val savedMessage = chatSessionService.saveAiResponse(
+                                sessionId = sessionId,
+                                response = partialResponse,
+                                messageId = assistantMessageId,
+                                contentBlocks = thread.timeline.value.collapsedEffectiveTools()
+                                    .filter { it is TurnTimelineEntry.Tool || it is TurnTimelineEntry.Token },
+                            )
+                            thread.setSavedMessage(savedMessage)
+                        }
+                        thread.markComplete()
+                    }
                 }
 
                 // Do NOT remove from activeThreads here — ChatViewModel.subscribeToThread()
@@ -622,16 +600,16 @@ class SessionManager(
         // Atomically reserve this session's slot: reject if a stream is already active,
         // otherwise overwrite a stale/completed entry with `thread`. Keeps the check-then-insert
         // from being a TOCTOU race where two concurrent sendMessage() calls both succeed.
-        var reserved = true
+        var isReserved = true
         activeThreads.compute(sessionId) { _, existing ->
             if (existing != null && !existing.isComplete.value) {
-                reserved = false
+                isReserved = false
                 existing
             } else {
                 thread
             }
         }
-        if (!reserved) {
+        if (!isReserved) {
             log.warn("Session $sessionId already has an active stream")
             thread.job.cancel()
             return null
@@ -653,6 +631,49 @@ class SessionManager(
         thread.job.start()
 
         return threadId
+    }
+
+    /**
+     * Settles a stream that failed with [error]: drains in-flight timeline updates, persists the
+     * failure message built by [failedResponseFor] from the content streamed so far, and marks
+     * [thread] complete.
+     */
+    private suspend fun settleFailedStream(
+        thread: StreamingThread,
+        eventProcessingJob: Job,
+        error: Exception,
+        failedResponseFor: (partialResponse: String) -> String,
+    ) {
+        val sessionId = thread.sessionId
+        log.error("Error while sending message to chat session $sessionId", error)
+        thread.markFailed()
+
+        // Same reason as the success path — updates may still be in flight.
+        thread.closeEventQueue()
+        eventProcessingJob.join()
+
+        val partialResponse = thread.getCurrentContent()
+        val failedResponse = failedResponseFor(partialResponse)
+
+        val savedMessage = chatSessionService.saveAiResponse(
+            sessionId,
+            failedResponse,
+            isFailed = true,
+            contentBlocks = thread.timeline.value.collapsedEffectiveTools()
+                .filter { it is TurnTimelineEntry.Tool || it is TurnTimelineEntry.Token },
+        )
+        thread.setSavedMessage(savedMessage)
+
+        if (failedResponse != partialResponse && failedResponse.length > partialResponse.length) {
+            val remainingContent = failedResponse.substring(partialResponse.length)
+            if (remainingContent.isNotEmpty()) {
+                thread.appendChunk(remainingContent)
+            }
+        }
+
+        // Mark as complete so ChatViewModel's completion monitoring triggers and
+        // replaces the temporary message with the saved one from the database.
+        thread.markComplete()
     }
 
     /**
@@ -777,8 +798,13 @@ class SessionManager(
      *   passed directly instead of being reloaded from the DB to avoid a race — see
      *   [ChatViewModel.bindNewSession])
      * @param projectId The project ID to associate with the session
+     * @param mode The creation mode (Chat, Image, etc.) used to send the first message
      * @param message The first message to send
      * @param attachments The file attachments to include with the message
+     * @param enabledServerIds MCP server IDs enabled for the new session
+     * @param directiveId Directive to apply to the session; when null, the project's default directive is resolved
+     * @param useWebSearch Whether to enable web search for the session before sending the first message
+     * @param activeResourceCollectionIds Resource collections initially active for the new session
      * @param onComplete Callback when the session is ready (for navigation)
      */
     fun createProjectSessionAndSendMessage(
@@ -839,6 +865,8 @@ class SessionManager(
                 }
 
                 viewModel.sendMessage(projectId, mode, message, attachments, enabledServerIds)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to create project session and send message", e)
             }

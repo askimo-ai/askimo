@@ -99,13 +99,13 @@ object ToolRegistry {
      * Get all tools with INTENT_BASED flag.
      * These tools are attached to requests when user intent is detected.
      */
-    fun getIntentBased(): List<ToolConfig> = tools.values.filter { (it.strategy and ToolStrategy.INTENT_BASED) != 0 }
+    fun getIntentBased(): List<ToolConfig> = tools.values.filter { it.hasStrategy(ToolStrategy.INTENT_BASED) }
 
     /**
      * Get all tools with FOLLOW_UP_BASED flag.
      * These tools require user confirmation before use.
      */
-    fun getFollowUpOnly(): List<ToolConfig> = tools.values.filter { (it.strategy and ToolStrategy.FOLLOW_UP_BASED) != 0 }
+    fun getFollowUpOnly(): List<ToolConfig> = tools.values.filter { it.hasStrategy(ToolStrategy.FOLLOW_UP_BASED) }
 
     /**
      * Look up a single tool by its [ToolSpecification] name.

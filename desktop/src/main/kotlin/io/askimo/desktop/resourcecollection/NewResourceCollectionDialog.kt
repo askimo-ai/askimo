@@ -40,6 +40,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.askimo.core.chat.service.ResourceCollectionService
+import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.logger
 import io.askimo.desktop.knowledgesource.KnowledgeSourceItem
 import io.askimo.desktop.knowledgesource.buildKnowledgeSourceConfigs
@@ -78,10 +79,10 @@ fun newResourceCollectionDialog(
     var collectionName by remember { mutableStateOf("") }
     var collectionDescription by remember { mutableStateOf("") }
     var knowledgeSources by remember { mutableStateOf<List<KnowledgeSourceItem>>(emptyList()) }
-    var showAddSourceMenu by remember { mutableStateOf(false) }
-    var showUrlInputDialog by remember { mutableStateOf(false) }
+    var isAddSourceMenuVisible by remember { mutableStateOf(false) }
+    var isUrlInputDialogVisible by remember { mutableStateOf(false) }
     var nameError by remember { mutableStateOf<String?>(null) }
-    var showSuccess by remember { mutableStateOf(false) }
+    var isSuccessVisible by remember { mutableStateOf(false) }
     var createdCollectionName by remember { mutableStateOf("") }
 
     val scope = rememberCoroutineScope()
@@ -96,12 +97,14 @@ fun newResourceCollectionDialog(
     // Browse for folder
     fun browseForFolder() {
         scope.launch {
-            val folderPath = FileDialogUtils.pickFolderPath(browseFolderTitle) ?: return@launch
-            knowledgeSources = knowledgeSources + KnowledgeSourceItem.Folder(
-                id = UUID.randomUUID().toString(),
-                path = folderPath,
-                isValid = validateFolder(folderPath),
-            )
+            val folderPath = FileDialogUtils.pickFolderPath(browseFolderTitle)
+            if (folderPath != null) {
+                knowledgeSources = knowledgeSources + KnowledgeSourceItem.Folder(
+                    id = UUID.randomUUID().toString(),
+                    path = folderPath,
+                    isValid = validateFolder(folderPath),
+                )
+            }
         }
     }
 
@@ -124,7 +127,7 @@ fun newResourceCollectionDialog(
         when (typeInfo) {
             KnowledgeSourceItem.TypeInfo.FOLDER -> browseForFolder()
             KnowledgeSourceItem.TypeInfo.FILE -> browseForFiles()
-            KnowledgeSourceItem.TypeInfo.URL -> showUrlInputDialog = true
+            KnowledgeSourceItem.TypeInfo.URL -> isUrlInputDialogVisible = true
         }
     }
 
@@ -147,7 +150,7 @@ fun newResourceCollectionDialog(
                 )
 
                 createdCollectionName = collectionName.trim()
-                showSuccess = true
+                isSuccessVisible = true
 
                 onCreateCollection(
                     createdCollection.name,
@@ -155,12 +158,12 @@ fun newResourceCollectionDialog(
                 )
             } catch (e: Exception) {
                 log.error("Failed to create collection", e)
-                dialogState.setError(e, errorCreateFailed.format(e.message ?: "Unknown error"))
+                dialogState.setError(e, errorCreateFailed.format(LocalizationManager.getCurrentLocale(), e.message ?: "Unknown error"))
             }
         }
     }
 
-    if (showSuccess) {
+    if (isSuccessVisible) {
         // ── Success screen ──────────────────────────────────────────────────────
         AppComponents.scaffoldDialog(
             onDismissRequest = onDismiss,
@@ -211,8 +214,8 @@ fun newResourceCollectionDialog(
             stickyHeader = {
                 OutlinedTextField(
                     value = collectionName,
-                    onValueChange = {
-                        collectionName = it
+                    onValueChange = { newName ->
+                        collectionName = newName
                         nameError = null
                     },
                     label = { Text(stringResource("resourcecollection.new.dialog.name.label")) },
@@ -255,7 +258,7 @@ fun newResourceCollectionDialog(
 
                     Box {
                         OutlinedButton(
-                            onClick = { showAddSourceMenu = true },
+                            onClick = { isAddSourceMenuVisible = true },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -265,15 +268,15 @@ fun newResourceCollectionDialog(
                         }
 
                         AppComponents.dropdownMenu(
-                            expanded = showAddSourceMenu,
-                            onDismissRequest = { showAddSourceMenu = false },
+                            expanded = isAddSourceMenuVisible,
+                            onDismissRequest = { isAddSourceMenuVisible = false },
                         ) {
                             KnowledgeSourceItem.availableTypes.forEachIndexed { index, typeInfo ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            showAddSourceMenu = false
+                                            isAddSourceMenuVisible = false
                                             handleAddSource(typeInfo)
                                         }
                                         .pointerHoverIcon(PointerIcon.Hand)
@@ -302,7 +305,9 @@ fun newResourceCollectionDialog(
                     }
                 }
 
-                inlineErrorMessage(errorMessage = dialogState.errorMessage)
+                dialogState.errorMessage?.let { message ->
+                    inlineErrorMessage(errorMessage = message)
+                }
             },
             actions = {
                 secondaryButton(onClick = onDismiss) {
@@ -317,9 +322,9 @@ fun newResourceCollectionDialog(
     }
 
     // Show URL input dialog when requested
-    if (showUrlInputDialog) {
+    if (isUrlInputDialogVisible) {
         urlInputDialog(
-            onDismiss = { showUrlInputDialog = false },
+            onDismiss = { isUrlInputDialogVisible = false },
             onUrlAdded = { url ->
                 knowledgeSources = knowledgeSources + KnowledgeSourceItem.Url(
                     id = UUID.randomUUID().toString(),

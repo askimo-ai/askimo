@@ -152,7 +152,7 @@ fun List<TurnTimelineEntry>.collapsedEffectiveTools(): List<TurnTimelineEntry> {
                 }
             }
 
-            else -> {
+            is TurnTimelineEntry.Status, is TurnTimelineEntry.Token -> {
                 // Status/Token entries aren't part of a retry loop — flush any pending
                 // reasoning first (it wasn't followed by a tool call), then pass through.
                 result.addAll(pendingThinking)

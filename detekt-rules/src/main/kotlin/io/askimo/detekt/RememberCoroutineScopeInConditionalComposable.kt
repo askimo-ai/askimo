@@ -78,7 +78,7 @@ class RememberCoroutineScopeInConditionalComposable(config: Config = Config.empt
                 Finding(
                     entity = Entity.from(expression),
                     message = "`rememberCoroutineScope()` inside an `if` branch in " +
-                        "`${containingFunction.name}`. The scope will be cancelled when the " +
+                        "`${containingFunction.name ?: "<anonymous>"}`. The scope will be cancelled when the " +
                         "condition becomes false. Hoist the scope to the parent composable.",
                 ),
             )

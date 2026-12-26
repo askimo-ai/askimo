@@ -26,11 +26,13 @@ internal object CopilotSkillDiscoveryParser {
     private val groupHeader = Regex("^([\\w][\\w -]*):\\s*$")
     private val skillItem = Regex("^\\s{2,}-\\s+(.+?)\\s*$")
 
-    fun parseAvailableCommands(element: JsonElement?): List<CopilotAvailableCommand> = (element as? JsonArray).orEmpty().mapNotNull { item ->
-        val command = item as? JsonObject ?: return@mapNotNull null
-        val name = command["name"].stringValue()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+    fun parseAvailableCommands(element: JsonElement?): List<CopilotAvailableCommand> = (element as? JsonArray).orEmpty().mapNotNull { item -> parseAvailableCommand(item) }
+
+    private fun parseAvailableCommand(item: JsonElement): CopilotAvailableCommand? {
+        val command = item as? JsonObject ?: return null
+        val name = command["name"].stringValue()?.takeIf(String::isNotBlank) ?: return null
         val input = command["input"] as? JsonObject
-        CopilotAvailableCommand(
+        return CopilotAvailableCommand(
             name = name.removePrefix("/"),
             description = command["description"].stringValue().orEmpty(),
             inputHint = input?.get("hint").stringValue().orEmpty(),
@@ -51,7 +53,7 @@ internal object CopilotSkillDiscoveryParser {
             description.clear()
         }
 
-        text.lineSequence().forEach { line ->
+        for (line in text.lineSequence()) {
             val header = groupHeader.matchEntire(line.trim())
             if (header != null) {
                 saveActive()
@@ -62,7 +64,7 @@ internal object CopilotSkillDiscoveryParser {
                     "builtin", "built-in", "built in" -> AgentSlashSource.AGENT_BUILTIN
                     else -> AgentSlashSource.AGENT_PLUGIN
                 }
-                return@forEach
+                continue
             }
 
             val item = skillItem.matchEntire(line)
@@ -97,7 +99,7 @@ internal object CopilotSkillDiscoveryParser {
                 description = listed.description.ifBlank { command?.description.orEmpty() },
                 inputHint = command?.inputHint.orEmpty(),
                 source = listed.source,
-                invocable = canInvoke,
+                isInvocable = canInvoke,
                 location = locations[key],
             )
         }
@@ -105,8 +107,8 @@ internal object CopilotSkillDiscoveryParser {
     }
 
     fun parseSkillInfo(text: String): Pair<String?, String?> {
-        val source = Regex("(?im)^Source:\\s*(.+?)\\s*$").find(text)?.groupValues?.get(1)
-        val location = Regex("(?im)^Location:\\s*(.+?)\\s*$").find(text)?.groupValues?.get(1)
+        val source = Regex("(?im)^Source:\\s*(.+?)\\s*$").find(text)?.run { groupValues[1] }
+        val location = Regex("(?im)^Location:\\s*(.+?)\\s*$").find(text)?.run { groupValues[1] }
         return source to location
     }
 

@@ -75,7 +75,7 @@ class PlanYamlParserTest {
         val dest = plan.inputs[0]
         assertEquals("destination", dest.key)
         assertEquals("text", dest.type)
-        assertTrue(dest.required)
+        assertTrue(dest.isRequired)
         assertEquals("e.g. Japan", dest.hint)
 
         val duration = plan.inputs[1]

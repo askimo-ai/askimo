@@ -43,12 +43,12 @@ private fun Throwable.findNetworkErrorHint(): String? {
 
             is UnknownHostException ->
                 return "unknown host" +
-                    (current.message?.takeIf { it.isNotBlank() }?.let { " (\"$it\")" } ?: "") +
+                    current.message?.takeIf { it.isNotBlank() }?.let { " (\"$it\")" }.orEmpty() +
                     ". Check your internet connection and the configured endpoint URL."
 
             is ConnectException ->
                 return "connection refused" +
-                    (current.message?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") +
+                    current.message?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty() +
                     ". Is the server running and reachable?"
 
             else -> Unit

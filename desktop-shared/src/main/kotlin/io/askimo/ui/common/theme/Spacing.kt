@@ -35,7 +35,7 @@ data class SpacingValues(
 )
 
 /** Creates [SpacingValues] with all tokens multiplied by [scale]. */
-fun SpacingValues(scale: Float) = SpacingValues(
+fun SpacingValues(scale: Float): SpacingValues = SpacingValues(
     micro = 2.dp * scale,
     extraSmall = 4.dp * scale,
     small = 8.dp * scale,

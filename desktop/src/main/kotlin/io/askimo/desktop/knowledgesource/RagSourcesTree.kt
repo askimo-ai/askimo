@@ -112,6 +112,8 @@ private const val SEARCH_RESULTS_CAP = 200
  * package depends on the other, both depend only on this component.
  *
  * @param sources        Knowledge source configs to display.
+ * @param indexedPaths   Normalized path keys of indexed files, used for the per-file indexed status icons.
+ * @param modifier       Modifier applied to the tree.
  * @param selectedNode   Currently selected node (hoisted for viewer integration).
  * @param onNodeSelected Called on selection; `null` to deselect.
  * @param onRemove       Called when the user removes a knowledge source.
@@ -154,14 +156,16 @@ fun ragSourcesTree(
         val query = searchQuery.trim()
         if (query.isEmpty()) {
             searchResults = emptyList()
-            return@LaunchedEffect
-        }
-        delay(300.milliseconds)
-        val index = flatIndex ?: return@LaunchedEffect
-        searchResults = withContext(Dispatchers.Default) {
-            index.filter { path ->
-                File(path).name.contains(query, ignoreCase = true)
-            }.take(SEARCH_RESULTS_CAP)
+        } else {
+            delay(300.milliseconds)
+            val index = flatIndex
+            if (index != null) {
+                searchResults = withContext(Dispatchers.Default) {
+                    index.filter { path ->
+                        File(path).name.contains(query, ignoreCase = true)
+                    }.take(SEARCH_RESULTS_CAP)
+                }
+            }
         }
     }
 
@@ -268,9 +272,9 @@ fun ragSourcesTree(
                         ) {
                             // Result count header
                             item {
-                                val capped = searchResults.size >= SEARCH_RESULTS_CAP
+                                val isCapped = searchResults.size >= SEARCH_RESULTS_CAP
                                 Text(
-                                    text = if (capped) {
+                                    text = if (isCapped) {
                                         stringResource("rag.tree.search.results.capped", SEARCH_RESULTS_CAP)
                                     } else {
                                         stringResource("rag.tree.search.results.count", searchResults.size)
@@ -509,16 +513,16 @@ private fun walkDirectory(dir: File, out: MutableList<String>) {
 
 // ── Tree node classes ──────────────────────────────────────────────────────
 
-sealed class TreeNode {
-    abstract val displayName: String
-    abstract val fullPath: String
+sealed interface TreeNode {
+    val displayName: String
+    val fullPath: String
 }
 
 data class FolderTreeNode(
     val path: String,
     val source: LocalFoldersKnowledgeSourceConfig,
     val children: List<TreeNode> = emptyList(),
-) : TreeNode() {
+) : TreeNode {
     override val displayName: String = File(path).name.ifEmpty { path }
     override val fullPath: String = path
 }
@@ -526,7 +530,7 @@ data class FolderTreeNode(
 data class FileTreeNode(
     val path: String,
     val source: LocalFilesKnowledgeSourceConfig,
-) : TreeNode() {
+) : TreeNode {
     override val displayName: String = File(path).name.ifEmpty { path }
     override val fullPath: String = path
 }
@@ -534,7 +538,7 @@ data class FileTreeNode(
 data class UrlTreeNode(
     val url: String,
     val source: UrlKnowledgeSourceConfig,
-) : TreeNode() {
+) : TreeNode {
     override val displayName: String = url
     override val fullPath: String = url
 }
@@ -576,8 +580,8 @@ private fun folderNodeItem(
     onWatchToggle: ((LocalFoldersKnowledgeSourceConfig, Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val isExpanded = expandedPaths[node.path] ?: false
-    var showContextMenu by remember { mutableStateOf(false) }
+    val isExpanded = expandedPaths[node.path] == true
+    var isContextMenuVisible by remember { mutableStateOf(false) }
 
     val children = remember(node.path, isExpanded) {
         if (isExpanded) loadFolderChildren(node.path) else emptyList()
@@ -597,7 +601,7 @@ private fun folderNodeItem(
                             expandedPaths[node.path] = !isExpanded
                             onNodeSelected(node)
                         })
-                        .onClick(matcher = PointerMatcher.mouse(PointerButton.Secondary), onClick = { showContextMenu = true })
+                        .onClick(matcher = PointerMatcher.mouse(PointerButton.Secondary), onClick = { isContextMenuVisible = true })
                         .padding(start = (level * 16).dp, top = Spacing.extraSmall, bottom = Spacing.extraSmall, end = Spacing.extraSmall)
                         .pointerHoverIcon(PointerIcon.Hand),
                     horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
@@ -619,25 +623,25 @@ private fun folderNodeItem(
                     if (level == 0 && onWatchToggle != null) {
                         themedTooltip(text = stringResource("projects.sources.watch.tooltip")) {
                             Checkbox(
-                                checked = node.source.watchForChanges,
+                                checked = node.source.shouldWatchForChanges,
                                 onCheckedChange = { checked -> onWatchToggle(node.source, checked) },
                                 modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
                             )
                         }
                     }
                 }
-                AppComponents.dropdownMenu(expanded = showContextMenu, onDismissRequest = { showContextMenu = false }, offset = DpOffset(x = 0.dp, y = 0.dp)) {
+                AppComponents.dropdownMenu(expanded = isContextMenuVisible, onDismissRequest = { isContextMenuVisible = false }, offset = DpOffset(x = 0.dp, y = 0.dp)) {
                     DropdownMenuItem(text = { Text(stringResource("rag.tree.folder.open")) }, onClick = {
                         openInFileBrowser(node.path)
-                        showContextMenu = false
+                        isContextMenuVisible = false
                     }, leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) })
                     DropdownMenuItem(text = { Text(stringResource("rag.tree.folder.copy.path")) }, onClick = {
                         copyToClipboard(node.path)
-                        showContextMenu = false
+                        isContextMenuVisible = false
                     }, leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) })
                     DropdownMenuItem(text = { Text(stringResource("rag.tree.remove")) }, onClick = {
                         onRemove(node.source)
-                        showContextMenu = false
+                        isContextMenuVisible = false
                     }, leadingIcon = { Icon(Icons.Default.Remove, contentDescription = null) })
                 }
             }
@@ -665,7 +669,7 @@ private fun fileNodeItem(
     onAddToChat: ((List<String>) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    var showContextMenu by remember { mutableStateOf(false) }
+    var isContextMenuVisible by remember { mutableStateOf(false) }
     val isSelected = selectedNode == node
     val isInChatSelection = node.path in chatSelection
     val isIndexed = IndexStateManager.normalizePathKey(node.path) in indexedPaths
@@ -682,7 +686,7 @@ private fun fileNodeItem(
                     .fillMaxWidth()
                     .background(backgroundColor, RoundedCornerShape(4.dp))
                     .onClick(matcher = PointerMatcher.mouse(PointerButton.Primary), onClick = { onNodeSelected(node) }, onDoubleClick = { openInFileBrowser(node.path) })
-                    .onClick(matcher = PointerMatcher.mouse(PointerButton.Secondary), onClick = { showContextMenu = true })
+                    .onClick(matcher = PointerMatcher.mouse(PointerButton.Secondary), onClick = { isContextMenuVisible = true })
                     .padding(start = (level * 16 + 16).dp, top = Spacing.extraSmall, bottom = Spacing.extraSmall, end = Spacing.extraSmall)
                     .pointerHoverIcon(PointerIcon.Hand),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
@@ -715,40 +719,40 @@ private fun fileNodeItem(
                     }
                 }
             }
-            AppComponents.dropdownMenu(expanded = showContextMenu, onDismissRequest = { showContextMenu = false }, offset = DpOffset(x = 0.dp, y = 0.dp)) {
+            AppComponents.dropdownMenu(expanded = isContextMenuVisible, onDismissRequest = { isContextMenuVisible = false }, offset = DpOffset(x = 0.dp, y = 0.dp)) {
                 if (onAddToChat != null) {
                     if (isInChatSelection) {
                         DropdownMenuItem(text = { Text(stringResource("rag.tree.chat.deselect")) }, onClick = {
                             chatSelection.remove(node.path)
-                            showContextMenu = false
+                            isContextMenuVisible = false
                         }, leadingIcon = { Icon(Icons.Default.CheckCircle, contentDescription = null) })
                     } else {
                         DropdownMenuItem(text = { Text(stringResource("rag.tree.chat.select")) }, onClick = {
                             chatSelection.add(node.path)
-                            showContextMenu = false
+                            isContextMenuVisible = false
                         }, leadingIcon = { Icon(Icons.Default.AddCircleOutline, contentDescription = null) })
                     }
                     HorizontalDivider()
                 }
                 DropdownMenuItem(text = { Text(stringResource("rag.tree.file.preview")) }, onClick = {
                     onNodeSelected(node)
-                    showContextMenu = false
+                    isContextMenuVisible = false
                 }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, contentDescription = null) })
                 DropdownMenuItem(text = { Text(stringResource("rag.tree.file.open")) }, onClick = {
                     openInFileBrowser(node.path)
-                    showContextMenu = false
+                    isContextMenuVisible = false
                 }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, contentDescription = null) })
                 DropdownMenuItem(text = { Text(stringResource("rag.tree.file.open.folder")) }, onClick = {
                     openContainingFolder(node.path)
-                    showContextMenu = false
+                    isContextMenuVisible = false
                 }, leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) })
                 DropdownMenuItem(text = { Text(stringResource("rag.tree.file.copy.path")) }, onClick = {
                     copyToClipboard(node.path)
-                    showContextMenu = false
+                    isContextMenuVisible = false
                 }, leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) })
                 DropdownMenuItem(text = { Text(stringResource("rag.tree.remove")) }, onClick = {
                     onRemove(node.source)
-                    showContextMenu = false
+                    isContextMenuVisible = false
                 }, leadingIcon = { Icon(Icons.Default.Remove, contentDescription = null) })
             }
         }
@@ -765,7 +769,7 @@ private fun urlNodeItem(
     onRemove: (KnowledgeSourceConfig) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var showContextMenu by remember { mutableStateOf(false) }
+    var isContextMenuVisible by remember { mutableStateOf(false) }
     val isSelected = selectedNode == node
     val backgroundColor = if (isSelected) AppColors.surfaceColor(AppColors.Elevation.SELECTED) else Color.Transparent
 
@@ -776,7 +780,7 @@ private fun urlNodeItem(
                     .fillMaxWidth()
                     .background(backgroundColor, RoundedCornerShape(4.dp))
                     .onClick(matcher = PointerMatcher.mouse(PointerButton.Primary), onClick = { onNodeSelected(node) }, onDoubleClick = { openInBrowser(node.url) })
-                    .onClick(matcher = PointerMatcher.mouse(PointerButton.Secondary), onClick = { showContextMenu = true })
+                    .onClick(matcher = PointerMatcher.mouse(PointerButton.Secondary), onClick = { isContextMenuVisible = true })
                     .padding(start = (level * 16).dp, top = Spacing.extraSmall, bottom = Spacing.extraSmall, end = Spacing.extraSmall)
                     .pointerHoverIcon(PointerIcon.Hand),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
@@ -785,18 +789,18 @@ private fun urlNodeItem(
                 Icon(imageVector = Icons.Default.Language, contentDescription = null, tint = AppColors.secondaryIconColor(), modifier = Modifier.size(18.dp))
                 Text(text = node.displayName, style = AppTextStyles.caption, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
-            AppComponents.dropdownMenu(expanded = showContextMenu, onDismissRequest = { showContextMenu = false }, offset = DpOffset(x = 0.dp, y = 0.dp)) {
+            AppComponents.dropdownMenu(expanded = isContextMenuVisible, onDismissRequest = { isContextMenuVisible = false }, offset = DpOffset(x = 0.dp, y = 0.dp)) {
                 DropdownMenuItem(text = { Text(stringResource("rag.tree.url.open")) }, onClick = {
                     openInBrowser(node.url)
-                    showContextMenu = false
+                    isContextMenuVisible = false
                 }, leadingIcon = { Icon(Icons.Default.Language, contentDescription = null) })
                 DropdownMenuItem(text = { Text(stringResource("rag.tree.url.copy")) }, onClick = {
                     copyToClipboard(node.url)
-                    showContextMenu = false
+                    isContextMenuVisible = false
                 }, leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) })
                 DropdownMenuItem(text = { Text(stringResource("rag.tree.remove")) }, onClick = {
                     onRemove(node.source)
-                    showContextMenu = false
+                    isContextMenuVisible = false
                 }, leadingIcon = { Icon(Icons.Default.Remove, contentDescription = null) })
             }
         }

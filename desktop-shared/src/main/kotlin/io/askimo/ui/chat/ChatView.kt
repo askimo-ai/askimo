@@ -319,7 +319,7 @@ fun chatView(
     }
 
     // Session memory dialog state
-    var showSessionMemoryDialog by remember { mutableStateOf(false) }
+    var isSessionMemoryDialogVisible by remember { mutableStateOf(false) }
     var sessionMemorySessionId by remember { mutableStateOf<String?>(null) }
 
     // Hoisted scroll state — owned here so the whole messages area responds to scroll
@@ -333,11 +333,11 @@ fun chatView(
     val indexedPaths by projectIndexStateManager.indexedPaths.collectAsState()
 
     // Side panel state (RAG sources, MCP, etc.)
-    var sidePanelExpanded by remember { mutableStateOf(ApplicationPreferences.getProjectSidePanelExpanded()) }
+    var isSidePanelExpanded by remember { mutableStateOf(ApplicationPreferences.getProjectSidePanelExpanded()) }
 
     // Save panel state when it changes
-    LaunchedEffect(sidePanelExpanded) {
-        ApplicationPreferences.setProjectSidePanelExpanded(sidePanelExpanded)
+    LaunchedEffect(isSidePanelExpanded) {
+        ApplicationPreferences.setProjectSidePanelExpanded(isSidePanelExpanded)
     }
 
     // Check initial RAG status when project changes and subscribe to indexing events
@@ -347,7 +347,7 @@ fun chatView(
             val ragIndexer = try {
                 GlobalContext.get().get<RagIndexer>()
             } catch (e: Exception) {
-                log.warn("RagIndexer not available: ${e.message}", e)
+                log.warn("RagIndexer not available: ${e.message ?: e.javaClass.simpleName}", e)
                 null
             }
 
@@ -448,7 +448,7 @@ fun chatView(
     // can trigger it even when the input field itself isn't focused.
     val voiceToggleHandler = remember {
         object {
-            var enabled: Boolean = false
+            var isEnabled: Boolean = false
             var toggle: () -> Unit = {}
         }
     }
@@ -528,8 +528,8 @@ fun chatView(
                 .onPreviewKeyEvent { keyEvent ->
                     val shortcut = KeyMapManager.handleKeyEvent(keyEvent)
 
-                    when (shortcut) {
-                        AppShortcut.SEARCH_IN_CHAT -> {
+                    when {
+                        shortcut == AppShortcut.SEARCH_IN_CHAT -> {
                             if (!isSearchMode) {
                                 actions.searchMessages("")
                                 true
@@ -538,7 +538,7 @@ fun chatView(
                             }
                         }
 
-                        AppShortcut.CLOSE_SEARCH -> {
+                        shortcut == AppShortcut.CLOSE_SEARCH -> {
                             if (isSearchMode) {
                                 actions.clearSearch()
                                 true
@@ -547,7 +547,7 @@ fun chatView(
                             }
                         }
 
-                        AppShortcut.NEXT_SEARCH_RESULT -> {
+                        shortcut == AppShortcut.NEXT_SEARCH_RESULT -> {
                             if (isSearchMode && searchResults.isNotEmpty()) {
                                 actions.nextSearchResult()
                                 true
@@ -556,7 +556,7 @@ fun chatView(
                             }
                         }
 
-                        AppShortcut.PREVIOUS_SEARCH_RESULT -> {
+                        shortcut == AppShortcut.PREVIOUS_SEARCH_RESULT -> {
                             if (isSearchMode && searchResults.isNotEmpty()) {
                                 actions.previousSearchResult()
                                 true
@@ -565,7 +565,7 @@ fun chatView(
                             }
                         }
 
-                        AppShortcut.TOGGLE_LAST_RESPONSE_PLAYBACK -> {
+                        shortcut == AppShortcut.TOGGLE_LAST_RESPONSE_PLAYBACK -> {
                             val lastAiMessage = messages.lastOrNull { !it.isUser }
                             val id = lastAiMessage?.id
                             if (id != null && lastAiMessage.content.isNotBlank()) {
@@ -583,12 +583,12 @@ fun chatView(
                             }
                         }
 
-                        AppShortcut.FOCUS_MESSAGE_LIST -> {
+                        shortcut == AppShortcut.FOCUS_MESSAGE_LIST -> {
                             messageListFocusRequester.requestFocus()
                             true
                         }
 
-                        AppShortcut.ATTACH_FILE -> {
+                        shortcut == AppShortcut.ATTACH_FILE -> {
                             if (!isLoading) {
                                 scope.launch {
                                     val paths = FileDialogUtils.pickFilePaths(selectFileTitle)
@@ -602,8 +602,8 @@ fun chatView(
                             }
                         }
 
-                        AppShortcut.TOGGLE_VOICE_RECORDING -> {
-                            if (!isLoading && voiceToggleHandler.enabled) {
+                        shortcut == AppShortcut.TOGGLE_VOICE_RECORDING -> {
+                            if (!isLoading && voiceToggleHandler.isEnabled) {
                                 voiceToggleHandler.toggle()
                                 true
                             } else {
@@ -760,14 +760,14 @@ fun chatView(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 // Bookmark popover — always visible
-                                var showBookmarksPopover by remember { mutableStateOf(false) }
+                                var isBookmarksPopoverVisible by remember { mutableStateOf(false) }
                                 val pinnedMessages = messages.filter {
                                     it.id != null && it.id in bookmarkedMessageIds
                                 }
                                 // Auto-close popover when the last pinned message is removed
                                 LaunchedEffect(pinnedMessages.isEmpty()) {
                                     if (pinnedMessages.isEmpty()) {
-                                        showBookmarksPopover = false
+                                        isBookmarksPopoverVisible = false
                                     }
                                 }
                                 Box {
@@ -779,7 +779,7 @@ fun chatView(
                                         },
                                     ) {
                                         IconButton(
-                                            onClick = { showBookmarksPopover = true },
+                                            onClick = { isBookmarksPopoverVisible = true },
                                             modifier = Modifier
                                                 .size(36.dp)
                                                 .pointerHoverIcon(PointerIcon.Hand),
@@ -798,8 +798,8 @@ fun chatView(
                                     }
 
                                     AppComponents.dropdownMenu(
-                                        expanded = showBookmarksPopover,
-                                        onDismissRequest = { showBookmarksPopover = false },
+                                        expanded = isBookmarksPopoverVisible,
+                                        onDismissRequest = { isBookmarksPopoverVisible = false },
                                         modifier = Modifier.widthIn(min = 480.dp),
                                     ) {
                                         if (pinnedMessages.isEmpty()) {
@@ -938,7 +938,7 @@ fun chatView(
                                                             if (id != null && ts != null) {
                                                                 onJumpToMessage(id, ts)
                                                             }
-                                                            showBookmarksPopover = false
+                                                            isBookmarksPopoverVisible = false
                                                         },
                                                         contentPadding = androidx.compose.foundation.layout.PaddingValues(
                                                             horizontal = Spacing.large,
@@ -962,7 +962,7 @@ fun chatView(
                                         onMoveSessionToNewProject = onMoveSessionToNewProject,
                                         onShowSessionSummary = { sid ->
                                             sessionMemorySessionId = sid
-                                            showSessionMemoryDialog = true
+                                            isSessionMemoryDialogVisible = true
                                         },
                                     )
                                 }
@@ -1078,34 +1078,36 @@ fun chatView(
                             suggestedName = nameWithoutExt,
                             extension = ext,
                             title = saveDialogTitle,
-                        ) ?: return@launch
-                        val resolvedPath = attachment.filePath?.takeIf { it.isNotBlank() }
-                            ?: attachment.storagePath?.takeIf { it.isNotBlank() }
-                        resolvedPath?.let { filePath ->
-                            val sourceFile = File(filePath)
-                            if (sourceFile.exists()) {
-                                try {
-                                    sourceFile.copyTo(targetFile, overwrite = true)
-                                    log.debug("Downloaded attachment: ${attachment.fileName} to ${targetFile.absolutePath}")
-                                } catch (e: Exception) {
-                                    log.error("Error copying attachment file: ${e.message}", e)
+                        )
+                        if (targetFile != null) {
+                            val resolvedPath = attachment.filePath?.takeIf { it.isNotBlank() }
+                                ?: attachment.storagePath?.takeIf { it.isNotBlank() }
+                            resolvedPath?.let { filePath ->
+                                val sourceFile = File(filePath)
+                                if (sourceFile.exists()) {
+                                    try {
+                                        sourceFile.copyTo(targetFile, overwrite = true)
+                                        log.debug("Downloaded attachment: ${attachment.fileName} to ${targetFile.absolutePath}")
+                                    } catch (e: Exception) {
+                                        log.error("Error copying attachment file: ${e.message ?: e.javaClass.simpleName}", e)
+                                    }
+                                } else {
+                                    log.error("Source file not found: $filePath")
                                 }
-                            } else {
-                                log.error("Source file not found: $filePath")
-                            }
-                        } ?: log.error("Attachment file path is null: ${attachment.fileName}")
+                            } ?: log.error("Attachment file path is null: ${attachment.fileName}")
+                        }
                     }
                 }
 
-                var warningBannerDismissed by remember(sessionId) { mutableStateOf(false) }
+                var isWarningBannerDismissed by remember(sessionId) { mutableStateOf(false) }
 
                 val memoryBanners: @Composable () -> Unit = {
-                    if (memoryPressureLevel == MemoryPressureLevel.WARNING && !warningBannerDismissed) {
+                    if (memoryPressureLevel == MemoryPressureLevel.WARNING && !isWarningBannerDismissed) {
                         memoryPressureBanner(
                             message = stringResource("memory.pressure.warning.message"),
                             isCritical = false,
                             isCompressing = isCompressing,
-                            onDismiss = { warningBannerDismissed = true },
+                            onDismiss = { isWarningBannerDismissed = true },
                             onCompress = { actions.compressMemory() },
                         )
                     }
@@ -1181,7 +1183,7 @@ fun chatView(
                         isContextSizeLearned = isContextSizeLearned,
                         onCompressMemory = { actions.compressMemory() },
                         onVoiceToggleHandlerReady = { enabled, toggle ->
-                            voiceToggleHandler.enabled = enabled
+                            voiceToggleHandler.isEnabled = enabled
                             voiceToggleHandler.toggle = toggle
                         },
                         modifier = fieldModifier,
@@ -1191,7 +1193,7 @@ fun chatView(
                 // ── Auto-scroll logic ────────────────────────────────────────────
                 val currentUserMessageCount = messages.count { it.isUser }
                 var lastUserMessageCount by remember { mutableStateOf(0) }
-                var userScrolledUp by remember { mutableStateOf(false) }
+                var hasUserScrolledUp by remember { mutableStateOf(false) }
                 var lastSeenPrependGeneration by remember { mutableStateOf(prependGeneration) }
                 var savedScrollValue by remember { mutableStateOf(-1) }
                 var savedScrollMax by remember { mutableStateOf(-1) }
@@ -1205,7 +1207,7 @@ fun chatView(
                 LaunchedEffect(currentUserMessageCount) {
                     if (currentUserMessageCount > lastUserMessageCount) {
                         lastUserMessageCount = currentUserMessageCount
-                        userScrolledUp = false
+                        hasUserScrolledUp = false
                         messagesScrollState.scrollTo(messagesScrollState.maxValue)
                     }
                 }
@@ -1215,7 +1217,7 @@ fun chatView(
                 LaunchedEffect(messagesScrollState.value) {
                     if (messagesScrollState.isScrollInProgress) {
                         val distanceFromBottom = messagesScrollState.maxValue - messagesScrollState.value
-                        userScrolledUp = distanceFromBottom > 100
+                        hasUserScrolledUp = distanceFromBottom > 100
                     }
                     if (messagesScrollState.value < 100 && hasMoreMessages && !isLoadingPrevious) {
                         actions.loadPrevious()
@@ -1230,7 +1232,7 @@ fun chatView(
                         messagesScrollState.scrollTo((sv + addedHeight).coerceIn(0, messagesScrollState.maxValue))
                         savedScrollValue = -1
                         savedScrollMax = -1
-                    } else if (!userScrolledUp && sv < 0) {
+                    } else if (!hasUserScrolledUp && sv < 0) {
                         messagesScrollState.scrollTo(messagesScrollState.maxValue)
                     }
                 }
@@ -1248,18 +1250,20 @@ fun chatView(
 
                 // Scroll to a bookmarked or jump-target message after jumpToMessage loads context
                 LaunchedEffect(pendingScrollToMessageId) {
-                    val targetId = pendingScrollToMessageId ?: return@LaunchedEffect
-                    if (messages.isNotEmpty() && messagesScrollState.maxValue > 0) {
-                        val targetIndex = messages.indexOfFirst { it.id == targetId }
-                        if (targetIndex >= 0) {
-                            val estimatedPosition = (
-                                targetIndex.toFloat() / messages.size *
-                                    messagesScrollState.maxValue
-                                ).toInt().coerceIn(0, messagesScrollState.maxValue)
-                            messagesScrollState.animateScrollTo(estimatedPosition)
+                    val targetId = pendingScrollToMessageId
+                    if (targetId != null) {
+                        if (messages.isNotEmpty() && messagesScrollState.maxValue > 0) {
+                            val targetIndex = messages.indexOfFirst { it.id == targetId }
+                            if (targetIndex >= 0) {
+                                val estimatedPosition = (
+                                    targetIndex.toFloat() / messages.size *
+                                        messagesScrollState.maxValue
+                                    ).toInt().coerceIn(0, messagesScrollState.maxValue)
+                                messagesScrollState.animateScrollTo(estimatedPosition)
+                            }
                         }
+                        actions.clearPendingScroll()
                     }
-                    actions.clearPendingScroll()
                 }
 
                 // ── Messages area ────────────────────────────────────────────────
@@ -1470,8 +1474,8 @@ fun chatView(
                     ragIndexingStatus,
                     ragIndexingPercentage,
                     indexedPaths,
-                    sidePanelExpanded,
-                    { sidePanelExpanded = it },
+                    isSidePanelExpanded,
+                    { isSidePanelExpanded = it },
                     { filePaths ->
                         val newAttachments = filePaths.map { path ->
                             val file = File(path)
@@ -1545,7 +1549,7 @@ fun chatView(
     }
 
     // Session memory dialog
-    if (showSessionMemoryDialog) {
+    if (isSessionMemoryDialogVisible) {
         sessionMemoryDialog(
             sessionId = sessionMemorySessionId,
             onLoadMemory = { sid ->
@@ -1554,7 +1558,7 @@ fun chatView(
                 }
             },
             onDismiss = {
-                showSessionMemoryDialog = false
+                isSessionMemoryDialogVisible = false
                 sessionMemorySessionId = null
             },
         )
@@ -1647,10 +1651,10 @@ internal fun chatWelcomeLinks(
     onNavigateToDiscover: (() -> Unit)?,
 ) {
     val links = buildList {
-        if (FeatureFlags.plansEnabled && onNavigateToPlans != null) {
+        if (FeatureFlags.arePlansEnabled && onNavigateToPlans != null) {
             add(stringResource("chat.welcome.plans") to onNavigateToPlans)
         }
-        if (FeatureFlags.agentsEnabled && onNavigateToAgents != null) {
+        if (FeatureFlags.areAgentsEnabled && onNavigateToAgents != null) {
             add(stringResource("chat.welcome.agents") to onNavigateToAgents)
         }
         if (onNavigateToDiscover != null) {

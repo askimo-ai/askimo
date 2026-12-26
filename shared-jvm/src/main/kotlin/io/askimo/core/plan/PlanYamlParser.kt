@@ -108,7 +108,7 @@ object PlanYamlParser {
         raw.workflow?.let { validateWorkflowRefs(it, raw.steps.keys, errors) }
 
         errors.joinToString("; ").takeIf { it.isNotBlank() }
-    }.getOrElse { e -> "Invalid YAML: ${e.message}" }
+    }.getOrElse { e -> "Invalid YAML: ${e.message ?: e.javaClass.simpleName}" }
 
     /**
      * Pre-processes AI-generated YAML to fix the most common generation mistakes
@@ -189,7 +189,7 @@ object PlanYamlParser {
                     type = i.type,
                     options = i.options,
                     default = i.default,
-                    required = i.required,
+                    isRequired = i.isRequired,
                     hint = i.resolvedHint,
                     filter = i.filter,
                     maxKb = i.maxKb,
@@ -199,7 +199,7 @@ object PlanYamlParser {
             tools = raw.tools,
             steps = steps,
             workflow = workflow,
-            builtIn = raw.builtIn,
+            isBuiltIn = raw.isBuiltIn,
         )
     }
 
@@ -254,7 +254,7 @@ private data class PlanYaml(
     val steps: Map<String, PlanStepYaml> = emptyMap(),
     val workflow: WorkflowNode? = null,
     @param:JsonProperty("built_in")
-    val builtIn: Boolean = false,
+    val isBuiltIn: Boolean = false,
 )
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -262,16 +262,16 @@ private data class PlanInputYaml(
     // Accept both `key` (canonical) and `id` (common alias used by AI-generated YAML)
     val key: String = "",
     @param:JsonProperty("id")
-    private val _id: String = "",
+    private val idAlias: String = "",
     val label: String = "",
     val type: String = "text",
     val options: List<String> = emptyList(),
     val default: String = "",
-    val required: Boolean = false,
+    @param:JsonProperty("required") val isRequired: Boolean = false,
     // Accept both `hint` (canonical) and `placeholder` (common alias)
     val hint: String = "",
     @param:JsonProperty("placeholder")
-    private val _placeholder: String = "",
+    private val placeholderAlias: String = "",
     val filter: String = "",
     @param:JsonProperty("max_kb")
     val maxKb: Int = 512,
@@ -279,10 +279,10 @@ private data class PlanInputYaml(
     val fetchTimeoutSec: Int = 10,
 ) {
     /** Resolved key: prefer explicit `key`, fall back to `id`. */
-    val resolvedKey: String get() = key.ifBlank { _id }
+    val resolvedKey: String get() = key.ifBlank { idAlias }
 
     /** Resolved hint: prefer explicit `hint`, fall back to `placeholder`. */
-    val resolvedHint: String get() = hint.ifBlank { _placeholder }
+    val resolvedHint: String get() = hint.ifBlank { placeholderAlias }
 }
 
 @JsonIgnoreProperties(ignoreUnknown = true)

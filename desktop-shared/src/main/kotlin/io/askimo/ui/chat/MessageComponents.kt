@@ -68,7 +68,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -92,7 +91,6 @@ import io.askimo.core.chat.dto.FileAttachmentDTO
 import io.askimo.core.chat.dto.ToolCallInfo
 import io.askimo.core.chat.dto.ToolCallStatus
 import io.askimo.core.chat.dto.TurnTimelineGroup
-import io.askimo.core.config.AppConfig
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.error.AppErrorEvent
 import io.askimo.core.event.internal.RunCodeEvent
@@ -117,16 +115,7 @@ import io.askimo.ui.common.ui.util.FileDialogUtils
 import io.askimo.ui.common.ui.util.highlightSearchText
 import io.askimo.ui.common.ui.util.markdownToPlainText
 import io.askimo.ui.service.MarkdownExportService
-import io.askimo.ui.voice.AudioPlaybackException
-import io.askimo.ui.voice.AudioPlayer
-import io.askimo.ui.voice.VoiceAudioFormat
-import io.askimo.ui.voice.VoiceServiceException
-import io.askimo.ui.voice.VoiceServiceRegistry
-import io.askimo.ui.voice.chunkText
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -135,179 +124,6 @@ import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
-
-/**
- * Ensures only one AI message's 🔊 playback is active at a time. Backed by a shared
- * [AudioPlayer] and Compose state so every [aiMessageBubble] reflects whichever message is
- * currently synthesizing/playing.
- */
-object VoicePlaybackController {
-    private val player = AudioPlayer()
-
-    /** Coroutine currently synthesizing/playing, if any — cancelled by [stopAll]. */
-    private var playbackJob: Job? = null
-
-    /** ID of the message awaiting TTS synthesis, or null. */
-    var loadingMessageId by mutableStateOf<String?>(null)
-        private set
-
-    /** ID of the message currently playing audio, or null. */
-    var playingMessageId by mutableStateOf<String?>(null)
-        private set
-
-    /**
-     * In-memory cache of synthesized audio chunks by message id, so replaying a recent response
-     * skips a fresh TTS call. App-lifetime only (never persisted). Capped by entry count
-     * ([VoiceConfig.ttsCacheMaxMessages]) and total bytes ([VoiceConfig.ttsCacheMaxBytes]);
-     * oldest entry evicted first once either cap is exceeded.
-     */
-    private val ttsCache = LinkedHashMap<String, List<ByteArray>>()
-
-    private fun cacheTotalBytes(): Long = ttsCache.values.sumOf { chunks -> chunks.sumOf { chunk -> chunk.size.toLong() } }
-
-    /** Removes [messageId]'s cached audio — call when its content changes (edit). */
-    @Synchronized
-    fun invalidate(messageId: String) {
-        ttsCache.remove(messageId)
-    }
-
-    @Synchronized
-    private fun cacheChunks(messageId: String, chunks: List<ByteArray>) {
-        ttsCache.remove(messageId) // re-insert at the end (most-recent) if already present
-        ttsCache[messageId] = chunks
-        val maxMessages = AppConfig.voice.ttsCacheMaxMessages
-        val maxBytes = AppConfig.voice.ttsCacheMaxBytes
-
-        // Track running total incrementally rather than re-summing on every loop iteration.
-        var totalBytes = cacheTotalBytes()
-        val iterator = ttsCache.entries.iterator()
-        while (iterator.hasNext() && (ttsCache.size > maxMessages || totalBytes > maxBytes)) {
-            val evicted = iterator.next()
-            totalBytes -= evicted.value.sumOf { chunk -> chunk.size.toLong() }
-            iterator.remove()
-        }
-    }
-
-    /** Stops whatever is currently playing/loading, regardless of message. */
-    fun stopAll() {
-        player.stop()
-        playbackJob?.cancel()
-        playbackJob = null
-        loadingMessageId = null
-        playingMessageId = null
-    }
-
-    /**
-     * Toggles playback for [messageId]: stops it if already playing/loading, otherwise stops
-     * any other message's playback first and starts synthesizing+playing [text] via the
-     * configured [io.askimo.core.config.VoiceConfig.ttsProvider].
-     *
-     * [text] is split via [io.askimo.ui.voice.chunkText] into pieces per the resolved TTS
-     * provider's own [io.askimo.ui.voice.TextToSpeechService.chunkMode] (packed-by-chars for
-     * network providers, one-sentence-per-chunk for local-subprocess ones); each chunk is
-     * synthesized and played back-to-back.
-     *
-     * If [messageId]'s audio is already cached (see [ttsCache]), playback starts immediately
-     * from the cached bytes — no TTS API call is made.
-     */
-    fun toggle(messageId: String, text: String, scope: CoroutineScope, onError: (String) -> Unit) {
-        if (playingMessageId == messageId || loadingMessageId == messageId) {
-            stopAll()
-            return
-        }
-        stopAll()
-        val cached = synchronized(this) { ttsCache[messageId] }
-        if (cached != null) {
-            loadingMessageId = messageId
-            playbackJob = scope.launch {
-                val thisJob = coroutineContext[Job]
-                try {
-                    val ttsService = withContext(Dispatchers.IO) { VoiceServiceRegistry.textToSpeech(AppConfig.voice) }
-                    playCachedChunks(messageId, cached, ttsService.outputFormat)
-                } catch (e: VoiceServiceException) {
-                    if (loadingMessageId != messageId && playingMessageId != messageId) return@launch
-                    loadingMessageId = null
-                    playingMessageId = null
-                    onError(e.message ?: "Voice playback failed")
-                } catch (e: AudioPlaybackException) {
-                    if (playingMessageId != messageId) return@launch
-                    loadingMessageId = null
-                    playingMessageId = null
-                    onError(e.message ?: "Voice playback failed")
-                } finally {
-                    if (playbackJob === thisJob) playbackJob = null
-                }
-            }
-            return
-        }
-        loadingMessageId = messageId
-        playbackJob = scope.launch {
-            val thisJob = coroutineContext[Job]
-            try {
-                val ttsService = withContext(Dispatchers.IO) { VoiceServiceRegistry.textToSpeech(AppConfig.voice) }
-                val chunks = ttsService.chunkText(text)
-                val synthesizedChunks = mutableListOf<ByteArray>()
-
-                chunks.forEachIndexed { index, chunk ->
-                    val audioBytes = withContext(Dispatchers.IO) { ttsService.synthesize(chunk) }
-                    synthesizedChunks += audioBytes
-
-                    if (index == 0) {
-                        // A newer toggle may have superseded this request while we were synthesizing.
-                        if (loadingMessageId != messageId) return@launch
-                        loadingMessageId = null
-                        playingMessageId = messageId
-                    } else if (playingMessageId != messageId) {
-                        return@launch
-                    }
-
-                    val chunkDone = CompletableDeferred<Unit>()
-                    player.play(audioBytes, ttsService.outputFormat) { chunkDone.complete(Unit) }
-                    chunkDone.await()
-                }
-
-                cacheChunks(messageId, synthesizedChunks)
-
-                Snapshot.withMutableSnapshot {
-                    if (playingMessageId == messageId) playingMessageId = null
-                }
-            } catch (e: VoiceServiceException) {
-                if (loadingMessageId != messageId && playingMessageId != messageId) return@launch
-                loadingMessageId = null
-                playingMessageId = null
-                onError(e.message ?: "Voice playback failed")
-            } catch (e: AudioPlaybackException) {
-                if (playingMessageId != messageId) return@launch
-                loadingMessageId = null
-                playingMessageId = null
-                onError(e.message ?: "Voice playback failed")
-            } finally {
-                // Clear once this run ends so `playbackJob` doesn't linger. Guarded by identity
-                // since a cancelled job's `finally` can run after a newer toggle() replaced it.
-                if (playbackJob === thisJob) playbackJob = null
-            }
-        }
-    }
-
-    /** Plays previously-cached [chunks] back-to-back for [messageId], skipping TTS synthesis. */
-    private suspend fun playCachedChunks(messageId: String, chunks: List<ByteArray>, format: VoiceAudioFormat) {
-        chunks.forEachIndexed { index, audioBytes ->
-            if (index == 0) {
-                if (loadingMessageId != messageId) return
-                loadingMessageId = null
-                playingMessageId = messageId
-            } else if (playingMessageId != messageId) {
-                return
-            }
-            val chunkDone = CompletableDeferred<Unit>()
-            player.play(audioBytes, format) { chunkDone.complete(Unit) }
-            chunkDone.await()
-        }
-        Snapshot.withMutableSnapshot {
-            if (playingMessageId == messageId) playingMessageId = null
-        }
-    }
-}
 
 /**
  * Builds a click handler for `file://` links rendered inside markdown messages.
@@ -440,9 +256,11 @@ private fun userMessageBubble(
 ) {
     val clipboardManager = LocalClipboardManager.current
     var isHovered by remember { mutableStateOf(false) }
-    var showCopyFeedback by remember { mutableStateOf(false) }
+    var isCopyFeedbackVisible by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
-    val isClickable = onMessageClick != null && message.id != null && message.timestamp != null
+    val currentMessageId = message.id
+    val currentMessageTimestamp = message.timestamp
+    val isClickable = onMessageClick != null && currentMessageId != null && currentMessageTimestamp != null
 
     BoxWithConstraints(
         modifier = Modifier
@@ -471,7 +289,7 @@ private fun userMessageBubble(
                         .then(
                             if (isClickable) {
                                 Modifier
-                                    .clickable { onMessageClick.invoke(message.id!!, message.timestamp!!) }
+                                    .clickable { onMessageClick.invoke(currentMessageId, currentMessageTimestamp) }
                                     .pointerHoverIcon(PointerIcon.Hand)
                             } else {
                                 Modifier
@@ -573,7 +391,7 @@ private fun userMessageBubble(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (showCopyFeedback) {
+                if (isCopyFeedbackVisible) {
                     Text(
                         text = stringResource("mermaid.feedback.copied"),
                         modifier = Modifier
@@ -606,10 +424,10 @@ private fun userMessageBubble(
                                     IconButton(
                                         onClick = {
                                             clipboardManager.setText(AnnotatedString(message.content))
-                                            showCopyFeedback = true
+                                            isCopyFeedbackVisible = true
                                             coroutineScope.launch {
                                                 delay(2000.milliseconds)
-                                                showCopyFeedback = false
+                                                isCopyFeedbackVisible = false
                                             }
                                         },
                                         modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
@@ -639,18 +457,18 @@ private fun userMessageBubble(
                                     }
                                 }
 
-                                if (onToggleBookmark != null && message.id != null) {
+                                if (onToggleBookmark != null && currentMessageId != null) {
                                     bookmarkToggleButton(
-                                        msgId = message.id!!,
+                                        msgId = currentMessageId,
                                         isBookmarked = isBookmarked,
                                         onToggleBookmark = onToggleBookmark,
                                     )
                                 }
 
-                                if (onDeleteMessage != null && message.id != null) {
+                                if (onDeleteMessage != null && currentMessageId != null) {
                                     themedTooltip(text = stringResource("message.delete")) {
                                         IconButton(
-                                            onClick = { onDeleteMessage.invoke(message.id!!) },
+                                            onClick = { onDeleteMessage.invoke(currentMessageId) },
                                             modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
                                         ) {
                                             Icon(
@@ -716,12 +534,14 @@ private fun aiMessageBubble(
     showAvatar: Boolean = true,
 ) {
     val clipboardManager = LocalClipboardManager.current
-    var showCopyFeedback by remember { mutableStateOf(false) }
+    var isCopyFeedbackVisible by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     var pendingRunRequest by remember { mutableStateOf<Pair<String, String>?>(null) }
     var isExporting by remember { mutableStateOf(false) }
     var isHovered by remember { mutableStateOf(false) }
-    val isClickable = onMessageClick != null && message.id != null && message.timestamp != null
+    val currentMessageId = message.id
+    val currentMessageTimestamp = message.timestamp
+    val isClickable = onMessageClick != null && currentMessageId != null && currentMessageTimestamp != null
     val voiceErrorTitle = stringResource("chat.voice.error.title")
     val aiContentColor = if (isOutdatedMessage) {
         AppColors.secondaryIconColor()
@@ -731,21 +551,21 @@ private fun aiMessageBubble(
 
     // Tool call collapsible state — auto-expand when any tool starts running,
     // auto-collapse when all tools are done to keep history clean.
-    var toolCallsExpanded by remember { mutableStateOf(false) }
+    var areToolCallsExpanded by remember { mutableStateOf(false) }
     val hasRunningTool = toolCalls.any { it.status == ToolCallStatus.RUNNING }
     LaunchedEffect(hasRunningTool) {
-        toolCallsExpanded = hasRunningTool
+        areToolCallsExpanded = hasRunningTool
     }
 
     // Thinking section collapsible state — auto-expand when thinking tokens start arriving,
     // auto-collapse once streaming completes to reduce visual noise in history.
-    var thinkingExpanded by remember { mutableStateOf(false) }
+    var isThinkingExpanded by remember { mutableStateOf(false) }
     val hasThinkingContent = thinkingContent.isNotEmpty()
     LaunchedEffect(hasThinkingContent) {
-        if (hasThinkingContent) thinkingExpanded = true
+        if (hasThinkingContent) isThinkingExpanded = true
     }
     LaunchedEffect(isStreaming) {
-        if (!isStreaming) thinkingExpanded = false
+        if (!isStreaming) isThinkingExpanded = false
     }
 
     Column(
@@ -791,7 +611,7 @@ private fun aiMessageBubble(
                             .then(
                                 if (isClickable) {
                                     Modifier
-                                        .clickable { onMessageClick.invoke(message.id!!, message.timestamp!!) }
+                                        .clickable { onMessageClick.invoke(currentMessageId, currentMessageTimestamp) }
                                         .pointerHoverIcon(PointerIcon.Hand)
                                 } else {
                                     Modifier
@@ -810,8 +630,8 @@ private fun aiMessageBubble(
                                     thinkingSection(
                                         thinkingContent = thinkingContent,
                                         isStreaming = isStreaming,
-                                        isExpanded = thinkingExpanded,
-                                        onToggle = { thinkingExpanded = !thinkingExpanded },
+                                        isExpanded = isThinkingExpanded,
+                                        onToggle = { isThinkingExpanded = !isThinkingExpanded },
                                         onLinkClick = onLinkClickHandler,
                                     )
                                 }
@@ -820,8 +640,8 @@ private fun aiMessageBubble(
                                 if (toolCalls.isNotEmpty()) {
                                     toolCallsSection(
                                         toolCalls = toolCalls,
-                                        isExpanded = toolCallsExpanded,
-                                        onToggle = { toolCallsExpanded = !toolCallsExpanded },
+                                        isExpanded = areToolCallsExpanded,
+                                        onToggle = { areToolCallsExpanded = !areToolCallsExpanded },
                                     )
                                 }
 
@@ -900,7 +720,7 @@ private fun aiMessageBubble(
                 }
 
                 // Failed retry icon at bottom-right corner
-                if (message.isFailed && message.id != null && onRetryMessage != null) {
+                if (message.isFailed && currentMessageId != null && onRetryMessage != null) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -908,7 +728,7 @@ private fun aiMessageBubble(
                     ) {
                         themedTooltip(text = stringResource("action.retry")) {
                             IconButton(
-                                onClick = { onRetryMessage(message.id!!) },
+                                onClick = { onRetryMessage(currentMessageId) },
                                 modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
                             ) {
                                 Icon(
@@ -964,10 +784,10 @@ private fun aiMessageBubble(
                         IconButton(
                             onClick = {
                                 clipboardManager.setText(AnnotatedString(message.content))
-                                showCopyFeedback = true
+                                isCopyFeedbackVisible = true
                                 coroutineScope.launch {
                                     delay(2000.milliseconds)
-                                    showCopyFeedback = false
+                                    isCopyFeedbackVisible = false
                                 }
                             },
                             modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
@@ -982,8 +802,8 @@ private fun aiMessageBubble(
                     }
 
                     // ── Voice playback (🔊) — hidden entirely when disabled in Settings > Voice ──
-                    if (voiceOutputEnabled && message.id != null && message.content.isNotBlank()) {
-                        val msgId = message.id!!
+                    if (voiceOutputEnabled && currentMessageId != null && message.content.isNotBlank()) {
+                        val msgId = currentMessageId
                         val isThisLoading = VoicePlaybackController.loadingMessageId == msgId
                         val isThisPlaying = VoicePlaybackController.playingMessageId == msgId
                         val playbackInteractionSource = remember { MutableInteractionSource() }
@@ -1063,12 +883,12 @@ private fun aiMessageBubble(
                     }
 
                     // Export menu (PDF / Word / Markdown)
-                    var showExportMenu by remember { mutableStateOf(false) }
+                    var isExportMenuVisible by remember { mutableStateOf(false) }
                     val exportMenuItems = ExportFormat.documentFormats.map { it to it.getDisplayName() }
                     Box {
                         themedTooltip(text = stringResource("message.ai.export")) {
                             IconButton(
-                                onClick = { showExportMenu = true },
+                                onClick = { isExportMenuVisible = true },
                                 enabled = !isExporting,
                                 modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
                             ) {
@@ -1085,14 +905,14 @@ private fun aiMessageBubble(
                             }
                         }
                         AppComponents.dropdownMenu(
-                            expanded = showExportMenu,
-                            onDismissRequest = { showExportMenu = false },
+                            expanded = isExportMenuVisible,
+                            onDismissRequest = { isExportMenuVisible = false },
                         ) {
                             exportMenuItems.forEach { (format, label) ->
                                 DropdownMenuItem(
                                     text = { Text(label) },
                                     onClick = {
-                                        showExportMenu = false
+                                        isExportMenuVisible = false
                                         coroutineScope.launch {
                                             isExporting = true
                                             try {
@@ -1118,8 +938,8 @@ private fun aiMessageBubble(
                     }
 
                     // Bookmark toggle
-                    if (onToggleBookmark != null && message.id != null) {
-                        val msgId = message.id!!
+                    if (onToggleBookmark != null && currentMessageId != null) {
+                        val msgId = currentMessageId
                         themedTooltip(
                             text = if (isBookmarked) stringResource("message.bookmark.remove") else stringResource("message.bookmark"),
                         ) {
@@ -1142,8 +962,8 @@ private fun aiMessageBubble(
                     }
 
                     // Fork session from here
-                    if (onForkFromMessage != null && message.id != null && !isStreaming) {
-                        val msgId = message.id!!
+                    if (onForkFromMessage != null && currentMessageId != null && !isStreaming) {
+                        val msgId = currentMessageId
                         themedTooltip(text = stringResource("message.ai.fork")) {
                             IconButton(
                                 onClick = { onForkFromMessage.invoke(msgId) },
@@ -1161,7 +981,7 @@ private fun aiMessageBubble(
                 }
             }
 
-            if (showCopyFeedback) {
+            if (isCopyFeedbackVisible) {
                 Spacer(modifier = Modifier.width(Spacing.small))
                 Text(
                     text = stringResource("mermaid.feedback.copied"),
@@ -1198,7 +1018,7 @@ private fun aiMessageBubble(
                             if (durationMs != null && durationMs >= 0) {
                                 val durationLabel = when {
                                     durationMs < 1000L -> "${durationMs}ms"
-                                    else -> "${"%.1f".format(durationMs / 1000.0)}s"
+                                    else -> "${"%.1f".format(LocalizationManager.getCurrentLocale(), durationMs / 1000.0)}s"
                                 }
                                 append(" · ")
                                 append(durationLabel)
@@ -1259,7 +1079,7 @@ private fun aiMessageBubble(
             dismissButton = {
                 secondaryButton(onClick = {
                     pendingRunRequest = null
-                    EventBus.post(RunCodeEvent(code = runRequest.first, language = runRequest.second, couldExecute = false))
+                    EventBus.post(RunCodeEvent(code = runRequest.first, language = runRequest.second, canExecute = false))
                 }) {
                     Text(stringResource("code.run.dialog.paste"))
                 }
@@ -1267,7 +1087,7 @@ private fun aiMessageBubble(
             confirmButton = {
                 primaryButton(onClick = {
                     pendingRunRequest = null
-                    EventBus.post(RunCodeEvent(code = runRequest.first, language = runRequest.second, couldExecute = true))
+                    EventBus.post(RunCodeEvent(code = runRequest.first, language = runRequest.second, canExecute = true))
                 }) {
                     Text(stringResource("code.run.dialog.execute"))
                 }
@@ -1441,30 +1261,30 @@ internal fun turnTimelineView(
                     }
 
                     is TurnTimelineGroup.ToolGroup -> {
-                        var expanded by remember { mutableStateOf(true) }
+                        var isExpanded by remember { mutableStateOf(true) }
                         // Auto-collapse once no longer the actively-streaming step, so a long
                         // agentic run doesn't leave dozens of expanded sections. Still
                         // user-toggleable afterwards.
                         LaunchedEffect(isStreamingTail) {
-                            if (!isStreamingTail) expanded = false
+                            if (!isStreamingTail) isExpanded = false
                         }
                         toolCallsSection(
                             toolCalls = group.entries.map { it.toolCall },
-                            isExpanded = expanded,
-                            onToggle = { expanded = !expanded },
+                            isExpanded = isExpanded,
+                            onToggle = { isExpanded = !isExpanded },
                         )
                     }
 
                     is TurnTimelineGroup.ThinkingGroup -> {
                         // A blank thinking group carries nothing worth showing.
                         if (group.text.isNotBlank()) {
-                            var expanded by remember { mutableStateOf(true) }
+                            var isExpanded by remember { mutableStateOf(true) }
                             thinkingSection(
                                 thinkingContent = group.text,
                                 // "Thinking..." while streaming tail, "Thought" once superseded.
                                 isStreaming = isStreamingTail,
-                                isExpanded = expanded,
-                                onToggle = { expanded = !expanded },
+                                isExpanded = isExpanded,
+                                onToggle = { isExpanded = !isExpanded },
                                 onLinkClick = onLinkClick,
                             )
                         }
@@ -1688,7 +1508,7 @@ private fun toolCallRow(toolCall: ToolCallInfo) {
     // excluded from `hasDetails` to avoid repeating it in an "Arguments:" section.
     val hasDetails = (!toolCall.arguments.isNullOrBlank() && !isSkillCall) || !toolCall.result.isNullOrBlank()
 
-    var detailsExpanded by remember { mutableStateOf(false) }
+    var areDetailsExpanded by remember { mutableStateOf(false) }
 
     val barColor = AppColors.statusAccentColor(
         when {
@@ -1732,7 +1552,7 @@ private fun toolCallRow(toolCall: ToolCallInfo) {
                         .clickable(
                             indication = null,
                             interactionSource = remember { MutableInteractionSource() },
-                            onClick = { detailsExpanded = !detailsExpanded },
+                            onClick = { areDetailsExpanded = !areDetailsExpanded },
                         )
                         .pointerHoverIcon(PointerIcon.Hand)
                 } else {
@@ -1781,7 +1601,7 @@ private fun toolCallRow(toolCall: ToolCallInfo) {
                 // Expand chevron (only when done and has details)
                 if (hasDetails && isDone) {
                     Icon(
-                        imageVector = if (detailsExpanded) Icons.Default.ExpandMore else Icons.Default.ChevronRight,
+                        imageVector = if (areDetailsExpanded) Icons.Default.ExpandMore else Icons.Default.ChevronRight,
                         contentDescription = null,
                         modifier = Modifier.size(12.dp),
                         tint = AppColors.tertiaryIconColor(),
@@ -1790,23 +1610,25 @@ private fun toolCallRow(toolCall: ToolCallInfo) {
             }
 
             // Expandable details: arguments + result
-            if (detailsExpanded && hasDetails) {
+            if (areDetailsExpanded && hasDetails) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = Spacing.extraSmall),
                     verticalArrangement = Arrangement.spacedBy(Spacing.micro),
                 ) {
-                    if (!toolCall.arguments.isNullOrBlank() && !isSkillCall) {
+                    val toolArguments = toolCall.arguments
+                    if (!toolArguments.isNullOrBlank() && !isSkillCall) {
                         toolCallDetailSection(
                             label = stringResource("tool.call.detail.arguments"),
-                            content = toolCall.arguments!!,
+                            content = toolArguments,
                         )
                     }
-                    if (!toolCall.result.isNullOrBlank()) {
+                    val toolResult = toolCall.result
+                    if (!toolResult.isNullOrBlank()) {
                         toolCallDetailSection(
                             label = stringResource("tool.call.detail.result"),
-                            content = toolCall.result!!,
+                            content = toolResult,
                             labelColor = if (hasFailed) AppColors.warningColor() else null,
                         )
                     }

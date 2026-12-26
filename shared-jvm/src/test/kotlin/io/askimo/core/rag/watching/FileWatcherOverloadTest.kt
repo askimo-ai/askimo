@@ -34,7 +34,7 @@ class FileWatcherOverloadTest {
         val askimoHomeDir = createTempDirectory("askimo-watch-overload-home")
         val dirCount = 200
         val dirs = (1..dirCount).map { i ->
-            root.resolve("dir_$i").also { it.createDirectories() }
+            root.resolve("dir_$i").apply { createDirectories() }
         }
 
         val detected = CopyOnWriteArrayList<Path>()

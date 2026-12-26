@@ -30,7 +30,7 @@ data class AgentFailureEvent(
     val agentName: String,
     val operation: AgentFailureOperation,
     val errorMessage: String,
-    val authenticationRequired: Boolean,
+    val isAuthenticationRequired: Boolean,
     val configurationHint: String? = null,
     val configurationCommand: String? = null,
     override val timestamp: Instant = Clock.System.now(),
@@ -39,7 +39,7 @@ data class AgentFailureEvent(
     override val type: EventType = EventType.USER
     override val presentation: EventPresentation = EventPresentation.BOTH
     override val severity: EventSeverity
-        get() = if (authenticationRequired) EventSeverity.WARNING else EventSeverity.ERROR
+        get() = if (isAuthenticationRequired) EventSeverity.WARNING else EventSeverity.ERROR
 
     val notificationId: String get() = "agent_failure_$agentId"
 
@@ -48,7 +48,7 @@ data class AgentFailureEvent(
             id = notificationId,
             title = EventText(
                 key = when {
-                    authenticationRequired -> "event.agent.authentication.required"
+                    isAuthenticationRequired -> "event.agent.authentication.required"
                     operation == AgentFailureOperation.SLASH_DISCOVERY -> "event.agent.discovery.failed"
                     else -> "event.agent.run.failed"
                 },
@@ -60,7 +60,7 @@ data class AgentFailureEvent(
             ),
             severity = severity,
             action = configurationCommand
-                ?.takeIf { authenticationRequired }
+                ?.takeIf { isAuthenticationRequired }
                 ?.let { command ->
                     EventToastAction(
                         label = EventText("event.agent.open.terminal"),
@@ -69,5 +69,5 @@ data class AgentFailureEvent(
                 },
         )
 
-    override fun getDetails(): String = if (authenticationRequired) configurationHint?.takeIf(String::isNotBlank) ?: errorMessage else errorMessage
+    override fun getDetails(): String = if (isAuthenticationRequired) configurationHint?.takeIf(String::isNotBlank) ?: errorMessage else errorMessage
 }

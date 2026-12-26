@@ -44,7 +44,7 @@ class MarkdownAwareSplitter(
 
         val headingStack = mutableListOf<StackEntry>()
         val sections = mutableListOf<Section>()
-        var currentLines = mutableListOf<String>()
+        val currentLines = mutableListOf<String>()
         var currentStartLine = 1
         var currentPath: String? = null
 
@@ -52,7 +52,7 @@ class MarkdownAwareSplitter(
             if (currentLines.any { it.isNotBlank() }) {
                 sections += Section(currentPath, currentStartLine, currentLines.toList())
             }
-            currentLines = mutableListOf()
+            currentLines.clear()
         }
 
         lines.forEachIndexed { idx, line ->

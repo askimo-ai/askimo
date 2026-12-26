@@ -48,12 +48,12 @@ internal object WorkspaceSearchGlobs {
 
     internal fun expandInclude(glob: String): List<String> {
         if (glob.startsWith("!")) return listOf(glob)
-        val dirOnly = glob.endsWith("/")
+        val isDirOnly = glob.endsWith("/")
         val base = anchorDotSlash(glob).trimEnd('/')
         if (base.isEmpty()) return emptyList()
         if (base == "**" || base.endsWith("/**")) return listOf(base)
         val descendants = if ('/' in base) "$base/**" else "**/$base/**"
-        return if (dirOnly) listOf(descendants) else listOf(base, descendants)
+        return if (isDirOnly) listOf(descendants) else listOf(base, descendants)
     }
 
     private fun normalizeExclude(glob: String): String? = anchorDotSlash(glob).takeUnless { it.isEmpty() || it == "/" }

@@ -103,7 +103,7 @@ object McpServersConfig {
                 persist(current)
 
                 // Clean up secrets for global instances
-                if (removed?.tags?.contains("global") == true) {
+                if (removed?.run { tags.contains("global") } == true) {
                     ServerDefinitionSecretManager.cleanupSecrets(id)
                 }
             }
@@ -122,10 +122,10 @@ object McpServersConfig {
      */
     fun search(query: String): List<McpServerDefinition> {
         val lowerQuery = query.lowercase()
-        return getAll().filter {
-            it.name.lowercase().contains(lowerQuery) ||
-                it.description.lowercase().contains(lowerQuery) ||
-                it.tags.any { tag -> tag.lowercase().contains(lowerQuery) }
+        return getAll().filter { definition ->
+            definition.name.lowercase().contains(lowerQuery) ||
+                definition.description.lowercase().contains(lowerQuery) ||
+                definition.tags.any { tag -> tag.lowercase().contains(lowerQuery) }
         }
     }
 

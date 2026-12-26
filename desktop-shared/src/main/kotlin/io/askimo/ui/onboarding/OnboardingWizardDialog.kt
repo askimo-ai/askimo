@@ -85,6 +85,7 @@ private enum class OnboardingStep { LANGUAGE, PROFILE, ANALYTICS }
  * @param showProfileStep    Whether to show the name/occupation step. Set to false when the
  *                           user's identity already comes from a linked account (e.g. Team
  *                           edition), so onboarding doesn't ask for information already known.
+ * @param onPersonaSelected  Called once with the sidebar visibility of plans, skills and projects (all shown by default).
  * @param onComplete         Called with (locale, analyticsAccepted, name, occupation) when the wizard finishes.
  */
 @Composable
@@ -105,7 +106,7 @@ fun onboardingWizardDialog(
     val totalSteps = steps.size
     var currentStep by remember { mutableStateOf(0) }
     var selectedLocale by remember { mutableStateOf(Locale.ENGLISH) }
-    var analyticsAccepted by remember { mutableStateOf(true) }
+    var isAnalyticsAccepted by remember { mutableStateOf(true) }
     var name by remember { mutableStateOf(initialName) }
     var occupation by remember { mutableStateOf(initialOccupation) }
 
@@ -190,8 +191,8 @@ fun onboardingWizardDialog(
                                 )
 
                                 OnboardingStep.ANALYTICS -> onboardingStepAnalytics(
-                                    analyticsAccepted = analyticsAccepted,
-                                    onAnalyticsAcceptedChange = { analyticsAccepted = it },
+                                    analyticsAccepted = isAnalyticsAccepted,
+                                    onAnalyticsAcceptedChange = { isAnalyticsAccepted = it },
                                 )
                             }
                         }
@@ -253,7 +254,7 @@ fun onboardingWizardDialog(
                                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
                             }
                         } else {
-                            primaryButton(onClick = { onComplete(selectedLocale, analyticsAccepted, name, occupation) }) {
+                            primaryButton(onClick = { onComplete(selectedLocale, isAnalyticsAccepted, name, occupation) }) {
                                 Text(stringResource("onboarding.finish"))
                             }
                         }
@@ -274,7 +275,7 @@ private fun onboardingStepLanguage(
     onLocaleChange: (Locale) -> Unit,
 ) {
     val availableLanguages = remember { LocalizationManager.availableLocales }
-    var dropdownExpanded by remember { mutableStateOf(false) }
+    var isDropdownExpanded by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.medium)) {
         Text(
@@ -307,7 +308,7 @@ private fun onboardingStepLanguage(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickableCard { dropdownExpanded = true },
+                            .clickableCard { isDropdownExpanded = true },
                         colors = AppColors.cardColors(AppColors.Elevation.EMPHASIS),
                     ) {
                         Row(
@@ -330,8 +331,8 @@ private fun onboardingStepLanguage(
                     }
 
                     AppComponents.dropdownMenu(
-                        expanded = dropdownExpanded,
-                        onDismissRequest = { dropdownExpanded = false },
+                        expanded = isDropdownExpanded,
+                        onDismissRequest = { isDropdownExpanded = false },
                     ) {
                         availableLanguages.forEach { (locale, displayName) ->
                             AppComponents.themedDropdownMenuItem(
@@ -344,7 +345,7 @@ private fun onboardingStepLanguage(
                                 onClick = {
                                     onLocaleChange(locale)
                                     ThemePreferences.setLocale(locale)
-                                    dropdownExpanded = false
+                                    isDropdownExpanded = false
                                 },
                                 isSelected = locale == selectedLocale,
                             )

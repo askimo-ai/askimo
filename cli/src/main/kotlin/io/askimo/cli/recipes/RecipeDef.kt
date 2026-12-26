@@ -4,7 +4,9 @@
  */
 package io.askimo.cli.recipes
 
+import com.fasterxml.jackson.annotation.JsonAlias
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonProperty
 
 /**
  * Defines a recipe that can be executed by Askimo.
@@ -51,13 +53,14 @@ data class VarCall(
 /**
  * Post-execution action that can be conditionally triggered after a recipe runs.
  *
- * Note: The field is named `when_` in Kotlin because `when` is a reserved keyword.
- * In YAML it is written as `when` and mapped manually as needed.
+ * In YAML the condition is written as `when_` (`when` is accepted as an alias).
  *
- * @property when_ Optional condition expression controlling whether the action runs.
+ * @property condition Optional condition expression controlling whether the action runs.
  * @property call The tool invocation to execute when the condition is met.
  */
 data class PostAction(
-    val when_: String? = null, // named 'when' in YAML; map it manually if needed
+    @param:JsonProperty("when_")
+    @param:JsonAlias("when")
+    val condition: String? = null,
     val call: VarCall,
 )

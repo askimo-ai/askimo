@@ -55,7 +55,7 @@ object KnowledgeSourceSerializer {
                 else -> deserializeSinglePath(indexedPaths)
             }
         } catch (e: Exception) {
-            log.error("Failed to deserialize indexed paths: ${e.message}", e)
+            log.error("Failed to deserialize indexed paths: ${e.message ?: "unknown error"}", e)
             // Fallback: treat as single file path
             listOf(
                 LocalFoldersKnowledgeSourceConfig(resourceIdentifier = indexedPaths),

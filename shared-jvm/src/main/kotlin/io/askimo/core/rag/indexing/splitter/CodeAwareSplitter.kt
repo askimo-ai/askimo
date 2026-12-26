@@ -58,72 +58,78 @@ class CodeAwareSplitter(
 
     /** A per-line string/comment masker so brace counting ignores braces inside them. */
     private class CommentStringMasker {
-        private var inBlockComment = false
+        private var isInBlockComment = false
 
         fun mask(line: String): String {
             val sb = StringBuilder(line.length)
             var i = 0
-            var inString = false
-            var inChar = false
+            var isInString = false
+            var isInChar = false
             while (i < line.length) {
                 val c = line[i]
-                when {
-                    inBlockComment -> {
+                // Number of characters consumed at position i.
+                i += when {
+                    isInBlockComment -> {
                         if (c == '*' && i + 1 < line.length && line[i + 1] == '/') {
-                            inBlockComment = false
+                            isInBlockComment = false
                             sb.append("  ")
-                            i += 2
-                            continue
+                            2
+                        } else {
+                            sb.append(' ')
+                            1
                         }
-                        sb.append(' ')
                     }
 
-                    inString -> {
+                    isInString -> {
                         if (c == '\\' && i + 1 < line.length) {
                             sb.append("  ")
-                            i += 2
-                            continue
+                            2
+                        } else {
+                            if (c == '"') isInString = false
+                            sb.append(' ')
+                            1
                         }
-                        if (c == '"') inString = false
-                        sb.append(' ')
                     }
 
-                    inChar -> {
+                    isInChar -> {
                         if (c == '\\' && i + 1 < line.length) {
                             sb.append("  ")
-                            i += 2
-                            continue
+                            2
+                        } else {
+                            if (c == '\'') isInChar = false
+                            sb.append(' ')
+                            1
                         }
-                        if (c == '\'') inChar = false
-                        sb.append(' ')
                     }
 
                     c == '/' && i + 1 < line.length && line[i + 1] == '/' -> {
                         repeat(line.length - i) { sb.append(' ') }
-                        i = line.length
-                        continue
+                        line.length - i
                     }
 
                     c == '/' && i + 1 < line.length && line[i + 1] == '*' -> {
-                        inBlockComment = true
+                        isInBlockComment = true
                         sb.append("  ")
-                        i += 2
-                        continue
+                        2
                     }
 
                     c == '"' -> {
-                        inString = true
+                        isInString = true
                         sb.append(' ')
+                        1
                     }
 
                     c == '\'' -> {
-                        inChar = true
+                        isInChar = true
                         sb.append(' ')
+                        1
                     }
 
-                    else -> sb.append(c)
+                    else -> {
+                        sb.append(c)
+                        1
+                    }
                 }
-                i++
             }
             return sb.toString()
         }
@@ -147,7 +153,7 @@ class CodeAwareSplitter(
             if (before == 0 && depth > 0 && openLine == null) {
                 openLine = lineNumber
             } else if (before > 0 && depth == 0 && openLine != null) {
-                spans += openLine!!..lineNumber
+                spans += openLine..lineNumber
                 openLine = null
             }
         }
@@ -207,7 +213,7 @@ class CodeAwareSplitter(
             .find(header)?.let { return it.groupValues[1] }
         Regex("""\b(?:fun|def|function|void|async def)\s+([A-Za-z_][A-Za-z0-9_]*)\s*[(<]""")
             .find(header)?.let { return it.groupValues[1] }
-        return Regex("""([A-Za-z_][A-Za-z0-9_]*)\s*\(""").find(header)?.groupValues?.get(1)
+        return Regex("""([A-Za-z_][A-Za-z0-9_]*)\s*\(""").find(header)?.run { groupValues[1] }
     }
 
     /** Line ranges NOT covered by any declaration span — plain code between/around declarations. */

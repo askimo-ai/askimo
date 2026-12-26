@@ -75,7 +75,7 @@ class PlanService(
      */
     fun deletePlan(id: String): Boolean {
         val plan = planDefRepository.findById(id)
-        if (plan?.builtIn == true) {
+        if (plan?.isBuiltIn == true) {
             log.warn("Attempted to delete built-in plan '{}' — ignored", id)
             return false
         }
@@ -112,7 +112,7 @@ class PlanService(
         log.info("Starting plan '{}' (execution={})", plan.id, execution.id)
 
         val chatModel = runCatching { appContext.createChatModel() }.getOrElse { e ->
-            val msg = "Failed to create chat model for plan '${plan.id}': ${e.message}"
+            val msg = "Failed to create chat model for plan '${plan.id}': ${e.message ?: e.javaClass.simpleName}"
             log.error(msg, e)
             planExecutionRepository.updateStatus(execution.id, PlanExecutionStatus.FAILED, msg)
             return Result.failure(IllegalStateException(msg, e))
@@ -164,7 +164,9 @@ class PlanService(
     }
 
     /** Deletes a single execution record. */
-    fun deleteExecution(executionId: String) = planExecutionRepository.delete(executionId)
+    fun deleteExecution(executionId: String) {
+        planExecutionRepository.delete(executionId)
+    }
 
     /**
      * Persists an updated [output] string for an existing execution.
@@ -195,7 +197,7 @@ class PlanService(
             ?: return Result.failure(IllegalStateException("No prior output to follow up on"))
 
         val chatModel = runCatching { appContext.createChatModel() }.getOrElse { e ->
-            val msg = "Failed to create chat model for follow-up on execution '$executionId': ${e.message}"
+            val msg = "Failed to create chat model for follow-up on execution '$executionId': ${e.message ?: e.javaClass.simpleName}"
             log.error(msg, e)
             return Result.failure(IllegalStateException(msg, e))
         }
@@ -265,7 +267,7 @@ class PlanService(
      */
     fun generateYamlFromPrompt(description: String): String {
         val chatModel = runCatching { appContext.createChatModel() }.getOrElse { e ->
-            throw IllegalStateException("Failed to create chat model: ${e.message}", e)
+            throw IllegalStateException("Failed to create chat model: ${e.message ?: e.javaClass.simpleName}", e)
         }
 
         val systemPrompt = """
@@ -478,8 +480,8 @@ class PlanService(
 /**
  * Returned on a successful [PlanService.run] call.
  *
- * @param executionId The id of the [PlanExecution] record created for this run.
- * @param output      The final AI-generated text produced by the last workflow step.
+ * @property executionId The id of the [PlanExecution] record created for this run.
+ * @property output      The final AI-generated text produced by the last workflow step.
  */
 data class PlanRunResult(
     val executionId: String,

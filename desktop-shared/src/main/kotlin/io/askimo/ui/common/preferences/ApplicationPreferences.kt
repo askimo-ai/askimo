@@ -20,11 +20,11 @@ object ApplicationPreferences {
 
     private fun safePut(key: String, value: String) {
         runCatching { prefs().put(key, value) }
-            .onFailure { log.warn("Preferences.put failed for key='$key': ${it.message}") }
+            .onFailure { log.warn("Preferences.put failed for key='$key': ${it.message ?: it.javaClass.simpleName}") }
     }
 
     private fun safeGet(key: String, default: String?): String? = runCatching { prefs().get(key, default) }
-        .onFailure { log.warn("Preferences.get failed for key='$key': ${it.message}") }
+        .onFailure { log.warn("Preferences.get failed for key='$key': ${it.message ?: it.javaClass.simpleName}") }
         .getOrDefault(default)
 
     private fun safePutBoolean(key: String, value: Boolean) {
@@ -48,13 +48,9 @@ object ApplicationPreferences {
     fun isOnboardingCompleted(): Boolean = safeGetBoolean(ONBOARDING_COMPLETED_KEY, false)
 
     /** Mark the onboarding wizard as completed (or skipped). */
-    fun markOnboardingCompleted() = safePutBoolean(ONBOARDING_COMPLETED_KEY, true)
-
-    // ============================================================
-    // DEVICE IDENTITY  (machine-level, survives user resets)
-    // ============================================================
-
-    private const val DEVICE_ID_KEY = "sync.device_id"
+    fun markOnboardingCompleted() {
+        safePutBoolean(ONBOARDING_COMPLETED_KEY, true)
+    }
 
     // ============================================================
     // UI PREFERENCES  (resettable — safe to clear)
@@ -89,89 +85,148 @@ object ApplicationPreferences {
     private const val SHOW_TOKEN_USAGE_CARD_KEY = "ui.show_token_usage_card"
 
     fun getProjectSidePanelWidth(): Int = safeGetInt(PROJECT_SIDE_PANEL_WIDTH_KEY, DEFAULT_PROJECT_SIDE_PANEL_WIDTH)
-    fun setProjectSidePanelWidth(width: Int) = safePutInt(PROJECT_SIDE_PANEL_WIDTH_KEY, width)
+
+    fun setProjectSidePanelWidth(width: Int) {
+        safePutInt(PROJECT_SIDE_PANEL_WIDTH_KEY, width)
+    }
 
     fun getProjectSidePanelExpanded(): Boolean = safeGetBoolean(PROJECT_SIDE_PANEL_EXPANDED_KEY, DEFAULT_PROJECT_SIDE_PANEL_EXPANDED)
-    fun setProjectSidePanelExpanded(expanded: Boolean) = safePutBoolean(PROJECT_SIDE_PANEL_EXPANDED_KEY, expanded)
+
+    fun setProjectSidePanelExpanded(expanded: Boolean) {
+        safePutBoolean(PROJECT_SIDE_PANEL_EXPANDED_KEY, expanded)
+    }
 
     /**
      * File viewer height as a fraction of the RAG sources tab height (0.0–1.0).
      * Stored as an integer percentage.
      */
     fun getFileViewerHeightRatio(): Float = safeGetInt(FILE_VIEWER_HEIGHT_RATIO_KEY, DEFAULT_FILE_VIEWER_HEIGHT_RATIO) / 100f
-    fun setFileViewerHeightRatio(ratio: Float) = safePutInt(FILE_VIEWER_HEIGHT_RATIO_KEY, (ratio * 100).toInt().coerceIn(20, 80))
+
+    fun setFileViewerHeightRatio(ratio: Float) {
+        safePutInt(FILE_VIEWER_HEIGHT_RATIO_KEY, (ratio * 100).toInt().coerceIn(20, 80))
+    }
 
     fun getPlanHistorySidePanelWidth(): Int = safeGetInt(PLAN_HISTORY_SIDE_PANEL_WIDTH_KEY, DEFAULT_PLAN_HISTORY_SIDE_PANEL_WIDTH)
-    fun setPlanHistorySidePanelWidth(width: Int) = safePutInt(PLAN_HISTORY_SIDE_PANEL_WIDTH_KEY, width)
+
+    fun setPlanHistorySidePanelWidth(width: Int) {
+        safePutInt(PLAN_HISTORY_SIDE_PANEL_WIDTH_KEY, width)
+    }
 
     fun getPlanHistorySidePanelExpanded(): Boolean = safeGetBoolean(PLAN_HISTORY_SIDE_PANEL_EXPANDED_KEY, true)
-    fun setPlanHistorySidePanelExpanded(expanded: Boolean) = safePutBoolean(PLAN_HISTORY_SIDE_PANEL_EXPANDED_KEY, expanded)
+
+    fun setPlanHistorySidePanelExpanded(expanded: Boolean) {
+        safePutBoolean(PLAN_HISTORY_SIDE_PANEL_EXPANDED_KEY, expanded)
+    }
 
     fun getSkillsSidePanelWidth(): Int = safeGetInt(SKILLS_SIDE_PANEL_WIDTH_KEY, DEFAULT_SKILLS_SIDE_PANEL_WIDTH)
-    fun setSkillsSidePanelWidth(width: Int) = safePutInt(SKILLS_SIDE_PANEL_WIDTH_KEY, width)
+
+    fun setSkillsSidePanelWidth(width: Int) {
+        safePutInt(SKILLS_SIDE_PANEL_WIDTH_KEY, width)
+    }
 
     fun getSkillsSidePanelExpanded(): Boolean = safeGetBoolean(SKILLS_SIDE_PANEL_EXPANDED_KEY, true)
-    fun setSkillsSidePanelExpanded(expanded: Boolean) = safePutBoolean(SKILLS_SIDE_PANEL_EXPANDED_KEY, expanded)
+
+    fun setSkillsSidePanelExpanded(expanded: Boolean) {
+        safePutBoolean(SKILLS_SIDE_PANEL_EXPANDED_KEY, expanded)
+    }
 
     // Agent panels only have a minimum; the maximum depends on the window width.
     fun getAgentWorkspacePanelWidth(): Int = safeGetInt(AGENT_WORKSPACE_PANEL_WIDTH_KEY, DEFAULT_AGENT_WORKSPACE_PANEL_WIDTH).coerceAtLeast(MIN_AGENT_WORKSPACE_PANEL_WIDTH)
 
-    fun setAgentWorkspacePanelWidth(width: Int) = safePutInt(AGENT_WORKSPACE_PANEL_WIDTH_KEY, width.coerceAtLeast(MIN_AGENT_WORKSPACE_PANEL_WIDTH))
+    fun setAgentWorkspacePanelWidth(width: Int) {
+        safePutInt(AGENT_WORKSPACE_PANEL_WIDTH_KEY, width.coerceAtLeast(MIN_AGENT_WORKSPACE_PANEL_WIDTH))
+    }
 
     fun getAgentWorkspacePanelExpanded(): Boolean = safeGetBoolean(AGENT_WORKSPACE_PANEL_EXPANDED_KEY, DEFAULT_AGENT_WORKSPACE_PANEL_EXPANDED)
 
-    fun setAgentWorkspacePanelExpanded(expanded: Boolean) = safePutBoolean(AGENT_WORKSPACE_PANEL_EXPANDED_KEY, expanded)
+    fun setAgentWorkspacePanelExpanded(expanded: Boolean) {
+        safePutBoolean(AGENT_WORKSPACE_PANEL_EXPANDED_KEY, expanded)
+    }
 
     fun getAgentChatPanelWidth(): Int = safeGetInt(AGENT_CHAT_PANEL_WIDTH_KEY, DEFAULT_AGENT_CHAT_PANEL_WIDTH).coerceAtLeast(MIN_AGENT_CHAT_PANEL_WIDTH)
 
-    fun setAgentChatPanelWidth(width: Int) = safePutInt(AGENT_CHAT_PANEL_WIDTH_KEY, width.coerceAtLeast(MIN_AGENT_CHAT_PANEL_WIDTH))
+    fun setAgentChatPanelWidth(width: Int) {
+        safePutInt(AGENT_CHAT_PANEL_WIDTH_KEY, width.coerceAtLeast(MIN_AGENT_CHAT_PANEL_WIDTH))
+    }
 
     fun getAgentChatPanelExpanded(): Boolean = safeGetBoolean(AGENT_CHAT_PANEL_EXPANDED_KEY, DEFAULT_AGENT_CHAT_PANEL_EXPANDED)
 
-    fun setAgentChatPanelExpanded(expanded: Boolean) = safePutBoolean(AGENT_CHAT_PANEL_EXPANDED_KEY, expanded)
+    fun setAgentChatPanelExpanded(expanded: Boolean) {
+        safePutBoolean(AGENT_CHAT_PANEL_EXPANDED_KEY, expanded)
+    }
 
     private const val SELECTED_AGENT_KEY = "ui.selected_agent"
 
     fun getSelectedAgentId(): String? = safeGet(SELECTED_AGENT_KEY, null)?.takeIf { it.isNotBlank() }
-    fun setSelectedAgentId(agentId: String) = safePut(SELECTED_AGENT_KEY, agentId)
+
+    fun setSelectedAgentId(agentId: String) {
+        safePut(SELECTED_AGENT_KEY, agentId)
+    }
 
     private const val AGENT_MODE_KEY = "ui.agent_mode"
 
     /** Last agent mode the user picked; Agent (approvals required) when unset. */
     fun getAgentMode(): AgentMode = AgentMode.fromName(safeGet(AGENT_MODE_KEY, null)) ?: AgentMode.AGENT
-    fun setAgentMode(mode: AgentMode) = safePut(AGENT_MODE_KEY, mode.name)
+
+    fun setAgentMode(mode: AgentMode) {
+        safePut(AGENT_MODE_KEY, mode.name)
+    }
 
     fun getShowPlansInSidebar(): Boolean = safeGetBoolean(SHOW_PLANS_IN_SIDEBAR_KEY, true)
-    fun setShowPlansInSidebar(show: Boolean) = safePutBoolean(SHOW_PLANS_IN_SIDEBAR_KEY, show)
+
+    fun setShowPlansInSidebar(show: Boolean) {
+        safePutBoolean(SHOW_PLANS_IN_SIDEBAR_KEY, show)
+    }
 
     fun getShowSkillsInSidebar(): Boolean = safeGetBoolean(SHOW_SKILLS_IN_SIDEBAR_KEY, true)
-    fun setShowSkillsInSidebar(show: Boolean) = safePutBoolean(SHOW_SKILLS_IN_SIDEBAR_KEY, show)
+
+    fun setShowSkillsInSidebar(show: Boolean) {
+        safePutBoolean(SHOW_SKILLS_IN_SIDEBAR_KEY, show)
+    }
 
     fun getShowProjectsInSidebar(): Boolean = safeGetBoolean(SHOW_PROJECTS_IN_SIDEBAR_KEY, true)
-    fun setShowProjectsInSidebar(show: Boolean) = safePutBoolean(SHOW_PROJECTS_IN_SIDEBAR_KEY, show)
+
+    fun setShowProjectsInSidebar(show: Boolean) {
+        safePutBoolean(SHOW_PROJECTS_IN_SIDEBAR_KEY, show)
+    }
 
     fun getShowResourceCollectionsInSidebar(): Boolean = safeGetBoolean(SHOW_RESOURCE_COLLECTIONS_IN_SIDEBAR_KEY, true)
-    fun setShowResourceCollectionsInSidebar(show: Boolean) = safePutBoolean(SHOW_RESOURCE_COLLECTIONS_IN_SIDEBAR_KEY, show)
+
+    fun setShowResourceCollectionsInSidebar(show: Boolean) {
+        safePutBoolean(SHOW_RESOURCE_COLLECTIONS_IN_SIDEBAR_KEY, show)
+    }
 
     fun getShowTokenUsageCard(): Boolean = safeGetBoolean(SHOW_TOKEN_USAGE_CARD_KEY, true)
-    fun setShowTokenUsageCard(show: Boolean) = safePutBoolean(SHOW_TOKEN_USAGE_CARD_KEY, show)
+
+    fun setShowTokenUsageCard(show: Boolean) {
+        safePutBoolean(SHOW_TOKEN_USAGE_CARD_KEY, show)
+    }
 
     private const val SIDEBAR_SESSIONS_SORT_OPTION_KEY = "ui.sidebar_sessions_sort_option"
     private const val SIDEBAR_SESSIONS_GROUP_OPTION_KEY = "ui.sidebar_sessions_group_option"
 
     /** Raw persisted value for the sidebar's sessions sort option (see `SessionSortOption`). */
     fun getSidebarSessionsSortOption(): String? = safeGet(SIDEBAR_SESSIONS_SORT_OPTION_KEY, null)
-    fun setSidebarSessionsSortOption(value: String) = safePut(SIDEBAR_SESSIONS_SORT_OPTION_KEY, value)
+
+    fun setSidebarSessionsSortOption(value: String) {
+        safePut(SIDEBAR_SESSIONS_SORT_OPTION_KEY, value)
+    }
 
     /** Raw persisted value for the sidebar's sessions group option (see `SessionGroupOption`). */
     fun getSidebarSessionsGroupOption(): String? = safeGet(SIDEBAR_SESSIONS_GROUP_OPTION_KEY, null)
-    fun setSidebarSessionsGroupOption(value: String) = safePut(SIDEBAR_SESSIONS_GROUP_OPTION_KEY, value)
+
+    fun setSidebarSessionsGroupOption(value: String) {
+        safePut(SIDEBAR_SESSIONS_GROUP_OPTION_KEY, value)
+    }
 
     private const val DISCOVER_RECENT_FILTER_KEY = "ui.discover.recent_filter"
 
     /** Raw persisted value for the Discover Recent filter tab (see `RecentFilter`). */
     fun getDiscoverRecentFilter(): String? = safeGet(DISCOVER_RECENT_FILTER_KEY, null)
-    fun setDiscoverRecentFilter(value: String) = safePut(DISCOVER_RECENT_FILTER_KEY, value)
+
+    fun setDiscoverRecentFilter(value: String) {
+        safePut(DISCOVER_RECENT_FILTER_KEY, value)
+    }
 
     // ============================================================
     // LIFECYCLE
@@ -184,7 +239,7 @@ object ApplicationPreferences {
      */
     fun clearAll() {
         runCatching { prefs().clear() }
-            .onFailure { log.warn("Preferences.clear() failed: ${it.message}") }
+            .onFailure { log.warn("Preferences.clear() failed: ${it.message ?: it.javaClass.simpleName}") }
         log.info("All resettable application preferences cleared")
     }
 }

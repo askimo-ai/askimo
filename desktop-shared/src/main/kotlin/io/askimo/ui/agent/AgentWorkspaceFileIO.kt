@@ -20,6 +20,8 @@ import java.security.MessageDigest
  * Replace in Files. Text is returned exactly as stored: line endings and a leading BOM are kept.
  */
 internal object AgentWorkspaceFileIO {
+    private const val MISSING_FINGERPRINT = "missing"
+
     sealed interface Read {
         /** Identifies the file's current contents; equal fingerprints mean unchanged contents. */
         val fingerprint: String
@@ -108,11 +110,9 @@ internal object AgentWorkspaceFileIO {
         }
     }
 
-    private const val MISSING_FINGERPRINT = "missing"
-
     private fun largeFingerprint(size: Long, path: Path) = "large:$size:${Files.getLastModifiedTime(path)}"
 
     private fun ByteArray.sha256(): String = MessageDigest.getInstance("SHA-256")
         .digest(this)
-        .joinToString("") { byte -> "%02x".format(byte) }
+        .toHexString()
 }

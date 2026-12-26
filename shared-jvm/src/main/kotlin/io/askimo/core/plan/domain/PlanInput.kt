@@ -60,7 +60,7 @@ data class PlanInput(
     val default: String = "",
 
     /** Whether the plan refuses to run if this input is blank. */
-    val required: Boolean = false,
+    val isRequired: Boolean = false,
 
     /** Optional helper text shown below the input field. */
     val hint: String = "",

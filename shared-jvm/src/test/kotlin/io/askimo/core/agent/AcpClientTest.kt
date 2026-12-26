@@ -134,10 +134,10 @@ class AcpClientTest {
 
             assertEquals(2, entries.size)
             assertEquals(AgentSlashSource.AGENT_PROJECT, entries.first { it.name == "project-review" }.source)
-            assertTrue(entries.first { it.name == "project-review" }.invocable)
+            assertTrue(entries.first { it.name == "project-review" }.isInvocable)
             assertEquals("/tmp/work/.github/skills/project-review/SKILL.md", entries.first { it.name == "project-review" }.location)
             assertEquals(AgentSlashSource.AGENT_BUILTIN, entries.first { it.name == "built-in-guide" }.source)
-            assertFalse(entries.first { it.name == "built-in-guide" }.invocable)
+            assertFalse(entries.first { it.name == "built-in-guide" }.isInvocable)
             assertEquals("discovery-session", closedSession.get())
         } finally {
             server.cancel(true)
@@ -213,7 +213,7 @@ class AcpClientTest {
             agentName = "Test agent",
             authMethodIds = listOf("gemini-api-key", "oauth-personal"),
             nativeModes = mapOf(AgentMode.AGENT to "default"),
-            newSessionWhenLoadFails = true,
+            shouldCreateSessionWhenLoadFails = true,
         )
         val probe = runScripted(
             options = AgentRunOptions(),

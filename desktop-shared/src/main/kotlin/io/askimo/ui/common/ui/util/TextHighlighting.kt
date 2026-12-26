@@ -19,14 +19,11 @@ import org.commonmark.node.Text
 import org.commonmark.parser.Parser
 
 /**
- * Highlights all occurrences of a search query in text.
+ * Converts [markdown] to plain text: keeps text and code literals, turns soft line breaks into
+ * spaces and hard line breaks into newlines, and trims the result.
  *
- * @param text The text to highlight
- * @param query The search query to highlight (case-insensitive)
- * @param highlightColor The color to use for highlighting
- * @param isActiveResult Whether this message is the currently active search result
- * @param activeHighlightColor The color to use for the active result (only used if isActiveResult is true)
- * @return AnnotatedString with highlighted matches
+ * @param markdown The markdown source to convert
+ * @return The plain text content
  */
 fun markdownToPlainText(markdown: String): String {
     val parser = Parser.builder().build()
@@ -63,6 +60,16 @@ fun markdownToPlainText(markdown: String): String {
     return sb.toString().trim()
 }
 
+/**
+ * Highlights all occurrences of a search query in text.
+ *
+ * @param text The text to highlight
+ * @param query The search query to highlight (case-insensitive)
+ * @param highlightColor The color to use for highlighting
+ * @param isActiveResult Whether this message is the currently active search result
+ * @param activeHighlightColor The color to use for the active result (only used if isActiveResult is true)
+ * @return AnnotatedString with highlighted matches
+ */
 fun highlightSearchText(
     text: String,
     query: String,

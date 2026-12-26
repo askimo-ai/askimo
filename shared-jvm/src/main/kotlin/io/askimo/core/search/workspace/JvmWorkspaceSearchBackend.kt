@@ -8,6 +8,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ProducerScope
+import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -85,7 +86,7 @@ internal class JvmWorkspaceSearchBackend(private val settings: WorkspaceSearchSe
                 WorkspaceSearchEvent.Completed(
                     filesScanned = state.filesScanned.get(),
                     matchCount = state.matchCount.get(),
-                    truncated = state.truncated.get(),
+                    isTruncated = state.truncated.get(),
                     warnings = state.warnings.toList(),
                     regexTimeouts = state.regexTimeouts.get(),
                 ),
@@ -159,7 +160,7 @@ internal class JvmWorkspaceSearchBackend(private val settings: WorkspaceSearchSe
         )
     }
 
-    private suspend fun ProducerScope<WorkspaceSearchEvent>.scan(path: Path, pattern: Pattern, state: ScanState, job: Job) {
+    private suspend fun SendChannel<WorkspaceSearchEvent>.scan(path: Path, pattern: Pattern, state: ScanState, job: Job) {
         val text = try {
             readSearchableText(path, settings.maxFileSizeBytes)
         } catch (e: IOException) {
@@ -180,11 +181,11 @@ internal class JvmWorkspaceSearchBackend(private val settings: WorkspaceSearchSe
             isCancelled = { !job.isActive },
         )
         state.filesScanned.incrementAndGet()
-        if (result.timedOut) {
+        if (result.hasTimedOut) {
             state.regexTimeouts.incrementAndGet()
             state.truncated.set(true)
         }
-        if (result.overflow) state.truncated.set(true)
+        if (result.hasOverflow) state.truncated.set(true)
         if (result.matches.isNotEmpty()) {
             val granted = state.reserve(result.matches.size)
             if (granted < result.matches.size) stop(state)

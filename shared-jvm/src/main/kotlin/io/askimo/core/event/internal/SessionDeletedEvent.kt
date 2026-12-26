@@ -11,7 +11,9 @@ import kotlin.time.Instant
 /**
  * Emitted after a chat session is successfully deleted from the local database.
  *
- * @param sessionId The ID of the deleted session.
+ * @property sessionId The ID of the deleted session.
+ * @property timestamp When the event occurred.
+ * @property source Event source/category for filtering.
  */
 data class SessionDeletedEvent(
     val sessionId: String,

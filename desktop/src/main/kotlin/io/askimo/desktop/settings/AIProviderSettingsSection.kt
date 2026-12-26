@@ -179,7 +179,7 @@ fun aiProviderSettingsSection(viewModel: AIProviderViewModel) {
 private fun providerModelConfigCard(instance: ProviderInstance, viewModel: AIProviderViewModel) {
     val provider = instance.providerType
     val isLocalProvider = false
-    val supportsEmbedding = provider in setOf(
+    val isEmbeddingSupported = provider in setOf(
         ModelProvider.OPENAI,
         ModelProvider.GEMINI,
         ModelProvider.OPENAI_COMPATIBLE,
@@ -233,7 +233,7 @@ private fun providerModelConfigCard(instance: ProviderInstance, viewModel: AIPro
             )
 
             // Utility model
-            var showUtilityModelDialog by remember { mutableStateOf(false) }
+            var isUtilityModelDialogVisible by remember { mutableStateOf(false) }
             providerModelSelectorField(
                 label = stringResource("settings.utility.models.title"),
                 hint = if (isLocalProvider) {
@@ -247,18 +247,18 @@ private fun providerModelConfigCard(instance: ProviderInstance, viewModel: AIPro
                 } else {
                     stringResource("settings.model.placeholder.enter", "utility")
                 },
-                onClick = { showUtilityModelDialog = true },
+                onClick = { isUtilityModelDialogVisible = true },
             )
 
-            if (showUtilityModelDialog) {
+            if (isUtilityModelDialogVisible) {
                 providerModelTypePickerDialog(
                     instance = instance,
                     modelType = SpecialModelType.UTILITY,
                     currentValue = instance.settings.utilityModel,
-                    onDismiss = { showUtilityModelDialog = false },
+                    onDismiss = { isUtilityModelDialogVisible = false },
                     onSelect = { model ->
                         viewModel.updateInstanceModelOverride(instance.id, SettingField.UTILITY_MODEL, model)
-                        showUtilityModelDialog = false
+                        isUtilityModelDialogVisible = false
                     },
                 )
             }
@@ -266,24 +266,24 @@ private fun providerModelConfigCard(instance: ProviderInstance, viewModel: AIPro
             HorizontalDivider()
 
             // Vision model
-            var showVisionModelDialog by remember { mutableStateOf(false) }
+            var isVisionModelDialogVisible by remember { mutableStateOf(false) }
             providerModelSelectorField(
                 label = stringResource("settings.vision.models.title"),
                 hint = stringResource("settings.provider.model.vision.hint"),
                 value = instance.settings.visionModel,
                 placeholder = stringResource("settings.model.placeholder.enter", "vision"),
-                onClick = { showVisionModelDialog = true },
+                onClick = { isVisionModelDialogVisible = true },
             )
 
-            if (showVisionModelDialog) {
+            if (isVisionModelDialogVisible) {
                 providerModelTypePickerDialog(
                     instance = instance,
                     modelType = SpecialModelType.VISION,
                     currentValue = instance.settings.visionModel,
-                    onDismiss = { showVisionModelDialog = false },
+                    onDismiss = { isVisionModelDialogVisible = false },
                     onSelect = { model ->
                         viewModel.updateInstanceModelOverride(instance.id, SettingField.VISION_MODEL, model)
-                        showVisionModelDialog = false
+                        isVisionModelDialogVisible = false
                     },
                 )
             }
@@ -291,24 +291,24 @@ private fun providerModelConfigCard(instance: ProviderInstance, viewModel: AIPro
             HorizontalDivider()
 
             // Image model
-            var showImageModelDialog by remember { mutableStateOf(false) }
+            var isImageModelDialogVisible by remember { mutableStateOf(false) }
             providerModelSelectorField(
                 label = stringResource("settings.image.models.title"),
                 hint = stringResource("settings.provider.model.image.hint"),
                 value = instance.settings.imageModel,
                 placeholder = stringResource("settings.model.placeholder.enter", "image"),
-                onClick = { showImageModelDialog = true },
+                onClick = { isImageModelDialogVisible = true },
             )
 
-            if (showImageModelDialog) {
+            if (isImageModelDialogVisible) {
                 providerModelTypePickerDialog(
                     instance = instance,
                     modelType = SpecialModelType.IMAGE,
                     currentValue = instance.settings.imageModel,
-                    onDismiss = { showImageModelDialog = false },
+                    onDismiss = { isImageModelDialogVisible = false },
                     onSelect = { model ->
                         viewModel.updateInstanceModelOverride(instance.id, SettingField.IMAGE_MODEL, model)
-                        showImageModelDialog = false
+                        isImageModelDialogVisible = false
                     },
                 )
             }
@@ -329,27 +329,27 @@ private fun providerModelConfigCard(instance: ProviderInstance, viewModel: AIPro
             }
 
             // Embedding model — only for supported providers
-            if (supportsEmbedding) {
+            if (isEmbeddingSupported) {
                 HorizontalDivider()
 
-                var showEmbeddingModelDialog by remember { mutableStateOf(false) }
+                var isEmbeddingModelDialogVisible by remember { mutableStateOf(false) }
                 providerModelSelectorField(
                     label = stringResource("settings.rag.embedding.models"),
                     hint = stringResource("settings.provider.model.embedding.hint"),
                     value = instance.settings.embeddingModel,
                     placeholder = stringResource("settings.model.placeholder.enter", "embedding"),
-                    onClick = { showEmbeddingModelDialog = true },
+                    onClick = { isEmbeddingModelDialogVisible = true },
                 )
 
-                if (showEmbeddingModelDialog) {
+                if (isEmbeddingModelDialogVisible) {
                     providerModelTypePickerDialog(
                         instance = instance,
                         modelType = SpecialModelType.EMBEDDING,
                         currentValue = instance.settings.embeddingModel,
-                        onDismiss = { showEmbeddingModelDialog = false },
+                        onDismiss = { isEmbeddingModelDialogVisible = false },
                         onSelect = { model ->
                             viewModel.updateInstanceModelOverride(instance.id, SettingField.EMBEDDING_MODEL, model)
-                            showEmbeddingModelDialog = false
+                            isEmbeddingModelDialogVisible = false
                         },
                     )
                 }
@@ -436,7 +436,7 @@ private fun providerModelTypePickerDialog(
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var errorHelp by remember { mutableStateOf<String?>(null) }
-    var showAll by remember { mutableStateOf(false) }
+    var isShowingAll by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         isLoading = true
@@ -448,26 +448,26 @@ private fun providerModelTypePickerDialog(
                 if (factory == null) {
                     errorMessage = "No model factory found for ${provider.name}"
                     isLoading = false
-                    return@withContext
-                }
-                // Use this specific instance's settings (not the first instance of the type).
-                val settings = instance.settings
+                } else {
+                    // Use this specific instance's settings (not the first instance of the type).
+                    val settings = instance.settings
 
-                @Suppress("UNCHECKED_CAST")
-                val typedFactory = factory as ChatModelFactory<ProviderSettings>
-                val models = if (modelType == SpecialModelType.EMBEDDING) {
-                    typedFactory.availableEmbeddingModels(settings)
-                } else {
-                    typedFactory.availableModels(settings)
-                }
-                if (models.isEmpty()) {
-                    errorMessage = "No models available for ${provider.name.lowercase()}"
-                    errorHelp = factory.getNoModelsHelpText()
-                } else {
-                    availableModels = models
+                    @Suppress("UNCHECKED_CAST")
+                    val typedFactory = factory as ChatModelFactory<ProviderSettings>
+                    val models = if (modelType == SpecialModelType.EMBEDDING) {
+                        typedFactory.availableEmbeddingModels(settings)
+                    } else {
+                        typedFactory.availableModels(settings)
+                    }
+                    if (models.isEmpty()) {
+                        errorMessage = "No models available for ${provider.name.lowercase()}"
+                        errorHelp = factory.getNoModelsHelpText()
+                    } else {
+                        availableModels = models
+                    }
                 }
             } catch (e: Exception) {
-                errorMessage = "Failed to load models: ${e.message}"
+                errorMessage = "Failed to load models: ${e.message ?: e.javaClass.simpleName}"
             } finally {
                 isLoading = false
             }
@@ -476,20 +476,20 @@ private fun providerModelTypePickerDialog(
 
     val suggestedModels = remember(availableModels, modelType) { filterModelsForType(availableModels, modelType) }
     val isFiltered = suggestedModels.size < availableModels.size
-    val displayModels = if (showAll || !isFiltered) availableModels else suggestedModels
+    val displayModels = if (isShowingAll || !isFiltered) availableModels else suggestedModels
 
     val filteredModels = remember(displayModels, searchQuery) {
         if (searchQuery.isBlank()) {
             displayModels
         } else {
-            displayModels.filter {
-                it.displayName.contains(searchQuery, ignoreCase = true) ||
-                    it.modelId.contains(searchQuery, ignoreCase = true)
+            displayModels.filter { model ->
+                model.displayName.contains(searchQuery, ignoreCase = true) ||
+                    model.modelId.contains(searchQuery, ignoreCase = true)
             }
         }
     }
 
-    val modelsReady = !isLoading && errorMessage == null && availableModels.isNotEmpty()
+    val areModelsReady = !isLoading && errorMessage == null && availableModels.isNotEmpty()
 
     AppComponents.scaffoldDialog(
         onDismissRequest = onDismiss,
@@ -499,7 +499,7 @@ private fun providerModelTypePickerDialog(
                 text = stringResource("settings.model.select.title") + " (${modelType.label})",
             )
         },
-        stickyHeader = if (modelsReady) {
+        stickyHeader = if (areModelsReady) {
             {
                 if (currentValue.isNotBlank()) {
                     Card(modifier = Modifier.fillMaxWidth(), colors = AppColors.cardColors(AppColors.Elevation.ACCENT)) {
@@ -518,7 +518,7 @@ private fun providerModelTypePickerDialog(
                         Row(modifier = Modifier.fillMaxWidth().padding(Spacing.large), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(text = stringResource("settings.model.new"), style = AppTextStyles.fieldLabel, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Text(text = selectedModel ?: "", style = AppTextStyles.body, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Text(text = selectedModel.orEmpty(), style = AppTextStyles.body, color = MaterialTheme.colorScheme.onPrimaryContainer)
                             }
                             Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                         }
@@ -573,7 +573,7 @@ private fun providerModelTypePickerDialog(
 
             errorMessage != null -> {
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                    Text(text = errorMessage ?: "", color = MaterialTheme.colorScheme.error, style = AppTextStyles.body)
+                    Text(text = errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error, style = AppTextStyles.body)
                     errorHelp?.let { helpText ->
                         Card(colors = AppColors.cardColors(AppColors.Elevation.RAISED)) {
                             Text(text = helpText, style = AppTextStyles.caption, modifier = Modifier.padding(Spacing.medium))
@@ -595,8 +595,8 @@ private fun providerModelTypePickerDialog(
                     groupedModelListAsCards(models = filteredModels, selectedModelId = selectedModel, onModelClick = { selectedModel = it }, showHeaders = true)
                 }
 
-                if (isFiltered && !showAll && searchQuery.isBlank()) {
-                    linkButton(onClick = { showAll = true }, modifier = Modifier.padding(top = Spacing.small)) {
+                if (isFiltered && !isShowingAll && searchQuery.isBlank()) {
+                    linkButton(onClick = { isShowingAll = true }, modifier = Modifier.padding(top = Spacing.small)) {
                         Text(text = "Show all ${availableModels.size} models", style = AppTextStyles.caption)
                     }
                 }
@@ -617,12 +617,12 @@ private fun providerConfigurableField(
     labelColor: Color = AppTextStyles.primaryContent,
     descriptionColor: Color = AppTextStyles.secondaryContent,
 ) {
-    var showSavedIndicator by remember { mutableStateOf(false) }
+    var isSavedIndicatorVisible by remember { mutableStateOf(false) }
 
-    LaunchedEffect(showSavedIndicator) {
-        if (showSavedIndicator) {
+    LaunchedEffect(isSavedIndicatorVisible) {
+        if (isSavedIndicatorVisible) {
             delay(2000.milliseconds)
-            showSavedIndicator = false
+            isSavedIndicatorVisible = false
         }
     }
 
@@ -652,16 +652,16 @@ private fun providerConfigurableField(
                     value = text,
                     onValueChange = { newVal ->
                         text = newVal
-                        newVal.toIntOrNull()?.let {
-                            onValueChange(it.toString())
-                            showSavedIndicator = true
+                        newVal.toIntOrNull()?.let { parsedValue ->
+                            onValueChange(parsedValue.toString())
+                            isSavedIndicatorVisible = true
                         }
                     },
                     modifier = Modifier.widthIn(min = 100.dp, max = 160.dp),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     trailingIcon = {
-                        AnimatedVisibility(visible = showSavedIndicator, enter = fadeIn(), exit = fadeOut()) {
+                        AnimatedVisibility(visible = isSavedIndicatorVisible, enter = fadeIn(), exit = fadeOut()) {
                             Icon(
                                 Icons.Default.Check,
                                 contentDescription = "Saved",
@@ -681,12 +681,12 @@ private fun providerConfigurableField(
                     onValueChange = { newVal ->
                         text = newVal
                         onValueChange(newVal)
-                        showSavedIndicator = true
+                        isSavedIndicatorVisible = true
                     },
                     modifier = Modifier.widthIn(min = 100.dp, max = 200.dp),
                     singleLine = true,
                     trailingIcon = {
-                        AnimatedVisibility(visible = showSavedIndicator, enter = fadeIn(), exit = fadeOut()) {
+                        AnimatedVisibility(visible = isSavedIndicatorVisible, enter = fadeIn(), exit = fadeOut()) {
                             Icon(
                                 Icons.Default.Check,
                                 contentDescription = "Saved",
@@ -699,7 +699,7 @@ private fun providerConfigurableField(
                 )
             }
 
-            else -> Unit
+            is SettingField.EnumField -> Unit
         }
     }
 }

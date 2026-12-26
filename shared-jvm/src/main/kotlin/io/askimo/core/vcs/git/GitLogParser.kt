@@ -80,10 +80,10 @@ internal object GitLogParser {
         var i = 0
         while (i < tokens.size) {
             val status = tokens[i]
-            val renameOrCopy = status.startsWith('R') || status.startsWith('C')
-            val needed = if (renameOrCopy) 2 else 1
+            val isRenameOrCopy = status.startsWith('R') || status.startsWith('C')
+            val needed = if (isRenameOrCopy) 2 else 1
             if (i + needed >= tokens.size) break
-            changes += if (renameOrCopy) {
+            changes += if (isRenameOrCopy) {
                 GitNameStatus(status, path = tokens[i + 2], oldPath = tokens[i + 1])
             } else {
                 GitNameStatus(status, path = tokens[i + 1])

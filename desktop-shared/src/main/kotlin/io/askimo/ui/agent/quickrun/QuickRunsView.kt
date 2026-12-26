@@ -71,7 +71,7 @@ internal fun quickRunsView(
     modifier: Modifier = Modifier,
 ) {
     val quickRuns = state.recentQuickRuns()
-    val quickRunsReady by state.quickRunsReady.collectAsState()
+    val areQuickRunsReady by state.quickRunsReady.collectAsState()
     val selectedSession = state.selectedSession
     val backgroundComposeColor = Color(
         backgroundColor.red / 255f,
@@ -126,7 +126,7 @@ internal fun quickRunsView(
         } else {
             quickRunsEmptyState(
                 quickRuns = quickRuns,
-                isReady = quickRunsReady,
+                isReady = areQuickRunsReady,
                 onRun = { quickRun -> state.start(quickRun.id, backgroundColor, foregroundColor) },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -151,24 +151,24 @@ internal fun quickRunsHeader(
     modifier: Modifier = Modifier,
 ) {
     val quickRuns = state.recentQuickRuns()
-    val quickRunsReady by state.quickRunsReady.collectAsState()
+    val areQuickRunsReady by state.quickRunsReady.collectAsState()
     val sessions = state.sessions
     val selectedSession = state.selectedSession
-    val canRun = quickRunsReady && quickRuns.isNotEmpty()
-    var showRunMenu by remember { mutableStateOf(false) }
+    val canRun = areQuickRunsReady && quickRuns.isNotEmpty()
+    var isRunMenuVisible by remember { mutableStateOf(false) }
 
     panelHeader(
         modifier = modifier,
         tabs = {
             panelTabRow(
-                selectedIndex = sessions.indexOfFirst { it.quickRun.id == selectedSession?.quickRun?.id },
+                selectedIndex = sessions.indexOfFirst { it.quickRun.id == selectedSession?.run { quickRun.id } },
                 tabCount = sessions.size,
             ) {
                 sessions.forEach { session ->
                     val id = session.quickRun.id
                     panelTab(
                         title = session.quickRun.name,
-                        selected = selectedSession?.quickRun?.id == id,
+                        selected = selectedSession?.run { quickRun.id } == id,
                         onSelect = { state.selectSession(id) },
                         onClose = { state.closeSession(id) },
                         modifier = Modifier.testTag("quick-run-tab-$id"),
@@ -205,14 +205,14 @@ internal fun quickRunsHeader(
                 panelAction(
                     icon = Icons.Default.Add,
                     contentDescription = stringResource("quickRun.action.run"),
-                    onClick = { showRunMenu = true },
+                    onClick = { isRunMenuVisible = true },
                     modifier = Modifier.testTag("quick-run-run-menu"),
                     enabled = canRun,
                 )
-                if (showRunMenu) {
+                if (isRunMenuVisible) {
                     AppComponents.dropdownMenu(
                         expanded = true,
-                        onDismissRequest = { showRunMenu = false },
+                        onDismissRequest = { isRunMenuVisible = false },
                     ) {
                         quickRuns.forEach { quickRun ->
                             AppComponents.menuItem(
@@ -221,7 +221,7 @@ internal fun quickRunsHeader(
                                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 },
                                 onClick = {
-                                    showRunMenu = false
+                                    isRunMenuVisible = false
                                     state.start(quickRun.id, backgroundColor, foregroundColor)
                                 },
                                 colors = AppColors.menuItemColors(),
@@ -276,8 +276,8 @@ internal fun quickRunsEmptyState(
 /** A compact launcher for one saved Quick Run; a long name is cut off and shown in full in a tooltip. */
 @Composable
 private fun quickRunStartChip(quickRun: QuickRun, onClick: () -> Unit) {
-    var truncated by remember(quickRun.name) { mutableStateOf(false) }
-    themedTooltip(text = if (truncated) quickRun.name else "") {
+    var isTruncated by remember(quickRun.name) { mutableStateOf(false) }
+    themedTooltip(text = if (isTruncated) quickRun.name else "") {
         AssistChip(
             onClick = onClick,
             label = {
@@ -286,7 +286,7 @@ private fun quickRunStartChip(quickRun: QuickRun, onClick: () -> Unit) {
                     style = AppTextStyles.body,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    onTextLayout = { truncated = it.hasVisualOverflow },
+                    onTextLayout = { isTruncated = it.hasVisualOverflow },
                     modifier = Modifier.widthIn(max = QuickRunChipLabelMaxWidth),
                 )
             },

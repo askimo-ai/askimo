@@ -32,16 +32,16 @@ class CreateRecipeCommandHandler : CommandHandler {
 
     override fun handle(line: ParsedLine) {
         val args = line.words().drop(1)
-        val interactive = args.any { it == "-i" || it == "--interactive" }
+        val isInteractive = args.any { it == "-i" || it == "--interactive" }
 
         // If no -f and not interactive, show usage (retain previous behavior expected by tests)
         val hasTemplateFlag = args.contains("-f") || args.contains("--file")
-        if (!hasTemplateFlag && !interactive) {
+        if (!hasTemplateFlag && !isInteractive) {
             log.display("Usage: :create-recipe <name?> -f <file.yml> OR :create-recipe <name?> -i")
             return
         }
 
-        if (interactive) {
+        if (isInteractive) {
             interactiveCreate(args)
             return
         }
@@ -52,7 +52,7 @@ class CreateRecipeCommandHandler : CommandHandler {
                 return
             }
 
-        val src = expandHome(templatePath!!)
+        val src = expandHome(templatePath)
         if (!src.exists()) {
             log.display("❌ Template not found: $src")
             return
@@ -62,7 +62,7 @@ class CreateRecipeCommandHandler : CommandHandler {
             try {
                 yamlMapper.readValue(src.readText(), RecipeDef::class.java)
             } catch (e: Exception) {
-                log.display("❌ Invalid YAML (${e.message})")
+                log.display("❌ Invalid YAML (${e.message ?: e.javaClass.simpleName})")
                 return
             }
 
@@ -150,9 +150,7 @@ class CreateRecipeCommandHandler : CommandHandler {
                 "Args may include placeholders ({{arg1}}, {{otherVar}}) which are substituted before the tool runs.\n" +
                 "Enter '?' as variable name to show a quick example again.",
         )
-        while (true) {
-            val add = ask("Add variable? (y/n)", if (vars.isEmpty()) "y" else "n").lowercase()
-            if (add != "y") break
+        while (ask("Add variable? (y/n)", if (vars.isEmpty()) "y" else "n").lowercase() == "y") {
             var varName = ask("  Variable name", "var${vars.size + 1}")
             if (varName == "?") {
                 log.display(
@@ -160,25 +158,33 @@ class CreateRecipeCommandHandler : CommandHandler {
                 )
                 varName = ask("  Variable name", "var${vars.size + 1}")
             }
-            if (varName.isBlank()) {
-                log.display("  Skipped (blank name).")
-                continue
+            val nameError = when {
+                varName.isBlank() -> "  Skipped (blank name)."
+
+                !varName.matches(Regex("[A-Za-z_][A-Za-z0-9_]*")) ->
+                    "  ❌ Invalid name '$varName' (must match [A-Za-z_][A-Za-z0-9_]*). Skipping."
+
+                else -> null
             }
-            if (!varName.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) {
-                log.display("  ❌ Invalid name '$varName' (must match [A-Za-z_][A-Za-z0-9_]*). Skipping.")
+            if (nameError != null) {
+                log.display(nameError)
                 continue
             }
             val toolName = ask("  Tool name", availableTools.firstOrNull() ?: "readFile")
-            if (toolName !in availableTools) {
+            if (toolName in availableTools) {
+                val argsRaw = ask("  Args (comma-separated; placeholders allowed; blank = none)", "")
+                val argList = argsRaw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                val call =
+                    if (argList.isEmpty()) {
+                        VarCall(tool = toolName, args = null)
+                    } else {
+                        VarCall(tool = toolName, args = argList)
+                    }
+                if (vars.containsKey(varName)) log.display("  ⚠️ Overwriting existing variable '$varName'.")
+                vars[varName] = call
+            } else {
                 log.display("  ❌ Unknown tool '$toolName'. Skipping.")
-                continue
             }
-            val argsRaw = ask("  Args (comma-separated; placeholders allowed; blank = none)", "")
-            val argList = argsRaw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-            val call =
-                if (argList.isEmpty()) VarCall(tool = toolName, args = null) else VarCall(tool = toolName, args = argList)
-            if (vars.containsKey(varName)) log.display("  ⚠️ Overwriting existing variable '$varName'.")
-            vars[varName] = call
         }
 
         // Multi-line capture helper
@@ -196,7 +202,7 @@ class CreateRecipeCommandHandler : CommandHandler {
                 lines += ln
             }
             val text = lines.joinToString("\n").trim()
-            return if (text.isBlank()) default else text
+            return text.ifBlank { default }
         }
 
         val systemDefault = "You are an assistant."
@@ -250,11 +256,11 @@ class CreateRecipeCommandHandler : CommandHandler {
         }
 
         val dst = targetDir.resolve("${def.name}.yml")
-        val fileExists = Files.exists(dst)
-        if (fileExists) {
+        val isFilePresent = Files.exists(dst)
+        if (isFilePresent) {
             log.display("⚠️ Recipe '${def.name}' already exists at $dst")
             log.display("Do you want to overwrite it? (y/n): ")
-            val response = readlnOrNull()?.trim()?.lowercase()
+            val response = readlnOrNull()?.run { trim().lowercase() }
             if (response != "y" && response != "yes") {
                 log.display("Operation cancelled. Choose a different name or delete the existing recipe first.")
                 return
@@ -265,23 +271,23 @@ class CreateRecipeCommandHandler : CommandHandler {
             try {
                 yamlMapper.writerWithDefaultPrettyPrinter().writeValueAsString(def)
             } catch (e: Exception) {
-                log.displayError("❌ Failed to serialize YAML (${e.message})", e)
+                log.displayError("❌ Failed to serialize YAML (${e.message ?: e.javaClass.simpleName})", e)
                 return
             }
 
         try {
             Files.writeString(dst, yamlOut)
         } catch (e: Exception) {
-            log.displayError("❌ Failed to write: $dst (${e.message})", e)
+            log.displayError("❌ Failed to write: $dst (${e.message ?: e.javaClass.simpleName})", e)
             return
         }
 
-        val action = if (fileExists) "Updated" else "Registered"
+        val action = if (isFilePresent) "Updated" else "Registered"
         log.display("✅ $action recipe '${def.name}' at $dst")
         log.display("➡  Run: askimo -r ${def.name} <arguments>")
     }
 
-    private fun parseArgs(args: List<String>): Pair<String?, String?>? {
+    private fun parseArgs(args: List<String>): Pair<String?, String>? {
         var name: String? = null
         var template: String? = null
         var i = 0

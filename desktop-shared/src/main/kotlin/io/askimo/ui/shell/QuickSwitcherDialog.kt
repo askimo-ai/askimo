@@ -93,24 +93,27 @@ fun quickSwitcherDialog(
                     .fillMaxWidth()
                     .focusRequesterAutoFocus(focusRequester)
                     .onKeyEvent { keyEvent ->
-                        if (keyEvent.type != KeyEventType.KeyDown) return@onKeyEvent false
-                        when (keyEvent.key) {
-                            Key.DirectionDown -> {
-                                if (results.isNotEmpty()) selectedIndex = (selectedIndex + 1).coerceAtMost(results.lastIndex)
-                                true
-                            }
+                        if (keyEvent.type != KeyEventType.KeyDown) {
+                            false
+                        } else {
+                            when (keyEvent.key) {
+                                Key.DirectionDown -> {
+                                    if (results.isNotEmpty()) selectedIndex = (selectedIndex + 1).coerceAtMost(results.lastIndex)
+                                    true
+                                }
 
-                            Key.DirectionUp -> {
-                                if (results.isNotEmpty()) selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
-                                true
-                            }
+                                Key.DirectionUp -> {
+                                    if (results.isNotEmpty()) selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
+                                    true
+                                }
 
-                            Key.Enter -> {
-                                openSelected()
-                                true
-                            }
+                                Key.Enter -> {
+                                    openSelected()
+                                    true
+                                }
 
-                            else -> false
+                                else -> false
+                            }
                         }
                     },
             )

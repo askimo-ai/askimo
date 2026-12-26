@@ -28,9 +28,9 @@ class StreamingThreadOrderingTest {
         threadId = "test",
         sessionId = "session",
         job = Job(),
-        _timeline = MutableStateFlow(emptyList()),
-        _isComplete = MutableStateFlow(false),
-        _hasFailed = MutableStateFlow(false),
+        mutableTimeline = MutableStateFlow(emptyList()),
+        mutableIsComplete = MutableStateFlow(false),
+        mutableHasFailed = MutableStateFlow(false),
     )
 
     @Test

@@ -103,7 +103,7 @@ fun tablePageSizeSelector(
     onPageSizeChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var showMenu by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.End,
@@ -116,7 +116,7 @@ fun tablePageSizeSelector(
         Box {
             Row(
                 modifier = Modifier
-                    .clickable { showMenu = true }
+                    .clickable { isMenuVisible = true }
                     .pointerHoverIcon(PointerIcon.Hand)
                     .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
                 verticalAlignment = Alignment.CenterVertically,
@@ -135,7 +135,7 @@ fun tablePageSizeSelector(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            dropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            dropdownMenu(expanded = isMenuVisible, onDismissRequest = { isMenuVisible = false }) {
                 TABLE_PAGE_SIZE_OPTIONS.forEach { size ->
                     DropdownMenuItem(
                         text = {
@@ -158,7 +158,7 @@ fun tablePageSizeSelector(
                             null
                         },
                         onClick = {
-                            showMenu = false
+                            isMenuVisible = false
                             onPageSizeChange(size)
                         },
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),

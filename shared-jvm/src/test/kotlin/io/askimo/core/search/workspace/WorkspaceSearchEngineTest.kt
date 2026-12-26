@@ -88,7 +88,7 @@ class WorkspaceSearchEngineTest {
         assertEquals(backend, (events.first() as WorkspaceSearchEvent.Started).backend)
         assertEquals(mapOf("src/Main.kt" to listOf(2 to 19), "README.md" to listOf(1 to 6)), events.hits())
         assertEquals(2, events.completed().matchCount)
-        assertEquals(false, events.completed().truncated)
+        assertEquals(false, events.completed().isTruncated)
         assertEquals(mapOf("README.md" to listOf(1 to 6)), run(backend, request("World", caseSensitive = true)).hits())
     }
 
@@ -201,13 +201,13 @@ class WorkspaceSearchEngineTest {
         write("one.txt", "x x x x x x\n")
         val perFile = run(backend, request("x"), settings = WorkspaceSearchSettings(maxMatchesPerFile = 3))
         assertEquals(3, perFile.hits().getValue("one.txt").size)
-        assertTrue(perFile.completed().truncated)
+        assertTrue(perFile.completed().isTruncated)
 
         (1..6).forEach { write("many/f$it.txt", "x x\n") }
         val total = run(backend, request("x", scope = "many"), settings = WorkspaceSearchSettings(maxResults = 5))
         assertEquals(5, total.hits().values.sumOf { it.size })
         assertEquals(5, total.completed().matchCount)
-        assertTrue(total.completed().truncated)
+        assertTrue(total.completed().isTruncated)
     }
 
     @ParameterizedTest
@@ -233,7 +233,7 @@ class WorkspaceSearchEngineTest {
                 mapOf("src/A.kt" to listOf(2 to 7, 2 to 14), "src/New.kt" to listOf(1 to 0), "src/B.kt" to listOf(1 to 0)),
                 events.hits(),
             )
-            assertEquals(listOf(true, true, false), files.map { it.fromOpenBuffer }, "open buffers come first")
+            assertEquals(listOf(true, true, false), files.map { it.isFromOpenBuffer }, "open buffers come first")
             assertEquals(4, events.completed().matchCount)
         } finally {
             Files.delete(outside)
@@ -248,7 +248,7 @@ class WorkspaceSearchEngineTest {
 
         if (backend == SearchBackend.RIPGREP) {
             assertEquals(mapOf("a.txt" to listOf(1 to 5)), events.hits())
-            assertTrue(events.completed().openBuffersSkipped)
+            assertTrue(events.completed().areOpenBuffersSkipped)
         } else {
             val failure = events.failure()
             assertEquals(WorkspaceSearchFailure.INVALID_PATTERN, failure.reason)
@@ -295,7 +295,7 @@ class WorkspaceSearchEngineTest {
 
         assertEquals(setOf("ok.txt"), events.hits().keys)
         assertEquals(1, events.completed().regexTimeouts)
-        assertTrue(events.completed().truncated)
+        assertTrue(events.completed().isTruncated)
     }
 
     @Test

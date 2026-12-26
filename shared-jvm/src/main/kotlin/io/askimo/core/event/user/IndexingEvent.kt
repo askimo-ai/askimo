@@ -63,9 +63,9 @@ data class IndexingInProgressEvent(
 
     override fun getDetails(): String {
         val percentage = if (totalChunks > 0) {
-            (chunksIndexed * 100 / totalChunks)
+            chunksIndexed * 100 / totalChunks
         } else if (totalFiles > 0) {
-            (filesIndexed * 100 / totalFiles)
+            filesIndexed * 100 / totalFiles
         } else {
             0
         }

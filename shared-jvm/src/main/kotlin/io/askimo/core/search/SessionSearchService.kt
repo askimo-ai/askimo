@@ -36,7 +36,7 @@ class SessionSearchService(
      * @param limit Maximum number of results to return (default: 100)
      * @return List of search results
      */
-    suspend fun searchSessions(
+    fun searchSessions(
         query: String,
         dateFilter: DateFilter = DateFilter.ALL_TIME,
         projectId: String? = null,
@@ -48,7 +48,7 @@ class SessionSearchService(
             return emptyList()
         }
 
-        log.info("Searching sessions: query='$query', dateFilter=$dateFilter, projectId=$projectId, sortBy=$sortBy")
+        log.info("Searching sessions: query='$query', dateFilter=$dateFilter, projectId=${projectId ?: "none"}, sortBy=$sortBy")
 
         // Get date range based on filter
         val dateRange = getDateRange(dateFilter)
@@ -82,19 +82,19 @@ class SessionSearchService(
         log.debug("Found messages in ${sessionIds.size} distinct sessions")
 
         val results = messages.mapNotNull { message ->
-            val session = sessions.find { it.id == message.sessionId } ?: return@mapNotNull null
+            sessions.find { it.id == message.sessionId }?.let { session ->
+                log.debug("Match: session='${session.title}', message='${message.content.take(100)}...'")
 
-            log.debug("Match: session='${session.title}', message='${message.content.take(100)}...'")
-
-            SearchResult(
-                sessionId = session.id,
-                sessionTitle = session.title,
-                projectId = session.projectId,
-                messageId = message.id,
-                messageContent = message.content,
-                messageTimestamp = message.createdAt,
-                isUserMessage = message.role == MessageRole.USER,
-            )
+                SearchResult(
+                    sessionId = session.id,
+                    sessionTitle = session.title,
+                    projectId = session.projectId,
+                    messageId = message.id,
+                    messageContent = message.content,
+                    messageTimestamp = message.createdAt,
+                    isUserMessage = message.role == MessageRole.USER,
+                )
+            }
         }
 
         log.debug("Returning ${results.size} search results")

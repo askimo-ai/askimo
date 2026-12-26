@@ -22,7 +22,9 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Kept free of process handling so it can be tested with an in-memory [AgentTurnChannel].
  *
+ * @param turn The turn's channel: sends control responses and routes permission requests.
  * @param onPlan Receives the plan from `ExitPlanMode` so it is shown as response text.
+ * @param claudePlansDir Claude's plans directory; in Plan mode, writes to files inside it are allowed.
  */
 internal class ClaudeControlProtocol(
     private val turn: AgentTurnChannel,
@@ -53,7 +55,7 @@ internal class ClaudeControlProtocol(
         val requestId = message["request_id"].string() ?: return
         val request = message["request"] as? JsonObject
         if (request == null || request["subtype"].string() != "can_use_tool") {
-            turn.send(errorResponse(requestId, "Unsupported control request: ${request?.get("subtype").string()}"))
+            turn.send(errorResponse(requestId, "Unsupported control request: ${request?.get("subtype").string() ?: "unknown"}"))
             return
         }
         val toolName = request["tool_name"].string() ?: "tool"

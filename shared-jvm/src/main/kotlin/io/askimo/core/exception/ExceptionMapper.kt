@@ -118,7 +118,8 @@ object ExceptionMapper {
     fun rootCauseMessage(throwable: Throwable): String {
         val chain = buildExceptionChain(throwable)
         chain.asReversed().forEach { ex ->
-            if (!ex.message.isNullOrBlank()) return ex.message!!
+            val message = ex.message
+            if (!message.isNullOrBlank()) return message
         }
         // No message anywhere (e.g. langchain4j's AuthenticationException/HttpException, which
         // carry detail outside getMessage()). Fall back to each exception's toString() — the
@@ -147,7 +148,7 @@ object ExceptionMapper {
     private val MODEL_NAME_PATTERN = Regex("""model[\s:]*[`'"]([^`'"]+)[`'"]""", RegexOption.IGNORE_CASE)
 
     /** Best-effort extraction of the offending model name from a provider error message. */
-    private fun extractModelName(message: String): String = MODEL_NAME_PATTERN.find(message)?.groupValues?.get(1) ?: ""
+    private fun extractModelName(message: String): String = MODEL_NAME_PATTERN.find(message)?.run { groupValues[1] }.orEmpty()
 
     /**
      * Try to match an exception by its concrete type.
@@ -195,7 +196,7 @@ object ExceptionMapper {
         //   • local-server crash patterns (Ollama/LMStudio/etc.) → LocalServerException (non-retryable)
         //   • everything else (remote overload, 529, 503, etc.) → RemoteServerException (transient)
         is InternalServerException -> {
-            val msg = exception.message ?: ""
+            val msg = exception.message.orEmpty()
             if (isLocalServerMessage(msg)) {
                 LocalServerException(details = msg.take(300), cause = exception)
             } else {
@@ -206,7 +207,7 @@ object ExceptionMapper {
         // An attachment file could not be saved (e.g. source file went missing before it
         // could be copied, or an I/O error occurred during copy). See AttachmentStorageManager.
         is AttachmentStorageException -> AttachmentException(
-            details = exception.message ?: "",
+            details = exception.message.orEmpty(),
             cause = exception,
         )
 
@@ -380,9 +381,9 @@ object ExceptionMapper {
 
             // Unknown error: System error (contact support)
             else -> {
-                log.error("Unmapped exception chain: ${rootCause::class.simpleName}", rootCause)
+                log.error("Unmapped exception chain: ${rootCause.javaClass.simpleName}", rootCause)
                 SystemException(
-                    message = "${rootCause::class.simpleName}: ${rootCause.message ?: "Unknown"}",
+                    message = "${rootCause.javaClass.simpleName}: ${rootCause.message ?: "Unknown"}",
                     cause = rootCause,
                 )
             }

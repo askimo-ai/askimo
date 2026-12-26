@@ -131,7 +131,7 @@ class FilterChain(filters: List<IndexingFilter>) {
         // Check for specific project type markers
         for (projectType in AppConfig.indexing.projectTypes) {
             for (marker in projectType.markers) {
-                val markerExists = if (marker.contains("*")) {
+                val isMarkerPresent = if (marker.contains("*")) {
                     // Handle wildcard patterns like *.csproj
                     val pattern = marker.replace("*", "")
                     dir.toFile().listFiles()?.any { it.name.endsWith(pattern) } == true
@@ -139,7 +139,7 @@ class FilterChain(filters: List<IndexingFilter>) {
                     dir.resolve(marker).exists()
                 }
 
-                if (markerExists) {
+                if (isMarkerPresent) {
                     return true
                 }
             }
@@ -187,7 +187,7 @@ class FilterChain(filters: List<IndexingFilter>) {
                         }
                     }
                 } catch (e: Exception) {
-                    log.debug("Failed to search directory $dir: ${e.message}")
+                    log.debug("Failed to search directory $dir: ${e.message ?: e.javaClass.simpleName}")
                 }
             }
         }
@@ -214,7 +214,7 @@ class FilterChain(filters: List<IndexingFilter>) {
         for (projectType in AppConfig.indexing.projectTypes) {
             for (marker in projectType.markers) {
                 // Check if marker file exists in root path
-                val markerPath = if (marker.contains("*")) {
+                val isMarkerPresent = if (marker.contains("*")) {
                     // Handle wildcard patterns like *.csproj
                     val pattern = marker.replace("*", "")
                     rootPath.toFile().listFiles()?.any { it.name.endsWith(pattern) } == true
@@ -222,7 +222,7 @@ class FilterChain(filters: List<IndexingFilter>) {
                     rootPath.resolve(marker).exists()
                 }
 
-                if (markerPath) {
+                if (isMarkerPresent) {
                     detectedTypes.add(projectType)
                     log.debug("Detected project type '${projectType.name}' in $rootPath")
                     break

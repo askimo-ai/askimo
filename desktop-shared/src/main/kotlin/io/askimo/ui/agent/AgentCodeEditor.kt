@@ -90,6 +90,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -275,15 +276,17 @@ private val EDITOR_HISTORY_SAVER = listSaver<List<EditorHistoryEntry>, Any>(
         if (values.size % 3 != 0) {
             emptyList()
         } else {
-            values.chunked(3).mapNotNull { entry ->
-                val text = entry.getOrNull(0) as? String ?: return@mapNotNull null
-                val start = entry.getOrNull(1) as? Int ?: return@mapNotNull null
-                val end = entry.getOrNull(2) as? Int ?: return@mapNotNull null
-                EditorHistoryEntry(text, TextRange(start, end))
-            }
+            values.chunked(3).mapNotNull(::restoreEditorHistoryEntry)
         }
     },
 )
+
+private fun restoreEditorHistoryEntry(entry: List<Any>): EditorHistoryEntry? {
+    val text = entry.getOrNull(0) as? String ?: return null
+    val start = entry.getOrNull(1) as? Int ?: return null
+    val end = entry.getOrNull(2) as? Int ?: return null
+    return EditorHistoryEntry(text, TextRange(start, end))
+}
 
 private val FOLDED_REGION_IDS_SAVER = listSaver<Set<String>, String>(
     save = { it.toList() },
@@ -444,7 +447,7 @@ private fun editableDocument(
     var isSearchFieldFocused by remember { mutableStateOf(false) }
     var isReplaceFieldFocused by remember { mutableStateOf(false) }
     var searchBarFocusRequest by remember(path) { mutableIntStateOf(0) }
-    var focusReplaceField by remember(path) { mutableStateOf(false) }
+    var shouldFocusReplaceField by remember(path) { mutableStateOf(false) }
     val scrollState = rememberScrollState()
     val horizontalScrollState = rememberScrollState()
     val textMeasurer = rememberTextMeasurer()
@@ -557,10 +560,9 @@ private fun editableDocument(
 
     var caretRevealRequest by remember(path) { mutableIntStateOf(0) }
     var handledCaretRevealRequest by remember(path) { mutableIntStateOf(0) }
-    var centerCaretOnReveal by remember(path) { mutableStateOf(false) }
+    var shouldCenterCaretOnReveal by remember(path) { mutableStateOf(false) }
 
-    fun applyHistory(step: EditorHistoryStep?) {
-        if (step == null) return
+    fun applyHistory(step: EditorHistoryStep) {
         undoHistory = step.undoHistory
         redoHistory = step.redoHistory
         textState.edit {
@@ -575,25 +577,25 @@ private fun editableDocument(
         caretRevealRequest++
     }
 
-    fun undo() = applyHistory(
+    fun undo() {
         undoEditorHistory(
             current = EditorHistoryEntry(textState.text.toString(), lastChangeSelection),
             undoHistory = undoHistory,
             redoHistory = redoHistory,
             limit = editorConfig.undoHistoryLimit,
             maxChars = editorConfig.undoHistoryMaxChars,
-        ),
-    )
+        )?.let { step -> applyHistory(step) }
+    }
 
-    fun redo() = applyHistory(
+    fun redo() {
         redoEditorHistory(
             current = EditorHistoryEntry(textState.text.toString(), lastChangeSelection),
             undoHistory = undoHistory,
             redoHistory = redoHistory,
             limit = editorConfig.undoHistoryLimit,
             maxChars = editorConfig.undoHistoryMaxChars,
-        ),
-    )
+        )?.let { step -> applyHistory(step) }
+    }
 
     val isDark = AppColors.isCodeBlockDark()
     val highlightTheme = if (isDark) CodeHighlighter.darkTheme() else CodeHighlighter.lightTheme()
@@ -674,7 +676,7 @@ private fun editableDocument(
         val changes = buffer.changes
         if (changes.changeCount == 0) return
         val updatedText = buffer.asCharSequence().toString()
-        val textChanged = !buffer.originalText.contentEquals(updatedText)
+        val hasTextChanged = !buffer.originalText.contentEquals(updatedText)
         if (foldingTransformation.replacements.isNotEmpty() && foldingTransformation.sourceText.contentEquals(buffer.originalText)) {
             val (revertEdit, regionIdsToExpand) = foldEditImpact(
                 replacements = foldingTransformation.replacements,
@@ -688,7 +690,7 @@ private fun editableDocument(
             }
         }
 
-        if (textChanged) {
+        if (hasTextChanged) {
             val now = System.currentTimeMillis()
             if (now - lastEditTime > editorConfig.undoGroupingMillis.toLong()) {
                 undoHistory = undoHistory.appendSnapshot(
@@ -716,23 +718,24 @@ private fun editableDocument(
 
     // Find in Files result: select the match once the editor shows the document's current text.
     LaunchedEffect(revealRequest?.id, editorText, document.text) {
-        val request = revealRequest?.takeIf { it.path == path } ?: return@LaunchedEffect
-        if (!textState.text.contentEquals(document.text)) return@LaunchedEffect
-        val range = agentEditorRevealRange(
-            text = editorText,
-            line = request.line,
-            startColumn = request.startColumn,
-            endColumn = request.endColumn,
-            matchedText = request.matchedText,
-        )
-        if (range != null) {
-            expandFoldsForSelection(range)
-            textState.edit { selection = range }
-            centerCaretOnReveal = true
-            caretRevealRequest++
-            runCatching { editorFocusRequester.requestFocus() }
+        val request = revealRequest?.takeIf { it.path == path }
+        if (request != null && textState.text.contentEquals(document.text)) {
+            val range = agentEditorRevealRange(
+                text = editorText,
+                line = request.line,
+                startColumn = request.startColumn,
+                endColumn = request.endColumn,
+                matchedText = request.matchedText,
+            )
+            if (range != null) {
+                expandFoldsForSelection(range)
+                textState.edit { selection = range }
+                shouldCenterCaretOnReveal = true
+                caretRevealRequest++
+                runCatching { editorFocusRequester.requestFocus() }
+            }
+            onRevealHandled(request.id, range != null)
         }
-        onRevealHandled(request.id, range != null)
     }
 
     // The caret cannot rest inside folded text, so programmatic selections there (undo, reload) open the fold.
@@ -767,15 +770,16 @@ private fun editableDocument(
         } else if (!isSearchVisible) {
             isReplaceVisible = false
         }
-        focusReplaceField = replace && searchQuery.isNotEmpty()
+        shouldFocusReplaceField = replace && searchQuery.isNotEmpty()
         isSearchVisible = true
         searchBarFocusRequest++
     }
 
     LaunchedEffect(openSearchRequest) {
-        val request = openSearchRequest ?: return@LaunchedEffect
-        openSearch(replace = request == AgentEditorSearchRequest.REPLACE)
-        onSearchRequestHandled()
+        if (openSearchRequest != null) {
+            openSearch(replace = openSearchRequest == AgentEditorSearchRequest.REPLACE)
+            onSearchRequestHandled()
+        }
     }
 
     /** The text layout and the fold plan that produced it, or null while the two disagree. */
@@ -820,8 +824,8 @@ private fun editableDocument(
     val windowInfo = LocalWindowInfo.current
     // The window's modifiers also change while focus is elsewhere, e.g. ⌘ pressed in the chat input.
     LaunchedEffect(path, windowInfo) {
-        snapshotFlow { windowInfo.keyboardModifiers }.collect {
-            navigationHover.onModifiers(it)
+        snapshotFlow { windowInfo.keyboardModifiers }.collect { modifiers ->
+            navigationHover.onModifiers(modifiers)
             updateNavigationHover()
         }
     }
@@ -833,15 +837,16 @@ private fun editableDocument(
     LaunchedEffect(hoveredSymbol) {
         isNavigationHintVisible = false
         definitionPreview = null
-        if (hoveredSymbol == null) return@LaunchedEffect
-        delay(EDITOR_TOOLTIP_DELAY_MILLIS.milliseconds)
-        isNavigationHintVisible = true
-        val hint = navigationHover.hint?.takeIf { it.symbol == hoveredSymbol && it.canGoToDefinition && !it.isDeclaration }
-        val preview = currentOnPreviewDefinition
-        if (hint != null && preview != null) {
-            // A cached answer returns without suspending, so "Searching" is never drawn for it.
-            definitionPreview = DefinitionPreview.Searching
-            definitionPreview = preview(AgentEditorNavigationTarget(path, textState.text.toString(), hoveredSymbol.start))
+        if (hoveredSymbol != null) {
+            delay(EDITOR_TOOLTIP_DELAY_MILLIS.milliseconds)
+            isNavigationHintVisible = true
+            val hint = navigationHover.hint?.takeIf { it.symbol == hoveredSymbol && it.canGoToDefinition && !it.isDeclaration }
+            val preview = currentOnPreviewDefinition
+            if (hint != null && preview != null) {
+                // A cached answer returns without suspending, so "Searching" is never drawn for it.
+                definitionPreview = DefinitionPreview.Searching
+                definitionPreview = preview(AgentEditorNavigationTarget(path, textState.text.toString(), hoveredSymbol.start))
+            }
         }
     }
 
@@ -859,9 +864,10 @@ private fun editableDocument(
     }
 
     LaunchedEffect(navigationCommand?.id) {
-        val command = navigationCommand ?: return@LaunchedEffect
-        onNavigationCommandHandled(command.id)
-        navigate(command.action)
+        if (navigationCommand != null) {
+            onNavigationCommandHandled(navigationCommand.id)
+            navigate(navigationCommand.action)
+        }
     }
 
     fun closeSearch() {
@@ -874,7 +880,7 @@ private fun editableDocument(
     fun toggleReplace() {
         isReplaceVisible = !isReplaceVisible
         if (!isReplaceVisible) isReplaceFieldFocused = false
-        focusReplaceField = isReplaceVisible
+        shouldFocusReplaceField = isReplaceVisible
         searchBarFocusRequest++
     }
 
@@ -935,10 +941,36 @@ private fun editableDocument(
     }
 
     LaunchedEffect(isSearchVisible, searchBarFocusRequest) {
-        if (!isSearchVisible) return@LaunchedEffect
-        val target = if (focusReplaceField && isReplaceVisible) replaceFocusRequester else searchFocusRequester
-        focusReplaceField = false
-        runCatching { target.requestFocus() }
+        if (isSearchVisible) {
+            val target = if (shouldFocusReplaceField && isReplaceVisible) replaceFocusRequester else searchFocusRequester
+            shouldFocusReplaceField = false
+            runCatching { target.requestFocus() }
+        }
+    }
+
+    suspend fun revealActiveSearchMatch() {
+        if (!isSearchVisible) return
+        val match = searchResults.matches.getOrNull(activeSearchMatchIndex) ?: return
+
+        val hiddenRegionIds = foldedRegionsContainingSelection(
+            foldRegions,
+            foldedRegionIds,
+            TextRange(match.start, match.end),
+        )
+        if (hiddenRegionIds.isNotEmpty()) {
+            foldedRegionIds = foldedRegionIds - hiddenRegionIds
+            return
+        }
+
+        textState.edit {
+            selection = TextRange(match.start.coerceAtMost(length), match.end.coerceAtMost(length))
+        }
+        val layout = textLayout ?: return
+        if (layout.layoutInput.text.text != foldingTransformation.text.text) return
+        val displayedOffset = foldingTransformation.offsetMapping.originalToTransformed(match.start)
+        val visualLine = layout.getLineForOffset(displayedOffset)
+        val scrollTarget = (with(density) { EDITOR_VERTICAL_PADDING.toPx() } + layout.getLineTop(visualLine)).toInt()
+        scrollState.animateScrollTo(scrollTarget.coerceAtLeast(0))
     }
 
     LaunchedEffect(
@@ -950,28 +982,26 @@ private fun editableDocument(
         foldedRegionIds,
         foldingTransformation,
     ) {
-        if (!isSearchVisible) return@LaunchedEffect
-        val match = searchResults.matches.getOrNull(activeSearchMatchIndex) ?: return@LaunchedEffect
+        revealActiveSearchMatch()
+    }
 
-        val hiddenRegionIds = foldedRegionsContainingSelection(
-            foldRegions,
-            foldedRegionIds,
-            TextRange(match.start, match.end),
-        )
-        if (hiddenRegionIds.isNotEmpty()) {
-            foldedRegionIds = foldedRegionIds - hiddenRegionIds
-            return@LaunchedEffect
-        }
+    suspend fun scrollCaretIntoHorizontalView() {
+        val layout = textLayout ?: return
+        if (layout.layoutInput.text.text != foldingTransformation.text.text) return
+        val displayedOffset = foldingTransformation.offsetMapping.originalToTransformed(editorSelection.end)
+        val cursorRect = layout.getCursorRect(displayedOffset)
+        val cursorStart = cursorRect.left + editorHorizontalStartPaddingPx
+        val cursorEnd = cursorRect.right + editorHorizontalStartPaddingPx
+        val viewportWidth = horizontalScrollState.viewportSize.toFloat()
+        if (viewportWidth <= 0f) return
 
-        textState.edit {
-            selection = TextRange(match.start.coerceAtMost(length), match.end.coerceAtMost(length))
+        val currentScroll = horizontalScrollState.value.toFloat()
+        val targetScroll = when {
+            cursorStart < currentScroll -> cursorStart
+            cursorEnd > currentScroll + viewportWidth -> cursorEnd - viewportWidth
+            else -> return
         }
-        val layout = textLayout ?: return@LaunchedEffect
-        if (layout.layoutInput.text.text != foldingTransformation.text.text) return@LaunchedEffect
-        val displayedOffset = foldingTransformation.offsetMapping.originalToTransformed(match.start)
-        val visualLine = layout.getLineForOffset(displayedOffset)
-        val scrollTarget = (with(density) { EDITOR_VERTICAL_PADDING.toPx() } + layout.getLineTop(visualLine)).toInt()
-        scrollState.animateScrollTo(scrollTarget.coerceAtLeast(0))
+        horizontalScrollState.animateScrollTo(targetScroll.toInt().coerceAtLeast(0))
     }
 
     LaunchedEffect(
@@ -980,29 +1010,14 @@ private fun editableDocument(
         horizontalScrollState.maxValue,
         horizontalScrollState.viewportSize,
     ) {
-        val layout = textLayout ?: return@LaunchedEffect
-        if (layout.layoutInput.text.text != foldingTransformation.text.text) return@LaunchedEffect
-        val displayedOffset = foldingTransformation.offsetMapping.originalToTransformed(editorSelection.end)
-        val cursorRect = layout.getCursorRect(displayedOffset)
-        val cursorStart = cursorRect.left + editorHorizontalStartPaddingPx
-        val cursorEnd = cursorRect.right + editorHorizontalStartPaddingPx
-        val viewportWidth = horizontalScrollState.viewportSize.toFloat()
-        if (viewportWidth <= 0f) return@LaunchedEffect
-
-        val currentScroll = horizontalScrollState.value.toFloat()
-        val targetScroll = when {
-            cursorStart < currentScroll -> cursorStart
-            cursorEnd > currentScroll + viewportWidth -> cursorEnd - viewportWidth
-            else -> return@LaunchedEffect
-        }
-        horizontalScrollState.animateScrollTo(targetScroll.toInt().coerceAtLeast(0))
+        scrollCaretIntoHorizontalView()
     }
 
-    LaunchedEffect(caretRevealRequest, textLayout, scrollState.viewportSize, foldingTransformation) {
-        if (caretRevealRequest == handledCaretRevealRequest) return@LaunchedEffect
-        val layout = textLayout ?: return@LaunchedEffect
+    suspend fun revealCaretIfRequested() {
+        if (caretRevealRequest == handledCaretRevealRequest) return
+        val layout = textLayout ?: return
         val viewportHeight = scrollState.viewportSize
-        if (viewportHeight <= 0 || layout.layoutInput.text.text != foldingTransformation.text.text) return@LaunchedEffect
+        if (viewportHeight <= 0 || layout.layoutInput.text.text != foldingTransformation.text.text) return
         handledCaretRevealRequest = caretRevealRequest
 
         val verticalPaddingPx = with(density) { EDITOR_VERTICAL_PADDING.toPx() }
@@ -1011,12 +1026,12 @@ private fun editableDocument(
         val cursorTop = cursorRect.top + verticalPaddingPx
         val cursorBottom = cursorRect.bottom + verticalPaddingPx
         val currentScroll = scrollState.value.toFloat()
-        val isCentered = centerCaretOnReveal
-        centerCaretOnReveal = false
+        val isCentered = shouldCenterCaretOnReveal
+        shouldCenterCaretOnReveal = false
         val isAbove = cursorTop < currentScroll
         val isBelow = cursorBottom > currentScroll + viewportHeight
         val targetScroll = when {
-            !isAbove && !isBelow -> return@LaunchedEffect
+            !isAbove && !isBelow -> return
             isCentered -> (cursorTop + cursorBottom - viewportHeight) / 2
             isAbove -> cursorTop
             else -> cursorBottom - viewportHeight
@@ -1024,49 +1039,57 @@ private fun editableDocument(
         scrollState.scrollTo(targetScroll.toInt().coerceAtLeast(0))
     }
 
+    LaunchedEffect(caretRevealRequest, textLayout, scrollState.viewportSize, foldingTransformation) {
+        revealCaretIfRequested()
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(AppColors.contentSurfaceColor())
             .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (event.type != KeyEventType.KeyDown) {
+                    false
+                } else {
+                    val shortcut = KeyMapManager.handleKeyEvent(event, AppMode.AGENT)
+                    when {
+                        shortcut == KeyMapManager.AppShortcut.SEARCH_IN_CHAT -> {
+                            openSearch()
+                            true
+                        }
 
-                when (KeyMapManager.handleKeyEvent(event, AppMode.AGENT)) {
-                    KeyMapManager.AppShortcut.SEARCH_IN_CHAT -> {
-                        openSearch()
-                        true
-                    }
+                        shortcut == KeyMapManager.AppShortcut.REPLACE_IN_EDITOR -> {
+                            openSearch(replace = true)
+                            true
+                        }
 
-                    KeyMapManager.AppShortcut.REPLACE_IN_EDITOR -> {
-                        openSearch(replace = true)
-                        true
-                    }
+                        shortcut == KeyMapManager.AppShortcut.GO_TO_DEFINITION ->
+                            !isSearchFieldFocused && !isReplaceFieldFocused && navigate(AgentEditorNavigationAction.GO_TO_DEFINITION)
 
-                    KeyMapManager.AppShortcut.GO_TO_DEFINITION ->
-                        !isSearchFieldFocused && !isReplaceFieldFocused && navigate(AgentEditorNavigationAction.GO_TO_DEFINITION)
+                        shortcut == KeyMapManager.AppShortcut.FIND_USAGES ->
+                            !isSearchFieldFocused && !isReplaceFieldFocused && navigate(AgentEditorNavigationAction.FIND_USAGES)
 
-                    KeyMapManager.AppShortcut.FIND_USAGES ->
-                        !isSearchFieldFocused && !isReplaceFieldFocused && navigate(AgentEditorNavigationAction.FIND_USAGES)
+                        shortcut == KeyMapManager.AppShortcut.CLOSE_SEARCH -> if (isSearchVisible) {
+                            closeSearch()
+                            true
+                        } else {
+                            false
+                        }
 
-                    KeyMapManager.AppShortcut.CLOSE_SEARCH -> {
-                        if (!isSearchVisible) return@onPreviewKeyEvent false
-                        closeSearch()
-                        true
-                    }
+                        shortcut == KeyMapManager.AppShortcut.NEXT_SEARCH_RESULT -> if (isSearchVisible && searchResults.matches.isNotEmpty()) {
+                            navigateSearch(1)
+                            true
+                        } else {
+                            false
+                        }
 
-                    KeyMapManager.AppShortcut.NEXT_SEARCH_RESULT -> {
-                        if (!isSearchVisible || searchResults.matches.isEmpty()) return@onPreviewKeyEvent false
-                        navigateSearch(1)
-                        true
-                    }
+                        shortcut == KeyMapManager.AppShortcut.PREVIOUS_SEARCH_RESULT -> if (isSearchVisible && searchResults.matches.isNotEmpty()) {
+                            navigateSearch(-1)
+                            true
+                        } else {
+                            false
+                        }
 
-                    KeyMapManager.AppShortcut.PREVIOUS_SEARCH_RESULT -> {
-                        if (!isSearchVisible || searchResults.matches.isEmpty()) return@onPreviewKeyEvent false
-                        navigateSearch(-1)
-                        true
-                    }
-
-                    else -> when {
                         event.key != Key.Enter || !isSearchVisible -> false
 
                         isSearchFieldFocused -> {
@@ -1116,8 +1139,8 @@ private fun editableDocument(
                 ) {
                     editorSearchField(
                         value = searchQuery,
-                        onValueChange = {
-                            searchQuery = it
+                        onValueChange = { query ->
+                            searchQuery = query
                             currentSearchMatchIndex = 0
                         },
                         placeholder = stringResource("agents.editor.search.placeholder"),
@@ -1322,7 +1345,7 @@ private fun editableDocument(
                 is VcsBlame.Lines -> gitBlame.lines.associateBy { it.lineNumber - 1 }
 
                 VcsBlame.NotTracked -> lineStarts.indices.associateWith {
-                    VcsBlameLine(it + 1, null, "Not Committed Yet", 0L, "", uncommitted = true)
+                    VcsBlameLine(it + 1, null, "Not Committed Yet", 0L, "", isUncommitted = true)
                 }
 
                 VcsBlame.TooLarge, VcsBlame.Unavailable, null -> emptyMap()
@@ -1332,7 +1355,7 @@ private fun editableDocument(
             VcsBlame.TooLarge -> stringResource("agents.editor.gitBlame.tooLarge")
             VcsBlame.Unavailable -> stringResource("agents.editor.gitBlame.unavailable")
             null -> if (gitBlameEnabled) stringResource("agents.editor.gitBlame.loading") else null
-            else -> null
+            is VcsBlame.Lines, VcsBlame.NotTracked -> null
         }
         val lineNumberStyle = AppTextStyles.editorGutter
         val blameTextStyle = AppTextStyles.editorGutter
@@ -1340,7 +1363,7 @@ private fun editableDocument(
         val uncommittedBlameLabel = stringResource("agents.editor.gitBlame.uncommitted")
         val blameDisplayTexts = remember(blameLines, uncommittedBlameLabel) {
             blameLines.mapValues { (_, annotation) ->
-                if (annotation.uncommitted) {
+                if (annotation.isUncommitted) {
                     uncommittedBlameLabel
                 } else {
                     "${GIT_BLAME_DATE_FORMAT.format(Instant.ofEpochSecond(annotation.authorTime))} ${annotation.author}"
@@ -1377,6 +1400,11 @@ private fun editableDocument(
             val logicalLine = logicalLineAt(lineStarts, sourceOffset)
             return logicalLine.takeIf { lineStarts.getOrNull(it) == sourceOffset }
         }
+        fun blameAnnotationAt(position: Offset): VcsBlameLine? {
+            if (position.x >= blameColumnWidthPx) return null
+            val logicalLine = gutterLogicalLineAt(position.y) ?: return null
+            return blameLines[logicalLine]
+        }
         LaunchedEffect(hoveredBlameLine, gitBlameEnabled) {
             isBlameTooltipVisible = false
             if (gitBlameEnabled && hoveredBlameLine != null) {
@@ -1389,30 +1417,14 @@ private fun editableDocument(
                 .pointerHoverIcon(PointerIcon.Hand)
                 .pointerInput(blameLines, textLayout, lineStarts, blameColumnWidthPx, gitBlame, onOpenGitCommit, onCompareWithHead) {
                     awaitEachGesture {
-                        var event = awaitPointerEvent(PointerEventPass.Initial)
-                        while (event.type != PointerEventType.Press) {
-                            event = awaitPointerEvent(PointerEventPass.Initial)
-                        }
-                        if (!event.buttons.isPrimaryPressed) return@awaitEachGesture
-                        val down = event.changes.firstOrNull() ?: return@awaitEachGesture
-                        var upEvent = awaitPointerEvent(PointerEventPass.Initial)
-                        while (
-                            upEvent.type != PointerEventType.Release &&
-                            upEvent.changes.any { it.id == down.id && it.pressed }
-                        ) {
-                            upEvent = awaitPointerEvent(PointerEventPass.Initial)
-                        }
-                        if (upEvent.type != PointerEventType.Release) return@awaitEachGesture
-                        val up = upEvent.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
-                        if (up.position.x >= blameColumnWidthPx) return@awaitEachGesture
-                        if ((up.position - down.position).getDistance() > viewConfiguration.touchSlop) return@awaitEachGesture
-                        val logicalLine = gutterLogicalLineAt(up.position.y) ?: return@awaitEachGesture
-                        val annotation = blameLines[logicalLine] ?: return@awaitEachGesture
-                        isBlameTooltipVisible = false
-                        if (annotation.uncommitted) {
-                            onCompareWithHead?.invoke()
-                        } else {
-                            gitCommitRef((gitBlame as? VcsBlame.Lines)?.repoRoot, annotation)?.let(onOpenGitCommit)
+                        val annotation = awaitPrimaryClickPosition()?.let(::blameAnnotationAt)
+                        if (annotation != null) {
+                            isBlameTooltipVisible = false
+                            if (annotation.isUncommitted) {
+                                onCompareWithHead?.invoke()
+                            } else {
+                                gitCommitRef((gitBlame as? VcsBlame.Lines)?.repoRoot, annotation)?.let(onOpenGitCommit)
+                            }
                         }
                     }
                 }
@@ -1459,14 +1471,15 @@ private fun editableDocument(
                                                 while (event.type != PointerEventType.Press) {
                                                     event = awaitPointerEvent(PointerEventPass.Initial)
                                                 }
-                                                if (!event.buttons.isSecondaryPressed) return@awaitEachGesture
-                                                val change = event.changes.firstOrNull() ?: return@awaitEachGesture
-                                                gitBlameMenuPosition = IntOffset(
-                                                    change.position.x.roundToInt(),
-                                                    change.position.y.roundToInt(),
-                                                )
-                                                isGitBlameMenuExpanded = true
-                                                change.consume()
+                                                val change = event.changes.firstOrNull()
+                                                if (event.buttons.isSecondaryPressed && change != null) {
+                                                    gitBlameMenuPosition = IntOffset(
+                                                        change.position.x.roundToInt(),
+                                                        change.position.y.roundToInt(),
+                                                    )
+                                                    isGitBlameMenuExpanded = true
+                                                    change.consume()
+                                                }
                                             }
                                         }
                                     } else {
@@ -1486,83 +1499,85 @@ private fun editableDocument(
                                 .drawBehind {
                                     val gutterPx = size.width
 
-                                    val layout = textLayout ?: return@drawBehind
-                                    val visibleTop = (scrollState.value - EDITOR_VERTICAL_PADDING.toPx())
-                                        .coerceIn(0f, layout.size.height.toFloat())
-                                    val visibleBottom = (scrollState.value + size.height - EDITOR_VERTICAL_PADDING.toPx())
-                                        .coerceIn(0f, layout.size.height.toFloat())
-                                    val firstVisibleLine = layout.getLineForVerticalPosition(visibleTop)
-                                    val lastVisibleLine = layout.getLineForVerticalPosition(visibleBottom)
-                                    val activeLine = logicalLineAt(lineStarts, textState.selection.start)
-                                    val labelRight = gutterPx - gutterRightPaddingPx
+                                    val layout = textLayout
+                                    if (layout != null) {
+                                        val visibleTop = (scrollState.value - EDITOR_VERTICAL_PADDING.toPx())
+                                            .coerceIn(0f, layout.size.height.toFloat())
+                                        val visibleBottom = (scrollState.value + size.height - EDITOR_VERTICAL_PADDING.toPx())
+                                            .coerceIn(0f, layout.size.height.toFloat())
+                                        val firstVisibleLine = layout.getLineForVerticalPosition(visibleTop)
+                                        val lastVisibleLine = layout.getLineForVerticalPosition(visibleBottom)
+                                        val activeLine = logicalLineAt(lineStarts, textState.selection.start)
+                                        val labelRight = gutterPx - gutterRightPaddingPx
 
-                                    for (visualLine in firstVisibleLine..lastVisibleLine) {
-                                        val displayLineOffset = layout.getLineStart(visualLine)
-                                        val lineOffset = foldingTransformation.offsetMapping
-                                            .transformedToOriginal(displayLineOffset)
-                                        val logicalLine = logicalLineAt(lineStarts, lineOffset)
-                                        if (lineStarts.getOrNull(logicalLine) != lineOffset) continue
-                                        val lineTop = EDITOR_VERTICAL_PADDING.toPx() + layout.getLineTop(visualLine) -
-                                            scrollState.value
-                                        val lineBaseline = EDITOR_VERTICAL_PADDING.toPx() +
-                                            layout.getLineBaseline(visualLine) - scrollState.value
-                                        val marker = lineMarkers[logicalLine]
-                                        if (marker != null) {
-                                            val markerHeight = (layout.getLineBottom(visualLine) - layout.getLineTop(visualLine))
-                                                .coerceAtLeast(2.dp.toPx())
-                                            val markerWidth = 3.dp.toPx()
-                                            val color = when (marker) {
-                                                LineChangeType.ADDED -> addedLineColor
-                                                LineChangeType.MODIFIED -> modifiedLineColor
-                                                LineChangeType.DELETED -> deletedLineColor
-                                            }
-                                            if (marker == LineChangeType.DELETED) {
-                                                val triangle = Path().apply {
-                                                    moveTo(blameColumnWidthPx, lineTop)
-                                                    lineTo(blameColumnWidthPx + markerWidth, lineTop + markerHeight / 2)
-                                                    lineTo(blameColumnWidthPx, lineTop + markerHeight)
-                                                    close()
+                                        for (visualLine in firstVisibleLine..lastVisibleLine) {
+                                            val displayLineOffset = layout.getLineStart(visualLine)
+                                            val lineOffset = foldingTransformation.offsetMapping
+                                                .transformedToOriginal(displayLineOffset)
+                                            val logicalLine = logicalLineAt(lineStarts, lineOffset)
+                                            if (lineStarts.getOrNull(logicalLine) != lineOffset) continue
+                                            val lineTop = EDITOR_VERTICAL_PADDING.toPx() + layout.getLineTop(visualLine) -
+                                                scrollState.value
+                                            val lineBaseline = EDITOR_VERTICAL_PADDING.toPx() +
+                                                layout.getLineBaseline(visualLine) - scrollState.value
+                                            val marker = lineMarkers[logicalLine]
+                                            if (marker != null) {
+                                                val markerHeight = (layout.getLineBottom(visualLine) - layout.getLineTop(visualLine))
+                                                    .coerceAtLeast(2.dp.toPx())
+                                                val markerWidth = 3.dp.toPx()
+                                                val color = when (marker) {
+                                                    LineChangeType.ADDED -> addedLineColor
+                                                    LineChangeType.MODIFIED -> modifiedLineColor
+                                                    LineChangeType.DELETED -> deletedLineColor
                                                 }
-                                                drawPath(triangle, color)
-                                            } else {
-                                                drawRect(
-                                                    color = color,
-                                                    topLeft = Offset(blameColumnWidthPx, lineTop),
-                                                    size = Size(markerWidth, markerHeight),
-                                                )
+                                                if (marker == LineChangeType.DELETED) {
+                                                    val triangle = Path().apply {
+                                                        moveTo(blameColumnWidthPx, lineTop)
+                                                        lineTo(blameColumnWidthPx + markerWidth, lineTop + markerHeight / 2)
+                                                        lineTo(blameColumnWidthPx, lineTop + markerHeight)
+                                                        close()
+                                                    }
+                                                    drawPath(triangle, color)
+                                                } else {
+                                                    drawRect(
+                                                        color = color,
+                                                        topLeft = Offset(blameColumnWidthPx, lineTop),
+                                                        size = Size(markerWidth, markerHeight),
+                                                    )
+                                                }
                                             }
-                                        }
 
-                                        (blameDisplayTexts[logicalLine] ?: blameStatusText.takeIf { logicalLine == 0 })?.let { text ->
-                                            val blameLayout = textMeasurer.measure(
-                                                text = text,
-                                                style = blameTextStyle,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                constraints = Constraints(maxWidth = blameTextMaxWidthPx),
+                                            (blameDisplayTexts[logicalLine] ?: blameStatusText.takeIf { logicalLine == 0 })?.let { text ->
+                                                val blameLayout = textMeasurer.measure(
+                                                    text = text,
+                                                    style = blameTextStyle,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    constraints = Constraints(maxWidth = blameTextMaxWidthPx),
+                                                )
+                                                translate(
+                                                    left = blameLeftPaddingPx,
+                                                    top = lineBaseline - blameLayout.firstBaseline,
+                                                ) {
+                                                    blameLayout.multiParagraph.paint(
+                                                        drawContext.canvas,
+                                                        blameTextColor,
+                                                    )
+                                                }
+                                            }
+
+                                            val labelLayout = textMeasurer.measure(
+                                                text = "${logicalLine + 1}",
+                                                style = lineNumberStyle,
                                             )
+                                            val labelColor =
+                                                if (logicalLine == activeLine) activeLineNumberColor else lineNumberColor
                                             translate(
-                                                left = blameLeftPaddingPx,
-                                                top = lineBaseline - blameLayout.firstBaseline,
+                                                left = labelRight - labelLayout.size.width,
+                                                top = lineBaseline - labelLayout.firstBaseline,
                                             ) {
-                                                blameLayout.multiParagraph.paint(
-                                                    drawContext.canvas,
-                                                    blameTextColor,
-                                                )
+                                                labelLayout.multiParagraph.paint(drawContext.canvas, labelColor)
                                             }
-                                        }
-
-                                        val labelLayout = textMeasurer.measure(
-                                            text = "${logicalLine + 1}",
-                                            style = lineNumberStyle,
-                                        )
-                                        val labelColor =
-                                            if (logicalLine == activeLine) activeLineNumberColor else lineNumberColor
-                                        translate(
-                                            left = labelRight - labelLayout.size.width,
-                                            top = lineBaseline - labelLayout.firstBaseline,
-                                        ) {
-                                            labelLayout.multiParagraph.paint(drawContext.canvas, labelColor)
                                         }
                                     }
                                 },
@@ -1591,7 +1606,7 @@ private fun editableDocument(
 
                             val hoveredAnnotation = hoveredBlameLine
                                 ?.let(blameLines::get)
-                                ?.takeIf { !it.uncommitted && it.commitId != null }
+                                ?.takeIf { !it.isUncommitted && it.commitId != null }
                             if (gitBlameEnabled && isBlameTooltipVisible && !isGitBlameMenuExpanded && hoveredAnnotation != null) {
                                 gitBlameTooltip(
                                     annotation = hoveredAnnotation,
@@ -1601,62 +1616,62 @@ private fun editableDocument(
 
                             val arrowLayout = textLayout
                             val arrowFolding = layoutFolding
-                            val laidOutRegions = arrowFolding?.visibleRegions?.associateBy(EditorFoldRegion::id).orEmpty()
-                            val laidOutRegionsByLine = arrowFolding?.visibleRegions?.associateBy(EditorFoldRegion::startLine).orEmpty()
-                            foldingTransformation.visibleRegions.forEach { region ->
-                                if (arrowLayout == null || arrowFolding == null) return@forEach
+                            val laidOutRegions = arrowFolding?.run { visibleRegions.associateBy(EditorFoldRegion::id) }.orEmpty()
+                            val laidOutRegionsByLine = arrowFolding?.run { visibleRegions.associateBy(EditorFoldRegion::startLine) }.orEmpty()
+                            for (region in foldingTransformation.visibleRegions) {
                                 // Editing a block's header line changes its id, so fall back to its line.
-                                val laidOutRegion = laidOutRegions[region.id]
-                                    ?: laidOutRegionsByLine[region.startLine]
-                                    ?: return@forEach
+                                val laidOutRegion = laidOutRegions[region.id] ?: laidOutRegionsByLine[region.startLine]
+                                if (arrowLayout == null || arrowFolding == null || laidOutRegion == null) continue
                                 val displayedOffset = arrowFolding.offsetMapping
                                     .originalToTransformed(laidOutRegion.startOffset)
                                 val visualLine = arrowLayout.getLineForOffset(displayedOffset)
                                 val lineTop = editorVerticalPaddingPx + arrowLayout.getLineTop(visualLine) -
                                     scrollState.value
                                 val lineHeight = arrowLayout.getLineBottom(visualLine) - arrowLayout.getLineTop(visualLine)
-                                if (lineTop + lineHeight < 0f || lineTop > scrollState.viewportSize.toFloat()) return@forEach
-                                val isCollapsed = region.id in foldedRegionIds
-                                val actionLabel = stringResource(
-                                    if (isCollapsed) {
-                                        "agents.editor.fold.expand"
-                                    } else {
-                                        "agents.editor.fold.collapse"
-                                    },
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .offset {
-                                            IntOffset(
-                                                blameColumnWidthPx.roundToInt(),
-                                                lineTop.roundToInt(),
-                                            )
-                                        }
-                                        .size(
-                                            width = foldIndicatorWidth,
-                                            height = with(density) {
-                                                lineHeight.toDp().coerceAtLeast(foldIndicatorWidth)
-                                            },
-                                        )
-                                        .semantics {
-                                            contentDescription = actionLabel
-                                            role = Role.Button
-                                        }
-                                        .pointerHoverIcon(PointerIcon.Hand)
-                                        .clickable(interactionSource = null, indication = null) {
-                                            toggleFoldAtLine(region.startLine)
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = if (isCollapsed) {
-                                            Icons.AutoMirrored.Filled.KeyboardArrowRight
+                                val isOffscreen = lineTop + lineHeight < 0f || lineTop > scrollState.viewportSize.toFloat()
+                                if (!isOffscreen) {
+                                    val isCollapsed = region.id in foldedRegionIds
+                                    val actionLabel = stringResource(
+                                        if (isCollapsed) {
+                                            "agents.editor.fold.expand"
                                         } else {
-                                            Icons.Default.KeyboardArrowDown
+                                            "agents.editor.fold.collapse"
                                         },
-                                        contentDescription = null,
-                                        tint = lineNumberColor,
                                     )
+                                    Box(
+                                        modifier = Modifier
+                                            .offset {
+                                                IntOffset(
+                                                    blameColumnWidthPx.roundToInt(),
+                                                    lineTop.roundToInt(),
+                                                )
+                                            }
+                                            .size(
+                                                width = foldIndicatorWidth,
+                                                height = with(density) {
+                                                    lineHeight.toDp().coerceAtLeast(foldIndicatorWidth)
+                                                },
+                                            )
+                                            .semantics {
+                                                contentDescription = actionLabel
+                                                role = Role.Button
+                                            }
+                                            .pointerHoverIcon(PointerIcon.Hand)
+                                            .clickable(interactionSource = null, indication = null) {
+                                                toggleFoldAtLine(region.startLine)
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isCollapsed) {
+                                                Icons.AutoMirrored.Filled.KeyboardArrowRight
+                                            } else {
+                                                Icons.Default.KeyboardArrowDown
+                                            },
+                                            contentDescription = null,
+                                            tint = lineNumberColor,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1715,29 +1730,32 @@ private fun editableDocument(
                                             top = EDITOR_VERTICAL_PADDING,
                                             bottom = EDITOR_VERTICAL_PADDING,
                                         )
-                                        .onGloballyPositioned {
-                                            textCoordinates = it
+                                        .onGloballyPositioned { coordinates ->
+                                            textCoordinates = coordinates
                                             // Scrolling moves the text under a pointer that stands still.
                                             updateNavigationHover()
                                         }
                                         .drawWithContent {
                                             drawContent()
                                             // Drawn over the text rather than styled into it, so hovering never re-lays out the document.
-                                            val symbol = navigationHover.hint?.symbol ?: return@drawWithContent
-                                            val (layout, folding) = currentLayout() ?: return@drawWithContent
-                                            val mapping = folding.offsetMapping
-                                            editorUnderlineSegments(
-                                                layout,
-                                                mapping.originalToTransformed(symbol.start),
-                                                mapping.originalToTransformed(symbol.end),
-                                                gap = 2.dp.toPx(),
-                                            ).forEach {
-                                                drawLine(
-                                                    color = navigationUnderlineColor,
-                                                    start = Offset(it.left, it.y),
-                                                    end = Offset(it.right, it.y),
-                                                    strokeWidth = 1.dp.toPx(),
-                                                )
+                                            val symbol = navigationHover.hint?.symbol
+                                            val symbolLayout = if (symbol == null) null else currentLayout()
+                                            if (symbol != null && symbolLayout != null) {
+                                                val (layout, folding) = symbolLayout
+                                                val mapping = folding.offsetMapping
+                                                editorUnderlineSegments(
+                                                    layout,
+                                                    mapping.originalToTransformed(symbol.start),
+                                                    mapping.originalToTransformed(symbol.end),
+                                                    gap = 2.dp.toPx(),
+                                                ).forEach { segment ->
+                                                    drawLine(
+                                                        color = navigationUnderlineColor,
+                                                        start = Offset(segment.left, segment.y),
+                                                        end = Offset(segment.right, segment.y),
+                                                        strokeWidth = 1.dp.toPx(),
+                                                    )
+                                                }
                                             }
                                         }
                                         .then(
@@ -1764,26 +1782,30 @@ private fun editableDocument(
                                                             while (event.type != PointerEventType.Press) {
                                                                 event = awaitPointerEvent(PointerEventPass.Initial)
                                                             }
-                                                            val change = event.changes.firstOrNull() ?: return@awaitEachGesture
-                                                            val offset = offsetAt(change.position)
-                                                            val anchor = textCoordinates?.takeIf { it.isAttached }?.localToWindow(change.position)
-                                                                ?.let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) }
-                                                            when {
-                                                                event.buttons.isSecondaryPressed -> {
-                                                                    contextMenuOffset = offset
-                                                                    contextMenuAnchor = anchor
+                                                            val change = event.changes.firstOrNull()
+                                                            if (change != null) {
+                                                                val offset = offsetAt(change.position)
+                                                                val anchor = textCoordinates?.takeIf { it.isAttached }?.run {
+                                                                    val point = localToWindow(change.position)
+                                                                    IntOffset(point.x.roundToInt(), point.y.roundToInt())
                                                                 }
+                                                                when {
+                                                                    event.buttons.isSecondaryPressed -> {
+                                                                        contextMenuOffset = offset
+                                                                        contextMenuAnchor = anchor
+                                                                    }
 
-                                                                event.buttons.isPrimaryPressed &&
-                                                                    event.keyboardModifiers.isNavigationClick() &&
-                                                                    offset != null &&
-                                                                    isSymbolAt(offset) -> {
-                                                                    contextMenuOffset = null
-                                                                    change.consume()
-                                                                    navigate(AgentEditorNavigationAction.GO_TO_DEFINITION, offset, anchor)
+                                                                    event.buttons.isPrimaryPressed &&
+                                                                        event.keyboardModifiers.isNavigationClick() &&
+                                                                        offset != null &&
+                                                                        isSymbolAt(offset) -> {
+                                                                        contextMenuOffset = null
+                                                                        change.consume()
+                                                                        navigate(AgentEditorNavigationAction.GO_TO_DEFINITION, offset, anchor)
+                                                                    }
+
+                                                                    else -> contextMenuOffset = null
                                                                 }
-
-                                                                else -> contextMenuOffset = null
                                                             }
                                                         }
                                                     }
@@ -1829,7 +1851,7 @@ private fun editableDocument(
                                         val layout = getResult()
                                         textLayout = layout
                                         layoutFolding = currentFoldingTransformation.takeIf {
-                                            layout?.layoutInput?.text?.text == it.text.text
+                                            layout?.run { layoutInput.text.text } == it.text.text
                                         }
                                         updateNavigationHover()
                                     },
@@ -1838,11 +1860,10 @@ private fun editableDocument(
                                 )
                             }
 
-                            foldingTransformation.placeholderOffsets.forEach { (regionId, placeholderOffset) ->
-                                val region = foldingTransformation.visibleRegions
-                                    .firstOrNull { it.id == regionId } ?: return@forEach
-                                val layout = textLayout ?: return@forEach
-                                if (layout.layoutInput.text.text != foldingTransformation.text.text) return@forEach
+                            for ((regionId, placeholderOffset) in foldingTransformation.placeholderOffsets) {
+                                val region = foldingTransformation.visibleRegions.firstOrNull { it.id == regionId }
+                                val layout = textLayout
+                                if (region == null || layout == null || layout.layoutInput.text.text != foldingTransformation.text.text) continue
                                 val bounds = layout.getBoundingBox(placeholderOffset)
                                 val expandLabel = stringResource("agents.editor.fold.expand")
                                 Box(
@@ -1966,6 +1987,29 @@ private const val NAVIGATION_CONTEXT_MENU_GROUP = "navigation"
 
 /** ⌘-click on macOS and Ctrl-click elsewhere goes to the definition, as in IntelliJ and VS Code. */
 private fun PointerKeyboardModifiers.isNavigationClick(): Boolean = KeyMapManager.modifierScheme.isPrimaryPressed(this)
+
+/**
+ * Waits for the next press and returns where it was released when it is a primary-button click that
+ * stayed within touch slop, or null for any other gesture.
+ */
+private suspend fun AwaitPointerEventScope.awaitPrimaryClickPosition(): Offset? {
+    var event = awaitPointerEvent(PointerEventPass.Initial)
+    while (event.type != PointerEventType.Press) {
+        event = awaitPointerEvent(PointerEventPass.Initial)
+    }
+    val down = event.changes.firstOrNull()
+    if (!event.buttons.isPrimaryPressed || down == null) return null
+    var upEvent = awaitPointerEvent(PointerEventPass.Initial)
+    while (
+        upEvent.type != PointerEventType.Release &&
+        upEvent.changes.any { it.id == down.id && it.pressed }
+    ) {
+        upEvent = awaitPointerEvent(PointerEventPass.Initial)
+    }
+    val up = upEvent.changes.firstOrNull { it.id == down.id }
+    if (upEvent.type != PointerEventType.Release || up == null) return null
+    return up.position.takeIf { (it - down.position).getDistance() <= viewConfiguration.touchSlop }
+}
 
 internal fun lineStartOffsets(text: String): IntArray {
     val starts = mutableListOf(0)

@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import io.askimo.core.chat.service.BookmarkGroup
 import io.askimo.core.chat.service.ChatSessionService
 import io.askimo.core.logging.logger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -49,6 +50,8 @@ class BookmarksViewModel(
                     chatSessionService.getAllBookmarkGroups()
                 }
                 groups = result
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to load bookmarks", e)
                 errorMessage = e.message ?: "Failed to load bookmarks"
@@ -74,6 +77,8 @@ class BookmarksViewModel(
                 withContext(Dispatchers.IO) {
                     chatSessionService.toggleBookmark(messageId)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to remove bookmark for message {}", messageId, e)
                 load()

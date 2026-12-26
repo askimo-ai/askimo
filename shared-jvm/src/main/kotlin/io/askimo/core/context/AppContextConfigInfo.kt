@@ -40,7 +40,7 @@ fun AppContext.getConfigInfo(): AppContextConfigInfo {
         provider = provider,
         model = model,
         settingsDescription = settings.describe(),
-        instanceId = instance?.id ?: "",
+        instanceId = instance?.id.orEmpty(),
         instanceDisplayName = instance?.displayName ?: provider.providerKey(),
     )
 }

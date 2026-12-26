@@ -27,15 +27,16 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * Agent-specific settings for [AcpClient].
  *
- * @param clientCapabilitiesMeta Extra `_meta` sent in `initialize.clientCapabilities`.
- * @param authMethodIds          Methods for `authenticate` after `initialize`, in order of
+ * @property agentName           Agent display name used in status, error and log messages.
+ * @property clientCapabilitiesMeta Extra `_meta` sent in `initialize.clientCapabilities`.
+ * @property authMethodIds       Methods for `authenticate` after `initialize`, in order of
  *                               preference; the first one the agent advertises is used.
  *                               Empty skips authentication.
- * @param nativeModes            Native session mode for each Askimo mode. Matched against the
+ * @property nativeModes         Native session mode for each Askimo mode. Matched against the
  *                               advertised mode ids, which may be URLs ending in `#<name>`.
- * @param requiresManualPermissions Fail the turn unless the `allow_all` session option is `off`
+ * @property areManualPermissionsRequired Fail the turn unless the `allow_all` session option is `off`
  *                               (outside Autopilot), so the agent can't skip Askimo's approvals.
- * @param newSessionWhenLoadFails Start a fresh session when `session/load` fails for a reason
+ * @property shouldCreateSessionWhenLoadFails Start a fresh session when `session/load` fails for a reason
  *                               other than authentication, instead of failing the turn.
  */
 internal data class AcpAgentProfile(
@@ -43,8 +44,8 @@ internal data class AcpAgentProfile(
     val clientCapabilitiesMeta: JsonObject? = null,
     val authMethodIds: List<String> = emptyList(),
     val nativeModes: Map<AgentMode, String> = emptyMap(),
-    val requiresManualPermissions: Boolean = false,
-    val newSessionWhenLoadFails: Boolean = false,
+    val areManualPermissionsRequired: Boolean = false,
+    val shouldCreateSessionWhenLoadFails: Boolean = false,
 )
 
 /**
@@ -85,7 +86,7 @@ internal class AcpClient(
      * True while `session/load` is in flight: the agent replays the whole earlier conversation as
      * `session/update` notifications before answering, and Askimo already shows those turns.
      */
-    private var replayingHistory = false
+    private var isReplayingHistory = false
 
     /** Why the agent rejected the last mode switch, if it did. */
     private var modeSwitchError: String? = null
@@ -160,7 +161,7 @@ internal class AcpClient(
                     "session/cancel",
                     buildJsonObject { put("sessionId", currentSessionId) },
                 )
-            }.onFailure { onError("Failed to send $agentName cancellation request: ${it.message}") }
+            }.onFailure { onError("Failed to send $agentName cancellation request: ${it.message ?: it.javaClass.simpleName}") }
         }
         cancelPendingApprovals()
     }
@@ -232,7 +233,7 @@ internal class AcpClient(
             },
         )
         advertisedAuthMethods = (result["authMethods"] as? JsonArray)
-            ?.mapNotNull { ((it as? JsonObject)?.get("id")).stringValue() }
+            ?.mapNotNull { (it as? JsonObject)?.get("id").stringValue() }
         notify("initialized", JsonObject(emptyMap()))
     }
 
@@ -244,7 +245,7 @@ internal class AcpClient(
         } catch (e: AgentAuthenticationRequiredException) {
             throw e
         } catch (e: IllegalStateException) {
-            throw AgentAuthenticationRequiredException(e.message ?: "$agentName authentication failed")
+            throw AgentAuthenticationRequiredException(e.message ?: "$agentName authentication failed", e)
         }
     }
 
@@ -257,8 +258,10 @@ internal class AcpClient(
         }
         val loaded = try {
             loadSession(resumeSessionId)
+        } catch (e: AgentAuthenticationRequiredException) {
+            throw e
         } catch (e: IllegalStateException) {
-            if (e is AgentAuthenticationRequiredException || !profile.newSessionWhenLoadFails) throw e
+            if (!profile.shouldCreateSessionWhenLoadFails) throw e
             onStatus("Could not resume the previous $agentName session; starting a new one.")
             null
         }
@@ -275,7 +278,7 @@ internal class AcpClient(
     )
 
     private fun loadSession(resumeSessionId: String): JsonObject {
-        replayingHistory = true
+        isReplayingHistory = true
         return try {
             request(
                 method = "session/load",
@@ -286,7 +289,7 @@ internal class AcpClient(
                 },
             )
         } finally {
-            replayingHistory = false
+            isReplayingHistory = false
         }
     }
 
@@ -360,7 +363,7 @@ internal class AcpClient(
     private fun updateSessionState(sessionResult: JsonObject) {
         (sessionResult["modes"] as? JsonObject)?.let { modes ->
             advertisedModeIds = (modes["availableModes"] as? JsonArray).orEmpty()
-                .mapNotNull { ((it as? JsonObject)?.get("id")).stringValue() }
+                .mapNotNull { (it as? JsonObject)?.get("id").stringValue() }
             modes["currentModeId"].stringValue()?.let { currentModeId = it }
         }
         (sessionResult["configOptions"] as? JsonArray)?.let(::updateConfigOptions)
@@ -379,12 +382,15 @@ internal class AcpClient(
 
     /** Values of a select option; options may be flat or grouped (`{group, options: [...]}`). */
     private fun optionValues(element: JsonElement?): List<String> = (element as? JsonArray).orEmpty().flatMap { item ->
-        val option = item as? JsonObject ?: return@flatMap emptyList()
-        option["value"].stringValue()?.let { listOf(it) } ?: optionValues(option["options"])
+        if (item is JsonObject) {
+            item["value"].stringValue()?.let { listOf(it) } ?: optionValues(item["options"])
+        } else {
+            emptyList()
+        }
     }
 
     private fun verifyPermissionMode(sessionResult: JsonObject) {
-        if (!profile.requiresManualPermissions || turnMode == AgentMode.AUTOPILOT) return
+        if (!profile.areManualPermissionsRequired || turnMode == AgentMode.AUTOPILOT) return
         if (sessionResult["configOptions"] !is JsonArray && allowAllValue == null) {
             error("$agentName ACP did not advertise session permission settings")
         }
@@ -392,7 +398,7 @@ internal class AcpClient(
     }
 
     private fun verifyPermissionMode() {
-        if (!profile.requiresManualPermissions || turnMode == AgentMode.AUTOPILOT) return
+        if (!profile.areManualPermissionsRequired || turnMode == AgentMode.AUTOPILOT) return
         val value = allowAllValue
             ?: error("$agentName ACP did not report the effective allow_all permission setting")
         check(value == "off") {
@@ -476,7 +482,7 @@ internal class AcpClient(
         val update = params["update"] as? JsonObject ?: return
         if (update["agentId"] != null) return
         val kind = update["sessionUpdate"].stringValue()
-        if (replayingHistory && kind in TRANSCRIPT_UPDATES) return
+        if (isReplayingHistory && kind in TRANSCRIPT_UPDATES) return
 
         when (kind) {
             "available_commands_update" -> {
@@ -597,12 +603,13 @@ internal class AcpClient(
     private fun pathsOf(toolCall: JsonObject, rawInput: JsonObject?): List<String> {
         val paths = linkedSetOf<String>()
         (toolCall["locations"] as? JsonArray).orEmpty().forEach { location ->
-            ((location as? JsonObject)?.get("path")).stringValue()?.let(paths::add)
+            (location as? JsonObject)?.get("path").stringValue()?.let(paths::add)
         }
         rawInput?.let { input ->
             PATH_KEYS.forEach { key -> input[key].stringValue()?.let(paths::add) }
-            input.values.forEach { value ->
-                value.stringValue()?.lineSequence()?.forEach { line ->
+            for (value in input.values) {
+                val text = value.stringValue() ?: continue
+                text.lineSequence().forEach { line ->
                     PATCH_FILE_LINE.matchEntire(line.trim())?.let { paths += it.groupValues[2].trim() }
                 }
             }
@@ -637,7 +644,7 @@ internal class AcpClient(
         is JsonObject -> content["text"].stringValue()
         is JsonArray -> content.mapNotNull(::contentText).joinToString("")
         is JsonPrimitive -> content.contentOrNull
-        else -> null
+        null -> null
     }
 
     private fun usageFrom(usage: JsonObject): AgentUsage {

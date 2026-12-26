@@ -7,36 +7,36 @@ package io.askimo.core.providers
 /**
  * Represents a configurable field when setting up a provider.
  */
-sealed class ProviderConfigField {
-    abstract val name: String
-    abstract val label: String
-    abstract val description: String
-    abstract val required: Boolean
+sealed interface ProviderConfigField {
+    val name: String
+    val label: String
+    val description: String
+    val isRequired: Boolean
 
     data class ApiKeyField(
         override val name: String = SettingField.API_KEY,
         override val label: String = "API Key",
         override val description: String,
-        override val required: Boolean = true,
+        override val isRequired: Boolean = true,
         val value: String = "",
         val hasExistingValue: Boolean = false,
-    ) : ProviderConfigField()
+    ) : ProviderConfigField
 
     data class BaseUrlField(
         override val name: String = SettingField.BASE_URL,
         override val label: String = "Base URL",
         override val description: String,
-        override val required: Boolean = true,
+        override val isRequired: Boolean = true,
         val value: String = "",
-    ) : ProviderConfigField()
+    ) : ProviderConfigField
 
     data class InfoField(
         override val name: String,
         override val label: String = "",
         override val description: String = "",
-        override val required: Boolean = false,
+        override val isRequired: Boolean = false,
         val message: String,
-    ) : ProviderConfigField()
+    ) : ProviderConfigField
 
     /**
      * A field that lets the user pick one value from a fixed set of [options].
@@ -46,11 +46,11 @@ sealed class ProviderConfigField {
         override val name: String,
         override val label: String,
         override val description: String,
-        override val required: Boolean = false,
+        override val isRequired: Boolean = false,
         val options: List<SelectOption>,
         /** Currently selected option value — must match one of [SelectOption.value]. */
         val value: String,
-    ) : ProviderConfigField()
+    ) : ProviderConfigField
 }
 
 /** A single option within a [ProviderConfigField.SelectField]. */
@@ -66,7 +66,7 @@ data class SelectOption(
 /**
  * Result of a provider connection test.
  */
-sealed class ProviderTestResult {
-    data object Success : ProviderTestResult()
-    data class Failure(val message: String, val helpText: String? = null) : ProviderTestResult()
+sealed interface ProviderTestResult {
+    data object Success : ProviderTestResult
+    data class Failure(val message: String, val helpText: String? = null) : ProviderTestResult
 }

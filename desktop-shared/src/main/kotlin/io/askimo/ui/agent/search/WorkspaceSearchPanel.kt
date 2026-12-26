@@ -130,8 +130,8 @@ internal fun workspaceSearchPanel(
     Column(modifier = modifier.fillMaxSize()) {
         searchQueryRow(controller)
         if (controller.isReplaceMode) searchReplaceRow(controller)
-        if (controller.showDetails) searchDetails(controller)
-        controller.scopeFolder?.let { searchScopeChip(controller) }
+        if (controller.isDetailsVisible) searchDetails(controller)
+        if (controller.scopeFolder != null) searchScopeChip(controller)
         searchStatusRow(controller)
         searchNotices(controller)
         HorizontalDivider(color = AppColors.codeBlockBorderColor())
@@ -211,7 +211,7 @@ private fun searchQueryRow(controller: WorkspaceSearchController) {
             icon = Icons.Default.MoreHoriz,
             description = stringResource("agents.search.details.toggle"),
             onClick = controller::toggleDetails,
-            isSelected = controller.showDetails,
+            isSelected = controller.isDetailsVisible,
         )
     }
 }
@@ -348,11 +348,11 @@ private fun searchStatusRow(controller: WorkspaceSearchController) {
             onClick = controller::searchNow,
             isEnabled = controller.query.isNotEmpty(),
         )
-        val allCollapsed = controller.results.isNotEmpty() && controller.collapsedPaths.size >= controller.results.size
+        val areAllCollapsed = controller.results.isNotEmpty() && controller.collapsedPaths.size >= controller.results.size
         searchIconAction(
-            icon = if (allCollapsed) Icons.Default.UnfoldMore else Icons.Default.UnfoldLess,
-            description = stringResource(if (allCollapsed) "agents.search.action.expandAll" else "agents.search.action.collapseAll"),
-            onClick = { if (allCollapsed) controller.expandAll() else controller.collapseAll() },
+            icon = if (areAllCollapsed) Icons.Default.UnfoldMore else Icons.Default.UnfoldLess,
+            description = stringResource(if (areAllCollapsed) "agents.search.action.expandAll" else "agents.search.action.collapseAll"),
+            onClick = { if (areAllCollapsed) controller.expandAll() else controller.collapseAll() },
             isEnabled = controller.results.isNotEmpty(),
         )
         searchIconAction(
@@ -411,7 +411,7 @@ private fun searchNotices(controller: WorkspaceSearchController) {
         if (controller.status == WorkspaceSearchStatus.STOPPED) {
             searchNotice(text = stringResource("agents.search.status.stopped"), kind = SearchNoticeKind.INFO)
         }
-        if (completion?.truncated == true) {
+        if (completion?.isTruncated == true) {
             val key = if (controller.isReplaceMode) "agents.search.replace.truncated" else "agents.search.truncated"
             searchNotice(text = stringResource(key), kind = SearchNoticeKind.WARNING)
         }
@@ -423,11 +423,11 @@ private fun searchNotices(controller: WorkspaceSearchController) {
         if (regexTimeouts > 0) {
             searchNotice(text = stringResource("agents.search.regexTimeouts", regexTimeouts), kind = SearchNoticeKind.WARNING)
         }
-        if (completion?.openBuffersSkipped == true) {
+        if (completion?.areOpenBuffersSkipped == true) {
             searchNotice(text = stringResource("agents.search.openBuffersSkipped"), kind = SearchNoticeKind.INFO)
         }
-        if (!completion?.warnings.isNullOrEmpty()) {
-            val warnings = completion!!.warnings
+        val warnings = completion?.warnings.orEmpty()
+        if (warnings.isNotEmpty()) {
             searchNotice(
                 text = stringResource("agents.search.warnings", warnings.size),
                 kind = SearchNoticeKind.WARNING,
@@ -610,11 +610,11 @@ private fun searchResults(
 
                     is SearchMatchRow -> {
                         val path = row.result.path
-                        val replaces = isReplaceMode && path !in controller.excludedPaths && controller.replaceIssue(path) == null
+                        val willReplace = isReplaceMode && path !in controller.excludedPaths && controller.replaceIssue(path) == null
                         searchMatchRow(
                             relativePath = row.result.relativePath,
                             match = row.match,
-                            replacement = if (replaces) controller.replacementFor(row.result, row.index) else null,
+                            replacement = if (willReplace) controller.replacementFor(row.result, row.index) else null,
                             isSelected = controller.selectedRowKey == row.key,
                             onClick = {
                                 controller.selectedRowKey = row.key

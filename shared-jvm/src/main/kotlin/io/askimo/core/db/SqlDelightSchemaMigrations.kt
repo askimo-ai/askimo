@@ -171,7 +171,7 @@ object SqlDelightSchemaMigrations {
             "PRAGMA table_info($table)",
             { cursor ->
                 while (cursor.next().value) {
-                    columns.add(cursor.getString(1)!!)
+                    cursor.getString(1)?.let { columns.add(it) }
                 }
                 QueryResult.Unit
             },
@@ -191,8 +191,8 @@ object SqlDelightSchemaMigrations {
      */
     private fun migrateFileSegmentsTable(driver: SqlDriver) {
         val existingColumns = tableColumns(driver, "file_segments")
-        val tableExists = existingColumns.isNotEmpty()
-        val hasLegacyColumn = tableExists && "container_id" !in existingColumns
+        val hasTable = existingColumns.isNotEmpty()
+        val hasLegacyColumn = hasTable && "container_id" !in existingColumns
 
         if (hasLegacyColumn) {
             driver.execute(null, "PRAGMA foreign_keys = OFF", 0)
@@ -255,10 +255,10 @@ object SqlDelightSchemaMigrations {
      */
     private fun migrateIndexFileStateTable(driver: SqlDriver) {
         val existingColumns = tableColumns(driver, "index_file_state")
-        val tableExists = existingColumns.isNotEmpty()
+        val hasTable = existingColumns.isNotEmpty()
         val hasCurrentSchema = "resource_id" in existingColumns && "container_id" in existingColumns
 
-        if (tableExists && !hasCurrentSchema) {
+        if (hasTable && !hasCurrentSchema) {
             driver.execute(null, "DROP TABLE IF EXISTS index_file_state", 0)
         }
 

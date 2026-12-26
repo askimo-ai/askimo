@@ -4,10 +4,12 @@
  */
 package io.askimo.core.mcp
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import io.askimo.core.logging.logger
 import io.askimo.core.mcp.connectors.HttpMcpConnector
 import io.askimo.core.mcp.connectors.StdioMcpConnector
 import io.askimo.core.security.SecureKeyManager
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.time.LocalDateTime
 
@@ -23,7 +25,7 @@ data class McpInstance(
     val serverId: String, // References McpServerDefinition.id
     val name: String,
     val parameterValues: Map<String, String>, // User-provided values
-    val enabled: Boolean = true,
+    val isEnabled: Boolean = true,
     val createdAt: LocalDateTime,
     val updatedAt: LocalDateTime,
 ) {
@@ -114,7 +116,7 @@ data class McpInstanceData(
     val parameterValues: Map<String, String>,
     /** Keys whose values are stored in [SecureKeyManager], not in this file. */
     val secretParameterKeys: Set<String> = emptySet(),
-    val enabled: Boolean = true,
+    @param:JsonProperty("enabled") @SerialName("enabled") val isEnabled: Boolean = true,
     // ISO-8601 format
     val createdAt: String,
     // ISO-8601 format
@@ -126,14 +128,14 @@ data class McpInstanceData(
      */
     fun toDomain(): McpInstance {
         val resolvedSecrets = secretParameterKeys.associateWith { key ->
-            SecureKeyManager.retrieveSecretKey(secretKeyId(id, key)) ?: ""
+            SecureKeyManager.retrieveSecretKey(secretKeyId(id, key)).orEmpty()
         }
         return McpInstance(
             id = id,
             serverId = serverId,
             name = name,
             parameterValues = parameterValues + resolvedSecrets,
-            enabled = enabled,
+            isEnabled = isEnabled,
             createdAt = LocalDateTime.parse(createdAt),
             updatedAt = LocalDateTime.parse(updatedAt),
         )
@@ -170,7 +172,7 @@ data class McpInstanceData(
                 name = instance.name,
                 parameterValues = plain,
                 secretParameterKeys = secretKeys,
-                enabled = instance.enabled,
+                isEnabled = instance.isEnabled,
                 createdAt = instance.createdAt.toString(),
                 updatedAt = instance.updatedAt.toString(),
             )

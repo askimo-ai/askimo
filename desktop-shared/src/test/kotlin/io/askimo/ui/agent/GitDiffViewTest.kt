@@ -99,10 +99,10 @@ class GitDiffViewTest {
 
     @Test
     fun `truncation summary counts shown patch lines and keeps full totals`() {
-        val cut = UnifiedLineDiff(emptyList(), "--- a\n+++ b\n@@ -1 +1 @@\n", truncated = true, added = 900, removed = 12)
+        val cut = UnifiedLineDiff(emptyList(), "--- a\n+++ b\n@@ -1 +1 @@\n", isTruncated = true, added = 900, removed = 12)
 
         assertEquals(GitDiffTruncation(shownLines = 3, added = 900, removed = 12), cut.truncation())
-        assertNull(cut.copy(truncated = false).truncation())
+        assertNull(cut.copy(isTruncated = false).truncation())
     }
 
     @Test

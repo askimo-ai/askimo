@@ -316,13 +316,13 @@ class AgentRunHistoryRepositoryIT {
         historyRepository.setPinnedForConversation("conv-pin", true)
         historyRepository.save(newRecord(conversationId = "conv-pin", createdAt = baseTime.plus(2.seconds)))
 
-        assertTrue(historyRepository.findByConversationId("conv-pin").all { it.pinned })
-        assertFalse(historyRepository.findByConversationId("conv-other").single().pinned)
+        assertTrue(historyRepository.findByConversationId("conv-pin").all { it.isPinned })
+        assertFalse(historyRepository.findByConversationId("conv-other").single().isPinned)
 
         historyRepository.setPinnedForConversation("conv-pin", false)
         historyRepository.save(newRecord(conversationId = "conv-pin", createdAt = baseTime.plus(3.seconds)))
 
-        assertTrue(historyRepository.findByConversationId("conv-pin").none { it.pinned })
+        assertTrue(historyRepository.findByConversationId("conv-pin").none { it.isPinned })
     }
 
     @Test

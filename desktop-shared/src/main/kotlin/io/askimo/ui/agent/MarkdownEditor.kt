@@ -98,19 +98,23 @@ private fun markdownPreview(
                 modifier = modifier
                     .fillMaxSize()
                     .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (KeyMapManager.handleKeyEvent(event, AppMode.AGENT)) {
-                            AppShortcut.SEARCH_IN_CHAT -> {
-                                onOpenSearch(AgentEditorSearchRequest.FIND)
-                                true
-                            }
+                        if (event.type != KeyEventType.KeyDown) {
+                            false
+                        } else {
+                            val shortcut = KeyMapManager.handleKeyEvent(event, AppMode.AGENT)
+                            when {
+                                shortcut == AppShortcut.SEARCH_IN_CHAT -> {
+                                    onOpenSearch(AgentEditorSearchRequest.FIND)
+                                    true
+                                }
 
-                            AppShortcut.REPLACE_IN_EDITOR -> {
-                                onOpenSearch(AgentEditorSearchRequest.REPLACE)
-                                true
-                            }
+                                shortcut == AppShortcut.REPLACE_IN_EDITOR -> {
+                                    onOpenSearch(AgentEditorSearchRequest.REPLACE)
+                                    true
+                                }
 
-                            else -> false
+                                else -> false
+                            }
                         }
                     },
             ) {

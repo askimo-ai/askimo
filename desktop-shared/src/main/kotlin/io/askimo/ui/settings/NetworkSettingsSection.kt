@@ -107,7 +107,7 @@ private fun proxyConfigurationCard() {
     var proxyUsername by remember { mutableStateOf(raw.username) }
     // Password starts empty; loaded off the UI thread below.
     var proxyPassword by remember { mutableStateOf("") }
-    var proxyTypeDropdownExpanded by remember { mutableStateOf(false) }
+    var isProxyTypeDropdownExpanded by remember { mutableStateOf(false) }
 
     // Resolve the secure password on IO — never block the compose thread.
     LaunchedEffect(Unit) {
@@ -183,7 +183,7 @@ private fun proxyConfigurationCard() {
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickableCard { proxyTypeDropdownExpanded = true },
+                                .clickableCard { isProxyTypeDropdownExpanded = true },
                             colors = AppColors.cardColors(AppColors.Elevation.EMPHASIS),
                         ) {
                             Row(
@@ -210,8 +210,8 @@ private fun proxyConfigurationCard() {
                     }
 
                     AppComponents.dropdownMenu(
-                        expanded = proxyTypeDropdownExpanded,
-                        onDismissRequest = { proxyTypeDropdownExpanded = false },
+                        expanded = isProxyTypeDropdownExpanded,
+                        onDismissRequest = { isProxyTypeDropdownExpanded = false },
                     ) {
                         val proxyTypes = ProxyType.entries
                         proxyTypes.forEachIndexed { index, type ->
@@ -233,7 +233,7 @@ private fun proxyConfigurationCard() {
                                 onClick = {
                                     proxyType = type
                                     AppConfig.updateField("proxy.type", type.name)
-                                    proxyTypeDropdownExpanded = false
+                                    isProxyTypeDropdownExpanded = false
                                 },
                                 isSelected = type == proxyType,
                                 showDivider = index < proxyTypes.lastIndex,

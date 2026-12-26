@@ -20,9 +20,11 @@ import kotlin.time.Instant
  * For errors that significantly impact UX flow (e.g. model unavailable, send failure),
  * prefer a dedicated event type so that other components can react specifically.
  *
- * @param title Short, user-facing title for the error dialog.
- * @param message Detailed, user-facing description of what went wrong.
- * @param cause Optional underlying throwable, used for debug logging only.
+ * @property title Short, user-facing title for the error dialog.
+ * @property message Detailed, user-facing description of what went wrong.
+ * @property cause Optional underlying throwable, used for debug logging only.
+ * @property timestamp When the event occurred.
+ * @property source Event source/category for filtering.
  */
 data class AppErrorEvent(
     val title: String,

@@ -38,16 +38,16 @@ enum class ToolCallStatus {
  * never truncated), these fields retain enough raw content to stay useful for debugging/audit
  * once truncated — just not unbounded.
  *
- * @param toolName        The name of the tool being called (e.g. "weather_lookup", "read_file")
- * @param status          Current execution status: [ToolCallStatus.RUNNING] or [ToolCallStatus.DONE]
- * @param arguments       Raw JSON arguments string passed to the tool (available from the start)
- * @param result          Tool output text; null while still running or if the tool produced no output
- * @param hasFailed       Whether the tool execution ended with an error
- * @param startedAtMillis Wall-clock start time, used to render a live "still running... Ns"
+ * @property toolName     The name of the tool being called (e.g. "weather_lookup", "read_file")
+ * @property status       Current execution status: [ToolCallStatus.RUNNING] or [ToolCallStatus.DONE]
+ * @property arguments    Raw JSON arguments string passed to the tool (available from the start)
+ * @property result       Tool output text; null while still running or if the tool produced no output
+ * @property hasFailed    Whether the tool execution ended with an error
+ * @property startedAtMillis Wall-clock start time, used to render a live "still running... Ns"
  *   elapsed timer while [status] is [ToolCallStatus.RUNNING] — without it, a long-running tool
  *   gives no feedback that the AI is still working. Marked [Transient] — session-only, never
  *   persisted, since it's meaningless for historical tool calls loaded back from `content_json`.
- * @param requestId       `ToolExecutionRequest.id`, the model's unique id for this specific
+ * @property requestId    `ToolExecutionRequest.id`, the model's unique id for this specific
  *   invocation. Used only to match a RUNNING entry to its DONE update when the same tool is
  *   called more than once with identical arguments in one parallel batch — `(toolName,
  *   arguments)` alone can't distinguish those. Marked [Transient]: meaningless once reloaded

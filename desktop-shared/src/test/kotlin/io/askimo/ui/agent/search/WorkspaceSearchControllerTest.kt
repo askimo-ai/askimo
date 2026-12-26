@@ -46,7 +46,7 @@ class WorkspaceSearchControllerTest {
         searcher = FakeSearcher { _, _ ->
             emit(WorkspaceSearchEvent.Started(SearchBackend.RIPGREP))
             listOf("B.kt", "a.kt", "a/x.kt", "a/b/y.kt").forEach { emit(fileMatches(it, matchCount = 2)) }
-            emit(WorkspaceSearchEvent.Completed(filesScanned = 10, matchCount = 8, truncated = false))
+            emit(WorkspaceSearchEvent.Completed(filesScanned = 10, matchCount = 8, isTruncated = false))
         },
     ) { controller, _ ->
         controller.onQueryChange(TextFieldValue("needle"))
@@ -73,7 +73,7 @@ class WorkspaceSearchControllerTest {
                     }
                 }
                 emit(fileMatches("fast.kt"))
-                emit(WorkspaceSearchEvent.Completed(filesScanned = 1, matchCount = 1, truncated = false))
+                emit(WorkspaceSearchEvent.Completed(filesScanned = 1, matchCount = 1, isTruncated = false))
             },
         ) { controller, searcher ->
             controller.onQueryChange(TextFieldValue("slow"))
@@ -93,8 +93,8 @@ class WorkspaceSearchControllerTest {
         val text = MutableStateFlow("val needle = 1")
         withController(
             searcher = FakeSearcher { _, _ ->
-                emit(WorkspaceSearchEvent.FileMatches(Path.of(path), listOf(match()), fromOpenBuffer = true))
-                emit(WorkspaceSearchEvent.Completed(filesScanned = 1, matchCount = 1, truncated = false))
+                emit(WorkspaceSearchEvent.FileMatches(Path.of(path), listOf(match()), isFromOpenBuffer = true))
+                emit(WorkspaceSearchEvent.Completed(filesScanned = 1, matchCount = 1, isTruncated = false))
             },
             buffers = { listOf(WorkspaceSearchBuffer(path, text.value, text)) },
         ) { controller, searcher ->
@@ -116,7 +116,7 @@ class WorkspaceSearchControllerTest {
         searcher = FakeSearcher { request, _ ->
             if (request.query == "ok") {
                 emit(fileMatches("a.kt"))
-                emit(WorkspaceSearchEvent.Completed(filesScanned = 1, matchCount = 1, truncated = false))
+                emit(WorkspaceSearchEvent.Completed(filesScanned = 1, matchCount = 1, isTruncated = false))
             } else {
                 emit(WorkspaceSearchEvent.Failed(WorkspaceSearchFailure.INVALID_PATTERN, "Unclosed group"))
             }
@@ -136,7 +136,7 @@ class WorkspaceSearchControllerTest {
 
     @Test
     fun `the form is remembered per workspace and a multi-line selection does not replace the query`() = withController(
-        searcher = FakeSearcher { _, _ -> emit(WorkspaceSearchEvent.Completed(0, 0, truncated = false)) },
+        searcher = FakeSearcher { _, _ -> emit(WorkspaceSearchEvent.Completed(0, 0, isTruncated = false)) },
     ) { controller, searcher ->
         controller.show(prefill = "needle")
         controller.toggleCaseSensitive()
@@ -146,7 +146,7 @@ class WorkspaceSearchControllerTest {
 
         val request = searcher.requests.last()
         assertEquals("needle", request.query)
-        assertTrue(request.caseSensitive)
+        assertTrue(request.isCaseSensitive)
         assertEquals(listOf("src", "**/src/**"), request.includeGlobs)
         assertEquals(root.resolve("src"), request.scope)
 
@@ -175,7 +175,7 @@ class WorkspaceSearchControllerTest {
             searcher = FakeSearcher { _, _ ->
                 emit(fileMatches("a.kt"))
                 emit(fileMatches("b.kt"))
-                emit(WorkspaceSearchEvent.Completed(filesScanned = 2, matchCount = 2, truncated = false))
+                emit(WorkspaceSearchEvent.Completed(filesScanned = 2, matchCount = 2, isTruncated = false))
             },
         ) { controller, _ ->
             controller.toggleReplaceMode()
@@ -211,7 +211,7 @@ class WorkspaceSearchControllerTest {
         withController(
             searcher = FakeSearcher { request, _ ->
                 emit(fileMatches("a.kt"))
-                emit(WorkspaceSearchEvent.Completed(filesScanned = 1, matchCount = 1, truncated = request.query == "many"))
+                emit(WorkspaceSearchEvent.Completed(filesScanned = 1, matchCount = 1, isTruncated = request.query == "many"))
             },
         ) { controller, _ ->
             controller.toggleReplaceMode()

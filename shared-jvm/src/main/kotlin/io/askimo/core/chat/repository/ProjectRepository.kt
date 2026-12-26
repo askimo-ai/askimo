@@ -115,7 +115,7 @@ class ProjectRepository internal constructor(
         description: String?,
         knowledgeSources: List<KnowledgeSourceConfig>,
     ): Boolean {
-        val updated = queries.updateProject(
+        val wasUpdated = queries.updateProject(
             name = name,
             description = description,
             indexedPaths = KnowledgeSourceSerializer.serialize(knowledgeSources),
@@ -123,11 +123,11 @@ class ProjectRepository internal constructor(
             id = projectId,
         ).value > 0
 
-        if (updated) {
+        if (wasUpdated) {
             log.debug("Updated project $projectId")
             EventBus.post(PushDataToServerEvent(reason = "project updated"))
         }
-        return updated
+        return wasUpdated
     }
 
     /**
@@ -139,17 +139,17 @@ class ProjectRepository internal constructor(
      * @return true if updated successfully
      */
     fun setDefaultDirective(projectId: String, directiveId: String?): Boolean {
-        val updated = queries.setDefaultDirective(
+        val wasUpdated = queries.setDefaultDirective(
             defaultDirectiveId = directiveId,
             updatedAt = Clock.System.now(),
             id = projectId,
         ).value > 0
 
-        if (updated) {
-            log.debug("Set default directive for project $projectId to $directiveId")
+        if (wasUpdated) {
+            log.debug("Set default directive for project $projectId to ${directiveId ?: "none"}")
             EventBus.post(PushDataToServerEvent(reason = "project default directive updated"))
         }
-        return updated
+        return wasUpdated
     }
 
     /**
@@ -202,9 +202,9 @@ class ProjectRepository internal constructor(
 
     /** Set (or clear) the starred status of a project. */
     fun starProject(projectId: String, isStarred: Boolean): Boolean {
-        val updated = queries.starProject(if (isStarred) 1L else 0L, projectId).value > 0
-        if (updated) EventBus.post(PushDataToServerEvent(reason = "project starred"))
-        return updated
+        val wasUpdated = queries.starProject(if (isStarred) 1L else 0L, projectId).value > 0
+        if (wasUpdated) EventBus.post(PushDataToServerEvent(reason = "project starred"))
+        return wasUpdated
     }
 
     /**

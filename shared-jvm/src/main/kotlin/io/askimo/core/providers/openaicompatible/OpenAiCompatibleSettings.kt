@@ -131,7 +131,7 @@ data class OpenAiCompatibleSettings(
                 ProviderConfigField.ApiKeyField(
                     description = apiKeyDescription,
                     value = apiKey,
-                    required = false,
+                    isRequired = false,
                     hasExistingValue = hasStoredKey,
                 ),
             )

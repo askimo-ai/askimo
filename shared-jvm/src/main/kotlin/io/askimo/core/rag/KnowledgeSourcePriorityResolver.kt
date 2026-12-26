@@ -13,13 +13,13 @@ import io.askimo.core.chat.domain.KnowledgeSourcePriority
  * the weight of that source's [KnowledgeSourceConfig.priority]. Path/URL matching is shared
  * with [KnowledgeSourceMinScoreResolver] via [SourcePathMatcher].
  *
- * @param ignoreCase Whether paths compare case-insensitively (true on Windows).
+ * @param shouldIgnoreCase Whether paths compare case-insensitively (true on Windows).
  * @param sources Supplies the container's current sources. It's read once per
  *   [snapshot] rather than captured at construction, so a priority change applies to
  *   the next query even though the session's retriever is cached.
  */
 class KnowledgeSourcePriorityResolver(
-    private val ignoreCase: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true),
+    private val shouldIgnoreCase: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true),
     private val sources: () -> List<KnowledgeSourceConfig>,
 ) {
 
@@ -32,7 +32,7 @@ class KnowledgeSourcePriorityResolver(
             sources = current,
             extract = { it.priority.weight },
             default = NORMAL,
-            ignoreCase = ignoreCase,
+            ignoreCase = shouldIgnoreCase,
         )
     }
 

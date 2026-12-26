@@ -31,19 +31,6 @@ import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.themedTooltip
 
-/** Git decoration for one file-tree row; all fields null/false means "nothing to show". */
-internal data class WorkspaceGitDecoration(
-    val status: VcsFileStatus? = null,
-    val folderHasChanges: Boolean = false,
-    val repo: VcsRepoInfo? = null,
-) {
-    val isEmpty: Boolean get() = status == null && !folderHasChanges && repo == null
-
-    companion object {
-        val NONE = WorkspaceGitDecoration()
-    }
-}
-
 /** Color for a changed entry's name and badge. Null leaves the name in its normal color. */
 @Composable
 internal fun gitStatusColor(status: VcsFileStatus?): Color? = when (status) {
@@ -53,10 +40,23 @@ internal fun gitStatusColor(status: VcsFileStatus?): Color? = when (status) {
     VcsFileStatus.DELETED, VcsFileStatus.CONFLICTED -> AppColors.eventSeverityAccentColor(EventSeverity.ERROR)
 }
 
+/** Git decoration for one file-tree row; all fields null/false means "nothing to show". */
+internal data class WorkspaceGitDecoration(
+    val status: VcsFileStatus? = null,
+    val hasFolderChanges: Boolean = false,
+    val repo: VcsRepoInfo? = null,
+) {
+    val isEmpty: Boolean get() = status == null && !hasFolderChanges && repo == null
+
+    companion object {
+        val NONE = WorkspaceGitDecoration()
+    }
+}
+
 /** Color for a tree entry's name, including folders containing changed files. */
 @Composable
 internal fun gitNameColor(decoration: WorkspaceGitDecoration): Color? = gitStatusColor(decoration.status)
-    ?: if (decoration.folderHasChanges) gitStatusColor(VcsFileStatus.MODIFIED) else null
+    ?: if (decoration.hasFolderChanges) gitStatusColor(VcsFileStatus.MODIFIED) else null
 
 /** Keep Git metadata secondary to the file or folder name when the row is narrow. */
 @Composable
@@ -76,7 +76,7 @@ internal fun workspaceGitRowLabel(
             decoration.repo?.takeIf { hasRoomForBranch }?.let { gitBranchChip(it) }
             when {
                 decoration.status != null -> workspaceGitStatusBadge(decoration.status)
-                decoration.folderHasChanges -> workspaceGitFolderChangesBadge()
+                decoration.hasFolderChanges -> workspaceGitFolderChangesBadge()
             }
         }
     }

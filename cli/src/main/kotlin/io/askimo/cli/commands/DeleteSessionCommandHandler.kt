@@ -10,7 +10,7 @@ import io.askimo.core.logging.display
 import io.askimo.core.logging.logger
 import org.jline.reader.ParsedLine
 
-class DeleteSessionCommandHandler(private val appContext: AppContext) : CommandHandler {
+class DeleteSessionCommandHandler(appContext: AppContext) : CommandHandler {
     private val log = logger<DeleteSessionCommandHandler>()
     override val keyword = ":delete-session"
     override val description = "Delete a chat session by ID (:delete-session <session-id>)"
@@ -37,9 +37,9 @@ class DeleteSessionCommandHandler(private val appContext: AppContext) : CommandH
         }
 
         // Delete the session
-        val deleted = sessionService.deleteSession(sessionId)
+        val wasDeleted = sessionService.deleteSession(sessionId)
 
-        if (deleted) {
+        if (wasDeleted) {
             log.display("✅ Session '${session.title}' (ID: $sessionId) has been deleted successfully")
         } else {
             log.display("❌ Failed to delete session with ID '$sessionId'")

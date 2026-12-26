@@ -43,23 +43,17 @@ complexity:
   ComplexInterface:
     active: false
   CyclomaticComplexMethod:
-    active: true
-    allowedComplexity: 15          # was threshold
+    active: false                  # counts branches; CognitiveComplexMethod measures real readability
   LabeledExpression:
     active: true
   LargeClass:
     active: true
-    allowedLines: 600              # was threshold; excludes/ignoreAnnotated removed in 2.x
+    allowedLines: 600              # was threshold
+    excludes: ['**/test/**', '**/*Test.kt']
   LongMethod:
-    active: true
-    allowedLines: 80               # was threshold; excludes/ignoreAnnotated removed in 2.x
+    active: false                  # line count is noise for Compose UI; CognitiveComplexMethod covers it
   LongParameterList:
-    active: true
-    allowedFunctionParameters: 8   # was functionThreshold
-    allowedConstructorParameters: 8 # was constructorThreshold
-    ignoreDefaultParameters: true
-    ignoreDataClasses: true
-    ignoreAnnotatedParameter: ['Composable']  # was ignoreAnnotated
+    active: false                  # Compose UI and constructor injection legitimately take many parameters
   MethodOverloading:
     active: false
   NamedArguments:
@@ -84,7 +78,7 @@ complexity:
     ignoreDeprecated: true
     ignorePrivate: true
     ignoreAnnotatedFunctions: ['Composable']  # was ignoreAnnotated
-    excludes: ['**/build.gradle.kts']
+    excludes: ['**/build.gradle.kts', '**/test/**', '**/*Test.kt']
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Coroutines
@@ -94,7 +88,7 @@ coroutines:
   GlobalCoroutineUsage:
     active: true           # ban GlobalScope — use structured concurrency
   InjectDispatcher:
-    active: true           # dispatchers should be injected, not hardcoded
+    active: false          # no virtual-time tests (kotlinx-coroutines-test) to benefit; inject per class when needed
     dispatcherNames: ['IO', 'Default', 'Unconfined']
   RedundantSuspendModifier:
     active: true
@@ -182,14 +176,15 @@ exceptions:
     active: true
   TooGenericExceptionCaught:
     active: true
+    # Exception/RuntimeException are deliberately allowed: boundary catches (UI coroutines, LLM tools,
+    # third-party SDKs) need them, and SuspendFunSwallowedCancellation/SwallowedException cover their risks.
+    # Catching Throwable/Error (OOM, StackOverflowError) or programming-error types is what this rule bans.
     exceptionNames:
       - 'ArrayIndexOutOfBoundsException'
       - 'Error'
-      - 'Exception'
       - 'IllegalMonitorStateException'
       - 'NullPointerException'
       - 'IndexOutOfBoundsException'
-      - 'RuntimeException'
       - 'Throwable'
     allowedExceptionNameRegex: '_|ignored|expected'
     excludes: ['**/test/**', '**/*Test.kt']
@@ -248,7 +243,7 @@ naming:
   NoNameShadowing:
     active: true
   NonBooleanPropertyPrefixedWithIs:
-    active: true
+    active: false          # flags idiomatic `val isX: StateFlow<Boolean>`
   ObjectPropertyNaming:
     active: true
     constantPattern: '[A-Za-z][_A-Za-z0-9]*'
@@ -285,10 +280,7 @@ performance:
   ForEachOnRange:
     active: true
   SpreadOperator:
-    active: true
-    excludes:
-      - '**/test/**'
-      - '**/*Test.kt'
+    active: false          # array copy cost is negligible here
   UnnecessaryPartOfBinaryExpression:
     active: true
   UnnecessaryTemporaryInstantiation:
@@ -394,7 +386,7 @@ style:
   DataClassContainsFunctions:
     active: false
   DataClassShouldBeImmutable:
-    active: true
+    active: false          # provider settings are mutable by design (e.g. SecureSessionManager)
   DestructuringDeclarationWithTooManyEntries:
     active: true
     maxDestructuringEntries: 5
@@ -491,12 +483,7 @@ style:
   RedundantVisibilityModifier:         # was RedundantVisibilityModifierRule
     active: false
   ReturnCount:
-    active: true
-    max: 4
-    excludedFunctions: ['equals']
-    excludeLabeled: false
-    excludeReturnFromLambda: true
-    excludeGuardClauses: true
+    active: false          # early returns / guard clauses are idiomatic Kotlin
   SafeCast:
     active: true
   SerialVersionUIDInSerializableClass:
@@ -506,9 +493,7 @@ style:
   StringShouldBeRawString:
     active: false
   ThrowsCount:
-    active: true
-    max: 3
-    excludeGuardClauses: true
+    active: false          # validation-heavy functions legitimately throw in several places
   TrailingWhitespace:
     active: false          # Handled by Spotless
   TrimMultilineRawString:
@@ -533,6 +518,7 @@ style:
     active: true
   UnnecessaryParentheses:
     active: true
+    allowForUnclearPrecedence: true   # keep parens that clarify mixed-operator precedence
   UnusedImport:                        # was UnusedImports
     active: false          # ktlint handles this
   UnusedParameter:
@@ -563,8 +549,7 @@ style:
   UseIfEmptyOrIfBlank:
     active: true
   UseIfInsteadOfWhen:
-    active: true
-    ignoreWhenContainingVariableDeclaration: true
+    active: false          # style preference; `when` is often clearer
   UseIsNullOrEmpty:
     active: true
   UseLet:

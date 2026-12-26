@@ -49,7 +49,7 @@ internal class AnalyticsReporter(
     fun flushNow() {
         runCatching {
             executor.submit(::flush).get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        }.onFailure { log.trace("Analytics: flushNow failed: ${it.message}") }
+        }.onFailure { log.trace("Analytics: flushNow failed: ${it.message ?: it.javaClass.simpleName}") }
     }
 
     fun shutdown() {
@@ -78,7 +78,7 @@ internal class AnalyticsReporter(
                 batch.forEach { queue.enqueue(it) }
             }
         }.onFailure { e ->
-            log.trace("Analytics: flush error (${e.message}) - re-queuing ${batch.size} events")
+            log.trace("Analytics: flush error (${e.message ?: e.javaClass.simpleName}) - re-queuing ${batch.size} events")
             batch.forEach { queue.enqueue(it) }
         }
     }

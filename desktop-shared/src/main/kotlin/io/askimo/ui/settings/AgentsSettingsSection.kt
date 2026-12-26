@@ -142,13 +142,13 @@ fun agentsSettingsSection() {
 
     // New folder / pack dialog state
     var newItemParentPath by remember { mutableStateOf("") } // context path for in-folder creation
-    var showNewSkillInFolderDialog by remember { mutableStateOf(false) }
-    var showImportGitHubDialog by remember { mutableStateOf(false) }
-    var showImportZipDialog by remember { mutableStateOf(false) }
-    var showAddFileDialog by remember { mutableStateOf(false) }
-    var showAddFolderDialog by remember { mutableStateOf(false) }
+    var isNewSkillInFolderDialogVisible by remember { mutableStateOf(false) }
+    var isImportGitHubDialogVisible by remember { mutableStateOf(false) }
+    var isImportZipDialogVisible by remember { mutableStateOf(false) }
+    var isAddFileDialogVisible by remember { mutableStateOf(false) }
+    var isAddFolderDialogVisible by remember { mutableStateOf(false) }
     var addItemParentPath by remember { mutableStateOf("") }
-    var showExportDialog by remember { mutableStateOf(false) }
+    var isExportDialogVisible by remember { mutableStateOf(false) }
     var prefillGitHubRepoUrl by remember { mutableStateOf("") }
 
     Row(modifier = Modifier.fillMaxSize()) {
@@ -168,7 +168,7 @@ fun agentsSettingsSection() {
                 hasSkills = tree.isNotEmpty(),
                 onImportPopularRepo = { repoUrl ->
                     prefillGitHubRepoUrl = repoUrl
-                    showImportGitHubDialog = true
+                    isImportGitHubDialogVisible = true
                 },
                 onNavigateHome = {
                     selectedSkill = null
@@ -236,8 +236,8 @@ fun agentsSettingsSection() {
                     },
                     onDeleteFolder = { folderRelativePath ->
                         skillRepository.deleteFolder(folderRelativePath)
-                        if (selectedSkill?.relativePath?.startsWith(folderRelativePath) == true) selectedSkill = null
-                        if (selectedLeaf?.path?.startsWith(folderRelativePath) == true) selectedLeaf = null
+                        if (selectedSkill?.run { relativePath.startsWith(folderRelativePath) } == true) selectedSkill = null
+                        if (selectedLeaf?.run { path.startsWith(folderRelativePath) } == true) selectedLeaf = null
                         refresh()
                     },
                     onCollapse = { isPanelExpanded = false },
@@ -251,18 +251,18 @@ fun agentsSettingsSection() {
                     },
                     onNewSkillInFolder = { parentPath ->
                         newItemParentPath = parentPath
-                        showNewSkillInFolderDialog = true
+                        isNewSkillInFolderDialogVisible = true
                     },
-                    onImportFromGitHub = { showImportGitHubDialog = true },
-                    onImportFromZip = { showImportZipDialog = true },
-                    onExportAll = { showExportDialog = true },
+                    onImportFromGitHub = { isImportGitHubDialogVisible = true },
+                    onImportFromZip = { isImportZipDialogVisible = true },
+                    onExportAll = { isExportDialogVisible = true },
                     onAddFileInFolder = { parentPath ->
                         addItemParentPath = parentPath
-                        showAddFileDialog = true
+                        isAddFileDialogVisible = true
                     },
                     onAddFolderInFolder = { parentPath ->
                         addItemParentPath = parentPath
-                        showAddFolderDialog = true
+                        isAddFolderDialogVisible = true
                     },
                     onDeleteAll = {
                         skillRepository.deleteAll()
@@ -298,10 +298,10 @@ fun agentsSettingsSection() {
 
     // Dialogs
     // New skill inside a specific folder
-    if (showNewSkillInFolderDialog) {
+    if (isNewSkillInFolderDialogVisible) {
         newSkillInFolderDialog(
             parentPath = newItemParentPath,
-            onDismiss = { showNewSkillInFolderDialog = false },
+            onDismiss = { isNewSkillInFolderDialogVisible = false },
             onConfirm = { skillFolderName ->
                 if (skillFolderName.isNotBlank()) {
                     val relativePath = "$newItemParentPath/$skillFolderName/${SkillDefinition.SKILL_ENTRY}"
@@ -311,16 +311,16 @@ fun agentsSettingsSection() {
                     selectedSkill = saved
                     selectedLeaf = null
                 }
-                showNewSkillInFolderDialog = false
+                isNewSkillInFolderDialogVisible = false
             },
         )
     }
 
     // Add file inside a folder
-    if (showAddFileDialog) {
+    if (isAddFileDialogVisible) {
         addFileInFolderDialog(
             parentPath = addItemParentPath,
-            onDismiss = { showAddFileDialog = false },
+            onDismiss = { isAddFileDialogVisible = false },
             onConfirm = { fileName ->
                 if (fileName.isNotBlank()) {
                     val absoluteDir = AskimoHome.skillsDir().resolve(addItemParentPath)
@@ -340,37 +340,38 @@ fun agentsSettingsSection() {
                     selectedLeaf = leaf
                     selectedSkill = null
                 }
-                showAddFileDialog = false
+                isAddFileDialogVisible = false
             },
         )
     }
 
     // Add sub-folder inside a folder
-    if (showAddFolderDialog) {
+    if (isAddFolderDialogVisible) {
         addFolderInFolderDialog(
             parentPath = addItemParentPath,
-            onDismiss = { showAddFolderDialog = false },
+            onDismiss = { isAddFolderDialogVisible = false },
             onConfirm = { folderName ->
                 if (folderName.isNotBlank()) {
                     val absoluteDir = AskimoHome.skillsDir().resolve(addItemParentPath).resolve(folderName)
                     Files.createDirectories(absoluteDir)
                     refresh()
                 }
-                showAddFolderDialog = false
+                isAddFolderDialogVisible = false
             },
         )
     }
 
     // Import from GitHub
-    if (showImportGitHubDialog) {
+    if (isImportGitHubDialogVisible) {
         var importSuccessMessage by remember { mutableStateOf<String?>(null) }
 
-        if (importSuccessMessage != null) {
+        val successMessage = importSuccessMessage
+        if (successMessage != null) {
             importSuccessDialog(
-                message = importSuccessMessage!!,
+                message = successMessage,
                 onDismiss = {
                     importSuccessMessage = null
-                    showImportGitHubDialog = false
+                    isImportGitHubDialogVisible = false
                     prefillGitHubRepoUrl = ""
                 },
             )
@@ -378,7 +379,7 @@ fun agentsSettingsSection() {
             importFromGitHubDialog(
                 initialRepoUrl = prefillGitHubRepoUrl,
                 onDismiss = {
-                    showImportGitHubDialog = false
+                    isImportGitHubDialogVisible = false
                     prefillGitHubRepoUrl = ""
                 },
                 onImported = { message ->
@@ -390,20 +391,21 @@ fun agentsSettingsSection() {
     }
 
     // Import from ZIP
-    if (showImportZipDialog) {
+    if (isImportZipDialogVisible) {
         var importSuccessMessage by remember { mutableStateOf<String?>(null) }
 
-        if (importSuccessMessage != null) {
+        val successMessage = importSuccessMessage
+        if (successMessage != null) {
             importSuccessDialog(
-                message = importSuccessMessage!!,
+                message = successMessage,
                 onDismiss = {
                     importSuccessMessage = null
-                    showImportZipDialog = false
+                    isImportZipDialogVisible = false
                 },
             )
         } else {
             importFromZipDialog(
-                onDismiss = { showImportZipDialog = false },
+                onDismiss = { isImportZipDialogVisible = false },
                 onImported = { message ->
                     importSuccessMessage = message
                     refresh()
@@ -413,9 +415,9 @@ fun agentsSettingsSection() {
     }
 
     // Export all skills as ZIP
-    if (showExportDialog) {
+    if (isExportDialogVisible) {
         exportAllSkillsDialog(
-            onDismiss = { showExportDialog = false },
+            onDismiss = { isExportDialogVisible = false },
         )
     }
 }
@@ -527,7 +529,7 @@ private fun skillsMainContent(
                             tint = AppTextStyles.secondaryContent,
                         )
                         Text(
-                            text = selectedSkill?.name ?: selectedLeaf?.name ?: "",
+                            text = selectedSkill?.name ?: selectedLeaf?.name.orEmpty(),
                             style = AppTextStyles.caption,
                         )
                     }
@@ -723,6 +725,7 @@ private fun popularSkillReposList(onImportPopularRepo: (String) -> Unit) {
  * unit-testable without a Compose runtime — see the two branches below for why this can't
  * just be recomputed from [SkillDefinition.relativePath] alone.
  *
+ * @param skill     The skill whose entry file is being saved.
  * @param skillsDir Root skills directory, passed in (rather than read via [AskimoHome] here)
  *                  purely so tests can point this at an arbitrary temp directory.
  */
@@ -1179,8 +1182,8 @@ private fun skillsTreePanel(
     onDeleteAll: () -> Unit = {},
 ) {
     val scrollState = rememberScrollState()
-    var showAddMenu by remember { mutableStateOf(false) }
-    var showDeleteAllConfirm by remember { mutableStateOf(false) }
+    var isAddMenuVisible by remember { mutableStateOf(false) }
+    var isDeleteAllConfirmVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     val filteredTree = remember(tree, searchQuery) {
         filterSkillTree(tree, searchQuery)
@@ -1203,19 +1206,19 @@ private fun skillsTreePanel(
                 // + dropdown button
                 Box {
                     IconButton(
-                        onClick = { showAddMenu = true },
+                        onClick = { isAddMenuVisible = true },
                         modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
                     ) {
                         Icon(Icons.Default.Add, contentDescription = "Add", modifier = Modifier.size(18.dp))
                     }
                     AppComponents.dropdownMenu(
-                        expanded = showAddMenu,
-                        onDismissRequest = { showAddMenu = false },
+                        expanded = isAddMenuVisible,
+                        onDismissRequest = { isAddMenuVisible = false },
                     ) {
                         DropdownMenuItem(
                             text = { Text(stringResource("settings.agents.new.skill"), style = AppTextStyles.body) },
                             onClick = {
-                                showAddMenu = false
+                                isAddMenuVisible = false
                                 onNewSkill()
                             },
                             leadingIcon = { Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(16.dp)) },
@@ -1225,7 +1228,7 @@ private fun skillsTreePanel(
                         DropdownMenuItem(
                             text = { Text(stringResource("settings.agents.import.github"), style = AppTextStyles.body) },
                             onClick = {
-                                showAddMenu = false
+                                isAddMenuVisible = false
                                 onImportFromGitHub()
                             },
                             leadingIcon = { Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp)) },
@@ -1234,7 +1237,7 @@ private fun skillsTreePanel(
                         DropdownMenuItem(
                             text = { Text(stringResource("settings.agents.import.zip"), style = AppTextStyles.body) },
                             onClick = {
-                                showAddMenu = false
+                                isAddMenuVisible = false
                                 onImportFromZip()
                             },
                             leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp)) },
@@ -1244,7 +1247,7 @@ private fun skillsTreePanel(
                 }
                 // Delete all button
                 IconButton(
-                    onClick = { showDeleteAllConfirm = true },
+                    onClick = { isDeleteAllConfirmVisible = true },
                     modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
                 ) {
                     Icon(Icons.Default.Delete, contentDescription = "Delete all skills", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
@@ -1291,11 +1294,11 @@ private fun skillsTreePanel(
         )
         HorizontalDivider()
 
-        if (showDeleteAllConfirm) {
+        if (isDeleteAllConfirmVisible) {
             deleteAllSkillsDialog(
-                onDismiss = { showDeleteAllConfirm = false },
+                onDismiss = { isDeleteAllConfirmVisible = false },
                 onConfirm = {
-                    showDeleteAllConfirm = false
+                    isDeleteAllConfirmVisible = false
                     onDeleteAll()
                 },
             )
@@ -1328,7 +1331,7 @@ private fun skillsTreePanel(
                     filteredTree.forEach { node ->
                         skillTreeNodeItem(
                             node = node,
-                            selectedSkill = selectedSkill,
+                            selectedSkillPath = selectedSkill?.relativePath,
                             onSelectSkill = onSelectSkill,
                             onSelectFile = onSelectFile,
                             onDeleteSkill = onDeleteSkill,
@@ -1356,7 +1359,7 @@ private fun skillsTreePanel(
 private fun skillTreeNodeItem(
     node: SkillTreeNode,
     depth: Int = 0,
-    selectedSkill: SkillDefinition?,
+    selectedSkillPath: String?,
     onSelectSkill: (SkillDefinition) -> Unit,
     onSelectFile: (SkillTreeNode.Leaf) -> Unit,
     onDeleteSkill: (SkillDefinition) -> Unit,
@@ -1370,12 +1373,13 @@ private fun skillTreeNodeItem(
     when (node) {
         is SkillTreeNode.Category -> {
             var isExpanded by remember { mutableStateOf(true) }
-            var showDeleteConfirm by remember { mutableStateOf(false) }
-            var showAddMenu by remember { mutableStateOf(false) }
+            var isDeleteConfirmVisible by remember { mutableStateOf(false) }
+            var isAddMenuVisible by remember { mutableStateOf(false) }
             val interactionSource = remember { MutableInteractionSource() }
             val isHovered by interactionSource.collectIsHoveredAsState()
-            val isSkillFolder = node.isSkillFolder && node.skill != null
-            val isSelected = isSkillFolder && selectedSkill?.relativePath == node.skill?.relativePath
+            val folderSkill = if (node.isSkillFolder) node.skill else null
+            val isSkillFolder = folderSkill != null
+            val isSelected = folderSkill != null && selectedSkillPath == folderSkill.relativePath
             val isExpandedNow = if (forceExpanded) true else isExpanded
 
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -1389,8 +1393,8 @@ private fun skillTreeNodeItem(
                         )
                         .hoverable(interactionSource)
                         .clickable {
-                            if (isSkillFolder) {
-                                onSelectSkill(node.skill!!)
+                            if (folderSkill != null) {
+                                onSelectSkill(folderSkill)
                             } else if (!forceExpanded) {
                                 isExpanded = !isExpanded
                             }
@@ -1428,24 +1432,24 @@ private fun skillTreeNodeItem(
                         fontWeight = if (isSkillFolder) FontWeight.SemiBold else FontWeight.Normal,
                         modifier = Modifier.weight(1f),
                     )
-                    if (isHovered || showAddMenu) {
+                    if (isHovered || isAddMenuVisible) {
                         // + button with dropdown
                         Box {
                             IconButton(
-                                onClick = { showAddMenu = true },
+                                onClick = { isAddMenuVisible = true },
                                 modifier = Modifier.size(20.dp).pointerHoverIcon(PointerIcon.Hand),
                             ) {
                                 Icon(Icons.Default.Add, contentDescription = "Add", modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             AppComponents.dropdownMenu(
-                                expanded = showAddMenu,
-                                onDismissRequest = { showAddMenu = false },
+                                expanded = isAddMenuVisible,
+                                onDismissRequest = { isAddMenuVisible = false },
                             ) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource("settings.agents.add.file"), style = AppTextStyles.body) },
                                     leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp)) },
                                     onClick = {
-                                        showAddMenu = false
+                                        isAddMenuVisible = false
                                         onAddFileInFolder(node.path)
                                     },
                                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1454,7 +1458,7 @@ private fun skillTreeNodeItem(
                                     text = { Text(stringResource("settings.agents.add.folder"), style = AppTextStyles.body) },
                                     leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp)) },
                                     onClick = {
-                                        showAddMenu = false
+                                        isAddMenuVisible = false
                                         onAddFolderInFolder(node.path)
                                     },
                                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1465,7 +1469,7 @@ private fun skillTreeNodeItem(
                             onClick = {
                                 runCatching {
                                     val absoluteDir = AskimoHome.skillsDir().resolve(node.path).toFile()
-                                    Desktop.getDesktop().open(absoluteDir.also { it.mkdirs() })
+                                    Desktop.getDesktop().open(absoluteDir.apply { mkdirs() })
                                 }
                             },
                             modifier = Modifier.size(20.dp).pointerHoverIcon(PointerIcon.Hand),
@@ -1473,7 +1477,7 @@ private fun skillTreeNodeItem(
                             Icon(Icons.Default.FolderOpen, contentDescription = "Open folder", modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(
-                            onClick = { showDeleteConfirm = true },
+                            onClick = { isDeleteConfirmVisible = true },
                             modifier = Modifier.size(20.dp).pointerHoverIcon(PointerIcon.Hand),
                         ) {
                             Icon(Icons.Default.Delete, contentDescription = "Delete", modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.error)
@@ -1485,7 +1489,7 @@ private fun skillTreeNodeItem(
                         skillTreeNodeItem(
                             node = child,
                             depth = depth + 1,
-                            selectedSkill = selectedSkill,
+                            selectedSkillPath = selectedSkillPath,
                             onSelectSkill = onSelectSkill,
                             onSelectFile = onSelectFile,
                             onDeleteSkill = onDeleteSkill,
@@ -1500,12 +1504,12 @@ private fun skillTreeNodeItem(
                 }
             }
 
-            if (showDeleteConfirm) {
+            if (isDeleteConfirmVisible) {
                 deleteFolderConfirmDialog(
                     folderName = node.name,
-                    onDismiss = { showDeleteConfirm = false },
+                    onDismiss = { isDeleteConfirmVisible = false },
                     onConfirm = {
-                        showDeleteConfirm = false
+                        isDeleteConfirmVisible = false
                         onDeleteFolder(node.path)
                     },
                 )
@@ -1513,11 +1517,11 @@ private fun skillTreeNodeItem(
         }
 
         is SkillTreeNode.Leaf -> {
-            val isSelected = selectedSkill?.relativePath == node.path ||
-                (selectedSkill?.relativePath == node.skill?.relativePath && node.skill != null)
+            val isSelected = selectedSkillPath == node.path ||
+                (selectedSkillPath == node.skill?.relativePath && node.skill != null)
             val interactionSource = remember { MutableInteractionSource() }
             val isHovered by interactionSource.collectIsHoveredAsState()
-            var showDeleteConfirm by remember { mutableStateOf(false) }
+            var isDeleteConfirmVisible by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1557,9 +1561,9 @@ private fun skillTreeNodeItem(
                             fontWeight = if (isSelected || node.isSkillEntry) FontWeight.SemiBold else FontWeight.Normal,
                             color = AppTextStyles.primaryContent,
                         )
-                        if (node.skill?.description?.isNotBlank() == true && node.isSkillEntry) {
+                        if (node.skill?.run { description.isNotBlank() } == true && node.isSkillEntry) {
                             Text(
-                                text = node.skill?.description ?: "",
+                                text = node.skill?.description.orEmpty(),
                                 style = AppTextStyles.hint,
                                 maxLines = 1,
                             )
@@ -1568,7 +1572,7 @@ private fun skillTreeNodeItem(
                 }
                 if (isHovered && !node.isSkillEntry) {
                     IconButton(
-                        onClick = { showDeleteConfirm = true },
+                        onClick = { isDeleteConfirmVisible = true },
                         modifier = Modifier.size(20.dp).pointerHoverIcon(PointerIcon.Hand),
                     ) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete", modifier = Modifier.size(11.dp), tint = MaterialTheme.colorScheme.error)
@@ -1576,12 +1580,12 @@ private fun skillTreeNodeItem(
                 }
             }
 
-            if (showDeleteConfirm) {
+            if (isDeleteConfirmVisible) {
                 deleteFileConfirmDialog(
                     fileName = node.name,
-                    onDismiss = { showDeleteConfirm = false },
+                    onDismiss = { isDeleteConfirmVisible = false },
                     onConfirm = {
-                        showDeleteConfirm = false
+                        isDeleteConfirmVisible = false
                         val skill = node.skill
                         if (skill != null) onDeleteSkill(skill) else onDeleteFile(node.path)
                     },
@@ -1602,15 +1606,15 @@ private fun filterSkillTree(
         is SkillTreeNode.Category -> {
             name.lowercase().contains(normalizedQuery) ||
                 path.lowercase().contains(normalizedQuery) ||
-                (skill?.name?.lowercase()?.contains(normalizedQuery) == true) ||
-                (skill?.description?.lowercase()?.contains(normalizedQuery) == true)
+                skill?.run { name.lowercase().contains(normalizedQuery) } == true ||
+                skill?.run { description.lowercase().contains(normalizedQuery) } == true
         }
 
         is SkillTreeNode.Leaf -> {
             name.lowercase().contains(normalizedQuery) ||
                 path.lowercase().contains(normalizedQuery) ||
-                (skill?.name?.lowercase()?.contains(normalizedQuery) == true) ||
-                (skill?.description?.lowercase()?.contains(normalizedQuery) == true)
+                skill?.run { name.lowercase().contains(normalizedQuery) } == true ||
+                skill?.run { description.lowercase().contains(normalizedQuery) } == true
         }
     }
 
@@ -1710,7 +1714,7 @@ private fun previewEditSegmentButton(
 }
 
 private fun openSkillsFolder(path: Path) {
-    runCatching { Desktop.getDesktop().open(path.toFile().also { it.mkdirs() }) }
+    runCatching { Desktop.getDesktop().open(path.toFile().apply { mkdirs() }) }
 }
 
 // ── Dialogs ───────────────────────────────────────────────────────────────────
@@ -1779,8 +1783,8 @@ private fun importFromGitHubDialog(
 
                 appOutlinedTextField(
                     value = repoUrl,
-                    onValueChange = {
-                        repoUrl = it
+                    onValueChange = { url ->
+                        repoUrl = url
                         errorMessage = null
                     },
                     label = { Text(stringResource("settings.agents.import.github.url.label")) },
@@ -1790,7 +1794,9 @@ private fun importFromGitHubDialog(
                     enabled = !isImporting,
                 )
 
-                inlineErrorMessage(errorMessage)
+                errorMessage?.let { message ->
+                    inlineErrorMessage(message)
+                }
             }
         },
         confirmButton = {
@@ -1856,13 +1862,16 @@ private fun importFromZipDialog(
                 secondaryButton(
                     onClick = {
                         scope.launch {
-                            if (isImporting) return@launch
-                            errorMessage = null
-                            val path = FileDialogUtils.pickFilePath(
-                                title = zipPickerTitle,
-                                extensions = listOf("zip"),
-                            ) ?: return@launch
-                            selectedZipPath = path
+                            if (!isImporting) {
+                                errorMessage = null
+                                val path = FileDialogUtils.pickFilePath(
+                                    title = zipPickerTitle,
+                                    extensions = listOf("zip"),
+                                )
+                                if (path != null) {
+                                    selectedZipPath = path
+                                }
+                            }
                         }
                     },
                     enabled = !isImporting,
@@ -1870,38 +1879,43 @@ private fun importFromZipDialog(
                     Text(stringResource("settings.agents.import.zip.pick.button"))
                 }
 
-                if (selectedZipPath != null) {
+                val zipPath = selectedZipPath
+                if (zipPath != null) {
                     Text(
-                        text = Path.of(selectedZipPath!!).fileName.toString(),
+                        text = Path.of(zipPath).fileName.toString(),
                         style = AppTextStyles.hint,
                     )
                 }
 
-                inlineErrorMessage(errorMessage)
+                errorMessage?.let { message ->
+                    inlineErrorMessage(message)
+                }
             }
         },
         confirmButton = {
             primaryButton(
                 onClick = {
                     scope.launch {
-                        val path = selectedZipPath ?: return@launch
-                        isImporting = true
-                        errorMessage = null
-                        val result = withContext(Dispatchers.IO) {
-                            SkillImporter.importFromZip(Path.of(path))
-                        }
-                        when (result) {
-                            is SkillImporter.ImportResult.Success -> {
-                                onImported(
-                                    importSuccessTemplate
-                                        .replace("{0}", result.skillCount.toString())
-                                        .replace("{1}", result.targetDir.fileName.toString()),
-                                )
+                        val path = selectedZipPath
+                        if (path != null) {
+                            isImporting = true
+                            errorMessage = null
+                            val result = withContext(Dispatchers.IO) {
+                                SkillImporter.importFromZip(Path.of(path))
                             }
+                            when (result) {
+                                is SkillImporter.ImportResult.Success -> {
+                                    onImported(
+                                        importSuccessTemplate
+                                            .replace("{0}", result.skillCount.toString())
+                                            .replace("{1}", result.targetDir.fileName.toString()),
+                                    )
+                                }
 
-                            is SkillImporter.ImportResult.Failure -> {
-                                errorMessage = result.message
-                                isImporting = false
+                                is SkillImporter.ImportResult.Failure -> {
+                                    errorMessage = result.message
+                                    isImporting = false
+                                }
                             }
                         }
                     }
@@ -1939,19 +1953,21 @@ private fun exportAllSkillsDialog(
     var exportSuccessMessage by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
+    val successMessage = exportSuccessMessage
+    val exportError = errorMessage
     when {
-        exportSuccessMessage != null -> {
+        successMessage != null -> {
             importSuccessDialog(
-                message = exportSuccessMessage!!,
+                message = successMessage,
                 onDismiss = onDismiss,
             )
         }
 
-        errorMessage != null -> {
+        exportError != null -> {
             AppComponents.alertDialog(
                 onDismissRequest = onDismiss,
                 title = { Text(stringResource("settings.agents.export.failed.title")) },
-                text = { Text(text = errorMessage!!, style = AppTextStyles.body) },
+                text = { Text(text = exportError, style = AppTextStyles.body) },
                 confirmButton = {
                     primaryButton(onClick = onDismiss) { Text(stringResource("action.ok")) }
                 },
@@ -1970,20 +1986,20 @@ private fun exportAllSkillsDialog(
                 )
                 if (target == null) {
                     onDismiss()
-                    return@LaunchedEffect
-                }
-                val result = withContext(Dispatchers.IO) {
-                    SkillExporter.exportAll(target.toPath())
-                }
-                when (result) {
-                    is SkillExporter.ExportResult.Success -> {
-                        exportSuccessMessage = exportSuccessTemplate
-                            .replace("{0}", result.skillCount.toString())
-                            .replace("{1}", result.zipFile.toString())
+                } else {
+                    val result = withContext(Dispatchers.IO) {
+                        SkillExporter.exportAll(target.toPath())
                     }
+                    when (result) {
+                        is SkillExporter.ExportResult.Success -> {
+                            exportSuccessMessage = exportSuccessTemplate
+                                .replace("{0}", result.skillCount.toString())
+                                .replace("{1}", result.zipFile.toString())
+                        }
 
-                    is SkillExporter.ExportResult.Failure -> {
-                        errorMessage = result.message
+                        is SkillExporter.ExportResult.Failure -> {
+                            errorMessage = result.message
+                        }
                     }
                 }
             }

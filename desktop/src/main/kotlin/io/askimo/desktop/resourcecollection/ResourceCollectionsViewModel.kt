@@ -27,6 +27,7 @@ import io.askimo.core.exception.ExceptionHandler
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.logger
 import io.askimo.core.rag.container.IndexingContainerType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -74,7 +75,7 @@ class ResourceCollectionsViewModel(
      * True when the active provider has an embedding model configured, meaning RAG
      * collection indexing can run. Kept in sync via [subscribeToEmbeddingModelEvents].
      */
-    var embeddingModelConfigured by mutableStateOf(AppContext.getInstance().isEmbeddingModelConfigured())
+    var isEmbeddingModelConfigured by mutableStateOf(AppContext.getInstance().isEmbeddingModelConfigured())
         private set
 
     /**
@@ -83,7 +84,7 @@ class ResourceCollectionsViewModel(
      * Anthropic/xAI. Switches the "RAG disabled" banner's copy/action between
      * "configure embedding model" and "switch provider".
      */
-    var embeddingSupportedByProvider by mutableStateOf(AppContext.getInstance().activeProviderSupportsEmbedding())
+    var isEmbeddingSupportedByProvider by mutableStateOf(AppContext.getInstance().activeProviderSupportsEmbedding())
         private set
 
     private var searchDebounceJob: Job? = null
@@ -103,12 +104,12 @@ class ResourceCollectionsViewModel(
     }
 
     /**
-     * Re-checks [embeddingModelConfigured] and [embeddingSupportedByProvider] against
+     * Re-checks [isEmbeddingModelConfigured] and [isEmbeddingSupportedByProvider] against
      * [AppContext]. Called on init and by [subscribeToEmbeddingModelEvents].
      */
     fun refreshEmbeddingModelStatus() {
-        embeddingModelConfigured = AppContext.getInstance().isEmbeddingModelConfigured()
-        embeddingSupportedByProvider = AppContext.getInstance().activeProviderSupportsEmbedding()
+        isEmbeddingModelConfigured = AppContext.getInstance().isEmbeddingModelConfigured()
+        isEmbeddingSupportedByProvider = AppContext.getInstance().activeProviderSupportsEmbedding()
     }
 
     /**
@@ -137,6 +138,8 @@ class ResourceCollectionsViewModel(
                     collectionRepository.getAllCollections()
                 }
                 log.debug("Loaded ${collections.size} collections")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to load collections", e)
                 collections = emptyList()
@@ -165,6 +168,8 @@ class ResourceCollectionsViewModel(
                     }
                 }
                 pagedCollections = result
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(
                     e,
@@ -224,9 +229,9 @@ class ResourceCollectionsViewModel(
      * Go to the next page.
      */
     fun nextPage() {
-        pagedCollections?.let {
-            if (it.hasNextPage) {
-                loadCollectionsPaged(it.currentPage + 1)
+        pagedCollections?.let { page ->
+            if (page.hasNextPage) {
+                loadCollectionsPaged(page.currentPage + 1)
             }
         }
     }
@@ -235,9 +240,9 @@ class ResourceCollectionsViewModel(
      * Go to the previous page.
      */
     fun previousPage() {
-        pagedCollections?.let {
-            if (it.hasPreviousPage) {
-                loadCollectionsPaged(it.currentPage - 1)
+        pagedCollections?.let { page ->
+            if (page.hasPreviousPage) {
+                loadCollectionsPaged(page.currentPage - 1)
             }
         }
     }
@@ -255,14 +260,16 @@ class ResourceCollectionsViewModel(
     fun deleteCollection(collectionId: String) {
         scope.launch {
             try {
-                val deleted = withContext(Dispatchers.IO) {
+                val wasDeleted = withContext(Dispatchers.IO) {
                     resourceCollectionService.deleteCollection(collectionId)
                 }
-                if (deleted) {
+                if (wasDeleted) {
                     refresh()
                 } else {
                     errorMessage = LocalizationManager.getString("resourcecollections.error.not.found")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(
                     e,
@@ -283,15 +290,17 @@ class ResourceCollectionsViewModel(
         description: String?,
         knowledgeSources: List<KnowledgeSourceConfig>,
     ): Boolean = try {
-        val updated = withContext(Dispatchers.IO) {
+        val wasUpdated = withContext(Dispatchers.IO) {
             resourceCollectionService.updateCollection(collectionId, name, description, knowledgeSources)
         }
-        if (updated) {
+        if (wasUpdated) {
             refresh()
         } else {
             errorMessage = LocalizationManager.getString("resourcecollections.error.not.found")
         }
-        updated
+        wasUpdated
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         errorMessage = ExceptionHandler.handle(
             e,

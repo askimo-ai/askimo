@@ -6,6 +6,9 @@ package io.askimo.core.rag.indexing
 
 import io.askimo.core.logging.logger
 import io.askimo.core.providers.ChatClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import kotlin.time.Duration.Companion.seconds
 
@@ -40,6 +43,8 @@ class DocumentSummarizer(
                 summaryChatClient.sendMessage(prompt).trim()
             }
         } catch (e: Exception) {
+            if (e is CancellationException) currentCoroutineContext().ensureActive()
+            // Still active => it was our withTimeout() expiring, handled below like any other failure.
             log.warn("Document summarization failed for {}, falling back to a raw excerpt: {}", fileName, e.message)
             excerpt.take(500)
         }

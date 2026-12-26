@@ -62,7 +62,15 @@ object CodeSymbols {
                 }
             }
 
-            else -> Unit
+            CodeLanguage.KOTLIN, CodeLanguage.JAVA, CodeLanguage.JAVASCRIPT, CodeLanguage.TYPESCRIPT, CodeLanguage.PYTHON,
+            CodeLanguage.GO, CodeLanguage.RUST, CodeLanguage.C, CodeLanguage.CPP, CodeLanguage.CSHARP, CodeLanguage.SWIFT,
+            CodeLanguage.SHELL, CodeLanguage.SQL, CodeLanguage.JSON, CodeLanguage.XML, CodeLanguage.HTML, CodeLanguage.SVG,
+            CodeLanguage.YAML, CodeLanguage.TOML, CodeLanguage.PROPERTIES, CodeLanguage.BATCH, CodeLanguage.SCALA,
+            CodeLanguage.GROOVY, CodeLanguage.GRADLE, CodeLanguage.DART, CodeLanguage.VUE, CodeLanguage.SVELTE,
+            CodeLanguage.ASTRO, CodeLanguage.CSS, CodeLanguage.MARKDOWN, CodeLanguage.RESTRUCTURED_TEXT,
+            CodeLanguage.PLAIN_TEXT, CodeLanguage.OBJECTIVE_C, CodeLanguage.FSHARP, CodeLanguage.VISUAL_BASIC,
+            CodeLanguage.RAZOR, CodeLanguage.ERB, null,
+            -> Unit
         }
 
         val name = text.substring(start, end)

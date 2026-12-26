@@ -36,7 +36,8 @@ enum class AgentMode {
  * Per-turn options passed to [ExternalAgent.run]. A single object, so new options (e.g. a model
  * choice) don't change the run signature again.
  *
- * @param permissionGate Decides tool permissions and holds "approve for this session" rules.
+ * @property mode Askimo mode the turn runs in; controls which actions need approval.
+ * @property permissionGate Decides tool permissions and holds "approve for this session" rules.
  *   Callers should keep one gate per conversation.
  */
 data class AgentRunOptions(

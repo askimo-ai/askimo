@@ -233,43 +233,48 @@ internal object QuickRunSection : WorkspaceStateSection<QuickRunState> {
         val items = (json["items"] as? JsonArray).orEmpty()
         val ids = mutableSetOf<String>()
         val names = mutableSetOf<String>()
-        val quickRuns = items.mapNotNull { item ->
-            val objectValue = item as? JsonObject ?: return@mapNotNull null
-            val quickRun = decodeQuickRun(objectValue) ?: return@mapNotNull null
-            val normalizedName = quickRun.name.lowercase(Locale.ROOT)
-            if (quickRun.id in ids || normalizedName in names) return@mapNotNull null
-            ids += quickRun.id
-            names += normalizedName
-            quickRun
-        }.take(QUICK_RUN_MAX_COUNT)
+        val quickRuns = items
+            .mapNotNull { item -> (item as? JsonObject)?.let(::decodeQuickRun) }
+            .filter { quickRun ->
+                val normalizedName = quickRun.name.lowercase(Locale.ROOT)
+                val isUnique = quickRun.id !in ids && normalizedName !in names
+                if (isUnique) {
+                    ids += quickRun.id
+                    names += normalizedName
+                }
+                isUnique
+            }
+            .take(QUICK_RUN_MAX_COUNT)
         return QuickRunState(quickRuns)
     }
 
     private fun decodeQuickRun(json: JsonObject): QuickRun? {
         val id = json.string("id")?.takeIf(String::isNotBlank) ?: return null
-        val name = json.string("name")?.trim()?.takeIf {
-            it.isNotEmpty() && it.length <= QUICK_RUN_MAX_NAME_LENGTH
+        val name = json.string("name")?.run {
+            trim().takeIf { it.isNotEmpty() && it.length <= QUICK_RUN_MAX_NAME_LENGTH }
         } ?: return null
-        val command = json.string("command")?.trim()?.takeIf {
-            it.isNotEmpty() && it.length <= QUICK_RUN_MAX_COMMAND_LENGTH
+        val command = json.string("command")?.run {
+            trim().takeIf { it.isNotEmpty() && it.length <= QUICK_RUN_MAX_COMMAND_LENGTH }
         } ?: return null
 
         val envNames = mutableSetOf<String>()
         val env = (json["env"] as? JsonArray).orEmpty().mapNotNull { item ->
-            val variable = item as? JsonObject ?: return@mapNotNull null
-            val nameValue = variable.string("name")?.takeIf(ENV_NAME::matches) ?: return@mapNotNull null
-            if (!envNames.add(nameValue.uppercase(Locale.ROOT))) return@mapNotNull null
-            val value = variable.string("value") ?: ""
-            if (value.length > QUICK_RUN_MAX_ENV_VALUE_LENGTH) return@mapNotNull null
-            EnvVar(nameValue, value)
+            val variable = item as? JsonObject
+            val nameValue = variable?.string("name")?.takeIf(ENV_NAME::matches)
+            val value = variable?.string("value").orEmpty()
+            if (nameValue == null || !envNames.add(nameValue.uppercase(Locale.ROOT)) || value.length > QUICK_RUN_MAX_ENV_VALUE_LENGTH) {
+                null
+            } else {
+                EnvVar(nameValue, value)
+            }
         }.take(QUICK_RUN_MAX_ENV_COUNT)
 
         return QuickRun(
             id = id,
             name = name,
             command = command,
-            workingDirectory = json.string("workingDirectory") ?: "",
-            useShellEnvironment = json.boolean("useShellEnvironment") ?: true,
+            workingDirectory = json.string("workingDirectory").orEmpty(),
+            useShellEnvironment = json.boolean("useShellEnvironment") != false,
             env = env,
         )
     }
@@ -338,19 +343,19 @@ internal class QuickRunStore(
                 loadedContext.value = null
                 mutableState.value = QuickRunState()
                 mutableLastRunAt.value = emptyMap()
-                if (context == null) return@collectLatest
-
-                val loadRevision = revision.get()
-                val (loaded, usage) = withContext(Dispatchers.IO) {
-                    workspaceStateStore.get(QuickRunSection, context) to
-                        workspaceStateStore.get(QuickRunUsageSection, context)
-                }
-                if (activeWorkspace.value?.let(::WorkspaceStateContext) == context && revision.get() == loadRevision) {
-                    val ids = loaded.items.mapTo(HashSet()) { it.id }
-                    mutableLastRunAt.value = usage.filterKeys { it in ids }
-                    mutableState.value = loaded
-                    loadedContext.value = context
-                    mutableIsReady.value = true
+                if (context != null) {
+                    val loadRevision = revision.get()
+                    val (loaded, usage) = withContext(Dispatchers.IO) {
+                        workspaceStateStore.get(QuickRunSection, context) to
+                            workspaceStateStore.get(QuickRunUsageSection, context)
+                    }
+                    if (activeWorkspace.value?.let(::WorkspaceStateContext) == context && revision.get() == loadRevision) {
+                        val ids = loaded.items.mapTo(HashSet()) { it.id }
+                        mutableLastRunAt.value = usage.filterKeys { it in ids }
+                        mutableState.value = loaded
+                        loadedContext.value = context
+                        mutableIsReady.value = true
+                    }
                 }
             }
         }

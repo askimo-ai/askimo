@@ -44,6 +44,7 @@ import io.askimo.core.chat.domain.ChatDirective
 import io.askimo.core.chat.service.ChatDirectiveService
 import io.askimo.core.chat.service.ProjectService
 import io.askimo.core.db.DatabaseManager
+import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.logger
 import io.askimo.desktop.knowledgesource.KnowledgeSourceItem
 import io.askimo.desktop.knowledgesource.buildKnowledgeSourceConfigs
@@ -62,6 +63,7 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.util.FileDialogUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -90,10 +92,10 @@ fun newProjectDialog(
     var projectName by remember { mutableStateOf("") }
     var projectDescription by remember { mutableStateOf("") }
     var knowledgeSources by remember { mutableStateOf<List<KnowledgeSourceItem>>(emptyList()) }
-    var showAddSourceMenu by remember { mutableStateOf(false) }
-    var showUrlInputDialog by remember { mutableStateOf(false) }
+    var isAddSourceMenuVisible by remember { mutableStateOf(false) }
+    var isUrlInputDialogVisible by remember { mutableStateOf(false) }
     var nameError by remember { mutableStateOf<String?>(null) }
-    var showSuccess by remember { mutableStateOf(false) }
+    var isSuccessVisible by remember { mutableStateOf(false) }
     var createdProjectName by remember { mutableStateOf("") }
     var countdown by remember { mutableStateOf(SUCCESS_COUNTDOWN_SECONDS) }
 
@@ -101,7 +103,7 @@ fun newProjectDialog(
     val projectRepository = remember { DatabaseManager.getInstance().getProjectRepository() }
     var availableDirectives by remember { mutableStateOf<List<ChatDirective>>(emptyList()) }
     var selectedDefaultDirectiveId by remember { mutableStateOf<String?>(null) }
-    var showDirectiveMenu by remember { mutableStateOf(false) }
+    var isDirectiveMenuVisible by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         availableDirectives = withContext(Dispatchers.IO) {
@@ -119,8 +121,8 @@ fun newProjectDialog(
     val browseFileTitle = stringResource("project.new.dialog.file.browse")
 
     // Countdown and auto-dismiss when success is shown
-    LaunchedEffect(showSuccess) {
-        if (showSuccess) {
+    LaunchedEffect(isSuccessVisible) {
+        if (isSuccessVisible) {
             countdown = 5
             while (countdown > 0) {
                 delay(1000.milliseconds)
@@ -133,12 +135,14 @@ fun newProjectDialog(
     // Browse for folder
     fun browseForFolder() {
         scope.launch {
-            val folderPath = FileDialogUtils.pickFolderPath(browseFolderTitle) ?: return@launch
-            knowledgeSources = knowledgeSources + KnowledgeSourceItem.Folder(
-                id = UUID.randomUUID().toString(),
-                path = folderPath,
-                isValid = validateFolder(folderPath),
-            )
+            val folderPath = FileDialogUtils.pickFolderPath(browseFolderTitle)
+            if (folderPath != null) {
+                knowledgeSources = knowledgeSources + KnowledgeSourceItem.Folder(
+                    id = UUID.randomUUID().toString(),
+                    path = folderPath,
+                    isValid = validateFolder(folderPath),
+                )
+            }
         }
     }
 
@@ -161,7 +165,7 @@ fun newProjectDialog(
         when (typeInfo) {
             KnowledgeSourceItem.TypeInfo.FOLDER -> browseForFolder()
             KnowledgeSourceItem.TypeInfo.FILE -> browseForFiles()
-            KnowledgeSourceItem.TypeInfo.URL -> showUrlInputDialog = true
+            KnowledgeSourceItem.TypeInfo.URL -> isUrlInputDialogVisible = true
         }
     }
 
@@ -189,7 +193,7 @@ fun newProjectDialog(
                 }
 
                 createdProjectName = projectName.trim()
-                showSuccess = true
+                isSuccessVisible = true
 
                 onCreateProject(
                     createdProject.name,
@@ -200,14 +204,16 @@ fun newProjectDialog(
                     onDismiss()
                     onNavigateToProject(createdProject.id)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to create project", e)
-                dialogState.setError(e, errorCreateFailed.format(e.message ?: "Unknown error"))
+                dialogState.setError(e, errorCreateFailed.format(LocalizationManager.getCurrentLocale(), e.message ?: "Unknown error"))
             }
         }
     }
 
-    if (showSuccess) {
+    if (isSuccessVisible) {
         // ── Success screen ──────────────────────────────────────────────────────
         AppComponents.scaffoldDialog(
             onDismissRequest = onDismiss,
@@ -267,8 +273,8 @@ fun newProjectDialog(
             stickyHeader = {
                 OutlinedTextField(
                     value = projectName,
-                    onValueChange = {
-                        projectName = it
+                    onValueChange = { newName ->
+                        projectName = newName
                         nameError = null
                     },
                     label = { Text(stringResource("project.new.dialog.name.label")) },
@@ -311,7 +317,7 @@ fun newProjectDialog(
 
                     Box {
                         OutlinedButton(
-                            onClick = { showAddSourceMenu = true },
+                            onClick = { isAddSourceMenuVisible = true },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -321,15 +327,15 @@ fun newProjectDialog(
                         }
 
                         AppComponents.dropdownMenu(
-                            expanded = showAddSourceMenu,
-                            onDismissRequest = { showAddSourceMenu = false },
+                            expanded = isAddSourceMenuVisible,
+                            onDismissRequest = { isAddSourceMenuVisible = false },
                         ) {
                             KnowledgeSourceItem.availableTypes.forEachIndexed { index, typeInfo ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            showAddSourceMenu = false
+                                            isAddSourceMenuVisible = false
                                             handleAddSource(typeInfo)
                                         }
                                         .pointerHoverIcon(PointerIcon.Hand)
@@ -372,7 +378,7 @@ fun newProjectDialog(
                             ?: stringResource("project.dialog.defaultDirective.none")
 
                         OutlinedButton(
-                            onClick = { showDirectiveMenu = true },
+                            onClick = { isDirectiveMenuVisible = true },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         ) {
                             Text(selectedDirectiveName)
@@ -380,14 +386,14 @@ fun newProjectDialog(
                         }
 
                         AppComponents.dropdownMenu(
-                            expanded = showDirectiveMenu,
-                            onDismissRequest = { showDirectiveMenu = false },
+                            expanded = isDirectiveMenuVisible,
+                            onDismissRequest = { isDirectiveMenuVisible = false },
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        showDirectiveMenu = false
+                                        isDirectiveMenuVisible = false
                                         selectedDefaultDirectiveId = null
                                     }
                                     .pointerHoverIcon(PointerIcon.Hand)
@@ -401,7 +407,7 @@ fun newProjectDialog(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            showDirectiveMenu = false
+                                            isDirectiveMenuVisible = false
                                             selectedDefaultDirectiveId = directive.id
                                         }
                                         .pointerHoverIcon(PointerIcon.Hand)
@@ -414,7 +420,9 @@ fun newProjectDialog(
                     }
                 }
 
-                inlineErrorMessage(errorMessage = dialogState.errorMessage)
+                dialogState.errorMessage?.let { message ->
+                    inlineErrorMessage(errorMessage = message)
+                }
             },
             actions = {
                 secondaryButton(onClick = onDismiss) {
@@ -429,9 +437,9 @@ fun newProjectDialog(
     }
 
     // Show URL input dialog when requested
-    if (showUrlInputDialog) {
+    if (isUrlInputDialogVisible) {
         urlInputDialog(
-            onDismiss = { showUrlInputDialog = false },
+            onDismiss = { isUrlInputDialogVisible = false },
             onUrlAdded = { url ->
                 knowledgeSources = knowledgeSources + KnowledgeSourceItem.Url(
                     id = UUID.randomUUID().toString(),

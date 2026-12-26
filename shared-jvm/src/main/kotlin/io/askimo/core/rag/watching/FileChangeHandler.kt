@@ -19,6 +19,7 @@ import io.askimo.core.rag.filter.FilterChain
 import io.askimo.core.rag.indexing.DocumentSummaryIndexer
 import io.askimo.core.rag.indexing.HybridIndexer
 import io.askimo.core.rag.indexing.ResourceContentProcessor
+import kotlinx.coroutines.CancellationException
 import java.nio.file.Path
 import java.nio.file.StandardWatchEventKinds
 import java.nio.file.WatchEvent
@@ -34,9 +35,9 @@ class FileChangeHandler(
     private val containerId: String,
     private val containerName: String,
     private val containerType: IndexingContainerType,
-    private val embeddingStore: EmbeddingStore<TextSegment>,
-    private val embeddingModel: EmbeddingModel,
-    private val appContext: AppContext,
+    embeddingStore: EmbeddingStore<TextSegment>,
+    embeddingModel: EmbeddingModel,
+    appContext: AppContext,
 ) {
     private val log = logger<FileChangeHandler>()
     private val resourceContentProcessor = ResourceContentProcessor(appContext)
@@ -96,6 +97,8 @@ class FileChangeHandler(
                         filesIndexed = indexedCount,
                     ),
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to index new directory {}", filePath.fileName, e)
                 EventBus.emit(
@@ -127,8 +130,8 @@ class FileChangeHandler(
                         containerType = containerType,
                     ),
                 )
-                val success = reindexFile(filePath)
-                if (success) {
+                val isSuccess = reindexFile(filePath)
+                if (isSuccess) {
                     EventBus.emit(
                         IndexingCompletedEvent(
                             containerId = containerId,
@@ -186,6 +189,8 @@ class FileChangeHandler(
 
             log.debug("Re-indexed {} ({} chunks)", filePath.fileName, segments.size)
             return true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             log.error("Failed to re-index file {}", filePath.fileName, e)
             return false

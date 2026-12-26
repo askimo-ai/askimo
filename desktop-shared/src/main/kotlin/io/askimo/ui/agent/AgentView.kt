@@ -100,6 +100,19 @@ private val MIN_EDITOR_WIDTH = 160.dp
 private val COLLAPSED_PANEL_WIDTH = 56.dp
 private val PANEL_RESIZE_HANDLE_WIDTH = 4.dp
 
+/** Select-tab shortcuts; each one's index is the tab position it selects. */
+private val SELECT_AGENT_TAB_SHORTCUTS = listOf(
+    KeyMapManager.AppShortcut.SELECT_AGENT_TAB_1,
+    KeyMapManager.AppShortcut.SELECT_AGENT_TAB_2,
+    KeyMapManager.AppShortcut.SELECT_AGENT_TAB_3,
+    KeyMapManager.AppShortcut.SELECT_AGENT_TAB_4,
+    KeyMapManager.AppShortcut.SELECT_AGENT_TAB_5,
+    KeyMapManager.AppShortcut.SELECT_AGENT_TAB_6,
+    KeyMapManager.AppShortcut.SELECT_AGENT_TAB_7,
+    KeyMapManager.AppShortcut.SELECT_AGENT_TAB_8,
+    KeyMapManager.AppShortcut.SELECT_AGENT_TAB_9,
+)
+
 /** Height of each column's header (Files/Search, editor tabs, Agents), so their dividers line up. */
 internal val AGENT_COLUMN_HEADER_HEIGHT = 38.dp
 
@@ -124,10 +137,10 @@ fun agentsView(
     val scope = rememberCoroutineScope()
     val viewModel = remember { AgentsViewModel(scope) }
     var skills by remember { mutableStateOf<List<SkillDefinition>>(emptyList()) }
-    var skillsLoaded by remember { mutableStateOf(false) }
+    var areSkillsLoaded by remember { mutableStateOf(false) }
     LaunchedEffect(skillRepository) {
         skills = withContext(Dispatchers.IO) { skillRepository.getSkillsOnly() }
-        skillsLoaded = true
+        areSkillsLoaded = true
     }
     val currentWorkspace = viewModel.workspace
     var isWorkspaceExpanded by remember {
@@ -167,636 +180,616 @@ fun agentsView(
                 isWorkspaceExpanded = isWorkspaceExpanded,
                 isChatPanelExpanded = isChatPanelExpanded,
             )
-            return@BoxWithConstraints
-        }
-
-        val workDir = remember(currentWorkspace.path) { File(currentWorkspace.path) }
-        val gitStatusEnabled by WorkspaceVcsStatus.enabled.collectAsState()
-        val vcs = remember(workDir, gitStatusEnabled) { WorkspaceVcsStatus.create(workDir.toPath()) }
-        DisposableEffect(vcs) {
-            onDispose { vcs.close() }
-        }
-        val runViewModel = remember(currentWorkspace.id) {
-            AgentRunManager.getOrCreateAgentRunViewModel(currentWorkspace, skills, skillsLoaded)
-        }
-        var previousWorkspacePath by remember { mutableStateOf(currentWorkspace.path) }
-        LaunchedEffect(currentWorkspace.path) {
-            if (previousWorkspacePath != currentWorkspace.path) {
-                AgentWorkspaceDocumentSessions.removeCleanAtOrBelow(previousWorkspacePath)
-                previousWorkspacePath = currentWorkspace.path
+        } else {
+            val workDir = remember(currentWorkspace.path) { File(currentWorkspace.path) }
+            val isGitStatusEnabled by WorkspaceVcsStatus.enabled.collectAsState()
+            val vcs = remember(workDir, isGitStatusEnabled) { WorkspaceVcsStatus.create(workDir.toPath()) }
+            DisposableEffect(vcs) {
+                onDispose { vcs.close() }
             }
-        }
-        var tabs by remember(currentWorkspace.path) {
-            mutableStateOf(AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path))
-        }
-        LaunchedEffect(vcs, tabs.paths, tabs.activePath) {
-            vcs.setOpenFiles(
-                paths = tabs.paths.map { File(it).toPath() },
-                active = tabs.activePath?.let { File(it).toPath() },
-            )
-        }
-        fun updateTabs(updated: AgentWorkspaceTabs) {
-            tabs = updated
-            AgentWorkspaceTabSessions.set(currentWorkspace.id, currentWorkspace.path, updated)
-        }
-        LaunchedEffect(currentWorkspace.id, workDir) {
-            EventBus.internalEvents
-                .filterIsInstance<OpenFileInEditorEvent>()
-                .collect { event ->
-                    val workspaceFile = withContext(Dispatchers.IO) {
-                        workspaceFileFor(workDir, event.filePath)
-                    }
-                    if (workspaceFile != null) {
-                        val currentTabs = AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path)
-                        updateTabs(currentTabs.open(workspaceFile))
-                    } else {
-                        Platform.openWithDefaultApp(File(event.filePath))
-                    }
-                }
-        }
-        var newConversationRequestKey by remember(currentWorkspace.id, runViewModel) {
-            mutableIntStateOf(runViewModel.lastHandledConversationRequestKey)
-        }
-        var editorCursor by remember { mutableStateOf<AgentEditorCursor?>(null) }
-        var isTabSwitcherVisible by remember(currentWorkspace.path) { mutableStateOf(false) }
-        var tabSwitcherPaths by remember(currentWorkspace.path) { mutableStateOf(emptyList<String>()) }
-        var tabSwitcherIndex by remember(currentWorkspace.path) { mutableIntStateOf(0) }
-        var isQuickFileOpenVisible by remember(currentWorkspace.path) { mutableStateOf(false) }
-        var attachments by remember(currentWorkspace.path) { mutableStateOf(AgentAttachmentSet(workDir)) }
-        var excludedActiveFilePath by remember(currentWorkspace.path) { mutableStateOf<String?>(null) }
-        LaunchedEffect(tabs.activePath) {
-            excludedActiveFilePath = null
-        }
-        var attachmentSearchRequestKey by remember(currentWorkspace.path) { mutableIntStateOf(0) }
-        var focusAgentInputRequestKey by remember { mutableIntStateOf(0) }
-        var revealOpenFileRequestKey by remember(currentWorkspace.path) { mutableIntStateOf(0) }
-        val searchController = remember(currentWorkspace.path) { WorkspaceSearchController(workDir, scope) }
-        DisposableEffect(searchController) {
-            onDispose { searchController.dispose() }
-        }
-        val navigationController = remember(currentWorkspace.path) { CodeNavigationController(workDir, scope) }
-        DisposableEffect(navigationController) {
-            onDispose { navigationController.dispose() }
-        }
-        var editorNavigationCommand by remember(currentWorkspace.path) {
-            mutableStateOf<AgentEditorNavigationCommand?>(null)
-        }
-        var lastEditorNavigationCommandId by remember { mutableLongStateOf(0L) }
-        var editorRevealRequest by remember(currentWorkspace.path) { mutableStateOf<AgentEditorRevealRequest?>(null) }
-        var lastRevealRequestId by remember { mutableLongStateOf(0L) }
-        var editorSearchCommand by remember(currentWorkspace.path) { mutableStateOf<AgentEditorSearchCommand?>(null) }
-        var lastEditorSearchCommandId by remember { mutableLongStateOf(0L) }
-        LaunchedEffect(tabs.activePath) {
-            if (editorRevealRequest?.path != tabs.activePath) editorRevealRequest = null
-        }
-        val agentViewFocusRequester = remember { FocusRequester() }
-        var agentViewHasFocus by remember { mutableStateOf(false) }
-
-        fun setChatPanelExpanded(expanded: Boolean) {
-            isChatPanelExpanded = expanded
-            ApplicationPreferences.setAgentChatPanelExpanded(expanded)
-        }
-
-        LaunchedEffect(externalNewConversationRequestKey) {
-            if (consumeExternalNewConversationRequest(externalNewConversationRequestKey)) {
-                setChatPanelExpanded(true)
-                newConversationRequestKey++
+            val runViewModel = remember(currentWorkspace.id) {
+                AgentRunManager.getOrCreateAgentRunViewModel(currentWorkspace, skills, areSkillsLoaded)
             }
-        }
-
-        // Switch workspace first (this effect restarts with the new id), then open; a new
-        // conversation must be requested after the switch because its key is per workspace.
-        var openRequestSwitchedId by remember { mutableIntStateOf(0) }
-        LaunchedEffect(externalOpenRequest, currentWorkspace.id) {
-            val request = externalOpenRequest ?: return@LaunchedEffect
-            val targetDir = request.workspacePath?.let { File(it).absoluteFile.normalize() }
-            val needsSwitch = targetDir != null && targetDir.path != File(currentWorkspace.path).absoluteFile.normalize().path
-            if (needsSwitch && openRequestSwitchedId != request.id) {
-                openRequestSwitchedId = request.id
-                if (targetDir.isDirectory) {
-                    viewModel.selectWorkspace(targetDir)
-                    return@LaunchedEffect
+            var previousWorkspacePath by remember { mutableStateOf(currentWorkspace.path) }
+            LaunchedEffect(currentWorkspace.path) {
+                if (previousWorkspacePath != currentWorkspace.path) {
+                    AgentWorkspaceDocumentSessions.removeCleanAtOrBelow(previousWorkspacePath)
+                    previousWorkspacePath = currentWorkspace.path
                 }
             }
-            if (!consumeExternalOpenRequest(request) || needsSwitch) return@LaunchedEffect
-            when {
-                request.conversationId != null -> viewModel.openConversation(request.conversationId)
+            var tabs by remember(currentWorkspace.path) {
+                mutableStateOf(AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path))
+            }
+            LaunchedEffect(vcs, tabs.paths, tabs.activePath) {
+                vcs.setOpenFiles(
+                    paths = tabs.paths.map { File(it).toPath() },
+                    active = tabs.activePath?.let { File(it).toPath() },
+                )
+            }
+            fun updateTabs(updated: AgentWorkspaceTabs) {
+                tabs = updated
+                AgentWorkspaceTabSessions.set(currentWorkspace.id, currentWorkspace.path, updated)
+            }
+            LaunchedEffect(currentWorkspace.id, workDir) {
+                EventBus.internalEvents
+                    .filterIsInstance<OpenFileInEditorEvent>()
+                    .collect { event ->
+                        val workspaceFile = withContext(Dispatchers.IO) {
+                            workspaceFileFor(workDir, event.filePath)
+                        }
+                        if (workspaceFile != null) {
+                            val currentTabs = AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path)
+                            updateTabs(currentTabs.open(workspaceFile))
+                        } else {
+                            Platform.openWithDefaultApp(File(event.filePath))
+                        }
+                    }
+            }
+            var newConversationRequestKey by remember(currentWorkspace.id, runViewModel) {
+                mutableIntStateOf(runViewModel.lastHandledConversationRequestKey)
+            }
+            var editorCursor by remember { mutableStateOf<AgentEditorCursor?>(null) }
+            var isTabSwitcherVisible by remember(currentWorkspace.path) { mutableStateOf(false) }
+            var tabSwitcherPaths by remember(currentWorkspace.path) { mutableStateOf(emptyList<String>()) }
+            var tabSwitcherIndex by remember(currentWorkspace.path) { mutableIntStateOf(0) }
+            var isQuickFileOpenVisible by remember(currentWorkspace.path) { mutableStateOf(false) }
+            var attachments by remember(currentWorkspace.path) { mutableStateOf(AgentAttachmentSet(workDir)) }
+            var excludedActiveFilePath by remember(currentWorkspace.path) { mutableStateOf<String?>(null) }
+            LaunchedEffect(tabs.activePath) {
+                excludedActiveFilePath = null
+            }
+            var attachmentSearchRequestKey by remember(currentWorkspace.path) { mutableIntStateOf(0) }
+            var focusAgentInputRequestKey by remember { mutableIntStateOf(0) }
+            var revealOpenFileRequestKey by remember(currentWorkspace.path) { mutableIntStateOf(0) }
+            val searchController = remember(currentWorkspace.path) { WorkspaceSearchController(workDir, scope) }
+            DisposableEffect(searchController) {
+                onDispose { searchController.dispose() }
+            }
+            val navigationController = remember(currentWorkspace.path) { CodeNavigationController(workDir, scope) }
+            DisposableEffect(navigationController) {
+                onDispose { navigationController.dispose() }
+            }
+            var editorNavigationCommand by remember(currentWorkspace.path) {
+                mutableStateOf<AgentEditorNavigationCommand?>(null)
+            }
+            var lastEditorNavigationCommandId by remember { mutableLongStateOf(0L) }
+            var editorRevealRequest by remember(currentWorkspace.path) { mutableStateOf<AgentEditorRevealRequest?>(null) }
+            var lastRevealRequestId by remember { mutableLongStateOf(0L) }
+            var editorSearchCommand by remember(currentWorkspace.path) { mutableStateOf<AgentEditorSearchCommand?>(null) }
+            var lastEditorSearchCommandId by remember { mutableLongStateOf(0L) }
+            LaunchedEffect(tabs.activePath) {
+                if (editorRevealRequest?.path != tabs.activePath) editorRevealRequest = null
+            }
+            val agentViewFocusRequester = remember { FocusRequester() }
+            var hasAgentViewFocus by remember { mutableStateOf(false) }
 
-                request.newConversation -> {
+            fun setChatPanelExpanded(expanded: Boolean) {
+                isChatPanelExpanded = expanded
+                ApplicationPreferences.setAgentChatPanelExpanded(expanded)
+            }
+
+            LaunchedEffect(externalNewConversationRequestKey) {
+                if (consumeExternalNewConversationRequest(externalNewConversationRequestKey)) {
                     setChatPanelExpanded(true)
                     newConversationRequestKey++
                 }
             }
-        }
 
-        fun showQuickFileOpen() {
-            isTabSwitcherVisible = false
-            isQuickFileOpenVisible = true
-        }
+            // Switch workspace first (this effect restarts with the new id), then open; a new
+            // conversation must be requested after the switch because its key is per workspace.
+            var openRequestSwitchedId by remember { mutableIntStateOf(0) }
 
-        fun expandWorkspacePanel() {
-            if (!isWorkspaceExpanded) {
-                isWorkspaceExpanded = true
-                ApplicationPreferences.setAgentWorkspacePanelExpanded(true)
-            }
-        }
-
-        LaunchedEffect(externalCommandRequest) {
-            val request = externalCommandRequest ?: return@LaunchedEffect
-            if (!consumeExternalCommandRequest(request)) return@LaunchedEffect
-            when (request.command) {
-                AgentShellCommand.FIND,
-                AgentShellCommand.REPLACE,
-                -> editorSearchCommand = AgentEditorSearchCommand(
-                    id = ++lastEditorSearchCommandId,
-                    request = if (request.command == AgentShellCommand.REPLACE) {
-                        AgentEditorSearchRequest.REPLACE
-                    } else {
-                        AgentEditorSearchRequest.FIND
-                    },
-                )
-
-                AgentShellCommand.GO_TO_FILE -> showQuickFileOpen()
-
-                AgentShellCommand.GO_TO_DEFINITION,
-                AgentShellCommand.FIND_USAGES,
-                -> editorNavigationCommand = AgentEditorNavigationCommand(
-                    id = ++lastEditorNavigationCommandId,
-                    action = if (request.command == AgentShellCommand.GO_TO_DEFINITION) {
-                        AgentEditorNavigationAction.GO_TO_DEFINITION
-                    } else {
-                        AgentEditorNavigationAction.FIND_USAGES
-                    },
-                )
-
-                AgentShellCommand.FIND_IN_FILES,
-                AgentShellCommand.REPLACE_IN_FILES,
-                -> {
-                    expandWorkspacePanel()
-                    navigationController.hideUsages()
-                    searchController.show(
-                        prefill = editorCursor?.takeIf { it.path == tabs.activePath }?.selection?.text,
-                        replace = request.command == AgentShellCommand.REPLACE_IN_FILES,
-                    )
-                }
-            }
-        }
-
-        fun openMatch(path: String, match: SearchMatch, isCodeNavigation: Boolean) {
-            val file = File(path).absoluteFile.normalize()
-            updateTabs(tabs.open(file))
-            editorRevealRequest = AgentEditorRevealRequest(
-                id = ++lastRevealRequestId,
-                path = file.path,
-                line = match.line,
-                startColumn = match.startColumn,
-                endColumn = match.endColumn,
-                matchedText = match.matchedText,
-                isCodeNavigation = isCodeNavigation,
-            )
-        }
-
-        fun openSearchMatch(result: WorkspaceSearchFileResult, match: SearchMatch) {
-            openMatch(result.path, match, isCodeNavigation = false)
-        }
-
-        fun openUsage(result: WorkspaceSearchFileResult, match: SearchMatch) {
-            openMatch(result.path, match, isCodeNavigation = true)
-        }
-
-        fun openLocation(location: CodeLocation) {
-            openMatch(location.file.toString(), location.match, isCodeNavigation = true)
-        }
-
-        fun onEditorRevealHandled(id: Long, isRevealed: Boolean) {
-            val request = editorRevealRequest?.takeIf { it.id == id } ?: return
-            if (!isRevealed) {
-                if (request.isCodeNavigation) {
-                    navigationController.markStale(request.path)
-                } else {
-                    searchController.markStale(request.path)
-                }
-            }
-            editorRevealRequest = null
-        }
-
-        fun onEditorNavigate(action: AgentEditorNavigationAction, target: AgentEditorNavigationTarget) {
-            when (action) {
-                AgentEditorNavigationAction.GO_TO_DEFINITION -> navigationController.goToDefinition(target, ::openLocation)
-                AgentEditorNavigationAction.FIND_USAGES -> navigationController.findUsages(target)
-            }
-        }
-
-        // Any search that shows the Usages panel needs the workspace panel open to be seen.
-        LaunchedEffect(navigationController.searchCount) {
-            if (navigationController.searchCount > 0) expandWorkspacePanel()
-        }
-
-        LaunchedEffect(isQuickFileOpenVisible, isTabSwitcherVisible) {
-            if (!isQuickFileOpenVisible && !isTabSwitcherVisible && !agentViewHasFocus) {
-                runCatching { agentViewFocusRequester.requestFocus() }
-            }
-        }
-
-        fun selectAgentTab(path: String) {
-            scope.launch {
-                val activePath = AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path).activePath
-                if (activePath != null && activePath != path) {
-                    if (AgentWorkspaceDocumentSessions.get(activePath).saveNow() != AgentWorkspaceSaveResult.SAVED) {
-                        return@launch
+            fun handleExternalOpenRequest(request: AgentOpenRequest) {
+                val targetDir = request.workspacePath?.let { File(it).absoluteFile.normalize() }
+                val isSwitchNeeded = targetDir != null && targetDir.path != File(currentWorkspace.path).absoluteFile.normalize().path
+                if (isSwitchNeeded && openRequestSwitchedId != request.id) {
+                    openRequestSwitchedId = request.id
+                    if (targetDir.isDirectory) {
+                        viewModel.selectWorkspace(targetDir)
+                        return
                     }
                 }
-                updateTabs(AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path).select(path))
-            }
-        }
+                if (!consumeExternalOpenRequest(request) || isSwitchNeeded) return
+                when {
+                    request.conversationId != null -> viewModel.openConversation(request.conversationId)
 
-        fun closeActiveAgentTab() {
-            val path = tabs.activePath ?: return
-            scope.launch {
-                if (AgentWorkspaceDocumentSessions.get(path).saveNow() != AgentWorkspaceSaveResult.SAVED) {
-                    return@launch
-                }
-                AgentWorkspaceDocumentSessions.remove(path)
-                updateTabs(AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path).close(path))
-            }
-        }
-
-        fun reopenClosedAgentTab() {
-            val path = tabs.closedPaths.firstOrNull() ?: return
-            scope.launch {
-                val activePath = AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path).activePath
-                if (activePath != null && AgentWorkspaceDocumentSessions.get(activePath).saveNow() != AgentWorkspaceSaveResult.SAVED) {
-                    return@launch
-                }
-                updateTabs(AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path).reopenLastClosed())
-            }
-        }
-
-        fun revealActiveAgentFile() {
-            if (tabs.activePath == null) return
-            expandWorkspacePanel()
-            revealOpenFileRequestKey++
-        }
-
-        fun replaceActiveAgentTab(file: File) {
-            val workspaceFile = workspaceFileFor(workDir, file.path) ?: return
-            scope.launch {
-                val currentTabs = AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path)
-                val replacedPath = currentTabs.activePath
-                if (replacedPath != null &&
-                    AgentWorkspaceDocumentSessions.get(replacedPath).saveNow() != AgentWorkspaceSaveResult.SAVED
-                ) {
-                    return@launch
-                }
-                val updatedTabs = currentTabs.replaceActive(workspaceFile)
-                if (replacedPath != null && replacedPath !in updatedTabs.paths) {
-                    AgentWorkspaceDocumentSessions.remove(replacedPath)
-                }
-                updateTabs(updatedTabs)
-            }
-        }
-
-        agentFooterContent(
-            workspaceRoot = workDir,
-            activePath = tabs.activePath,
-            cursor = editorCursor,
-            onOpenFile = ::replaceActiveAgentTab,
-            onRevealFile = ::revealActiveAgentFile,
-        )
-
-        fun moveTabSwitcher(direction: Int): Boolean {
-            if (!isTabSwitcherVisible) {
-                val recentPaths = tabs.recentFirstPaths()
-                if (recentPaths.size < 2) return false
-                tabSwitcherPaths = recentPaths
-                val currentIndex = recentPaths.indexOf(tabs.activePath).coerceAtLeast(0)
-                tabSwitcherIndex = (currentIndex + direction + recentPaths.size) % recentPaths.size
-                isTabSwitcherVisible = true
-            } else if (tabSwitcherPaths.isNotEmpty()) {
-                tabSwitcherIndex = (tabSwitcherIndex + direction + tabSwitcherPaths.size) % tabSwitcherPaths.size
-            }
-            return isTabSwitcherVisible
-        }
-
-        fun commitTabSwitcher() {
-            val selectedPath = tabSwitcherPaths.getOrNull(tabSwitcherIndex)
-            isTabSwitcherVisible = false
-            if (selectedPath != null) selectAgentTab(selectedPath)
-        }
-
-        fun handleAgentTabShortcut(event: KeyEvent): Boolean {
-            val shortcut = KeyMapManager.handleKeyEvent(event)
-            when (shortcut) {
-                KeyMapManager.AppShortcut.OPEN_AGENT_FILE -> {
-                    showQuickFileOpen()
-                    return true
-                }
-
-                KeyMapManager.AppShortcut.REVEAL_OPEN_AGENT_FILE -> {
-                    if (tabs.activePath == null) return false
-                    revealActiveAgentFile()
-                    return true
-                }
-
-                KeyMapManager.AppShortcut.NEXT_AGENT_TAB -> return moveTabSwitcher(1)
-
-                KeyMapManager.AppShortcut.PREVIOUS_AGENT_TAB -> return moveTabSwitcher(-1)
-
-                KeyMapManager.AppShortcut.CLOSE_AGENT_TAB -> {
-                    closeActiveAgentTab()
-                    return true
-                }
-
-                KeyMapManager.AppShortcut.REOPEN_CLOSED_AGENT_TAB -> {
-                    reopenClosedAgentTab()
-                    return true
-                }
-
-                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_1,
-                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_2,
-                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_3,
-                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_4,
-                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_5,
-                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_6,
-                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_7,
-                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_8,
-                KeyMapManager.AppShortcut.SELECT_AGENT_TAB_9,
-                -> {
-                    val index = when (shortcut) {
-                        KeyMapManager.AppShortcut.SELECT_AGENT_TAB_1 -> 0
-                        KeyMapManager.AppShortcut.SELECT_AGENT_TAB_2 -> 1
-                        KeyMapManager.AppShortcut.SELECT_AGENT_TAB_3 -> 2
-                        KeyMapManager.AppShortcut.SELECT_AGENT_TAB_4 -> 3
-                        KeyMapManager.AppShortcut.SELECT_AGENT_TAB_5 -> 4
-                        KeyMapManager.AppShortcut.SELECT_AGENT_TAB_6 -> 5
-                        KeyMapManager.AppShortcut.SELECT_AGENT_TAB_7 -> 6
-                        KeyMapManager.AppShortcut.SELECT_AGENT_TAB_8 -> 7
-                        else -> 8
-                    }
-                    tabs.paths.getOrNull(index)?.let(::selectAgentTab)
-                    return true
-                }
-
-                else -> Unit
-            }
-
-            if (isTabSwitcherVisible) {
-                if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                    isTabSwitcherVisible = false
-                    return true
-                }
-                if (event.type == KeyEventType.KeyDown && event.key == Key.Enter) {
-                    commitTabSwitcher()
-                    return true
-                }
-                if (event.type == KeyEventType.KeyUp && !event.isCtrlPressed) {
-                    commitTabSwitcher()
-                    return true
-                }
-            }
-            return false
-        }
-
-        LaunchedEffect(viewModel.historyRefreshKey) {
-            if (viewModel.historyRefreshKey > 0) {
-                isWorkspaceExpanded = true
-                ApplicationPreferences.setAgentWorkspacePanelExpanded(true)
-            }
-        }
-        LaunchedEffect(viewModel.pendingHistoryRecord) {
-            if (viewModel.pendingHistoryRecord != null) setChatPanelExpanded(true)
-        }
-
-        val agentViewBorderColor = AppColors.codeBlockBorderColor()
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .onPreviewKeyEvent(::handleAgentTabShortcut)
-                // Agent shortcuts only fire while focus is inside this view. Reclaim focus on any
-                // press when nothing inside holds it (e.g. after clicking the file tree or after
-                // the focused editor was disposed), without stealing it from focused children.
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        if (!agentViewHasFocus) runCatching { agentViewFocusRequester.requestFocus() }
+                    request.isNewConversation -> {
+                        setChatPanelExpanded(true)
+                        newConversationRequestKey++
                     }
                 }
-                .onFocusChanged { agentViewHasFocus = it.hasFocus }
-                .focusRequesterAutoFocus(agentViewFocusRequester)
-                .focusable()
-                .drawWithContent {
-                    drawContent()
-                    val strokeWidth = 1.dp.toPx()
-                    drawLine(
-                        color = agentViewBorderColor,
-                        start = Offset(strokeWidth / 2, 0f),
-                        end = Offset(strokeWidth / 2, size.height),
-                        strokeWidth = strokeWidth,
-                    )
-                },
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                agentsPageHeader(
-                    currentWorkspace = currentWorkspace,
-                    onSelectWorkspace = viewModel::selectWorkspace,
-                    onNavigateToSkillsSettings = onNavigateToSkillsSettings,
-                    quickRunPanelState = quickRunPanelState,
-                    onShowQuickRuns = onShowQuickRuns,
-                )
-                HorizontalDivider(color = AppColors.codeBlockBorderColor())
+            }
 
-                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    agenticWorkspacePanel(
-                        workDir = workDir,
-                        vcs = vcs,
-                        workDirRefreshKey = viewModel.historyRefreshKey,
-                        panelWidth = visibleWorkspaceWidth,
-                        isExpanded = isWorkspaceExpanded,
-                        activePath = tabs.activePath,
-                        revealOpenFileRequestKey = revealOpenFileRequestKey,
-                        onRevealOpenFile = ::revealActiveAgentFile,
-                        onExpandedChange = { expanded ->
-                            isWorkspaceExpanded = expanded
-                            ApplicationPreferences.setAgentWorkspacePanelExpanded(expanded)
-                        },
-                        onPanelWidthChange = { delta ->
-                            workspacePanelWidth = (workspacePanelWidth.coerceAtMost(maxWorkspaceDragWidth) + delta)
-                                .coerceIn(MIN_WORKSPACE_PANEL_WIDTH, maxWorkspaceDragWidth)
-                        },
-                        onPanelWidthChangeEnd = {
-                            ApplicationPreferences.setAgentWorkspacePanelWidth(workspacePanelWidth.value.toInt())
-                        },
-                        onOpenFile = { updateTabs(tabs.open(it)) },
-                        onOpenTerminal = onOpenTerminal,
-                        onQuickOpenFile = { isQuickFileOpenVisible = true },
-                        onFileRenamed = { oldFile, newFile ->
-                            scope.launch {
-                                AgentWorkspaceDocumentSessions.rename(oldFile.path, newFile.path)
-                                updateTabs(tabs.rename(oldFile.path, newFile))
-                            }
-                        },
-                        onFileDeleted = { file ->
-                            AgentWorkspaceDocumentSessions.removeAtOrBelow(file.path)
-                            updateTabs(tabs.closeAtOrBelow(file.path))
-                        },
-                        searchController = searchController,
-                        onOpenSearchMatch = ::openSearchMatch,
-                        onFindInFolder = { folder ->
+            LaunchedEffect(externalOpenRequest, currentWorkspace.id) {
+                if (externalOpenRequest != null) handleExternalOpenRequest(externalOpenRequest)
+            }
+
+            fun showQuickFileOpen() {
+                isTabSwitcherVisible = false
+                isQuickFileOpenVisible = true
+            }
+
+            fun expandWorkspacePanel() {
+                if (!isWorkspaceExpanded) {
+                    isWorkspaceExpanded = true
+                    ApplicationPreferences.setAgentWorkspacePanelExpanded(true)
+                }
+            }
+
+            LaunchedEffect(externalCommandRequest) {
+                val request = externalCommandRequest
+                if (request != null && consumeExternalCommandRequest(request)) {
+                    when (request.command) {
+                        AgentShellCommand.FIND,
+                        AgentShellCommand.REPLACE,
+                        -> editorSearchCommand = AgentEditorSearchCommand(
+                            id = ++lastEditorSearchCommandId,
+                            request = if (request.command == AgentShellCommand.REPLACE) {
+                                AgentEditorSearchRequest.REPLACE
+                            } else {
+                                AgentEditorSearchRequest.FIND
+                            },
+                        )
+
+                        AgentShellCommand.GO_TO_FILE -> showQuickFileOpen()
+
+                        AgentShellCommand.GO_TO_DEFINITION,
+                        AgentShellCommand.FIND_USAGES,
+                        -> editorNavigationCommand = AgentEditorNavigationCommand(
+                            id = ++lastEditorNavigationCommandId,
+                            action = if (request.command == AgentShellCommand.GO_TO_DEFINITION) {
+                                AgentEditorNavigationAction.GO_TO_DEFINITION
+                            } else {
+                                AgentEditorNavigationAction.FIND_USAGES
+                            },
+                        )
+
+                        AgentShellCommand.FIND_IN_FILES,
+                        AgentShellCommand.REPLACE_IN_FILES,
+                        -> {
                             expandWorkspacePanel()
                             navigationController.hideUsages()
-                            searchController.findInFolder(folder)
-                        },
-                        navigationController = navigationController,
-                        onOpenUsage = ::openUsage,
-                    )
-
-                    Box(
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                    ) {
-                        agentWorkspaceEditor(
-                            workDir = workDir,
-                            vcs = vcs,
-                            tabs = tabs,
-                            onSelectTab = { updateTabs(tabs.select(it)) },
-                            onCloseTab = { updateTabs(tabs.close(it)) },
-                            onCloseOthers = { updateTabs(tabs.closeOthers(it)) },
-                            onCloseToLeft = { updateTabs(tabs.closeToLeft(it)) },
-                            onCloseToRight = { updateTabs(tabs.closeToRight(it)) },
-                            onCloseAll = { updateTabs(tabs.closeAll()) },
-                            onCursorChange = { editorCursor = it },
-                            revealRequest = editorRevealRequest,
-                            onRevealHandled = ::onEditorRevealHandled,
-                            onAddSelectionToAgent = { selection ->
-                                toAgentAttachment(workDir, File(selection.path))?.let { file ->
-                                    attachments = attachments.addSelection(selection.toAttachment(file))
-                                    setChatPanelExpanded(true)
-                                    focusAgentInputRequestKey++
-                                }
-                            },
-                            onAddFileToAgent = { file ->
-                                if ((!attachments.isFull || attachments.contains(file)) && toAgentAttachment(workDir, file) != null) {
-                                    attachments = attachments.addAll(listOf(file))
-                                    if (excludedActiveFilePath == file.path) excludedActiveFilePath = null
-                                    setChatPanelExpanded(true)
-                                    focusAgentInputRequestKey++
-                                }
-                            },
-                            onAddPatchToAgent = { patch ->
-                                if (attachments.isFull && attachments.items.none { it.key == patch.key }) {
-                                    false
-                                } else {
-                                    attachments = attachments.addPatch(patch)
-                                    setChatPanelExpanded(true)
-                                    focusAgentInputRequestKey++
-                                    true
-                                }
-                            },
-                            canAddPatchToAgent = { relativePath ->
-                                val patchKey = AgentAttachment.patch(relativePath, "").key
-                                !attachments.isFull || attachments.items.any { it.key == patchKey }
-                            },
-                            canAddFileToAgent = !attachments.isFull ||
-                                tabs.activePath?.let { attachments.contains(File(it)) } == true,
-                            onOpenTerminal = onOpenTerminal,
-                            onRunInTerminal = onRunInTerminal,
-                            searchCommand = editorSearchCommand,
-                            onSearchCommandHandled = { id ->
-                                if (editorSearchCommand?.id == id) editorSearchCommand = null
-                            },
-                            onFindAvailabilityChange = onEditorFindAvailabilityChange,
-                            navigationCommand = editorNavigationCommand,
-                            onNavigationCommandHandled = { id ->
-                                if (editorNavigationCommand?.id == id) editorNavigationCommand = null
-                            },
-                            onNavigate = ::onEditorNavigate,
-                            onPreviewDefinition = navigationController::previewDefinition,
-                        )
-                        navigationController.chooser?.let { chooser ->
-                            definitionChooserPopup(
-                                chooser = chooser,
-                                root = navigationController.root,
-                                onSelect = { location ->
-                                    navigationController.dismissChooser()
-                                    openLocation(location)
-                                },
-                                onDismiss = navigationController::dismissChooser,
+                            searchController.show(
+                                prefill = editorCursor?.takeIf { it.path == tabs.activePath }?.selection?.text,
+                                replace = request.command == AgentShellCommand.REPLACE_IN_FILES,
                             )
                         }
                     }
-                    agentRunPanel(
-                        isExpanded = isChatPanelExpanded,
-                        panelWidth = visibleChatWidth,
-                        skills = skills,
-                        skillsLoaded = skillsLoaded,
-                        workspace = currentWorkspace,
-                        viewModel = runViewModel,
-                        preloadRecord = viewModel.pendingHistoryRecord,
-                        onPreloadConsumed = { viewModel.consumePendingHistoryRecord() },
-                        runHistory = viewModel.runHistory,
-                        onSelectHistoryRecord = {
-                            setChatPanelExpanded(true)
-                            viewModel.selectHistoryRecord(it)
-                        },
-                        onDeleteHistoryRecord = { viewModel.deleteHistoryRecord(it) },
-                        onTogglePinHistoryRecord = { viewModel.togglePinHistoryRecord(it) },
-                        newConversationRequestKey = newConversationRequestKey,
-                        onNewConversation = { newConversationRequestKey++ },
-                        attachmentContext = AgentAttachmentContext(
-                            attachments = attachments,
-                            openFilePaths = tabs.recentFirstPaths(),
-                            activeFilePath = tabs.activePath,
-                            isActiveFileSelected = tabs.activePath != null && tabs.activePath != excludedActiveFilePath,
-                            activeSelection = editorCursor?.selection,
-                            focusInputRequestKey = focusAgentInputRequestKey,
-                            onAttachmentsChange = { attachments = it },
-                            onActiveFileToggle = {
-                                excludedActiveFilePath =
-                                    if (excludedActiveFilePath == tabs.activePath) null else tabs.activePath
-                            },
-                            onResetActiveFileSelection = { excludedActiveFilePath = null },
-                            searchRequestKey = attachmentSearchRequestKey,
-                            onSearchFiles = {
-                                isTabSwitcherVisible = false
-                                isQuickFileOpenVisible = false
-                                attachmentSearchRequestKey++
-                            },
-                            onRequestInputFocus = { focusAgentInputRequestKey++ },
-                        ),
-                        onExpandedChange = ::setChatPanelExpanded,
-                        onPanelWidthChange = { delta ->
-                            chatPanelWidth = (chatPanelWidth.coerceAtMost(maxChatWidth) - delta)
-                                .coerceIn(MIN_CHAT_PANEL_WIDTH, maxChatWidth)
-                        },
-                        onPanelWidthChangeEnd = {
-                            ApplicationPreferences.setAgentChatPanelWidth(chatPanelWidth.value.toInt())
-                        },
-                        onNavigateToSkillsSettings = onNavigateToSkillsSettings,
-                    )
                 }
             }
-            if (isTabSwitcherVisible) {
-                agentTabSwitcher(
-                    paths = tabSwitcherPaths,
-                    selectedPath = tabSwitcherPaths.getOrNull(tabSwitcherIndex),
-                    workDir = workDir,
-                    onSelect = { path ->
-                        isTabSwitcherVisible = false
-                        selectAgentTab(path)
-                    },
-                    modifier = Modifier.align(Alignment.Center),
+
+            fun openMatch(path: String, match: SearchMatch, isCodeNavigation: Boolean) {
+                val file = File(path).absoluteFile.normalize()
+                updateTabs(tabs.open(file))
+                editorRevealRequest = AgentEditorRevealRequest(
+                    id = ++lastRevealRequestId,
+                    path = file.path,
+                    line = match.line,
+                    startColumn = match.startColumn,
+                    endColumn = match.endColumn,
+                    matchedText = match.matchedText,
+                    isCodeNavigation = isCodeNavigation,
                 )
             }
-            if (isQuickFileOpenVisible) {
-                agentQuickFileOpenDialog(
-                    workDir = workDir,
-                    recentPaths = tabs.recentFirstPaths(),
-                    onDismiss = { isQuickFileOpenVisible = false },
-                    onOpenFile = { file ->
-                        isQuickFileOpenVisible = false
-                        updateTabs(tabs.open(file))
+
+            fun openSearchMatch(result: WorkspaceSearchFileResult, match: SearchMatch) {
+                openMatch(result.path, match, isCodeNavigation = false)
+            }
+
+            fun openUsage(result: WorkspaceSearchFileResult, match: SearchMatch) {
+                openMatch(result.path, match, isCodeNavigation = true)
+            }
+
+            fun openLocation(location: CodeLocation) {
+                openMatch(location.file.toString(), location.match, isCodeNavigation = true)
+            }
+
+            fun onEditorRevealHandled(id: Long, isRevealed: Boolean) {
+                val request = editorRevealRequest?.takeIf { it.id == id } ?: return
+                if (!isRevealed) {
+                    if (request.isCodeNavigation) {
+                        navigationController.markStale(request.path)
+                    } else {
+                        searchController.markStale(request.path)
+                    }
+                }
+                editorRevealRequest = null
+            }
+
+            fun onEditorNavigate(action: AgentEditorNavigationAction, target: AgentEditorNavigationTarget) {
+                when (action) {
+                    AgentEditorNavigationAction.GO_TO_DEFINITION -> navigationController.goToDefinition(target, ::openLocation)
+                    AgentEditorNavigationAction.FIND_USAGES -> navigationController.findUsages(target)
+                }
+            }
+
+            // Any search that shows the Usages panel needs the workspace panel open to be seen.
+            LaunchedEffect(navigationController.searchCount) {
+                if (navigationController.searchCount > 0) expandWorkspacePanel()
+            }
+
+            LaunchedEffect(isQuickFileOpenVisible, isTabSwitcherVisible) {
+                if (!isQuickFileOpenVisible && !isTabSwitcherVisible && !hasAgentViewFocus) {
+                    runCatching { agentViewFocusRequester.requestFocus() }
+                }
+            }
+
+            fun selectAgentTab(path: String) {
+                scope.launch {
+                    val activePath = AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path).activePath
+                    if (activePath == null ||
+                        activePath == path ||
+                        AgentWorkspaceDocumentSessions.get(activePath).saveNow() == AgentWorkspaceSaveResult.SAVED
+                    ) {
+                        updateTabs(AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path).select(path))
+                    }
+                }
+            }
+
+            fun closeActiveAgentTab() {
+                val path = tabs.activePath ?: return
+                scope.launch {
+                    if (AgentWorkspaceDocumentSessions.get(path).saveNow() == AgentWorkspaceSaveResult.SAVED) {
+                        AgentWorkspaceDocumentSessions.remove(path)
+                        updateTabs(AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path).close(path))
+                    }
+                }
+            }
+
+            fun reopenClosedAgentTab() {
+                if (tabs.closedPaths.isEmpty()) return
+                scope.launch {
+                    val activePath = AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path).activePath
+                    if (activePath == null || AgentWorkspaceDocumentSessions.get(activePath).saveNow() == AgentWorkspaceSaveResult.SAVED) {
+                        updateTabs(AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path).reopenLastClosed())
+                    }
+                }
+            }
+
+            fun revealActiveAgentFile() {
+                if (tabs.activePath == null) return
+                expandWorkspacePanel()
+                revealOpenFileRequestKey++
+            }
+
+            fun replaceActiveAgentTab(file: File) {
+                val workspaceFile = workspaceFileFor(workDir, file.path) ?: return
+                scope.launch {
+                    val currentTabs = AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path)
+                    val replacedPath = currentTabs.activePath
+                    if (replacedPath == null ||
+                        AgentWorkspaceDocumentSessions.get(replacedPath).saveNow() == AgentWorkspaceSaveResult.SAVED
+                    ) {
+                        val updatedTabs = currentTabs.replaceActive(workspaceFile)
+                        if (replacedPath != null && replacedPath !in updatedTabs.paths) {
+                            AgentWorkspaceDocumentSessions.remove(replacedPath)
+                        }
+                        updateTabs(updatedTabs)
+                    }
+                }
+            }
+
+            agentFooterContent(
+                workspaceRoot = workDir,
+                activePath = tabs.activePath,
+                cursor = editorCursor,
+                onOpenFile = ::replaceActiveAgentTab,
+                onRevealFile = ::revealActiveAgentFile,
+            )
+
+            fun moveTabSwitcher(direction: Int): Boolean {
+                if (!isTabSwitcherVisible) {
+                    val recentPaths = tabs.recentFirstPaths()
+                    if (recentPaths.size < 2) return false
+                    tabSwitcherPaths = recentPaths
+                    val currentIndex = recentPaths.indexOf(tabs.activePath).coerceAtLeast(0)
+                    tabSwitcherIndex = (currentIndex + direction + recentPaths.size) % recentPaths.size
+                    isTabSwitcherVisible = true
+                } else if (tabSwitcherPaths.isNotEmpty()) {
+                    tabSwitcherIndex = (tabSwitcherIndex + direction + tabSwitcherPaths.size) % tabSwitcherPaths.size
+                }
+                return isTabSwitcherVisible
+            }
+
+            fun commitTabSwitcher() {
+                val selectedPath = tabSwitcherPaths.getOrNull(tabSwitcherIndex)
+                isTabSwitcherVisible = false
+                if (selectedPath != null) selectAgentTab(selectedPath)
+            }
+
+            fun handleAgentTabShortcut(event: KeyEvent): Boolean {
+                val shortcut = KeyMapManager.handleKeyEvent(event)
+                val selectedTabIndex = SELECT_AGENT_TAB_SHORTCUTS.indexOf(shortcut)
+                when {
+                    shortcut == KeyMapManager.AppShortcut.OPEN_AGENT_FILE -> {
+                        showQuickFileOpen()
+                        return true
+                    }
+
+                    shortcut == KeyMapManager.AppShortcut.REVEAL_OPEN_AGENT_FILE -> {
+                        if (tabs.activePath == null) return false
+                        revealActiveAgentFile()
+                        return true
+                    }
+
+                    shortcut == KeyMapManager.AppShortcut.NEXT_AGENT_TAB -> return moveTabSwitcher(1)
+
+                    shortcut == KeyMapManager.AppShortcut.PREVIOUS_AGENT_TAB -> return moveTabSwitcher(-1)
+
+                    shortcut == KeyMapManager.AppShortcut.CLOSE_AGENT_TAB -> {
+                        closeActiveAgentTab()
+                        return true
+                    }
+
+                    shortcut == KeyMapManager.AppShortcut.REOPEN_CLOSED_AGENT_TAB -> {
+                        reopenClosedAgentTab()
+                        return true
+                    }
+
+                    selectedTabIndex >= 0 -> {
+                        tabs.paths.getOrNull(selectedTabIndex)?.let(::selectAgentTab)
+                        return true
+                    }
+                }
+
+                if (isTabSwitcherVisible) {
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                        isTabSwitcherVisible = false
+                        return true
+                    }
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.Enter) {
+                        commitTabSwitcher()
+                        return true
+                    }
+                    if (event.type == KeyEventType.KeyUp && !event.isCtrlPressed) {
+                        commitTabSwitcher()
+                        return true
+                    }
+                }
+                return false
+            }
+
+            LaunchedEffect(viewModel.historyRefreshKey) {
+                if (viewModel.historyRefreshKey > 0) {
+                    isWorkspaceExpanded = true
+                    ApplicationPreferences.setAgentWorkspacePanelExpanded(true)
+                }
+            }
+            LaunchedEffect(viewModel.pendingHistoryRecord) {
+                if (viewModel.pendingHistoryRecord != null) setChatPanelExpanded(true)
+            }
+
+            val agentViewBorderColor = AppColors.codeBlockBorderColor()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onPreviewKeyEvent(::handleAgentTabShortcut)
+                    // Agent shortcuts only fire while focus is inside this view. Reclaim focus on any
+                    // press when nothing inside holds it (e.g. after clicking the file tree or after
+                    // the focused editor was disposed), without stealing it from focused children.
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            if (!hasAgentViewFocus) runCatching { agentViewFocusRequester.requestFocus() }
+                        }
+                    }
+                    .onFocusChanged { hasAgentViewFocus = it.hasFocus }
+                    .focusRequesterAutoFocus(agentViewFocusRequester)
+                    .focusable()
+                    .drawWithContent {
+                        drawContent()
+                        val strokeWidth = 1.dp.toPx()
+                        drawLine(
+                            color = agentViewBorderColor,
+                            start = Offset(strokeWidth / 2, 0f),
+                            end = Offset(strokeWidth / 2, size.height),
+                            strokeWidth = strokeWidth,
+                        )
                     },
-                    modifier = Modifier.align(Alignment.Center),
-                )
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    agentsPageHeader(
+                        currentWorkspace = currentWorkspace,
+                        onSelectWorkspace = viewModel::selectWorkspace,
+                        onNavigateToSkillsSettings = onNavigateToSkillsSettings,
+                        quickRunPanelState = quickRunPanelState,
+                        onShowQuickRuns = onShowQuickRuns,
+                    )
+                    HorizontalDivider(color = AppColors.codeBlockBorderColor())
+
+                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        agenticWorkspacePanel(
+                            workDir = workDir,
+                            vcs = vcs,
+                            workDirRefreshKey = viewModel.historyRefreshKey,
+                            panelWidth = visibleWorkspaceWidth,
+                            isExpanded = isWorkspaceExpanded,
+                            activePath = tabs.activePath,
+                            revealOpenFileRequestKey = revealOpenFileRequestKey,
+                            onRevealOpenFile = ::revealActiveAgentFile,
+                            onExpandedChange = { expanded ->
+                                isWorkspaceExpanded = expanded
+                                ApplicationPreferences.setAgentWorkspacePanelExpanded(expanded)
+                            },
+                            onPanelWidthChange = { delta ->
+                                workspacePanelWidth = (workspacePanelWidth.coerceAtMost(maxWorkspaceDragWidth) + delta)
+                                    .coerceIn(MIN_WORKSPACE_PANEL_WIDTH, maxWorkspaceDragWidth)
+                            },
+                            onPanelWidthChangeEnd = {
+                                ApplicationPreferences.setAgentWorkspacePanelWidth(workspacePanelWidth.value.toInt())
+                            },
+                            onOpenFile = { updateTabs(tabs.open(it)) },
+                            onOpenTerminal = onOpenTerminal,
+                            onQuickOpenFile = { isQuickFileOpenVisible = true },
+                            onFileRenamed = { oldFile, newFile ->
+                                scope.launch {
+                                    AgentWorkspaceDocumentSessions.rename(oldFile.path, newFile.path)
+                                    updateTabs(tabs.rename(oldFile.path, newFile))
+                                }
+                            },
+                            onFileDeleted = { file ->
+                                AgentWorkspaceDocumentSessions.removeAtOrBelow(file.path)
+                                updateTabs(tabs.closeAtOrBelow(file.path))
+                            },
+                            searchController = searchController,
+                            onOpenSearchMatch = ::openSearchMatch,
+                            onFindInFolder = { folder ->
+                                expandWorkspacePanel()
+                                navigationController.hideUsages()
+                                searchController.findInFolder(folder)
+                            },
+                            navigationController = navigationController,
+                            onOpenUsage = ::openUsage,
+                        )
+
+                        Box(
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        ) {
+                            agentWorkspaceEditor(
+                                workDir = workDir,
+                                vcs = vcs,
+                                tabs = tabs,
+                                onSelectTab = { updateTabs(tabs.select(it)) },
+                                onCloseTab = { updateTabs(tabs.close(it)) },
+                                onCloseOthers = { updateTabs(tabs.closeOthers(it)) },
+                                onCloseToLeft = { updateTabs(tabs.closeToLeft(it)) },
+                                onCloseToRight = { updateTabs(tabs.closeToRight(it)) },
+                                onCloseAll = { updateTabs(tabs.closeAll()) },
+                                onCursorChange = { editorCursor = it },
+                                revealRequest = editorRevealRequest,
+                                onRevealHandled = ::onEditorRevealHandled,
+                                onAddSelectionToAgent = { selection ->
+                                    toAgentAttachment(workDir, File(selection.path))?.let { file ->
+                                        attachments = attachments.addSelection(selection.toAttachment(file))
+                                        setChatPanelExpanded(true)
+                                        focusAgentInputRequestKey++
+                                    }
+                                },
+                                onAddFileToAgent = { file ->
+                                    if ((!attachments.isFull || attachments.contains(file)) && toAgentAttachment(workDir, file) != null) {
+                                        attachments = attachments.addAll(listOf(file))
+                                        if (excludedActiveFilePath == file.path) excludedActiveFilePath = null
+                                        setChatPanelExpanded(true)
+                                        focusAgentInputRequestKey++
+                                    }
+                                },
+                                onAddPatchToAgent = { patch ->
+                                    if (attachments.isFull && attachments.items.none { it.key == patch.key }) {
+                                        false
+                                    } else {
+                                        attachments = attachments.addPatch(patch)
+                                        setChatPanelExpanded(true)
+                                        focusAgentInputRequestKey++
+                                        true
+                                    }
+                                },
+                                canAddPatchToAgent = { relativePath ->
+                                    val patchKey = AgentAttachment.patch(relativePath, "").key
+                                    !attachments.isFull || attachments.items.any { it.key == patchKey }
+                                },
+                                canAddFileToAgent = !attachments.isFull ||
+                                    tabs.activePath?.let { attachments.contains(File(it)) } == true,
+                                onOpenTerminal = onOpenTerminal,
+                                onRunInTerminal = onRunInTerminal,
+                                searchCommand = editorSearchCommand,
+                                onSearchCommandHandled = { id ->
+                                    if (editorSearchCommand?.id == id) editorSearchCommand = null
+                                },
+                                onFindAvailabilityChange = onEditorFindAvailabilityChange,
+                                navigationCommand = editorNavigationCommand,
+                                onNavigationCommandHandled = { id ->
+                                    if (editorNavigationCommand?.id == id) editorNavigationCommand = null
+                                },
+                                onNavigate = ::onEditorNavigate,
+                                onPreviewDefinition = navigationController::previewDefinition,
+                            )
+                            navigationController.chooser?.let { chooser ->
+                                definitionChooserPopup(
+                                    chooser = chooser,
+                                    root = navigationController.root,
+                                    onSelect = { location ->
+                                        navigationController.dismissChooser()
+                                        openLocation(location)
+                                    },
+                                    onDismiss = navigationController::dismissChooser,
+                                )
+                            }
+                        }
+                        agentRunPanel(
+                            isExpanded = isChatPanelExpanded,
+                            panelWidth = visibleChatWidth,
+                            skills = skills,
+                            skillsLoaded = areSkillsLoaded,
+                            workspace = currentWorkspace,
+                            viewModel = runViewModel,
+                            preloadRecord = viewModel.pendingHistoryRecord,
+                            onPreloadConsumed = { viewModel.consumePendingHistoryRecord() },
+                            runHistory = viewModel.runHistory,
+                            onSelectHistoryRecord = { record ->
+                                setChatPanelExpanded(true)
+                                viewModel.selectHistoryRecord(record)
+                            },
+                            onDeleteHistoryRecord = { viewModel.deleteHistoryRecord(it) },
+                            onTogglePinHistoryRecord = { viewModel.togglePinHistoryRecord(it) },
+                            newConversationRequestKey = newConversationRequestKey,
+                            onNewConversation = { newConversationRequestKey++ },
+                            attachmentContext = AgentAttachmentContext(
+                                attachments = attachments,
+                                openFilePaths = tabs.recentFirstPaths(),
+                                activeFilePath = tabs.activePath,
+                                isActiveFileSelected = tabs.activePath != null && tabs.activePath != excludedActiveFilePath,
+                                activeSelection = editorCursor?.selection,
+                                focusInputRequestKey = focusAgentInputRequestKey,
+                                onAttachmentsChange = { attachments = it },
+                                onActiveFileToggle = {
+                                    excludedActiveFilePath =
+                                        if (excludedActiveFilePath == tabs.activePath) null else tabs.activePath
+                                },
+                                onResetActiveFileSelection = { excludedActiveFilePath = null },
+                                searchRequestKey = attachmentSearchRequestKey,
+                                onSearchFiles = {
+                                    isTabSwitcherVisible = false
+                                    isQuickFileOpenVisible = false
+                                    attachmentSearchRequestKey++
+                                },
+                                onRequestInputFocus = { focusAgentInputRequestKey++ },
+                            ),
+                            onExpandedChange = ::setChatPanelExpanded,
+                            onPanelWidthChange = { delta ->
+                                chatPanelWidth = (chatPanelWidth.coerceAtMost(maxChatWidth) - delta)
+                                    .coerceIn(MIN_CHAT_PANEL_WIDTH, maxChatWidth)
+                            },
+                            onPanelWidthChangeEnd = {
+                                ApplicationPreferences.setAgentChatPanelWidth(chatPanelWidth.value.toInt())
+                            },
+                            onNavigateToSkillsSettings = onNavigateToSkillsSettings,
+                        )
+                    }
+                }
+                if (isTabSwitcherVisible) {
+                    agentTabSwitcher(
+                        paths = tabSwitcherPaths,
+                        selectedPath = tabSwitcherPaths.getOrNull(tabSwitcherIndex),
+                        workDir = workDir,
+                        onSelect = { path ->
+                            isTabSwitcherVisible = false
+                            selectAgentTab(path)
+                        },
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+                if (isQuickFileOpenVisible) {
+                    agentQuickFileOpenDialog(
+                        workDir = workDir,
+                        recentPaths = tabs.recentFirstPaths(),
+                        onDismiss = { isQuickFileOpenVisible = false },
+                        onOpenFile = { file ->
+                            isQuickFileOpenVisible = false
+                            updateTabs(tabs.open(file))
+                        },
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
             }
         }
     }
@@ -1038,15 +1031,17 @@ private fun agentsPageHeader(
             onSelectWorkspace = onSelectWorkspace,
             modifier = Modifier.weight(1f),
         )
-        quickRunControl(
-            state = quickRunPanelState,
-            onShowQuickRuns = onShowQuickRuns,
-        )
-        var settingsMenuExpanded by remember { mutableStateOf(false) }
+        if (quickRunPanelState != null) {
+            quickRunControl(
+                state = quickRunPanelState,
+                onShowQuickRuns = onShowQuickRuns,
+            )
+        }
+        var isSettingsMenuExpanded by remember { mutableStateOf(false) }
         Box {
             themedTooltip(text = stringResource("settings.title")) {
                 IconButton(
-                    onClick = { settingsMenuExpanded = true },
+                    onClick = { isSettingsMenuExpanded = true },
                     modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand),
                 ) {
                     Icon(
@@ -1057,13 +1052,13 @@ private fun agentsPageHeader(
                 }
             }
             AppComponents.dropdownMenu(
-                expanded = settingsMenuExpanded,
-                onDismissRequest = { settingsMenuExpanded = false },
+                expanded = isSettingsMenuExpanded,
+                onDismissRequest = { isSettingsMenuExpanded = false },
             ) {
                 AppComponents.menuItem(
                     text = { Text(stringResource("agents.view.manage")) },
                     onClick = {
-                        settingsMenuExpanded = false
+                        isSettingsMenuExpanded = false
                         onNavigateToSkillsSettings()
                     },
                     colors = AppColors.menuItemColors(),

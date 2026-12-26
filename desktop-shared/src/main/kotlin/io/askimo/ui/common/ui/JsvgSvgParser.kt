@@ -93,7 +93,7 @@ private class JsvgSvg(
 ) : Svg {
     private val intrinsicSize = document.size()
 
-    override var viewBox: Svg.ViewBox? = document.viewBox()?.let {
+    override var viewBox: Svg.ViewBox? = document.viewBox().let {
         Svg.ViewBox(it.x, it.y, it.x + it.width, it.y + it.height)
     }
 

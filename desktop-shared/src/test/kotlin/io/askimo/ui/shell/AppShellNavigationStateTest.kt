@@ -78,7 +78,7 @@ class AppShellNavigationStateTest {
 
         state.requestAgentOpen(workspacePath = null, newConversation = true)
         val second = assertNotNull(state.agentOpenRequest)
-        assertTrue(second.newConversation)
+        assertTrue(second.isNewConversation)
         assertTrue(state.consumeAgentOpenRequest(second))
     }
 }

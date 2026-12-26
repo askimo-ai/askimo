@@ -41,7 +41,7 @@ class FileWatcherErrorReportingTest {
         val root = createTempDirectory("askimo-watch-error-test")
         val askimoHomeDir = createTempDirectory("askimo-watch-error-home")
         val blockedDirs = (1..5).map { i ->
-            root.resolve("blocked_$i").also { it.createDirectories() }
+            root.resolve("blocked_$i").apply { createDirectories() }
         }
 
         val errors = CopyOnWriteArrayList<Pair<Path, Exception>>()

@@ -152,7 +152,7 @@ internal class GitFileHistory(
             resumeFromCache(WalkRun(key, emit, limit - cached.commits.size, cached.commits.isNotEmpty()), cached)
         } else {
             if (from == null) cache.start(key, start)
-            walkSegments(WalkRun(key, emit, limit, anyCommit = from != null), start)
+            walkSegments(WalkRun(key, emit, limit, hasAnyCommit = from != null), start)
         }
     }
 
@@ -162,7 +162,7 @@ internal class GitFileHistory(
         if (cached.commits.isNotEmpty()) run.emit(WalkItem.Batch(cached.commits, cached.cursor))
         when {
             cached.cursor == null -> run.end(VcsHistoryEnd.COMPLETE, shallow = isShallow(run.key.repoRoot))
-            run.full -> run.end(VcsHistoryEnd.LIMIT, cached.cursor)
+            run.isFull -> run.end(VcsHistoryEnd.LIMIT, cached.cursor)
             else -> walkSegments(run, cached.cursor)
         }
     }
@@ -183,10 +183,10 @@ internal class GitFileHistory(
             val previousPath = previousPathAt(segment, boundary)
             val next = previousPath?.let { VcsHistoryCursor(segment.repoRoot, segment.headOid, renamedIn = boundary.id, it, skip = 0, hops = segment.hops + 1) }
             run.deliver(boundary.toCommit(segment.path, previousPath), next)
-            if (next != null && run.full) return run.end(VcsHistoryEnd.LIMIT, next)
+            if (next != null && run.isFull) return run.end(VcsHistoryEnd.LIMIT, next)
             cursor = next
         }
-        if (run.anyCommit) run.end(VcsHistoryEnd.COMPLETE, shallow = isShallow(start.repoRoot)) else run.end(VcsHistoryEnd.NOT_TRACKED)
+        if (run.hasAnyCommit) run.end(VcsHistoryEnd.COMPLETE, shallow = isShallow(start.repoRoot)) else run.end(VcsHistoryEnd.NOT_TRACKED)
     }
 
     /**
@@ -219,7 +219,7 @@ internal class GitFileHistory(
                 true
             } else {
                 run.deliver(previous.toCommit(segment.path), segment.copy(skip = previousNext))
-                !run.full
+                !run.isFull
             }
         }
         log.debug(
@@ -235,10 +235,10 @@ internal class GitFileHistory(
     }
 
     /** One [walk] call: what it delivered, where the list continues, and how many commits it may still send. */
-    private inner class WalkRun(val key: HistoryCacheKey, val emit: (WalkItem) -> Unit, val remaining: Int, var anyCommit: Boolean) {
+    private inner class WalkRun(val key: HistoryCacheKey, val emit: (WalkItem) -> Unit, val remaining: Int, var hasAnyCommit: Boolean) {
         lateinit var current: VcsHistoryCursor
         private var delivered = 0
-        val full get() = delivered >= remaining
+        val isFull get() = delivered >= remaining
 
         fun end(reason: VcsHistoryEnd, cursor: VcsHistoryCursor? = null, shallow: Boolean = false) = emit(WalkItem.End(VcsHistoryEvent.End(reason, cursor, shallow)))
 
@@ -252,7 +252,7 @@ internal class GitFileHistory(
             cache.append(key, current, commit, after)
             after?.let { current = it }
             delivered++
-            anyCommit = true
+            hasAnyCommit = true
         }
     }
 
@@ -291,16 +291,24 @@ internal class GitFileHistory(
 
             is GitOutcome.Failure -> when (outcome.failure.kind) {
                 GitFailure.Kind.CANCELLED -> WalkStop(null)
+
                 GitFailure.Kind.TIMEOUT -> WalkStop(VcsHistoryEnd.IDLE_TIMEOUT)
-                else -> WalkStop(VcsHistoryEnd.UNAVAILABLE)
+
+                GitFailure.Kind.GIT_NOT_FOUND,
+                GitFailure.Kind.XCODE_TOOLS,
+                GitFailure.Kind.UNSAFE_REPOSITORY,
+                GitFailure.Kind.EXIT_NONZERO,
+                GitFailure.Kind.START_FAILED,
+                GitFailure.Kind.CRASHED,
+                -> WalkStop(VcsHistoryEnd.UNAVAILABLE)
             }
         }
     }
 
     /** The path [segment]'s file had before [boundary], when [boundary] renamed or copied it; null when it started there. */
     private fun previousPathAt(segment: VcsHistoryCursor, boundary: GitLogEntry): String? {
-        val added = boundary.changes.firstOrNull { it.path == segment.path }?.isAdded == true
-        if (!added || segment.hops >= MAX_HOPS || boundary.parentIds.isEmpty()) return null
+        val wasAdded = boundary.changes.firstOrNull { it.path == segment.path }?.isAdded == true
+        if (!wasAdded || segment.hops >= MAX_HOPS || boundary.parentIds.isEmpty()) return null
         return followedFrom(segment.repoRoot, boundary.id, segment.path)?.also {
             log.debug("[git-history] {} came from {} in {}", segment.path, it, boundary.id.take(SHORT_OID))
         }
@@ -330,8 +338,8 @@ internal class GitFileHistory(
 
     /** See [io.askimo.core.vcs.WorkspaceVcsStatusProvider.commitPatch]. */
     fun commitPatch(repoRoot: Path, commitId: String, parentId: String?, paths: List<String>, limits: GitDiffConfig): VcsCommitPatch {
-        val validParent = parentId?.isObjectId() ?: true
-        if (!commitId.isObjectId() || !validParent || paths.isEmpty()) return VcsCommitPatch.Unavailable
+        val isValidParent = parentId?.isObjectId() != false
+        if (!commitId.isObjectId() || !isValidParent || paths.isEmpty()) return VcsCommitPatch.Unavailable
         val startedAt = System.nanoTime()
         val revisions = if (parentId == null) listOf("--root", commitId) else listOf(parentId, commitId)
         val tail = revisions + "--" + paths.distinct()
@@ -339,11 +347,11 @@ internal class GitFileHistory(
         val result = when (val outcome = runner.readTruncated(repoRoot, patchArgs, commandTimeoutMillis, limits.maxPatchBytes, limits.maxPatchLines)) {
             is GitTruncatedOutcome.Content -> {
                 val patch = String(outcome.bytes, Charsets.UTF_8)
-                if (!outcome.truncated) {
+                if (!outcome.isTruncated) {
                     VcsCommitPatch.Text(patch)
                 } else {
                     val totals = numstat(repoRoot, DIFF_TREE + listOf("--numstat", "-M", "--no-commit-id") + tail)
-                    VcsCommitPatch.Text(patch, truncated = true, added = totals?.first, removed = totals?.second)
+                    VcsCommitPatch.Text(patch, isTruncated = true, added = totals?.first, removed = totals?.second)
                 }
             }
 
@@ -354,7 +362,7 @@ internal class GitFileHistory(
             commitId.take(SHORT_OID),
             paths,
             result.javaClass.simpleName,
-            if ((result as? VcsCommitPatch.Text)?.truncated == true) " (cut)" else "",
+            if ((result as? VcsCommitPatch.Text)?.isTruncated == true) " (cut)" else "",
             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt),
         )
         return result
@@ -374,14 +382,15 @@ internal class GitFileHistory(
     }
 
     private fun resolveHead(repoRoot: Path): String? = (runner.output(repoRoot, listOf("rev-parse", "--verify", "-q", "HEAD^{commit}"), commandTimeoutMillis, failureExpected = true) as? GitOutcome.Success)
-        ?.output
-        ?.trim()
-        ?.takeIf { it.isObjectId() }
+        ?.run {
+            output
+                .trim()
+                .takeIf { it.isObjectId() }
+        }
 
     private fun isShallow(repoRoot: Path): Boolean = shallowRepos.getOrPut(repoRoot) {
         (runner.output(repoRoot, listOf("rev-parse", "--is-shallow-repository"), commandTimeoutMillis, failureExpected = true) as? GitOutcome.Success)
-            ?.output
-            ?.trim() == "true"
+            ?.run { output.trim() } == "true"
     }
 
     fun clear() {
@@ -436,7 +445,7 @@ internal class GitFileHistory(
 
     private data class ExclusionKey(val repoRoot: Path, val headOid: String, val renamedIn: String, val path: String)
 
-    private class ExclusionCache(private val capacity: Int) {
+    private class ExclusionCache(capacity: Int) {
         private val entries = object : LinkedHashMap<ExclusionKey, Set<String>>(capacity, LOAD_FACTOR, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ExclusionKey, Set<String>>?) = size > capacity
         }
@@ -462,7 +471,7 @@ internal class GitFileHistory(
      * Commits found so far per file and pinned `HEAD`, so reopening the History view shows them at once. Filled
      * commit by commit, so a stopped or cancelled stream keeps what it found. A new `HEAD` is a new key.
      */
-    private class HistoryCache(private val capacity: Int) {
+    private class HistoryCache(capacity: Int) {
         private val entries = object : LinkedHashMap<HistoryCacheKey, HistoryCacheEntry>(capacity, LOAD_FACTOR, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<HistoryCacheKey, HistoryCacheEntry>?) = size > capacity
         }
@@ -503,8 +512,8 @@ internal class GitFileHistory(
         fun String.isObjectId(): Boolean = OBJECT_ID.matches(this)
 
         private fun VcsHistoryCursor.isValid(): Boolean {
-            val validRename = if (hops == 0) renamedIn == null else renamedIn?.isObjectId() == true
-            return headOid.isObjectId() && validRename && path.isNotEmpty() && skip >= 0 && hops in 0..MAX_HOPS
+            val isValidRename = if (hops == 0) renamedIn == null else renamedIn?.isObjectId() == true
+            return headOid.isObjectId() && isValidRename && path.isNotEmpty() && skip >= 0 && hops in 0..MAX_HOPS
         }
     }
 }

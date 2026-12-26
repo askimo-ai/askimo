@@ -219,7 +219,7 @@ class GitWorkspaceHistoryTest {
             assertTrue("+from side" in mergePatch.patch, mergePatch.patch)
 
             val cut = assertIs<VcsCommitPatch.Text>(provider.commitPatch(repo, big, merge, listOf("p.txt"), GitDiffConfig(maxPatchLines = 10)))
-            assertTrue(cut.truncated)
+            assertTrue(cut.isTruncated)
             assertEquals(10, cut.patch.lines().dropLast(1).size)
             assertTrue(cut.patch.endsWith("\n"))
             assertEquals(100, cut.added)

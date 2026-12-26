@@ -21,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.nio.file.Files
 
@@ -42,10 +43,12 @@ object WhisperModelDownloadManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
-     * @param tier Tier currently downloading (or that failed last).
-     * @param downloadedBytes Bytes downloaded so far.
-     * @param totalBytes Server-reported total size, or `-1` if unknown.
-     * @param error Non-null once failed; cleared by [startDownload] or [clearError].
+     * State of the current (or last failed) model download.
+     *
+     * @property tier Tier currently downloading (or that failed last).
+     * @property downloadedBytes Bytes downloaded so far.
+     * @property totalBytes Server-reported total size, or `-1` if unknown.
+     * @property error Non-null once failed; cleared by [startDownload] or [clearError].
      */
     data class DownloadState(
         val tier: WhisperModelCatalog,
@@ -94,14 +97,17 @@ object WhisperModelDownloadManager {
                 EventBus.emit(WhisperModelDownloadFileReadyEvent(tier.name, path.toString()))
                 EventBus.emit(WhisperModelDownloadCompletedEvent(tier.name, tierLabel))
             } catch (e: CancellationException) {
-                // User-initiated cancel (see cancelDownload) — WhisperModelDownloader.download
-                // already deletes the partial file; just clear the tracked state (not an error).
-                _state.value = null
                 throw e
             } catch (e: Exception) {
                 log.warn("Whisper model download failed for {}", tier, e)
                 _state.value = _state.value?.copy(error = e.message ?: "Unknown error")
                 EventBus.emit(WhisperModelDownloadFailedEvent(tier.name, tierLabel, e.message ?: "Unknown error"))
+            } finally {
+                if (!isActive) {
+                    // User-initiated cancel (see cancelDownload) — WhisperModelDownloader.download
+                    // already deletes the partial file; just clear the tracked state (not an error).
+                    _state.value = null
+                }
             }
         }
     }

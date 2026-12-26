@@ -77,16 +77,16 @@ class AgentRunViewModelModeTest {
     fun `autopilot is confirmed once per conversation`() {
         withViewModel(RecordingAgent(AgentMode.entries.toSet())) { viewModel, _ ->
             viewModel.selectMode(AgentMode.AUTOPILOT)
-            assertTrue(viewModel.needsAutopilotConfirmation)
+            assertTrue(viewModel.isAutopilotConfirmationNeeded)
 
             viewModel.confirmAutopilot()
-            assertFalse(viewModel.needsAutopilotConfirmation)
+            assertFalse(viewModel.isAutopilotConfirmationNeeded)
 
             viewModel.startNewConversation()
-            assertTrue(viewModel.needsAutopilotConfirmation)
+            assertTrue(viewModel.isAutopilotConfirmationNeeded)
 
             viewModel.selectMode(AgentMode.AUTOPILOT, confirmed = true)
-            assertFalse(viewModel.needsAutopilotConfirmation)
+            assertFalse(viewModel.isAutopilotConfirmationNeeded)
         }
     }
 
@@ -138,7 +138,7 @@ class AgentRunViewModelModeTest {
                     allAgents = listOf(agent),
                 )
                 try {
-                    waitUntil { viewModel.selectedAgentReady }
+                    waitUntil { viewModel.isSelectedAgentReady }
                     block(viewModel, agent)
                     // Run records are saved after isRunning clears; closing the database first leaks an error.
                     waitUntil { !viewModel.isRunning && database.getAgentRunHistoryRepository().countAll() == agent.runs.size }

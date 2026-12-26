@@ -212,7 +212,7 @@ fun logViewerDialog(
                             )
                             Spacer(modifier = Modifier.height(Spacing.small))
                             Text(
-                                text = errorMessage ?: "",
+                                text = errorMessage.orEmpty(),
                                 style = AppTextStyles.codeStyle(AppTextStyles.caption),
                             )
                         }
@@ -259,28 +259,26 @@ private suspend fun loadLogContent(
     withContext(Dispatchers.IO) {
         try {
             val logFile = LoggingService.getLogFilePath()?.toFile()
-            if (logFile == null) {
-                onError("Log file not found")
-                return@withContext
-            }
+            when {
+                logFile == null -> onError("Log file not found")
 
-            if (!logFile.exists()) {
-                onError("Log file does not exist: ${logFile.absolutePath}")
-                return@withContext
-            }
+                !logFile.exists() -> onError("Log file does not exist: ${logFile.absolutePath}")
 
-            // Read last 10000 lines (approximately 1MB of text)
-            val lines = logFile.readLines()
-            val content = if (lines.size > 10000) {
-                "... (showing last 10,000 lines)\n\n" +
-                    lines.takeLast(10000).joinToString("\n")
-            } else {
-                lines.joinToString("\n")
-            }
+                else -> {
+                    // Read last 10000 lines (approximately 1MB of text)
+                    val lines = logFile.readLines()
+                    val content = if (lines.size > 10000) {
+                        "... (showing last 10,000 lines)\n\n" +
+                            lines.takeLast(10000).joinToString("\n")
+                    } else {
+                        lines.joinToString("\n")
+                    }
 
-            onSuccess(content)
+                    onSuccess(content)
+                }
+            }
         } catch (e: Exception) {
-            onError("Failed to read log file: ${e.message}")
+            onError("Failed to read log file: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 }

@@ -142,7 +142,7 @@ fun StdioConfig.resolve(variables: Map<String, String>): ResolvedStdioConfig {
     return ResolvedStdioConfig(
         command = resolver.resolveList(commandTemplate),
         environment = resolver.resolveMap(envTemplate),
-        workingDirectory = workingDirectory?.let { resolver.resolve(it) }?.takeIf { it.isNotBlank() },
+        workingDirectory = workingDirectory?.let { resolver.resolve(it).takeIf(String::isNotBlank) },
     )
 }
 

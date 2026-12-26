@@ -58,40 +58,42 @@ internal fun definitionChooserPopup(
     var origin by remember { mutableStateOf<Offset?>(null) }
     val fallback = with(LocalDensity.current) { FALLBACK_ANCHOR_OFFSET.roundToPx() }
     Box(modifier = Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow() }) {
-        val areaOrigin = origin ?: return@Box
-        val anchor = chooser.anchorInWindow
-        val position = if (anchor != null) {
-            IntOffset(anchor.x - areaOrigin.x.roundToInt(), anchor.y - areaOrigin.y.roundToInt())
-        } else {
-            IntOffset(fallback, fallback)
-        }
-        Box(modifier = Modifier.offset { position }.size(0.dp)) {
-            AppComponents.dropdownMenu(
-                expanded = true,
-                onDismissRequest = onDismiss,
-                modifier = Modifier.testTag("definition-chooser"),
-            ) {
-                Text(
-                    text = stringResource("agents.usages.chooser.title", chooser.symbol),
-                    style = AppTextStyles.caption,
-                    color = AppColors.tertiaryIconColor(),
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = Spacing.extraSmall),
-                )
-                chooser.candidates.forEach { location ->
-                    val relativePath = if (location.file.startsWith(root)) {
-                        root.relativize(location.file).joinToString("/")
-                    } else {
-                        location.file.toString()
-                    }
-                    AppComponents.menuItem(
-                        text = { definitionCandidate(relativePath, location) },
-                        onClick = { onSelect(location) },
-                        colors = AppColors.menuItemColors(),
-                        modifier = Modifier
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .testTag("definition-candidate:$relativePath:${location.match.line}"),
+        val areaOrigin = origin
+        if (areaOrigin != null) {
+            val anchor = chooser.anchorInWindow
+            val position = if (anchor != null) {
+                IntOffset(anchor.x - areaOrigin.x.roundToInt(), anchor.y - areaOrigin.y.roundToInt())
+            } else {
+                IntOffset(fallback, fallback)
+            }
+            Box(modifier = Modifier.offset { position }.size(0.dp)) {
+                AppComponents.dropdownMenu(
+                    expanded = true,
+                    onDismissRequest = onDismiss,
+                    modifier = Modifier.testTag("definition-chooser"),
+                ) {
+                    Text(
+                        text = stringResource("agents.usages.chooser.title", chooser.symbol),
+                        style = AppTextStyles.caption,
+                        color = AppColors.tertiaryIconColor(),
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = Spacing.extraSmall),
                     )
+                    chooser.candidates.forEach { location ->
+                        val relativePath = if (location.file.startsWith(root)) {
+                            root.relativize(location.file).joinToString("/")
+                        } else {
+                            location.file.toString()
+                        }
+                        AppComponents.menuItem(
+                            text = { definitionCandidate(relativePath, location) },
+                            onClick = { onSelect(location) },
+                            colors = AppColors.menuItemColors(),
+                            modifier = Modifier
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .testTag("definition-candidate:$relativePath:${location.match.line}"),
+                        )
+                    }
                 }
             }
         }

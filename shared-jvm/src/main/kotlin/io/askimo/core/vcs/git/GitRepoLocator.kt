@@ -27,10 +27,10 @@ internal class GitRepoLocator(
     private val toplevelOf: (Path) -> Path?,
 ) {
     private val log = logger<GitRepoLocator>()
-    private val isRepoRootCache = ConcurrentHashMap<Path, Boolean>()
+    private val repoRootCache = ConcurrentHashMap<Path, Boolean>()
 
     @Volatile
-    private var ancestorResolved = false
+    private var isAncestorResolved = false
 
     @Volatile
     private var ancestorRepo: Path? = null
@@ -45,25 +45,26 @@ internal class GitRepoLocator(
         return ancestorRepo()
     }
 
-    fun isRepoRoot(dir: Path): Boolean = isRepoRootCache.getOrPut(dir) {
+    fun isRepoRoot(dir: Path): Boolean = repoRootCache.getOrPut(dir) {
         Files.exists(dir.resolve(GIT_DIR_NAME)).also { if (it) log.debug("[git-status] found repository at {}", dir) }
     }
 
     /** Forgets cached answers, e.g. after `git init` or when the window regains focus. */
     fun invalidate() {
-        log.debug("[git-status] forgetting {} cached repository lookup(s)", isRepoRootCache.size)
-        isRepoRootCache.clear()
-        ancestorResolved = false
+        log.debug("[git-status] forgetting {} cached repository lookup(s)", repoRootCache.size)
+        repoRootCache.clear()
+        isAncestorResolved = false
     }
 
     private fun ancestorRepo(): Path? {
-        if (!ancestorResolved) {
+        if (!isAncestorResolved) {
             synchronized(this) {
-                if (!ancestorResolved) {
-                    ancestorRepo = toplevelOf(workspaceRoot)?.let { toTreeForm(it) }
-                    ancestorResolved = true
-                    if (ancestorRepo != null) {
-                        log.debug("[git-status] workspace {} is inside repository {}", workspaceRoot, ancestorRepo)
+                if (!isAncestorResolved) {
+                    val repo = toplevelOf(workspaceRoot)?.let { toTreeForm(it) }
+                    ancestorRepo = repo
+                    isAncestorResolved = true
+                    if (repo != null) {
+                        log.debug("[git-status] workspace {} is inside repository {}", workspaceRoot, repo)
                     } else {
                         log.debug("[git-status] workspace {} is not inside a git repository; only repositories below it get status", workspaceRoot)
                     }
@@ -96,9 +97,7 @@ internal class GitRepoLocator(
                 dotGit.isRegularFile() -> runCatching {
                     dotGit.readText().lineSequence()
                         .firstOrNull { it.startsWith("gitdir:") }
-                        ?.removePrefix("gitdir:")
-                        ?.trim()
-                        ?.let { repoRoot.resolve(it).normalize() }
+                        ?.let { line -> repoRoot.resolve(line.removePrefix("gitdir:").trim()).normalize() }
                 }.getOrNull()
 
                 else -> null

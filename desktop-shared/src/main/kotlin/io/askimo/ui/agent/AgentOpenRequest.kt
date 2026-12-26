@@ -10,11 +10,11 @@ package io.askimo.ui.agent
  * @property id increases with every request, so a repeated request is delivered again.
  * @property workspacePath folder to switch to first; null keeps the current workspace.
  * @property conversationId conversation to load into the chat panel.
- * @property newConversation start a new conversation instead.
+ * @property isNewConversation start a new conversation instead.
  */
 data class AgentOpenRequest(
     val id: Int,
     val workspacePath: String? = null,
     val conversationId: String? = null,
-    val newConversation: Boolean = false,
+    val isNewConversation: Boolean = false,
 )

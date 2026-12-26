@@ -13,6 +13,7 @@ import java.io.InputStream
 import java.nio.file.Path
 import java.util.Collections
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -24,7 +25,7 @@ import kotlin.concurrent.thread
  *
  * - macOS: `taskpolicy -b git …` (background QoS); Linux: `nice -n 10 git …`; Windows: plain
  *   `git` (the scheduler's concurrency cap is the only throttle there).
- * - [interactive] runners (history, which the user waits for) use `taskpolicy -c utility` on macOS instead:
+ * - [isInteractive] runners (history, which the user waits for) use `taskpolicy -c utility` on macOS instead:
  *   background QoS made `git log` on git/git about 3× slower (5.1 s instead of 1.5 s).
  * - `--no-optional-locks` / `GIT_OPTIONAL_LOCKS=0` keep status from refreshing the index,
  *   so it never competes with the user's own git commands for `index.lock`.
@@ -32,7 +33,7 @@ import kotlin.concurrent.thread
  */
 internal class GitCommandRunner(
     private val timeoutMillis: Long,
-    private val interactive: Boolean = false,
+    private val isInteractive: Boolean = false,
 ) {
     private val log = logger<GitCommandRunner>()
     private val running: MutableSet<Process> = Collections.synchronizedSet(mutableSetOf())
@@ -40,7 +41,7 @@ internal class GitCommandRunner(
     private val isMac = System.getProperty("os.name", "").lowercase().contains("mac")
 
     @Volatile
-    private var killed = false
+    private var wasKilled = false
 
     /** Absolute path to `git`, or null when git is not installed. Resolved once, off the UI thread. */
     val gitExecutable: String? by lazy { ProcessBuilderExt.which("git") }
@@ -50,13 +51,14 @@ internal class GitCommandRunner(
         when {
             os.contains("mac") -> listOf("/usr/sbin/taskpolicy")
                 .filter { File(it).canExecute() }
-                .map { if (interactive) listOf(it, "-c", "utility") else listOf(it, "-b") }
+                .map { if (isInteractive) listOf(it, "-c", "utility") else listOf(it, "-b") }
                 .firstOrNull()
+                .orEmpty()
 
-            os.contains("linux") -> ProcessBuilderExt.which("nice")?.let { listOf(it, "-n", "10") }
+            os.contains("linux") -> ProcessBuilderExt.which("nice")?.let { listOf(it, "-n", "10") }.orEmpty()
 
-            else -> null
-        } ?: emptyList()
+            else -> emptyList()
+        }
     }
 
     /** `git status` for [pathspecs] (relative to [repoRoot]). */
@@ -178,12 +180,12 @@ internal class GitCommandRunner(
 
     /**
      * Reads stdout up to [maxBytes] and [maxLines]. When git prints more, it is stopped and the output is cut after
-     * the last full line that fits ([GitTruncatedOutcome.Content.truncated]). [timeoutMillis] is a total deadline.
+     * the last full line that fits ([GitTruncatedOutcome.Content.isTruncated]). [timeoutMillis] is a total deadline.
      */
     fun readTruncated(dir: Path, args: List<String>, timeoutMillis: Long, maxBytes: Int, maxLines: Int): GitTruncatedOutcome {
         val reader = TruncatingReader(maxBytes, maxLines)
         return when (val result = pump(dir, args, timeoutMillis, idle = false) { buffer, length -> reader.accept(buffer, length) }) {
-            GitStreamResult.Completed, GitStreamResult.Stopped -> GitTruncatedOutcome.Content(reader.bytes(), reader.truncated)
+            GitStreamResult.Completed, GitStreamResult.Stopped -> GitTruncatedOutcome.Content(reader.bytes(), reader.isTruncated)
             GitStreamResult.TimedOut -> GitTruncatedOutcome.Failed(GitFailure(GitFailure.Kind.TIMEOUT, "git did not finish within $timeoutMillis ms"))
             GitStreamResult.Cancelled -> GitTruncatedOutcome.Failed(GitFailure(GitFailure.Kind.CANCELLED, "cancelled"))
             is GitStreamResult.Failed -> GitTruncatedOutcome.Failed(result.failure)
@@ -210,7 +212,7 @@ internal class GitCommandRunner(
             processBuilder(command, dir).apply { environment()["GIT_FLUSH"] = "1" }.start()
         } catch (e: Exception) {
             log.warn("[git-history] git {} could not run in {}: {}", subcommand, dir, e.message)
-            return GitStreamResult.Failed(GitFailure(GitFailure.Kind.START_FAILED, "${e.javaClass.simpleName}: ${e.message}"))
+            return GitStreamResult.Failed(GitFailure(GitFailure.Kind.START_FAILED, e.describe()))
         }
         running += process
         val timedOut = AtomicBoolean(false)
@@ -229,10 +231,10 @@ internal class GitCommandRunner(
             val stderrReader = thread(isDaemon = true, name = "git-history-stderr") {
                 runCatching { process.errorStream.use { stderr.drain(it) } }
             }
-            val stopped = process.inputStream.use { readChunks(it, lastActivity, onChunk) }
+            val wasStopped = process.inputStream.use { readChunks(it, lastActivity, onChunk) }
             when {
-                stopped -> run.stopped(process)
-                killed || callerThread.isInterrupted -> run.cancelled()
+                wasStopped -> run.stopped(process)
+                wasKilled || callerThread.isInterrupted -> run.cancelled()
                 timedOut.get() -> run.timedOut()
                 else -> run.finished(process, stderr, stderrReader)
             }
@@ -306,9 +308,9 @@ internal class GitCommandRunner(
         }
 
         fun crashed(e: Exception): GitStreamResult {
-            if (killed) return GitStreamResult.Cancelled
+            if (wasKilled) return GitStreamResult.Cancelled
             log.warn("[git-history] git {} output could not be read in {}", subcommand, dir, e)
-            return GitStreamResult.Failed(GitFailure(GitFailure.Kind.CRASHED, "${e.javaClass.simpleName}: ${e.message}"))
+            return GitStreamResult.Failed(GitFailure(GitFailure.Kind.CRASHED, e.describe()))
         }
 
         fun finished(process: Process, stderr: BoundedBuffer, stderrReader: Thread): GitStreamResult {
@@ -327,7 +329,7 @@ internal class GitCommandRunner(
 
     /** Kills every running git process; used when the provider closes. */
     fun killAll() {
-        killed = true
+        wasKilled = true
         val processes = synchronized(running) { running.toList() }
         if (processes.isNotEmpty()) log.debug("[git-status] killing {} running git process(es)", processes.size)
         processes.forEach { it.destroyForcibly() }
@@ -405,28 +407,28 @@ internal class GitCommandRunner(
                 val stdout = process.inputStream.use { readBounded(it, maxStdoutBytes) }
                 if (stdout == null) {
                     process.destroyForcibly()
-                    val interrupted = Thread.currentThread().isInterrupted
+                    val wasInterrupted = Thread.currentThread().isInterrupted
                     log.debug(
                         "[git-status] git {} in {} stopped: {}",
                         subcommand,
                         dir,
-                        if (interrupted) "caller cancelled" else "output exceeded $maxStdoutBytes byte(s)",
+                        if (wasInterrupted) "caller cancelled" else "output exceeded $maxStdoutBytes byte(s)",
                     )
-                    return if (interrupted) rawFailed(GitFailure.Kind.CANCELLED, "cancelled") else RawResult.Overflow
+                    return if (wasInterrupted) rawFailed(GitFailure.Kind.CANCELLED, "cancelled") else RawResult.Overflow
                 }
-                val finished = process.waitFor(commandTimeoutMillis, TimeUnit.MILLISECONDS)
+                val hasFinished = process.waitFor(commandTimeoutMillis, TimeUnit.MILLISECONDS)
                 stdinWriter?.join(STDERR_WAIT_MILLIS)
                 stderrReader.join(STDERR_WAIT_MILLIS)
                 val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
                 when {
-                    killed -> {
+                    wasKilled -> {
                         log.debug("[git-status] git {} in {} stopped because the provider closed", subcommand, dir)
                         rawFailed(GitFailure.Kind.CANCELLED, "provider closed")
                     }
 
-                    timedOut.get() || !finished -> {
+                    timedOut.get() || !hasFinished -> {
                         log.warn("[git-status] git {} timed out after {} ms in {} (limit {} ms)", subcommand, elapsedMs, dir, commandTimeoutMillis)
-                        rawFailed(GitFailure.Kind.TIMEOUT, "git $subcommand did not finish within $commandTimeoutMillis ms")
+                        rawFailed(GitFailure.Kind.TIMEOUT, "git ${subcommand ?: "command"} did not finish within $commandTimeoutMillis ms")
                     }
 
                     process.exitValue() == 0 && stdinWriteFailure.get() != null -> {
@@ -457,12 +459,12 @@ internal class GitCommandRunner(
                 if (process.isAlive) process.destroyForcibly()
             }
         } catch (e: Exception) {
-            if (killed) {
+            if (wasKilled) {
                 log.debug("[git-status] git {} in {} interrupted by close: {}", subcommand, dir, e.message)
                 rawFailed(GitFailure.Kind.CANCELLED, "provider closed")
             } else {
                 log.warn("[git-status] git {} could not run in {}: {}", subcommand, dir, e.message)
-                rawFailed(GitFailure.Kind.START_FAILED, "${e.javaClass.simpleName}: ${e.message}")
+                rawFailed(GitFailure.Kind.START_FAILED, e.describe())
             }
         }
     }
@@ -504,12 +506,12 @@ internal class GitCommandRunner(
 
     private fun chunk(pathspecs: List<String>): List<List<String>> {
         val chunks = mutableListOf<List<String>>()
-        var current = mutableListOf<String>()
+        val current = mutableListOf<String>()
         var length = 0
         for (spec in pathspecs) {
             if (current.isNotEmpty() && length + spec.length + 1 > MAX_PATHSPEC_CHARS) {
-                chunks += current
-                current = mutableListOf()
+                chunks += current.toList()
+                current.clear()
                 length = 0
             }
             current += spec
@@ -523,6 +525,9 @@ internal class GitCommandRunner(
         fun failed(kind: GitFailure.Kind, detail: String) = GitOutcome.Failure(GitFailure(kind, detail))
 
         fun rawFailed(kind: GitFailure.Kind, detail: String): RawResult = RawResult.Failed(GitFailure(kind, detail))
+
+        /** `SimpleName: message`, or just the class name when the exception carries no message. */
+        fun Throwable.describe(): String = message?.let { "${javaClass.simpleName}: $it" } ?: javaClass.simpleName
 
         const val READ_BUFFER_BYTES = 8 * 1024
         const val STREAM_BUFFER_BYTES = 64 * 1024
@@ -563,7 +568,7 @@ internal class GitCommandRunner(
 
         fun String.abbreviate(): String = if (length <= MAX_LOGGED_CHARS) this else take(MAX_LOGGED_CHARS) + "… (+${length - MAX_LOGGED_CHARS} chars)"
 
-        val timeoutScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
+        val timeoutScheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
             Thread(runnable, "git-status-timeout").apply { isDaemon = true }
         }
     }
@@ -586,7 +591,7 @@ internal sealed interface GitStreamResult {
 }
 
 internal sealed interface GitTruncatedOutcome {
-    class Content(val bytes: ByteArray, val truncated: Boolean) : GitTruncatedOutcome
+    class Content(val bytes: ByteArray, val isTruncated: Boolean) : GitTruncatedOutcome
 
     data class Failed(val failure: GitFailure) : GitTruncatedOutcome
 }
@@ -600,8 +605,8 @@ internal class RecordSplitter(
 ) {
     private val head = ByteArrayOutputStream()
     private var tail: ByteArrayOutputStream? = null
-    private var overflowed = false
-    private var started = false
+    private var hasOverflowed = false
+    private var hasStarted = false
 
     /** Returns false when [onRecord] asked to stop. */
     fun accept(buffer: ByteArray, length: Int): Boolean {
@@ -610,7 +615,7 @@ internal class RecordSplitter(
             if (buffer[i] != separator) continue
             append(buffer, start, i)
             if (!emit()) return false
-            started = true
+            hasStarted = true
             start = i + 1
         }
         append(buffer, start, length)
@@ -621,14 +626,14 @@ internal class RecordSplitter(
     fun finish(): Boolean = emit()
 
     private fun append(buffer: ByteArray, from: Int, to: Int) {
-        if (!started || from >= to) return
+        if (!hasStarted || from >= to) return
         var offset = from
-        if (!overflowed) {
+        if (!hasOverflowed) {
             val fits = minOf(to - from, maxRecordBytes - head.size())
             head.write(buffer, offset, fits)
             offset += fits
             if (offset == to) return
-            overflowed = true
+            hasOverflowed = true
         }
         var lastField = -1
         for (i in offset until to) if (buffer[i] == fieldSeparator) lastField = i
@@ -640,13 +645,13 @@ internal class RecordSplitter(
     }
 
     private fun emit(): Boolean {
-        if (!started) return true
+        if (!hasStarted) return true
         val bytes = tail?.let { head.toByteArray() + fieldSeparator + it.toByteArray() } ?: head.toByteArray()
-        val truncated = overflowed
+        val isTruncated = hasOverflowed
         head.reset()
         tail = null
-        overflowed = false
-        return bytes.isEmpty() || onRecord(bytes, truncated)
+        hasOverflowed = false
+        return bytes.isEmpty() || onRecord(bytes, isTruncated)
     }
 }
 
@@ -656,7 +661,7 @@ internal class TruncatingReader(private val maxBytes: Int, private val maxLines:
     private var lines = 0
     private var cutAt = 0
 
-    var truncated = false
+    var isTruncated = false
         private set
 
     /** Returns false once the budget is exceeded. */
@@ -664,7 +669,7 @@ internal class TruncatingReader(private val maxBytes: Int, private val maxLines:
         for (i in 0 until length) {
             if (out.size() + (i + 1) > maxBytes || lines >= maxLines) {
                 out.write(buffer, 0, i)
-                truncated = true
+                isTruncated = true
                 return false
             }
             if (buffer[i] == NEWLINE) {
@@ -676,7 +681,7 @@ internal class TruncatingReader(private val maxBytes: Int, private val maxLines:
         return true
     }
 
-    fun bytes(): ByteArray = if (truncated) out.toByteArray().copyOf(cutAt) else out.toByteArray()
+    fun bytes(): ByteArray = if (isTruncated) out.toByteArray().copyOf(cutAt) else out.toByteArray()
 
     private companion object {
         const val NEWLINE = '\n'.code.toByte()

@@ -231,13 +231,13 @@ object AppComponents {
     ) {
         val interactionSource = remember { MutableInteractionSource() }
         val isHovered by interactionSource.collectIsHoveredAsState()
-        val cardIsHovered = onClick != null && isHovered
+        val isCardHovered = onClick != null && isHovered
 
-        val resolvedColors = if (cardIsHovered) AppColors.cardColors(AppColors.Elevation.SELECTED) else colors
+        val resolvedColors = if (isCardHovered) AppColors.cardColors(AppColors.Elevation.SELECTED) else colors
 
         val border = BorderStroke(
             1.dp,
-            if (cardIsHovered) {
+            if (isCardHovered) {
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
             } else {
                 AppColors.codeBlockBorderColor()
@@ -261,7 +261,7 @@ object AppComponents {
             colors = resolvedColors,
             border = border,
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-            content = { content(cardIsHovered) },
+            content = { content(isCardHovered) },
         )
     }
 
@@ -277,9 +277,14 @@ object AppComponents {
      * plain `clickable`) preserves selected-state semantics for accessibility, and the border
      * widens on keyboard focus to replace the suppressed default focus ring.
      *
+     * @param label Text shown in the chip.
+     * @param selected Whether the chip is selected.
+     * @param onClick Called when the chip is clicked.
+     * @param modifier Modifier applied to the chip.
      * @param hue Optional identity color for chips that stand for distinct peers (e.g. catalog
      *            categories). Unselected chips use the hue's soft style and the selected chip its
      *            solid style. Leave `null` for neutral filters such as "All" or "Pinned".
+     * @param shape Shape of the chip and its border.
      */
     @Composable
     fun filterChip(
@@ -401,7 +406,7 @@ object AppComponents {
         singleLine: Boolean = true,
         colors: TextFieldColors = AppColors.outlinedTextFieldColors(),
     ) {
-        var showSecret by remember { mutableStateOf(false) }
+        var isSecretVisible by remember { mutableStateOf(false) }
 
         OutlinedTextField(
             value = value,
@@ -413,16 +418,16 @@ object AppComponents {
             isError = isError,
             enabled = enabled,
             singleLine = singleLine,
-            visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
+            visualTransformation = if (isSecretVisible) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
                 IconButton(
-                    onClick = { showSecret = !showSecret },
+                    onClick = { isSecretVisible = !isSecretVisible },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                 ) {
                     Icon(
-                        imageVector = if (showSecret) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        imageVector = if (isSecretVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                         contentDescription = stringResource(
-                            if (showSecret) "mcp.instance.password.hide" else "mcp.instance.password.show",
+                            if (isSecretVisible) "mcp.instance.password.hide" else "mcp.instance.password.show",
                         ),
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -448,6 +453,7 @@ object AppComponents {
      *
      * @param label       Field label rendered in [AppTextStyles.groupTitle].
      * @param description One-line helper text rendered in [AppTextStyles.caption].
+     * @param modifier    Modifier applied to the field's column.
      * @param required    When `true`, appends " *" to the label.
      * @param hint        Optional composable rendered below [content] (e.g. the currently
      *                    selected option description for a SelectField).
@@ -606,6 +612,19 @@ object AppComponents {
         }
     }
 
+    // Metrics of Material 3's alert dialog layout.
+    private val alertDialogPadding = 24.dp
+    private val alertDialogTitleGap = 16.dp
+    private val alertDialogTextGap = 24.dp
+    private val alertDialogButtonSpacing = 8.dp
+
+    // The 48.dp close button is centered on the first title line, 12.dp from the right edge.
+    private val alertDialogCloseTopPadding = 16.dp
+    private val alertDialogCloseEndPadding = 12.dp
+
+    // Width the title keeps free for the close button, which reaches 36.dp into the content area.
+    private val alertDialogCloseSpace = 40.dp
+
     /**
      * Material 3 alert dialog in the app's popup theme, with a close (✕) button at its top right.
      *
@@ -669,19 +688,6 @@ object AppComponents {
             }
         }
     }
-
-    // Metrics of Material 3's alert dialog layout.
-    private val alertDialogPadding = 24.dp
-    private val alertDialogTitleGap = 16.dp
-    private val alertDialogTextGap = 24.dp
-    private val alertDialogButtonSpacing = 8.dp
-
-    // The 48.dp close button is centered on the first title line, 12.dp from the right edge.
-    private val alertDialogCloseTopPadding = 16.dp
-    private val alertDialogCloseEndPadding = 12.dp
-
-    // Width the title keeps free for the close button, which reaches 36.dp into the content area.
-    private val alertDialogCloseSpace = 40.dp
 
     @Composable
     private fun alertDialogContent(
@@ -887,12 +893,26 @@ object AppComponents {
      * Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())
      * ```
      *
+     * @param onDismissRequest Called when the dialog is dismissed (e.g. back press or click outside).
+     * @param actions Optional action bar content shown below the scrollable area.
+     * @param modifier Modifier applied to the dialog surface.
+     * @param width Width of the dialog.
+     * @param maxHeightFraction Maximum height as a fraction of the window height (clamped to 0.35–1).
+     * @param properties Dialog properties; only the dismiss behaviours are honoured.
+     * @param shape Shape of the dialog surface.
+     * @param containerColor Background color of the dialog surface.
+     * @param tonalElevation Tonal elevation of the dialog surface.
+     * @param contentPadding Padding around the dialog content.
+     * @param sectionSpacing Spacing between the title bar, content children, and action bar.
+     * @param onCloseRequest Action for the title-bar ✕; defaults to [onDismissRequest], or pass
+     *   `null` to hide it.
+     * @param title Optional title shown in the title bar.
      * @param stickyHeader Optional composable rendered between the title bar and the
      *   scrollable content area, outside the scroll viewport — for controls that must stay
      *   visible regardless of scroll position (e.g. a search field above a long model list).
      *   Each child is separated by [sectionSpacing].
-     * @param onCloseRequest Action for the title-bar ✕; defaults to [onDismissRequest], or pass
-     *   `null` to hide it.
+     * @param showSectionDividers Whether to draw dividers above and below the scrollable content.
+     * @param content The scrollable dialog content.
      */
     @Composable
     fun scaffoldDialog(
@@ -1209,8 +1229,10 @@ object AppComponents {
      *
      * Bakes in `strokeWidth = 2.dp` (lighter than M3's 4.dp default) for inline use.
      *
+     * @param modifier Modifier applied to the spinner.
      * @param size  Spinner diameter. 16.dp when inline in a button, 18.dp standalone (default).
      * @param color Override only when a dynamic/semantic color is needed (e.g. a status color).
+     * @param trackColor Optional color of the track behind the arc; the default track is used when null.
      */
     @Composable
     fun loadingSpinner(
@@ -1289,8 +1311,12 @@ object AppComponents {
      *
      * Text that already fits the available width never scrolls.
      *
+     * @param text The text to show on a single line.
      * @param isHovered Drives the scroll: `true` starts/holds it, `false` stops it immediately
      *   and the caller's own truncation (`TextOverflow.Ellipsis`) applies.
+     * @param modifier Modifier applied to the text.
+     * @param style Text style.
+     * @param color Text color; [Color.Unspecified] uses the style's color.
      */
     @Composable
     fun marqueeText(
@@ -1365,7 +1391,7 @@ object AppComponents {
         var lastValidValue by remember { mutableStateOf(value) }
         var textValue by remember { mutableStateOf(LocalizationManager.formatNumber(value)) }
         var isEditing by remember { mutableStateOf(false) }
-        var showSavedIndicator by remember { mutableStateOf(false) }
+        var isSavedIndicatorVisible by remember { mutableStateOf(false) }
 
         LaunchedEffect(value) {
             if (value != lastValidValue) {
@@ -1374,10 +1400,10 @@ object AppComponents {
             }
         }
 
-        LaunchedEffect(showSavedIndicator) {
-            if (showSavedIndicator) {
+        LaunchedEffect(isSavedIndicatorVisible) {
+            if (isSavedIndicatorVisible) {
                 delay(SAVED_INDICATOR_VISIBLE_MS.milliseconds)
-                showSavedIndicator = false
+                isSavedIndicatorVisible = false
             }
         }
 
@@ -1399,7 +1425,7 @@ object AppComponents {
                                 if (validInt != lastValidValue) {
                                     lastValidValue = validInt
                                     onValueChange(validInt)
-                                    showSavedIndicator = true
+                                    isSavedIndicatorVisible = true
                                 }
                             }
                             // Reject non-numeric / below-minimum input by reverting instead of
@@ -1410,7 +1436,7 @@ object AppComponents {
                 textStyle = AppTextStyles.body,
                 singleLine = true,
                 isError = isEditing && (parsedValue == null || parsedValue !in minValue..maxValue),
-                trailingIcon = { savedIndicator(showSavedIndicator) },
+                trailingIcon = { savedIndicator(isSavedIndicatorVisible) },
                 colors = colors,
             )
             Text(text = hint, style = hintStyle)
@@ -1432,7 +1458,7 @@ object AppComponents {
         var lastValidValue by remember { mutableStateOf(value) }
         var textValue by remember { mutableStateOf(LocalizationManager.formatNumber(value)) }
         var isEditing by remember { mutableStateOf(false) }
-        var showSavedIndicator by remember { mutableStateOf(false) }
+        var isSavedIndicatorVisible by remember { mutableStateOf(false) }
 
         LaunchedEffect(value) {
             if (value != lastValidValue) {
@@ -1441,10 +1467,10 @@ object AppComponents {
             }
         }
 
-        LaunchedEffect(showSavedIndicator) {
-            if (showSavedIndicator) {
+        LaunchedEffect(isSavedIndicatorVisible) {
+            if (isSavedIndicatorVisible) {
                 delay(SAVED_INDICATOR_VISIBLE_MS.milliseconds)
-                showSavedIndicator = false
+                isSavedIndicatorVisible = false
             }
         }
 
@@ -1466,7 +1492,7 @@ object AppComponents {
                                 if (validLong != lastValidValue) {
                                     lastValidValue = validLong
                                     onValueChange(validLong)
-                                    showSavedIndicator = true
+                                    isSavedIndicatorVisible = true
                                 }
                             }
                             textValue = LocalizationManager.formatNumber(lastValidValue)
@@ -1475,7 +1501,7 @@ object AppComponents {
                 textStyle = AppTextStyles.body,
                 singleLine = true,
                 isError = isEditing && (parsedValue == null || (minValue != null && parsedValue < minValue)),
-                trailingIcon = { savedIndicator(showSavedIndicator) },
+                trailingIcon = { savedIndicator(isSavedIndicatorVisible) },
                 colors = colors,
             )
             Text(text = hint, style = hintStyle)
@@ -1500,7 +1526,7 @@ object AppComponents {
         var lastValidValue by remember { mutableStateOf(value) }
         var textValue by remember { mutableStateOf(NumberFormatUtil.formatDecimal(value)) }
         var isEditing by remember { mutableStateOf(false) }
-        var showSavedIndicator by remember { mutableStateOf(false) }
+        var isSavedIndicatorVisible by remember { mutableStateOf(false) }
 
         LaunchedEffect(value) {
             if (value != lastValidValue) {
@@ -1509,10 +1535,10 @@ object AppComponents {
             }
         }
 
-        LaunchedEffect(showSavedIndicator) {
-            if (showSavedIndicator) {
+        LaunchedEffect(isSavedIndicatorVisible) {
+            if (isSavedIndicatorVisible) {
                 delay(SAVED_INDICATOR_VISIBLE_MS.milliseconds)
-                showSavedIndicator = false
+                isSavedIndicatorVisible = false
             }
         }
 
@@ -1533,7 +1559,7 @@ object AppComponents {
                                 if (validDouble != lastValidValue) {
                                     lastValidValue = validDouble
                                     onValueChange(validDouble)
-                                    showSavedIndicator = true
+                                    isSavedIndicatorVisible = true
                                 }
                             }
                             textValue = NumberFormatUtil.formatDecimal(lastValidValue)
@@ -1542,7 +1568,7 @@ object AppComponents {
                 textStyle = AppTextStyles.body,
                 singleLine = true,
                 isError = isEditing && textValue.toDoubleOrNull() == null,
-                trailingIcon = { savedIndicator(showSavedIndicator) },
+                trailingIcon = { savedIndicator(isSavedIndicatorVisible) },
                 colors = colors,
             )
             Text(text = hint, style = hintStyle)
@@ -1564,12 +1590,12 @@ object AppComponents {
         colors: TextFieldColors = AppColors.outlinedTextFieldColors(),
     ) {
         var textValue by remember(value) { mutableStateOf(value.joinToString(", ")) }
-        var showSavedIndicator by remember { mutableStateOf(false) }
+        var isSavedIndicatorVisible by remember { mutableStateOf(false) }
 
-        LaunchedEffect(showSavedIndicator) {
-            if (showSavedIndicator) {
+        LaunchedEffect(isSavedIndicatorVisible) {
+            if (isSavedIndicatorVisible) {
                 delay(SAVED_INDICATOR_VISIBLE_MS.milliseconds)
-                showSavedIndicator = false
+                isSavedIndicatorVisible = false
             }
         }
 
@@ -1589,14 +1615,14 @@ object AppComponents {
                                 .toSet()
                             if (parsed != value) {
                                 onValueChange(parsed)
-                                showSavedIndicator = true
+                                isSavedIndicatorVisible = true
                             }
                         }
                     },
                 textStyle = AppTextStyles.body,
                 minLines = 2,
                 maxLines = 5,
-                trailingIcon = { savedIndicator(showSavedIndicator) },
+                trailingIcon = { savedIndicator(isSavedIndicatorVisible) },
                 colors = colors,
             )
             Text(text = hint, style = hintStyle)
@@ -1616,7 +1642,7 @@ object AppComponents {
         labelStyle: TextStyle = AppTextStyles.body,
         hintStyle: TextStyle = AppTextStyles.caption,
     ) {
-        var displayedValue by remember(value) { mutableStateOf(value) }
+        var isDisplayedChecked by remember(value) { mutableStateOf(value) }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1631,10 +1657,10 @@ object AppComponents {
                 Text(text = hint, style = hintStyle)
             }
             Switch(
-                checked = displayedValue,
-                onCheckedChange = {
-                    displayedValue = it
-                    onValueChange(it)
+                checked = isDisplayedChecked,
+                onCheckedChange = { checked ->
+                    isDisplayedChecked = checked
+                    onValueChange(checked)
                 },
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
             )
@@ -1652,7 +1678,7 @@ object AppComponents {
      * localized label without changing the persisted [value].
      */
     @Composable
-    fun <T> settingsDropdownField(
+    fun <T : Any> settingsDropdownField(
         label: String,
         hint: String,
         value: T,
@@ -1662,7 +1688,7 @@ object AppComponents {
         labelStyle: TextStyle = AppTextStyles.fieldLabel,
         hintStyle: TextStyle = AppTextStyles.caption,
     ) {
-        var dropdownExpanded by remember { mutableStateOf(false) }
+        var isDropdownExpanded by remember { mutableStateOf(false) }
 
         var displayedValue by remember(value) { mutableStateOf(value) }
 
@@ -1670,7 +1696,7 @@ object AppComponents {
             Text(text = label, style = labelStyle)
             Box(modifier = Modifier.widthIn(min = 160.dp, max = 240.dp)) {
                 clickableCard(
-                    onClick = { dropdownExpanded = true },
+                    onClick = { isDropdownExpanded = true },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -1694,8 +1720,8 @@ object AppComponents {
                 }
 
                 dropdownMenu(
-                    expanded = dropdownExpanded,
-                    onDismissRequest = { dropdownExpanded = false },
+                    expanded = isDropdownExpanded,
+                    onDismissRequest = { isDropdownExpanded = false },
                 ) {
                     options.forEachIndexed { index, option ->
                         themedDropdownMenuItem(
@@ -1703,7 +1729,7 @@ object AppComponents {
                             onClick = {
                                 displayedValue = option
                                 onValueChange(option)
-                                dropdownExpanded = false
+                                isDropdownExpanded = false
                             },
                             isSelected = option == displayedValue,
                             showDivider = index < options.lastIndex,

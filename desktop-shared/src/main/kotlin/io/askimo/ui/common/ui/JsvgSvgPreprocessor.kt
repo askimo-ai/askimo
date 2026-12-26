@@ -4,6 +4,7 @@
  */
 package io.askimo.ui.common.ui
 
+import io.askimo.core.logging.currentFileLogger
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -12,6 +13,8 @@ import org.jsoup.nodes.TextNode
 import org.jsoup.parser.Parser
 import java.io.ByteArrayInputStream
 import java.util.Locale
+
+private val log = currentFileLogger()
 
 private val IMAGE_WITH_TRANSFORM = Regex("""<(?:[\w.-]+:)?image\b[^>]*\stransform\s*=""")
 private val FOREIGN_OBJECT = Regex("""<(?:[\w.-]+:)?foreignObject\b""", RegexOption.IGNORE_CASE)
@@ -47,7 +50,8 @@ internal fun preprocessSvgForJsvg(svg: ByteArray): ByteArray {
     val text = String(svg, Charsets.UTF_8)
     val hasImageTransforms = IMAGE_WITH_TRANSFORM.containsMatchIn(text)
     val hasForeignObjects = FOREIGN_OBJECT.containsMatchIn(text)
-    val needsViewportViewBox = ROOT_SVG_TAG.find(text)?.value?.let { rootTag ->
+    val isViewportViewBoxNeeded = ROOT_SVG_TAG.find(text)?.let { match ->
+        val rootTag = match.value
         viewportViewBox(
             viewBox = xmlAttribute(rootTag, "viewBox"),
             width = xmlAttribute(rootTag, "width"),
@@ -56,22 +60,23 @@ internal fun preprocessSvgForJsvg(svg: ByteArray): ByteArray {
         )
     } != null
     val hasFontFamilyLists = FONT_FAMILY_LIST.containsMatchIn(text)
-    val needsRewrite = hasImageTransforms || hasForeignObjects || needsViewportViewBox || hasFontFamilyLists
+    val isRewriteNeeded = hasImageTransforms || hasForeignObjects || isViewportViewBoxNeeded || hasFontFamilyLists
     // Custom entities would not survive re-serialization, so leave such documents untouched.
-    if (!needsRewrite || "<!ENTITY" in text) return svg
+    if (!isRewriteNeeded || "<!ENTITY" in text) return svg
 
     return try {
         val document = Jsoup.parse(ByteArrayInputStream(svg), null, "", Parser.xmlParser())
-        val viewBoxChanged = needsViewportViewBox && expandRootViewBoxToViewport(document)
-        val imagesChanged = hasImageTransforms && isolateImageTransforms(document)
-        val textChanged = hasForeignObjects && convertForeignObjectText(document)
+        val hasViewBoxChanged = isViewportViewBoxNeeded && expandRootViewBoxToViewport(document)
+        val areImagesIsolated = hasImageTransforms && isolateImageTransforms(document)
+        val hasTextChanged = hasForeignObjects && convertForeignObjectText(document)
         // Runs last so font lists copied from foreignObject CSS are normalized too.
-        val fontsChanged = normalizeFontFamilyLists(document)
-        if (!viewBoxChanged && !imagesChanged && !textChanged && !fontsChanged) return svg
+        val hasNormalizedFonts = normalizeFontFamilyLists(document)
+        if (!hasViewBoxChanged && !areImagesIsolated && !hasTextChanged && !hasNormalizedFonts) return svg
 
         document.charset(Charsets.UTF_8)
         document.outerHtml().toByteArray(Charsets.UTF_8)
     } catch (e: Exception) {
+        log.debug("SVG preprocessing for JSVG failed; using the original SVG", e)
         svg
     }
 }
@@ -86,11 +91,11 @@ private fun normalizeFontFamilyLists(document: Document): Boolean {
         match.groupValues[1] + match.groupValues[2].trim().replace(FONT_FAMILY_SEPARATOR, ",")
     }
 
-    var changed = false
+    var hasChanged = false
     fun update(original: String, normalized: String, apply: (String) -> Unit) {
         if (normalized != original) {
             apply(normalized)
-            changed = true
+            hasChanged = true
         }
     }
 
@@ -110,7 +115,7 @@ private fun normalizeFontFamilyLists(document: Document): Boolean {
             }
         }
     }
-    return changed
+    return hasChanged
 }
 
 /**
@@ -132,12 +137,12 @@ private fun expandRootViewBoxToViewport(document: Document): Boolean {
 
 /** Returns the viewBox covering the whole viewport, or null when the original viewBox already does. */
 private fun viewportViewBox(viewBox: String?, width: String?, height: String?, preserveAspectRatio: String?): String? {
-    val box = viewBox?.trim()?.split(VIEW_BOX_SEPARATOR)?.mapNotNull { it.toFloatOrNull() } ?: return null
+    val box = viewBox?.run { trim().split(VIEW_BOX_SEPARATOR).mapNotNull { it.toFloatOrNull() } } ?: return null
     if (box.size != 4 || box[2] <= 0f || box[3] <= 0f) return null
     val viewportWidth = width?.let(::parseSvgNumber)?.takeIf { it > 0f } ?: return null
     val viewportHeight = height?.let(::parseSvgNumber)?.takeIf { it > 0f } ?: return null
 
-    val aspect = preserveAspectRatio?.trim()?.split(WHITESPACE)?.filter { it.isNotEmpty() }.orEmpty()
+    val aspect = preserveAspectRatio?.run { trim().split(WHITESPACE).filter { it.isNotEmpty() } }.orEmpty()
     val align = aspect.firstOrNull { it != "defer" } ?: "xMidYMid"
     if (align == "none" || aspect.lastOrNull() == "slice" || align.length != 8) return null
 
@@ -156,7 +161,7 @@ private fun viewportViewBox(viewBox: String?, width: String?, height: String?, p
     return listOf(x, y, visibleWidth, visibleHeight).joinToString(" ", transform = ::formatSvgNumber)
 }
 
-private fun xmlAttribute(tag: String, name: String): String? = Regex("""\s$name\s*=\s*(["'])(.*?)\1""").find(tag)?.groupValues?.get(2)
+private fun xmlAttribute(tag: String, name: String): String? = Regex("""\s$name\s*=\s*(["'])(.*?)\1""").find(tag)?.run { groupValues[2] }
 
 /**
  * JSVG 2.2 applies an `<image>`'s `transform` to the parent's shared render context, so the transform leaks into
@@ -180,20 +185,18 @@ private fun isolateImageTransforms(document: Document): Boolean {
  * Content inside a `<switch>` is skipped because the author already provides an SVG fallback there.
  */
 private fun convertForeignObjectText(document: Document): Boolean {
-    var changed = false
-    document.allElements
-        .filter { localName(it) == "foreignobject" }
-        .forEach { foreignObject ->
-            if (foreignObject.parents().any { localName(it) == "switch" }) return@forEach
-            if (foreignObject.allElements.drop(1).any { localName(it) in UNSUPPORTED_FOREIGN_CONTENT }) return@forEach
-
-            val lines = foreignObjectTextLines(foreignObject)
-            if (lines.isEmpty()) return@forEach
-
+    var hasChanged = false
+    val foreignObjects = document.allElements.filter { localName(it) == "foreignobject" }
+    for (foreignObject in foreignObjects) {
+        val isConvertible = foreignObject.parents().none { localName(it) == "switch" } &&
+            foreignObject.allElements.drop(1).none { localName(it) in UNSUPPORTED_FOREIGN_CONTENT }
+        val lines = if (isConvertible) foreignObjectTextLines(foreignObject) else emptyList()
+        if (lines.isNotEmpty()) {
             foreignObject.replaceWith(createSvgText(foreignObject, lines))
-            changed = true
+            hasChanged = true
         }
-    return changed
+    }
+    return hasChanged
 }
 
 private fun foreignObjectTextLines(foreignObject: Element): List<String> {
@@ -301,7 +304,7 @@ private fun parseCssLength(value: String?, emSize: Float): Float? {
 }
 
 private fun parseLineHeight(value: String?, fontSize: Float): Float {
-    val lineHeight = value?.trim()?.lowercase(Locale.ROOT)
+    val lineHeight = value?.run { trim().lowercase(Locale.ROOT) }
     if (lineHeight.isNullOrEmpty() || lineHeight == "normal") return fontSize * NORMAL_LINE_HEIGHT
     lineHeight.toFloatOrNull()?.let { return it * fontSize }
     return parseCssLength(lineHeight, fontSize) ?: (fontSize * NORMAL_LINE_HEIGHT)

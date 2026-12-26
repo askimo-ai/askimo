@@ -110,7 +110,7 @@ class AgentRunViewModelApprovalTest {
                     approvalTimeout = approvalTimeout,
                 )
                 try {
-                    waitUntil { viewModel.selectedAgentReady }
+                    waitUntil { viewModel.isSelectedAgentReady }
                     block(viewModel, agent)
                     // The run record is saved after isRunning clears; closing the database first leaks an error.
                     waitUntil { !viewModel.isRunning && database.getAgentRunHistoryRepository().countAll() == 1 }

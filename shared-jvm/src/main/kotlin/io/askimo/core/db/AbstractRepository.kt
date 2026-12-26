@@ -6,7 +6,11 @@ package io.askimo.core.db
 
 import io.askimo.core.db.sqldelight.generated.AskimoDatabase
 
-abstract class AbstractRepository(
+/**
+ * Base class for SQLDelight-backed repositories, exposing the shared [db].
+ * Only meant to be extended, hence the protected constructor.
+ */
+open class AbstractRepository protected constructor(
     private val databaseManager: DatabaseManager = DatabaseManager.getInstance(),
 ) {
     protected val db: AskimoDatabase get() = databaseManager.db

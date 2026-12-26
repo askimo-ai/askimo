@@ -65,10 +65,10 @@ object ExceptionHandler {
         fallbackMessage: String,
     ): String {
         val mapped = ExceptionMapper.map(throwable)
-        val logPrefix = contextId?.let { "[$it] " } ?: ""
+        val logPrefix = contextId?.let { "[$it] " }.orEmpty()
 
         return if (mapped is SystemException) {
-            log.error("${logPrefix}System error: ${mapped.message}", throwable)
+            log.error("${logPrefix}System error: ${mapped.message ?: mapped.javaClass.simpleName}", throwable)
             fallbackMessage
         } else {
             render(mapped, contextId)
@@ -111,11 +111,11 @@ object ExceptionHandler {
         val result = renderOnly(askimoException)
 
         // Log appropriately
-        val logPrefix = contextId?.let { "[$it] " } ?: ""
+        val logPrefix = contextId?.let { "[$it] " }.orEmpty()
         if (askimoException.isUserError()) {
-            log.warn("${logPrefix}User error: ${askimoException.message}")
+            log.warn("${logPrefix}User error: ${askimoException.message ?: askimoException.javaClass.simpleName}")
         } else {
-            log.error("${logPrefix}System error: ${askimoException.message}", askimoException)
+            log.error("${logPrefix}System error: ${askimoException.message ?: askimoException.javaClass.simpleName}", askimoException)
         }
 
         return result

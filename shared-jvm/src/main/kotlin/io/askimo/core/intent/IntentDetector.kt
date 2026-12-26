@@ -24,9 +24,10 @@ interface IntentDetector {
 }
 
 /**
- * Base implementation of IntentDetector providing common detection logic.
+ * Keyword/pattern-based implementation of IntentDetector providing common detection logic.
+ * Usable as-is, or subclassed to customize [detectDirectKeywords]/[detectContextualPatterns].
  */
-abstract class BaseIntentDetector(
+open class BaseIntentDetector(
     override val category: ToolCategory,
     protected val directKeywords: List<String>,
     protected val contextualPatterns: List<String>,

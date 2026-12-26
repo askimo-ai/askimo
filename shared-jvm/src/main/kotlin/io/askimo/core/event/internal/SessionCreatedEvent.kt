@@ -22,5 +22,5 @@ data class SessionCreatedEvent(
 ) : Event {
     override val type = EventType.INTERNAL
 
-    override fun getDetails() = "Session $sessionId created${projectId?.let { " in project $it" } ?: ""}"
+    override fun getDetails() = "Session $sessionId created${projectId?.let { " in project $it" }.orEmpty()}"
 }

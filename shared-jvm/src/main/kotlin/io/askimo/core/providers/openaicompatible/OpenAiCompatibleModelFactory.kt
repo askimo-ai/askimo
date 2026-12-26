@@ -89,7 +89,6 @@ class OpenAiCompatibleModelFactory : OpenAiCompatibleChatModelFactory<OpenAiComp
             ProviderModelUtils.fetchModels(
                 apiKey = resolveApiKey(settings),
                 url = "${baseUrl.trimEnd('/')}/models",
-                providerName = getProvider(),
                 httpVersion = settings.httpVersion.toJdkVersion(),
             )
         }
@@ -120,8 +119,8 @@ class OpenAiCompatibleModelFactory : OpenAiCompatibleChatModelFactory<OpenAiComp
             ?.let { name -> OpenAiCompatibleTemplate.entries.find { it.name == name } }
         // For templates that don't require an API key (Ollama, LM Studio, etc.) we can
         // fetch models without one. For unknown / cloud templates an API key is required.
-        val apiKeyNeeded = template?.apiKeyRequired ?: false
-        return !apiKeyNeeded || settings.apiKey.isNotBlank()
+        val isApiKeyNeeded = template?.isApiKeyRequired == true
+        return !isApiKeyNeeded || settings.apiKey.isNotBlank()
     }
 
     override fun probeThinkingSupport(settings: OpenAiCompatibleSettings): Boolean {

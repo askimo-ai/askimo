@@ -63,7 +63,7 @@ class ToastQueueTest {
             agentName = "Copilot",
             operation = AgentFailureOperation.SLASH_DISCOVERY,
             errorMessage = "Authentication required",
-            authenticationRequired = true,
+            isAuthenticationRequired = true,
             configurationHint = "Run copilot login",
             configurationCommand = "copilot login",
         )
@@ -78,7 +78,7 @@ class ToastQueueTest {
         assertEquals("event.agent.open.terminal", action.label.key)
         val runCodeEvent = assertIs<RunCodeEvent>(action.event)
         assertEquals("copilot login", runCodeEvent.code)
-        assertEquals(false, runCodeEvent.couldExecute)
+        assertEquals(false, runCodeEvent.canExecute)
     }
 
     @Test
@@ -88,7 +88,7 @@ class ToastQueueTest {
             agentName = "Agent",
             operation = AgentFailureOperation.RUN,
             errorMessage = "Run failed",
-            authenticationRequired = false,
+            isAuthenticationRequired = false,
         )
 
         assertEquals(EventSeverity.ERROR, event.severity)

@@ -22,7 +22,9 @@ import kotlin.time.Instant
  * - Project associations changed
  * - Any other scenario requiring session list refresh
  *
- * @param reason Optional description of why the refresh is needed (for debugging)
+ * @property reason Optional description of why the refresh is needed (for debugging)
+ * @property timestamp When the event occurred.
+ * @property source Event source/category for filtering.
  */
 data class SessionsRefreshEvent(
     val reason: String? = null,

@@ -59,6 +59,7 @@ import io.askimo.core.providers.llama.LlamaServerDownloader
 import io.askimo.core.providers.llama.LlamaServerProcessManager
 import io.askimo.core.providers.openaicompatible.OpenAiCompatibleSettings
 import io.askimo.core.providers.openaicompatible.OpenAiCompatibleTemplate
+import io.askimo.core.util.suspendRunCatching
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppTextStyles
@@ -126,8 +127,8 @@ private fun localLlmEngineStatusPill() {
             LlamaServerDownloader.refreshBinaryStatus(platform)
         }
     }
-    val binaryDownloaded by LlamaServerDownloader.binaryEnabled.collectAsState()
-    if (!binaryDownloaded) return
+    val isBinaryDownloaded by LlamaServerDownloader.binaryEnabled.collectAsState()
+    if (!isBinaryDownloaded) return
 
     val scope = rememberCoroutineScope()
     val proxyStatus by LlamaServerProcessManager.proxyStatus.collectAsState()
@@ -136,16 +137,16 @@ private fun localLlmEngineStatusPill() {
     // Color indicates engine state; the icon indicates the available action.
     val activePort = llmStatus.port ?: proxyStatus.port ?: 0
     val statusColor = when {
-        !proxyStatus.running -> MaterialTheme.colorScheme.error
-        !llmStatus.running -> AppColors.warningColor()
+        !proxyStatus.isRunning -> MaterialTheme.colorScheme.error
+        !llmStatus.isRunning -> AppColors.warningColor()
         else -> MaterialTheme.colorScheme.primary
     }
     val tooltip = when {
-        !proxyStatus.running -> stringResource("footer.local_llm.stopped")
-        !llmStatus.running -> stringResource("footer.local_llm.idle", activePort)
+        !proxyStatus.isRunning -> stringResource("footer.local_llm.stopped")
+        !llmStatus.isRunning -> stringResource("footer.local_llm.idle", activePort)
         else -> stringResource("footer.local_llm.ready", activePort)
     }
-    val actionIcon = if (proxyStatus.running) Icons.Default.Stop else Icons.Default.PlayArrow
+    val actionIcon = if (proxyStatus.isRunning) Icons.Default.Stop else Icons.Default.PlayArrow
 
     themedTooltip(text = tooltip) {
         Row(
@@ -155,8 +156,8 @@ private fun localLlmEngineStatusPill() {
                 .pointerHoverIcon(PointerIcon.Hand)
                 .clickable {
                     scope.launch {
-                        runCatching {
-                            if (proxyStatus.running) {
+                        suspendRunCatching {
+                            if (proxyStatus.isRunning) {
                                 LlamaServerProcessManager.stopProxy()
                             } else {
                                 LlamaServerProcessManager.startProxy()
@@ -218,9 +219,9 @@ private fun aiConfigInfo(
             LlamaServerDownloader.refreshBinaryStatus(localLlmPlatform)
         }
     }
-    val localLlmBinaryInstalled by LlamaServerDownloader.binaryEnabled.collectAsState()
+    val isLocalLlmBinaryInstalled by LlamaServerDownloader.binaryEnabled.collectAsState()
 
-    val noProvider = configInfo.provider == ModelProvider.UNKNOWN
+    val hasNoProvider = configInfo.provider == ModelProvider.UNKNOWN
     val providerIdentity = remember(configInfo.instanceId, configInfo.provider) {
         appContext.getActiveInstance()?.let(::providerBadgeIdentity)
             ?: providerBadgeIdentity(configInfo.provider)
@@ -231,7 +232,7 @@ private fun aiConfigInfo(
 
     // When no provider is configured, show a prominent "Add Provider" CTA so
     // users have an obvious entry point directly in the footer.
-    if (noProvider) {
+    if (hasNoProvider) {
         themedTooltip(text = stringResource("provider.setup.required.title")) {
             Card(
                 modifier = Modifier
@@ -265,7 +266,7 @@ private fun aiConfigInfo(
     }
 
     val panelState = remember(appContext) { ProviderModelPanelState(scope, appContext, providerInstanceService) }
-    var panelExpanded by remember { mutableStateOf(false) }
+    var isPanelExpanded by remember { mutableStateOf(false) }
 
     // Measure the trigger card width so the panel can be centred beneath it.
     var triggerWidthPx by remember { mutableIntStateOf(0) }
@@ -281,9 +282,9 @@ private fun aiConfigInfo(
             Card(
                 modifier = Modifier
                     .clickableCard {
-                        if (!panelExpanded) {
+                        if (!isPanelExpanded) {
                             panelState.init()
-                            panelExpanded = true
+                            isPanelExpanded = true
                         }
                     }
                     .widthIn(min = 120.dp, max = 320.dp),
@@ -303,11 +304,11 @@ private fun aiConfigInfo(
                             modifier = Modifier.size(14.dp),
                             tint = providerIconTint,
                         )
-                        if (isLocalLlm && localLlmBinaryInstalled) {
+                        if (isLocalLlm && isLocalLlmBinaryInstalled) {
                             Box(modifier = Modifier.align(Alignment.BottomEnd)) {
                                 localLlmStatusBadge(
-                                    proxyRunning = proxyStatus.running,
-                                    modelLoaded = llmStatus.running,
+                                    proxyRunning = proxyStatus.isRunning,
+                                    modelLoaded = llmStatus.isRunning,
                                     port = llmStatus.port ?: proxyStatus.port,
                                     onClick = { scope.launch { runCatching { LlamaServerProcessManager.startProxy() } } },
                                 )
@@ -337,7 +338,7 @@ private fun aiConfigInfo(
                         )
                     }
                     Icon(
-                        imageVector = if (panelExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        imageVector = if (isPanelExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = null,
                         modifier = Modifier.size(14.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -352,17 +353,17 @@ private fun aiConfigInfo(
         val menuOffsetX = -(MODEL_PANEL_WIDTH / 2 - triggerWidthDp / 2)
 
         providerModelPanel(
-            expanded = panelExpanded,
+            expanded = isPanelExpanded,
             state = panelState,
             currentInstanceId = configInfo.instanceId,
             currentModel = configInfo.model,
             menuOffset = DpOffset(x = menuOffsetX, y = 0.dp),
             onDismiss = {
-                panelExpanded = false
+                isPanelExpanded = false
                 panelState.reset()
             },
             onAddProvider = {
-                panelExpanded = false
+                isPanelExpanded = false
                 panelState.reset()
                 onAddProvider()
             },

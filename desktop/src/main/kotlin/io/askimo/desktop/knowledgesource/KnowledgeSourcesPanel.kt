@@ -76,8 +76,13 @@ import kotlin.time.Duration.Companion.milliseconds
  *
  * @param key Stable identity (e.g. project or collection id) used to reset the
  *   expanded/collapsed state via `remember` when switching between containers.
+ * @param knowledgeSources The knowledge sources to list; the panel starts expanded when empty.
+ * @param indexProgress Indexing progress shown in the header and progress indicator.
+ * @param modifier Modifier applied to the panel card.
  * @param embeddingModelConfigured False suppresses the progress indicator entirely,
  *   since indexing can never start without an embedding model.
+ * @param onShowAddDialog If provided, the header shows an "Add" button that calls it.
+ * @param renderItem Renders one knowledge source row.
  */
 @Composable
 fun knowledgeSourcesPanel(
@@ -349,8 +354,16 @@ private fun knowledgeSourcesPanelHeader(
  *
  * @param key Stable identity (e.g. project or collection id) used to reset the
  *   expanded/collapsed state via `remember` when switching between containers.
+ * @param knowledgeSources The knowledge sources to show; the panel starts expanded when empty.
+ * @param indexProgress Indexing progress shown in the header and progress indicator.
+ * @param indexedPaths Normalized path keys of indexed files, used for the per-file indexed status icons.
+ * @param modifier Modifier applied to the panel card.
  * @param embeddingModelConfigured False suppresses the progress indicator entirely,
  *   since indexing can never start without an embedding model.
+ * @param onShowAddDialog If provided, the header shows an "Add" button that calls it.
+ * @param onRemove Called when the user removes a knowledge source.
+ * @param onWatchToggle Called when toggling "watch for changes" on a top-level folder;
+ *   `null` to disable the toggle UI.
  */
 @Composable
 fun knowledgeSourcesTreePanel(
@@ -507,9 +520,7 @@ fun knowledgeSourcesIndexProgressIndicator(
                     LaunchedEffect(backendElapsedMs) {
                         if (!seenFirstBackendUpdate.value) {
                             seenFirstBackendUpdate.value = true
-                            return@LaunchedEffect
-                        }
-                        if (backendElapsedMs >= baseElapsed.value) {
+                        } else if (backendElapsedMs >= baseElapsed.value) {
                             baseElapsed.value = backendElapsedMs
                             baseWallClock.value = System.currentTimeMillis()
                             liveElapsedMs = backendElapsedMs
@@ -562,7 +573,7 @@ fun knowledgeSourcesIndexProgressIndicator(
             }
         }
 
-        else -> Unit // READY, WATCHING — no indicator needed
+        IndexStatus.READY, IndexStatus.WATCHING -> Unit // no indicator needed
     }
 }
 
@@ -574,9 +585,9 @@ fun knowledgeSourcesIndexProgressIndicator(
 fun skippedFilesWarning(skippedFileNames: List<String>) {
     if (skippedFileNames.isEmpty()) return
 
-    var expanded by remember { mutableStateOf(false) }
+    var isExpanded by remember { mutableStateOf(false) }
     val rotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
+        targetValue = if (isExpanded) 180f else 0f,
         label = "skipped_rotation",
     )
 
@@ -589,7 +600,7 @@ fun skippedFilesWarning(skippedFileNames: List<String>) {
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(
-                    onClick = { expanded = !expanded },
+                    onClick = { isExpanded = !isExpanded },
                     indication = null,
                     interactionSource = remember { MutableInteractionSource() },
                 )
@@ -619,7 +630,7 @@ fun skippedFilesWarning(skippedFileNames: List<String>) {
         }
 
         AnimatedVisibility(
-            visible = expanded,
+            visible = isExpanded,
             enter = expandVertically(),
             exit = shrinkVertically(),
         ) {

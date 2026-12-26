@@ -18,8 +18,8 @@ data class WorkspaceSearchRequest(
     val root: Path,
     val query: String,
     val mode: SearchMode = SearchMode.LITERAL,
-    val caseSensitive: Boolean = false,
-    val wholeWord: Boolean = false,
+    val isCaseSensitive: Boolean = false,
+    val isWholeWord: Boolean = false,
     val includeGlobs: List<String> = emptyList(),
     val excludeGlobs: List<String> = emptyList(),
     val scope: Path? = null,
@@ -78,27 +78,27 @@ data class SearchMatch(
 sealed interface WorkspaceSearchEvent {
     data class Started(val backend: SearchBackend, val fallbackReason: String? = null) : WorkspaceSearchEvent
 
-    /** All matches of one file, in line order. [fromOpenBuffer] marks results from an editor's text. */
+    /** All matches of one file, in line order. [isFromOpenBuffer] marks results from an editor's text. */
     data class FileMatches(
         val file: Path,
         val matches: List<SearchMatch>,
-        val fromOpenBuffer: Boolean = false,
+        val isFromOpenBuffer: Boolean = false,
     ) : WorkspaceSearchEvent
 
     data class Progress(val filesScanned: Long) : WorkspaceSearchEvent
 
     /**
-     * [truncated] is true when a cap was hit or a file was skipped by the regex time budget
-     * ([regexTimeouts] counts those files). [openBuffersSkipped] is true when the query is not a
+     * [isTruncated] is true when a cap was hit or a file was skipped by the regex time budget
+     * ([regexTimeouts] counts those files). [areOpenBuffersSkipped] is true when the query is not a
      * valid Java regex, so open editors were not searched and their on-disk contents were used.
      */
     data class Completed(
         val filesScanned: Long,
         val matchCount: Int,
-        val truncated: Boolean,
+        val isTruncated: Boolean,
         val warnings: List<String> = emptyList(),
         val regexTimeouts: Int = 0,
-        val openBuffersSkipped: Boolean = false,
+        val areOpenBuffersSkipped: Boolean = false,
     ) : WorkspaceSearchEvent
 
     data class Failed(

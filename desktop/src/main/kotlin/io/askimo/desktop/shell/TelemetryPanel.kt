@@ -22,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,7 +47,6 @@ import io.askimo.core.context.AppContext
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.telemetry.LlmInstanceStats
 import io.askimo.ui.common.i18n.stringResource
-import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
@@ -131,75 +129,9 @@ internal fun telemetryPanel(maxHeight: Dp) {
                         style = AppTextStyles.bodySecondary,
                         modifier = Modifier.padding(vertical = Spacing.small),
                     )
-                    return@Column
+                } else {
+                    llmStatsSection(stats)
                 }
-
-                // ── LLM section ───────────────────────────────────────────
-                Text(
-                    text = stringResource("telemetry.tab.llm"),
-                    style = AppTextStyles.fieldLabel,
-                    fontWeight = FontWeight.SemiBold,
-                )
-
-                var sortColumn by remember { mutableStateOf(LlmSortColumn.INSTANCE) }
-                var sortAscending by remember { mutableStateOf(true) }
-
-                fun toggleSort(column: LlmSortColumn) {
-                    if (sortColumn == column) {
-                        sortAscending = !sortAscending
-                    } else {
-                        sortColumn = column
-                        sortAscending = true
-                    }
-                }
-
-                llmTableHeader(
-                    sortColumn = sortColumn,
-                    sortAscending = sortAscending,
-                    onSort = ::toggleSort,
-                )
-
-                HorizontalDivider()
-
-                var totalCalls = 0
-                var totalTokens = 0L
-                var totalErrors = 0
-
-                val rows = stats.map { stat ->
-                    val instance = stat.instanceKey
-                        .split(":", limit = 2).getOrElse(0) { stat.instanceKey }
-                        .replaceFirstChar { if (it.isLowerCase()) it.titlecase(getDefault()) else it.toString() }
-                    LlmRow(instance, stat.model, stat.calls, stat.tokens, stat.avgDurationMs, stat.errors)
-                }
-
-                val sorted = when (sortColumn) {
-                    LlmSortColumn.INSTANCE -> rows.sortedBy { it.instance }
-                    LlmSortColumn.MODEL -> rows.sortedBy { it.model }
-                    LlmSortColumn.CALLS -> rows.sortedBy { it.calls }
-                    LlmSortColumn.TOKENS -> rows.sortedBy { it.tokens }
-                    LlmSortColumn.AVG_DURATION -> rows.sortedBy { it.avgDurationMs }
-                    LlmSortColumn.ERRORS -> rows.sortedBy { it.errors }
-                }.let { if (sortAscending) it else it.reversed() }
-
-                sorted.forEach { row ->
-                    totalCalls += row.calls
-                    totalTokens += row.tokens
-                    totalErrors += row.errors
-                    llmTableDataRow(row)
-                }
-
-                HorizontalDivider()
-
-                llmTableRow(
-                    instance = stringResource("telemetry.llm.col.total"),
-                    model = "",
-                    calls = LocalizationManager.formatNumber(totalCalls),
-                    tokens = LocalizationManager.formatNumber(totalTokens),
-                    avgDuration = "",
-                    errors = if (totalErrors > 0) LocalizationManager.formatNumber(totalErrors) else "—",
-                    isHeader = true,
-                    errorsIsError = totalErrors > 0,
-                )
             }
 
             VerticalScrollbar(
@@ -214,6 +146,76 @@ internal fun telemetryPanel(maxHeight: Dp) {
     }
 }
 
+@Composable
+private fun llmStatsSection(stats: List<LlmInstanceStats>) {
+    // ── LLM section ───────────────────────────────────────────
+    Text(
+        text = stringResource("telemetry.tab.llm"),
+        style = AppTextStyles.fieldLabel,
+        fontWeight = FontWeight.SemiBold,
+    )
+
+    var sortColumn by remember { mutableStateOf(LlmSortColumn.INSTANCE) }
+    var isSortAscending by remember { mutableStateOf(true) }
+
+    fun toggleSort(column: LlmSortColumn) {
+        if (sortColumn == column) {
+            isSortAscending = !isSortAscending
+        } else {
+            sortColumn = column
+            isSortAscending = true
+        }
+    }
+
+    llmTableHeader(
+        sortColumn = sortColumn,
+        sortAscending = isSortAscending,
+        onSort = ::toggleSort,
+    )
+
+    HorizontalDivider()
+
+    var totalCalls = 0
+    var totalTokens = 0L
+    var totalErrors = 0
+
+    val rows = stats.map { stat ->
+        val instance = stat.instanceKey
+            .split(":", limit = 2).getOrElse(0) { stat.instanceKey }
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase(getDefault()) else it.toString() }
+        LlmRow(instance, stat.model, stat.calls, stat.tokens, stat.avgDurationMs, stat.errors)
+    }
+
+    val sorted = when (sortColumn) {
+        LlmSortColumn.INSTANCE -> rows.sortedBy { it.instance }
+        LlmSortColumn.MODEL -> rows.sortedBy { it.model }
+        LlmSortColumn.CALLS -> rows.sortedBy { it.calls }
+        LlmSortColumn.TOKENS -> rows.sortedBy { it.tokens }
+        LlmSortColumn.AVG_DURATION -> rows.sortedBy { it.avgDurationMs }
+        LlmSortColumn.ERRORS -> rows.sortedBy { it.errors }
+    }.let { if (isSortAscending) it else it.reversed() }
+
+    sorted.forEach { row ->
+        totalCalls += row.calls
+        totalTokens += row.tokens
+        totalErrors += row.errors
+        llmTableDataRow(row)
+    }
+
+    HorizontalDivider()
+
+    llmTableRow(
+        instance = stringResource("telemetry.llm.col.total"),
+        model = "",
+        calls = LocalizationManager.formatNumber(totalCalls),
+        tokens = LocalizationManager.formatNumber(totalTokens),
+        avgDuration = "",
+        errors = if (totalErrors > 0) LocalizationManager.formatNumber(totalErrors) else "—",
+        isHeader = true,
+        errorsIsError = totalErrors > 0,
+    )
+}
+
 private enum class LlmSortColumn { INSTANCE, MODEL, CALLS, TOKENS, AVG_DURATION, ERRORS }
 
 private data class LlmRow(
@@ -226,12 +228,12 @@ private data class LlmRow(
 )
 
 // Column weights — single source of truth so header and data rows always align
-private val COL_PROVIDER = 1.4f
-private val COL_MODEL = 1.8f
-private val COL_CALLS = 0.8f
-private val COL_TOKENS = 1.1f
-private val COL_DURATION = 1.1f
-private val COL_ERRORS = 0.7f
+private const val COL_PROVIDER = 1.4f
+private const val COL_MODEL = 1.8f
+private const val COL_CALLS = 0.8f
+private const val COL_TOKENS = 1.1f
+private const val COL_DURATION = 1.1f
+private const val COL_ERRORS = 0.7f
 
 @Composable
 private fun llmTableHeader(
@@ -348,72 +350,5 @@ private fun llmTableRow(
             modifier = Modifier.weight(COL_ERRORS),
             maxLines = 1,
         )
-    }
-}
-
-@Composable
-private fun telemetryStat(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(Spacing.micro),
-    ) {
-        Text(
-            text = value,
-            style = AppTextStyles.body,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = label,
-            style = AppTextStyles.hint,
-        )
-    }
-}
-
-@Composable
-private fun telemetryMetricCard(
-    label: String,
-    value: String,
-    subtitle: String,
-    modifier: Modifier = Modifier,
-    valueTooltip: String? = null,
-) {
-    Card(
-        modifier = modifier,
-        colors = AppColors.cardColors(AppColors.Elevation.SELECTED),
-    ) {
-        Column(
-            modifier = Modifier.padding(Spacing.small),
-            verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-        ) {
-            if (valueTooltip != null) {
-                themedTooltip(text = valueTooltip) {
-                    Text(
-                        text = value,
-                        style = AppTextStyles.sectionTitle,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            } else {
-                Text(
-                    text = value,
-                    style = AppTextStyles.sectionTitle,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Text(
-                text = label,
-                style = AppTextStyles.hint,
-            )
-            Text(
-                text = subtitle,
-                style = AppTextStyles.hint,
-                color = AppColors.secondaryIconColor(),
-            )
-        }
     }
 }

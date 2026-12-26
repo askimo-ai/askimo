@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
  */
 class StdioMcpConnector(
     private val config: StdioMcpTransportConfig,
-) : McpConnector() {
+) : McpConnector {
 
     private val log = logger<StdioMcpConnector>()
 
@@ -53,6 +53,10 @@ class StdioMcpConnector(
      * it's killed and [ProbeResult.Ok] is returned.
      */
     override suspend fun probeStartup(): ProbeResult = withContext(Dispatchers.IO) {
+        probeStartupBlocking()
+    }
+
+    private fun probeStartupBlocking(): ProbeResult {
         val command = resolveFullCommand()
         val process = try {
             ProcessBuilderExt(command).apply {
@@ -62,8 +66,8 @@ class StdioMcpConnector(
                 }
             }.start()
         } catch (e: Exception) {
-            return@withContext ProbeResult.Failed(
-                "Failed to launch '${command.joinToString(" ") { redactErrorText(it) }}': ${e.message}",
+            return ProbeResult.Failed(
+                "Failed to launch '${command.joinToString(" ") { redactErrorText(it) }}': ${e.message ?: e.javaClass.simpleName}",
             )
         }
 
@@ -82,19 +86,19 @@ class StdioMcpConnector(
             start()
         }
 
-        val exitedInTime = process.waitFor(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        if (!exitedInTime) {
+        val hasExitedInTime = process.waitFor(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        if (!hasExitedInTime) {
             destroyProcessTree(process)
             stdoutThread.join(500)
             stderrThread.join(500)
-            return@withContext ProbeResult.Ok
+            return ProbeResult.Ok
         }
 
         stdoutThread.join(500)
         stderrThread.join(500)
 
         val exitCode = process.exitValue()
-        if (exitCode != 0) {
+        return if (exitCode != 0) {
             val detail = stderr.toString().ifBlank { stdout.toString() }.trim().takeLast(2000)
             ProbeResult.Failed(
                 "'${config.name}' exited with code $exitCode before completing the MCP handshake." +
@@ -137,7 +141,7 @@ class StdioMcpConnector(
     private fun buildEnv(): Map<String, String> {
         val env = System.getenv().toMutableMap()
         config.env.forEach { (k, v) -> env[k] = v }
-        env["PATH"] = ProcessBuilderExt.enrichedPath(env["PATH"] ?: "")
+        env["PATH"] = ProcessBuilderExt.enrichedPath(env["PATH"].orEmpty())
         return env
     }
 

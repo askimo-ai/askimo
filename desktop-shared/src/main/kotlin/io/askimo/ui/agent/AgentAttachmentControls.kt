@@ -85,36 +85,36 @@ internal fun agentAttachButton(
     enabled: Boolean,
 ) {
     val attachments = context.attachments
-    var expanded by remember { mutableStateOf(false) }
-    var searchMode by remember { mutableStateOf(false) }
+    var isExpanded by remember { mutableStateOf(false) }
+    var isSearchMode by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var files by remember(attachments.workDir) { mutableStateOf<List<File>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
-    var scanFailed by remember { mutableStateOf(false) }
+    var hasScanFailed by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<QuickOpenFileResult>>(emptyList()) }
     var selectedIndex by remember { mutableIntStateOf(0) }
-    var searchFocusRequested by remember { mutableStateOf(false) }
+    var isSearchFocusRequested by remember { mutableStateOf(false) }
     var observedSearchRequestKey by remember { mutableIntStateOf(context.searchRequestKey) }
     val focusRequester = remember { FocusRequester() }
     val attachedPaths = context.selectedAbsolutePaths
     val workDirPath = remember(attachments.workDir) { attachments.workDir.toPath().toAbsolutePath().normalize() }
 
-    LaunchedEffect(expanded, searchMode, workDirPath) {
-        if (expanded && searchMode) {
+    LaunchedEffect(isExpanded, isSearchMode, workDirPath) {
+        if (isExpanded && isSearchMode) {
             isLoading = true
-            scanFailed = false
+            hasScanFailed = false
             try {
                 files = withContext(Dispatchers.IO) { indexWorkspaceFiles(attachments.workDir) }
             } catch (_: IOException) {
-                scanFailed = true
+                hasScanFailed = true
             } finally {
                 isLoading = false
             }
         }
     }
 
-    LaunchedEffect(expanded, searchMode, files, query, context.openFilePaths, workDirPath, isLoading, scanFailed) {
-        if (expanded && searchMode && !isLoading && !scanFailed) {
+    LaunchedEffect(isExpanded, isSearchMode, files, query, context.openFilePaths, workDirPath, isLoading, hasScanFailed) {
+        if (isExpanded && isSearchMode && !isLoading && !hasScanFailed) {
             results = withContext(Dispatchers.Default) {
                 rankWorkspaceFiles(attachments.workDir, files, query, context.openFilePaths)
                     .take(MAX_ATTACH_SEARCH_RESULTS)
@@ -127,26 +127,26 @@ internal fun agentAttachButton(
             context.searchRequestKey != observedSearchRequestKey
         observedSearchRequestKey = context.searchRequestKey
         if (shouldOpenSearch) {
-            expanded = true
-            searchMode = true
+            isExpanded = true
+            isSearchMode = true
             query = ""
-            searchFocusRequested = true
+            isSearchFocusRequested = true
         }
     }
 
-    LaunchedEffect(expanded, searchMode, searchFocusRequested) {
-        if (expanded && searchMode && searchFocusRequested) {
+    LaunchedEffect(isExpanded, isSearchMode, isSearchFocusRequested) {
+        if (isExpanded && isSearchMode && isSearchFocusRequested) {
             withFrameNanos { }
             focusRequester.requestFocus()
-            searchFocusRequested = false
+            isSearchFocusRequested = false
         }
     }
 
     LaunchedEffect(query, results) { selectedIndex = 0 }
 
     fun closeMenu() {
-        expanded = false
-        searchMode = false
+        isExpanded = false
+        isSearchMode = false
         query = ""
     }
 
@@ -162,9 +162,9 @@ internal fun agentAttachButton(
         ) {
             IconButton(
                 onClick = {
-                    searchMode = false
+                    isSearchMode = false
                     query = ""
-                    expanded = true
+                    isExpanded = true
                 },
                 enabled = enabled,
                 modifier = Modifier
@@ -180,7 +180,7 @@ internal fun agentAttachButton(
             }
         }
 
-        if (expanded) {
+        if (isExpanded) {
             val gapPx = with(LocalDensity.current) { Spacing.extraSmall.roundToPx() }
             AppComponents.anchoredPopup(
                 positionProvider = remember(gapPx) { AboveAnchorPopupPositionProvider(gapPx) },
@@ -192,7 +192,7 @@ internal fun agentAttachButton(
                         .heightIn(max = 440.dp)
                         .verticalScroll(rememberScrollState()),
                 ) {
-                    if (searchMode) {
+                    if (isSearchMode) {
                         OutlinedTextField(
                             value = query,
                             onValueChange = { query = it },
@@ -201,7 +201,7 @@ internal fun agentAttachButton(
                             trailingIcon = {
                                 IconButton(
                                     onClick = {
-                                        searchMode = false
+                                        isSearchMode = false
                                         query = ""
                                     },
                                 ) {
@@ -218,40 +218,43 @@ internal fun agentAttachButton(
                                 .padding(Spacing.small)
                                 .focusRequester(focusRequester)
                                 .onKeyEvent { event ->
-                                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                                    when (event.key) {
-                                        Key.DirectionDown -> {
-                                            if (results.isNotEmpty()) {
-                                                selectedIndex = (selectedIndex + 1).coerceAtMost(results.lastIndex)
+                                    if (event.type != KeyEventType.KeyDown) {
+                                        false
+                                    } else {
+                                        when (event.key) {
+                                            Key.DirectionDown -> {
+                                                if (results.isNotEmpty()) {
+                                                    selectedIndex = (selectedIndex + 1).coerceAtMost(results.lastIndex)
+                                                }
+                                                true
                                             }
-                                            true
-                                        }
 
-                                        Key.DirectionUp -> {
-                                            if (results.isNotEmpty()) {
-                                                selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
+                                            Key.DirectionUp -> {
+                                                if (results.isNotEmpty()) {
+                                                    selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
+                                                }
+                                                true
                                             }
-                                            true
-                                        }
 
-                                        Key.Enter -> {
-                                            results.getOrNull(selectedIndex)
-                                                ?.takeIf { it.file.path in attachedPaths || !attachments.isFull }
-                                                ?.let { pickFile(it.file) }
-                                            true
-                                        }
-
-                                        Key.Escape -> {
-                                            if (query.isNotEmpty()) {
-                                                query = ""
-                                            } else {
-                                                closeMenu()
-                                                context.onRequestInputFocus()
+                                            Key.Enter -> {
+                                                results.getOrNull(selectedIndex)
+                                                    ?.takeIf { it.file.path in attachedPaths || !attachments.isFull }
+                                                    ?.let { pickFile(it.file) }
+                                                true
                                             }
-                                            true
-                                        }
 
-                                        else -> false
+                                            Key.Escape -> {
+                                                if (query.isNotEmpty()) {
+                                                    query = ""
+                                                } else {
+                                                    closeMenu()
+                                                    context.onRequestInputFocus()
+                                                }
+                                                true
+                                            }
+
+                                            else -> false
+                                        }
                                     }
                                 },
                         )
@@ -260,13 +263,13 @@ internal fun agentAttachButton(
                         when {
                             isLoading -> attachSearchMessage(stringResource("agents.quick.open.scanning"))
 
-                            scanFailed -> attachSearchMessage(stringResource("agents.quick.open.error"))
+                            hasScanFailed -> attachSearchMessage(stringResource("agents.quick.open.error"))
 
                             results.isEmpty() -> attachSearchMessage(stringResource("agents.quick.open.noResults"))
 
                             else -> results.forEachIndexed { index, result ->
                                 val file = result.file
-                                val attached = file.path in attachedPaths
+                                val isAttached = file.path in attachedPaths
                                 themedTooltip(text = result.relativePath) {
                                     DropdownMenuItem(
                                         leadingIcon = { fileTypeIcon(fileName = file.name, size = 14.dp) },
@@ -280,7 +283,7 @@ internal fun agentAttachButton(
                                             )
                                         },
                                         trailingIcon = {
-                                            if (attached) {
+                                            if (isAttached) {
                                                 Icon(
                                                     imageVector = Icons.Default.Check,
                                                     contentDescription = null,
@@ -289,7 +292,7 @@ internal fun agentAttachButton(
                                                 )
                                             }
                                         },
-                                        enabled = attached || !attachments.isFull,
+                                        enabled = isAttached || !attachments.isFull,
                                         onClick = { pickFile(file) },
                                         modifier = Modifier
                                             .then(
@@ -317,9 +320,9 @@ internal fun agentAttachButton(
                                 )
                             },
                             onClick = {
-                                searchMode = true
+                                isSearchMode = true
                                 query = ""
-                                searchFocusRequested = true
+                                isSearchFocusRequested = true
                             },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         )
@@ -342,8 +345,8 @@ internal fun agentAttachButton(
 
                         context.openFilePaths.forEach { path ->
                             val file = File(path)
-                            val attached = path in attachedPaths
-                            val insideWorkspace = file.toPath().toAbsolutePath().normalize().startsWith(workDirPath)
+                            val isAttached = path in attachedPaths
+                            val isInsideWorkspace = file.toPath().toAbsolutePath().normalize().startsWith(workDirPath)
                             themedTooltip(text = attachmentPathLabel(workDirPath, file)) {
                                 DropdownMenuItem(
                                     leadingIcon = { fileTypeIcon(fileName = file.name, size = 14.dp) },
@@ -368,7 +371,7 @@ internal fun agentAttachButton(
                                         }
                                     },
                                     trailingIcon = {
-                                        if (attached) {
+                                        if (isAttached) {
                                             Icon(
                                                 imageVector = Icons.Default.Check,
                                                 contentDescription = null,
@@ -377,8 +380,8 @@ internal fun agentAttachButton(
                                             )
                                         }
                                     },
-                                    enabled = insideWorkspace &&
-                                        (attached || path == context.activeFilePath || !attachments.isFull),
+                                    enabled = isInsideWorkspace &&
+                                        (isAttached || path == context.activeFilePath || !attachments.isFull),
                                     onClick = { pickFile(file) },
                                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                                 )

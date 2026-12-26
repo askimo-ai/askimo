@@ -17,13 +17,18 @@ import kotlin.time.Instant
  * This is an internal event that triggers [io.askimo.core.rag.RagIndexer] to index the
  * container's knowledge sources using the provided embedding store and model.
  *
- * @param knowledgeSources Optional list of specific sources to index.
+ * @property containerId ID of the project or resource collection to index.
+ * @property containerType Kind of container identified by [containerId].
+ * @property shouldWatchForChanges Whether to watch the indexed sources for changes after indexing.
+ * @property knowledgeSources Optional list of specific sources to index.
  *   If null, all of the container's sources will be indexed.
+ * @property timestamp When the event occurred.
+ * @property source Event source/category for filtering.
  */
 data class IndexingRequestedEvent(
     val containerId: String,
     val containerType: IndexingContainerType,
-    val watchForChanges: Boolean = true,
+    val shouldWatchForChanges: Boolean = true,
     val knowledgeSources: List<KnowledgeSourceConfig>? = null,
     override val timestamp: Instant = Clock.System.now(),
     override val source: EventSource = EventSource.SYSTEM,

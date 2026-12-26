@@ -37,7 +37,7 @@ class ResponsesApiDelegate : OpenAiApiDelegate {
         listener: TelemetryChatModelListener,
         provider: ModelProvider,
     ): StreamingChatModel {
-        val supportsThinking = ModelCapabilitiesCache.supportsThinking(provider, modelName)
+        val isThinkingSupported = ModelCapabilitiesCache.supportsThinking(provider, modelName)
         return OpenAiResponsesStreamingChatModel.builder()
             .httpClientBuilder(httpClientBuilder)
             .baseUrl(baseUrl)
@@ -45,7 +45,7 @@ class ResponsesApiDelegate : OpenAiApiDelegate {
             .modelName(modelName)
             .apply {
                 val reasoningLevel = ModelCapabilitiesCache.getReasoningLevel(provider, modelName)
-                if (supportsThinking && reasoningLevel.isEnabled) {
+                if (isThinkingSupported && reasoningLevel.isEnabled) {
                     reasoningEffort(reasoningLevel.value)
                     reasoningSummary("auto")
                 }
@@ -77,7 +77,7 @@ class ResponsesApiDelegate : OpenAiApiDelegate {
         listener: TelemetryChatModelListener,
         provider: ModelProvider,
     ): ChatModel {
-        val supportsThinking = ModelCapabilitiesCache.supportsThinking(provider, modelName)
+        val isThinkingSupported = ModelCapabilitiesCache.supportsThinking(provider, modelName)
         return OpenAiResponsesChatModel.builder()
             .httpClientBuilder(httpClientBuilder)
             .baseUrl(baseUrl)
@@ -85,7 +85,7 @@ class ResponsesApiDelegate : OpenAiApiDelegate {
             .modelName(modelName)
             .apply {
                 val reasoningLevel = ModelCapabilitiesCache.getReasoningLevel(provider, modelName)
-                if (supportsThinking && reasoningLevel.isEnabled) {
+                if (isThinkingSupported && reasoningLevel.isEnabled) {
                     reasoningEffort(reasoningLevel.value)
                 }
             }
@@ -120,7 +120,7 @@ class ResponsesApiDelegate : OpenAiApiDelegate {
         log.info("Model '$modelName' supports thinking — thinking enabled")
         true
     } catch (e: Exception) {
-        log.info("Model '$modelName' does not support thinking: ${e.message} — thinking disabled", throwable = e)
+        log.info("Model '$modelName' does not support thinking: ${e.message ?: e.javaClass.simpleName} — thinking disabled", throwable = e)
         false
     }
 }

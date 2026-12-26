@@ -95,8 +95,6 @@ fun composeTopMenuBar(
     onShowKeyboardShortcuts: () -> Unit,
     isSidebarExpanded: Boolean,
     onExit: () -> Unit,
-    onNavigateToChat: (() -> Unit)? = null,
-    onNavigateToAgents: (() -> Unit)? = null,
     mode: AppMode = AppMode.CHAT,
     onFind: () -> Unit = {},
     onReplace: () -> Unit = {},
@@ -231,27 +229,26 @@ fun composeTopMenuBar(
                     ThemePreferences.setThemeMode(ThemeMode.DARK)
                 }
                 menuDivider()
-
                 menuAction("menu.view.discover", shortcut = "Ctrl+D") {
                     expandedMenu = null
                     onNavigateToDiscover()
                 }
-                if (FeatureFlags.plansEnabled && onTogglePlans != null) {
+                if (FeatureFlags.arePlansEnabled && onTogglePlans != null) {
                     menuToggleAction("menu.view.plans", isPlansVisible) {
                         expandedMenu = null
-                        onTogglePlans?.invoke()
+                        onTogglePlans()
                     }
                 }
-                if (FeatureFlags.agentsEnabled && onToggleAgents != null) {
+                if (FeatureFlags.areAgentsEnabled && onToggleAgents != null) {
                     menuToggleAction("menu.view.agents.sidebar", isAgentsVisible) {
                         expandedMenu = null
-                        onToggleAgents?.invoke()
+                        onToggleAgents()
                     }
                 }
-                if (FeatureFlags.projectsEnabled && onToggleProjects != null) {
+                if (FeatureFlags.areProjectsEnabled && onToggleProjects != null) {
                     menuToggleAction("menu.view.projects", isProjectsVisible) {
                         expandedMenu = null
-                        onToggleProjects?.invoke()
+                        onToggleProjects()
                     }
                 }
                 if (onToggleResourceCollections != null) {
@@ -336,7 +333,7 @@ fun composeTopMenuBar(
                     onShowSystemDiagnostics()
                 }
                 val devConfig = AppConfig.developer
-                if (devConfig.enabled && devConfig.active && onClearAccountPreferences != null) {
+                if (devConfig.isEnabled && devConfig.isActive && onClearAccountPreferences != null) {
                     menuAction("menu.dev.clear.account.preferences") {
                         expandedMenu = null
                         onClearAccountPreferences()

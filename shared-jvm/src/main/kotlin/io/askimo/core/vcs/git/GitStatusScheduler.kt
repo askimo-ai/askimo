@@ -98,11 +98,11 @@ internal class GitStatusScheduler(
                 fresh[path] = null
                 everQueried.add(path)
                 outsideRepos.add(path)
-                continue
+            } else if (repo !in inFlight && repo !in paused) {
+                val batch = pending[repo]
+                    ?: if (pending.size < slots) mutableListOf<Path>().also { pending[repo] = it } else null
+                if (batch != null && batch.size < maxPathsPerBatch) batch.add(path)
             }
-            if (repo in inFlight || repo in paused) continue
-            val batch = pending[repo] ?: if (pending.size < slots) mutableListOf<Path>().also { pending[repo] = it } else continue
-            if (batch.size < maxPathsPerBatch) batch.add(path)
         }
         if (outsideRepos.isNotEmpty()) {
             log.debug(
@@ -112,9 +112,9 @@ internal class GitStatusScheduler(
             )
         }
         return pending.map { (repo, paths) ->
-            paths.forEach {
-                fresh[it] = repo
-                everQueried.add(it)
+            paths.forEach { path ->
+                fresh[path] = repo
+                everQueried.add(path)
             }
             inFlight.add(repo)
             Batch(repo, withoutCoveredPaths(paths))
@@ -136,15 +136,15 @@ internal class GitStatusScheduler(
             "[git-status] {} paused after {} failed git status run(s); last error [{}]: {}. {} It resumes on window focus or refresh.",
             batch.repoRoot,
             count,
-            failure?.kind?.id ?: "unknown",
+            failure?.run { kind.id } ?: "unknown",
             failure?.detail ?: "no details",
-            failure?.kind?.hint.orEmpty(),
+            failure?.run { kind.hint }.orEmpty(),
         )
         return true
     }
 
     /** One-line summary of the bookkeeping state, for debug logs. */
-    fun describe(): String = "open=${openFiles.size}, active=$activeFile, visibleFiles=${visibleFiles.size}, " +
+    fun describe(): String = "open=${openFiles.size}, active=${activeFile ?: "none"}, visibleFiles=${visibleFiles.size}, " +
         "visibleFolders=${visibleFolders.size}, fresh=${fresh.size}, inFlight=$inFlight, paused=$paused, failures=$failures"
 
     private fun candidates(): LinkedHashSet<Path> = LinkedHashSet<Path>().apply {

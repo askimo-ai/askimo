@@ -23,13 +23,6 @@ import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.shell.provideFooterContent
 import java.io.File
 
-internal data class AgentEditorCursor(
-    val path: String,
-    val line: Int,
-    val column: Int,
-    val selection: AgentEditorSelection? = null,
-)
-
 @Composable
 internal fun agentFooterContent(
     workspaceRoot: File,
@@ -40,26 +33,37 @@ internal fun agentFooterContent(
 ) {
     provideFooterContent(
         start = {
-            agentWorkspaceBreadcrumb(
-                workspaceRoot = workspaceRoot,
-                activePath = activePath,
-                onOpenFile = onOpenFile,
-                onRevealFile = onRevealFile,
-            )
+            if (activePath != null) {
+                agentWorkspaceBreadcrumb(
+                    workspaceRoot = workspaceRoot,
+                    activePath = activePath,
+                    onOpenFile = onOpenFile,
+                    onRevealFile = onRevealFile,
+                )
+            }
         },
-        end = { agentEditorFooterStatus(activePath, cursor) },
+        end = {
+            if (activePath != null) {
+                agentEditorFooterStatus(activePath, cursor)
+            }
+        },
     )
 }
+
+internal data class AgentEditorCursor(
+    val path: String,
+    val line: Int,
+    val column: Int,
+    val selection: AgentEditorSelection? = null,
+)
 
 internal fun formatAgentElapsedTime(seconds: Int): String = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
 
 @Composable
 private fun agentEditorFooterStatus(
-    activePath: String?,
+    activePath: String,
     cursor: AgentEditorCursor?,
 ) {
-    if (activePath == null) return
-
     val session = remember(activePath) { AgentWorkspaceDocumentSessions.get(activePath) }
     val document by session.state.collectAsState()
     val activeCursor = cursor?.takeIf { it.path == activePath }

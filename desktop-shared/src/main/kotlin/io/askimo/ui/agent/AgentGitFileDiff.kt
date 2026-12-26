@@ -77,76 +77,74 @@ internal fun rememberGitFileDiff(
     val repoHead = snapshot.repos.entries
         .filter { file.startsWith(it.key) }
         .maxByOrNull { it.key.nameCount }
-        ?.value
-        ?.headOid
+        ?.run { value.headOid }
     val shouldLoad = isDirty || status != null
     val loadKey = BaselineLoadKey(shouldLoad, status, repoHead)
     var baselineState by remember(vcs, file) { mutableStateOf<BaselineState?>(null) }
 
     LaunchedEffect(vcs, file, loadKey) {
-        if (!shouldLoad) {
+        if (shouldLoad) {
+            val maxBytes = (AppConfig.editor.maxEditableFileSizeKb.toLong() * 1024L)
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+                .toInt()
+            val baseline = vcs.baselineContent(file, maxBytes)
+            baselineState = BaselineState(loadKey, baseline)
+        } else {
             baselineState = null
-            return@LaunchedEffect
         }
-        val maxBytes = (AppConfig.editor.maxEditableFileSizeKb.toLong() * 1024L)
-            .coerceAtMost(Int.MAX_VALUE.toLong())
-            .toInt()
-        val baseline = vcs.baselineContent(file, maxBytes)
-        baselineState = BaselineState(loadKey, baseline)
     }
 
     var diffState by remember(vcs, file) { mutableStateOf<AgentGitFileDiff>(AgentGitFileDiff.Loading) }
     LaunchedEffect(vcs, file, loadKey, baselineState, text, displayPath) {
+        val baseline = baselineState?.takeIf { it.key == loadKey }?.baseline
         if (!shouldLoad) {
             diffState = AgentGitFileDiff.NoChanges
-            return@LaunchedEffect
-        }
-        val baseline = baselineState?.takeIf { it.key == loadKey }?.baseline
-        if (baseline == null) {
+        } else if (baseline == null) {
             diffState = AgentGitFileDiff.Loading
-            return@LaunchedEffect
+        } else {
+            delay(DIFF_DEBOUNCE_MILLIS)
+            val startedAt = System.nanoTime()
+            diffState = computeGitFileDiff(baseline, text, displayPath)
+            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+            log.debug("[git-diff] diff for {} computed in {} ms", file, elapsedMs)
         }
-
-        delay(DIFF_DEBOUNCE_MILLIS)
-        val startedAt = System.nanoTime()
-        diffState = when (baseline) {
-            is VcsBaseline.Text -> {
-                val limits = AppConfig.gitDiff
-                val result = withContext(Dispatchers.Default) {
-                    LineDiff.computeUnified(
-                        baseline = baseline.content,
-                        current = text,
-                        oldFileName = "a/$displayPath",
-                        newFileName = "b/$displayPath",
-                        maxPatchChars = limits.maxPatchBytes,
-                        maxPatchLines = limits.maxPatchLines,
-                        maxEdits = limits.maxEditSteps,
-                    )
-                }
-                if (result == null) {
-                    AgentGitFileDiff.TooLarge
-                } else if (result.changes.isEmpty()) {
-                    AgentGitFileDiff.NoChanges
-                } else {
-                    AgentGitFileDiff.Ready(baseline.content, text, result)
-                }
-            }
-
-            VcsBaseline.NotTracked -> AgentGitFileDiff.NotTracked(
-                withContext(Dispatchers.Default) { LineDiff.allAdded(text) },
-            )
-
-            VcsBaseline.TooLarge -> AgentGitFileDiff.TooLarge
-
-            VcsBaseline.Binary -> AgentGitFileDiff.Binary
-
-            VcsBaseline.Unavailable -> AgentGitFileDiff.Unavailable
-        }
-        val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
-        log.debug("[git-diff] diff for {} computed in {} ms", file, elapsedMs)
     }
 
     return diffState
+}
+
+private suspend fun computeGitFileDiff(baseline: VcsBaseline, text: String, displayPath: String): AgentGitFileDiff = when (baseline) {
+    is VcsBaseline.Text -> {
+        val limits = AppConfig.gitDiff
+        val result = withContext(Dispatchers.Default) {
+            LineDiff.computeUnified(
+                baseline = baseline.content,
+                current = text,
+                oldFileName = "a/$displayPath",
+                newFileName = "b/$displayPath",
+                maxPatchChars = limits.maxPatchBytes,
+                maxPatchLines = limits.maxPatchLines,
+                maxEdits = limits.maxEditSteps,
+            )
+        }
+        if (result == null) {
+            AgentGitFileDiff.TooLarge
+        } else if (result.changes.isEmpty()) {
+            AgentGitFileDiff.NoChanges
+        } else {
+            AgentGitFileDiff.Ready(baseline.content, text, result)
+        }
+    }
+
+    VcsBaseline.NotTracked -> AgentGitFileDiff.NotTracked(
+        withContext(Dispatchers.Default) { LineDiff.allAdded(text) },
+    )
+
+    VcsBaseline.TooLarge -> AgentGitFileDiff.TooLarge
+
+    VcsBaseline.Binary -> AgentGitFileDiff.Binary
+
+    VcsBaseline.Unavailable -> AgentGitFileDiff.Unavailable
 }
 
 private data class BaselineLoadKey(

@@ -202,26 +202,27 @@ internal class CodeNavigationController(
         // Undispatched, so it joins a hover preview's lookup before the hover ends and cancels it.
         definitionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val result = definitions(request)
-            if (current != definitionGeneration) return@launch
-            isResolvingDefinition = false
-            val symbol = request.symbol.name
-            when (result) {
-                is DefinitionResult.Found -> when {
-                    result.locations.isEmpty() -> startUsages(request, CodeNavigationNotice.NoDeclaration(symbol))
+            if (current == definitionGeneration) {
+                isResolvingDefinition = false
+                val symbol = request.symbol.name
+                when (result) {
+                    is DefinitionResult.Found -> when {
+                        result.locations.isEmpty() -> startUsages(request, CodeNavigationNotice.NoDeclaration(symbol))
 
-                    // On the declaration itself, show where it is used.
-                    result.locations.any { it.isAt(request) } -> startUsages(request, notice = null)
+                        // On the declaration itself, show where it is used.
+                        result.locations.any { it.isAt(request) } -> startUsages(request, notice = null)
 
-                    result.locations.size == 1 -> onOpen(result.locations.single())
+                        result.locations.size == 1 -> onOpen(result.locations.single())
 
-                    else -> chooser = DefinitionChooser(symbol, result.locations, target.anchorInWindow)
+                        else -> chooser = DefinitionChooser(symbol, result.locations, target.anchorInWindow)
+                    }
+
+                    DefinitionResult.None,
+                    is DefinitionResult.Unavailable,
+                    -> startUsages(request, CodeNavigationNotice.NoDeclaration(symbol))
+
+                    is DefinitionResult.Failed -> startUsages(request, CodeNavigationNotice.DefinitionFailed(symbol, result.message))
                 }
-
-                DefinitionResult.None,
-                is DefinitionResult.Unavailable,
-                -> startUsages(request, CodeNavigationNotice.NoDeclaration(symbol))
-
-                is DefinitionResult.Failed -> startUsages(request, CodeNavigationNotice.DefinitionFailed(symbol, result.message))
             }
         }
         return true
@@ -400,15 +401,15 @@ internal class CodeNavigationController(
 
     private suspend fun collectUsages(current: Int, request: NavigationRequest) {
         val found = HashMap<String, Pair<WorkspaceSearchFileResult, Set<String>>>()
-        var dirty = false
+        var isDirty = false
 
         fun flush() {
-            if (current != generation || !dirty) return
+            if (current != generation || !isDirty) return
             val ordered = found.values.sortedWith(resultOrder(request.file.toString()))
             results = ordered.map { it.first }
             declarations = ordered.associate { it.first.path to it.second }
             usageCount = ordered.sumOf { it.first.matches.size }
-            dirty = false
+            isDirty = false
         }
 
         val ticker = scope.launch {
@@ -419,41 +420,42 @@ internal class CodeNavigationController(
         }
         try {
             service.findUsages(request, usageScope).collect { event ->
-                if (current != generation) return@collect
-                when (event) {
-                    is UsageEvent.Started -> isExact = event.isExact
+                if (current == generation) {
+                    when (event) {
+                        is UsageEvent.Started -> isExact = event.isExact
 
-                    is UsageEvent.FileUsages -> {
-                        val file = event.file.toAbsolutePath().normalize()
-                        val result = WorkspaceSearchFileResult(
-                            path = file.toString(),
-                            relativePath = relativePath(file),
-                            matches = event.locations.map { it.match },
-                            fromOpenBuffer = event.fromOpenBuffer,
-                        )
-                        val declarationIds = event.locations
-                            .filter { it.kind == CodeLocationKind.DECLARATION }
-                            .mapTo(HashSet()) { it.match.id }
-                        found[result.path] = result to declarationIds
-                        dirty = true
-                    }
+                        is UsageEvent.FileUsages -> {
+                            val file = event.file.toAbsolutePath().normalize()
+                            val result = WorkspaceSearchFileResult(
+                                path = file.toString(),
+                                relativePath = relativePath(file),
+                                matches = event.locations.map { it.match },
+                                isFromOpenBuffer = event.isFromOpenBuffer,
+                            )
+                            val declarationIds = event.locations
+                                .filter { it.kind == CodeLocationKind.DECLARATION }
+                                .mapTo(HashSet()) { it.match.id }
+                            found[result.path] = result to declarationIds
+                            isDirty = true
+                        }
 
-                    is UsageEvent.Completed -> {
-                        flush()
-                        isTruncated = event.truncated
-                        warnings = event.warnings
-                        status = UsagesStatus.COMPLETED
-                    }
+                        is UsageEvent.Completed -> {
+                            flush()
+                            isTruncated = event.isTruncated
+                            warnings = event.warnings
+                            status = UsagesStatus.COMPLETED
+                        }
 
-                    is UsageEvent.Unavailable -> {
-                        failureMessage = event.reason
-                        status = UsagesStatus.UNAVAILABLE
-                    }
+                        is UsageEvent.Unavailable -> {
+                            failureMessage = event.reason
+                            status = UsagesStatus.UNAVAILABLE
+                        }
 
-                    is UsageEvent.Failed -> {
-                        flush()
-                        failureMessage = event.message
-                        status = UsagesStatus.FAILED
+                        is UsageEvent.Failed -> {
+                            flush()
+                            failureMessage = event.message
+                            status = UsagesStatus.FAILED
+                        }
                     }
                 }
             }

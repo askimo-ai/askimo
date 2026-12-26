@@ -75,11 +75,13 @@ class QuickRunsViewTest {
                     askimoTheme(lightColorScheme(), FontSettings()) {
                         // Room above the rail, as in the panel, so a tooltip never has to cover its own icon.
                         Box(Modifier.padding(top = 100.dp)) {
-                            bottomPanelToolRail(
-                                quickRunPanelState = host.panel,
-                                selectedTool = host.selectedTool,
-                                onSelectTool = { host.selectedTool = it },
-                            )
+                            host.panel?.let { panel ->
+                                bottomPanelToolRail(
+                                    quickRunPanelState = panel,
+                                    selectedTool = host.selectedTool,
+                                    onSelectTool = { host.selectedTool = it },
+                                )
+                            }
                         }
                     }
                 }
@@ -89,7 +91,7 @@ class QuickRunsViewTest {
                 waitForIdle()
                 onNodeWithTag("bottom-panel-tool-terminal").assertExists()
                 onNodeWithTag("bottom-panel-tool-quick-runs").performMouseInput { click() }
-                assertEquals(TerminalPanelTool.QuickRuns, host.selectedTool)
+                assertEquals(TerminalPanelTool.QUICK_RUNS, host.selectedTool)
                 onNodeWithTag("quick-run-running-badge").assertExists()
                 onNodeWithText("1").assertExists()
 
@@ -97,7 +99,7 @@ class QuickRunsViewTest {
                 onNodeWithTag("bottom-panel-tool-terminal").performMouseInput { moveTo(center) }
                 waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Quick Runs").fetchSemanticsNodes().isEmpty() }
                 onNodeWithTag("bottom-panel-tool-terminal").performMouseInput { click() }
-                assertEquals(TerminalPanelTool.Terminal, host.selectedTool)
+                assertEquals(TerminalPanelTool.TERMINAL, host.selectedTool)
             }
         } finally {
             closeHarness(harness)
@@ -115,7 +117,7 @@ class QuickRunsViewTest {
                     askimoTheme(lightColorScheme(), FontSettings()) {
                         bottomPanelToolRail(
                             quickRunPanelState = harness.panel,
-                            selectedTool = TerminalPanelTool.Terminal,
+                            selectedTool = TerminalPanelTool.TERMINAL,
                             onSelectTool = {},
                         )
                     }
@@ -311,20 +313,6 @@ class QuickRunsViewTest {
             }
         } finally {
             closeHarness(harness)
-        }
-    }
-
-    @Test
-    fun `header control stays hidden without quick run state`(@TempDir tempDir: Path) = runBlocking {
-        runComposeUiTest {
-            setContent {
-                askimoTheme(lightColorScheme(), FontSettings()) {
-                    quickRunControl(state = null, onShowQuickRuns = {})
-                }
-            }
-
-            onNodeWithTag("quick-run-header-run").assertDoesNotExist()
-            onNodeWithTag("quick-run-header-add").assertDoesNotExist()
         }
     }
 
@@ -565,7 +553,7 @@ class QuickRunsViewTest {
 
     private class RailHost {
         var panel by mutableStateOf<QuickRunPanelState?>(null)
-        var selectedTool by mutableStateOf(TerminalPanelTool.Terminal)
+        var selectedTool by mutableStateOf(TerminalPanelTool.TERMINAL)
     }
 
     private data class Harness(

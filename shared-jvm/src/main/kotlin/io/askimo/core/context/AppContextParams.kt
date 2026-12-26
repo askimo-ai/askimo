@@ -49,7 +49,7 @@ data class AppContextParams(
     @get:JsonIgnore
     @set:JsonIgnore
     var model: String
-        get() = activeInstance?.settings?.defaultModel ?: ""
+        get() = activeInstance?.run { settings.defaultModel }.orEmpty()
         set(value) {
             val instance = activeInstance ?: return
             val updated = instance.copy(settings = instance.settings.updateField(SettingField.DEFAULT_MODEL, value))
@@ -59,7 +59,7 @@ data class AppContextParams(
     /**
      * Gets the last-used model for a specific instance by ID.
      */
-    fun getModelForInstance(instanceId: String): String = providerInstances.firstOrNull { it.id == instanceId }?.settings?.defaultModel ?: ""
+    fun getModelForInstance(instanceId: String): String = providerInstances.firstOrNull { it.id == instanceId }?.run { settings.defaultModel }.orEmpty()
 
     // ── Instance management helpers ──────────────────────────────────────────────────────────
 

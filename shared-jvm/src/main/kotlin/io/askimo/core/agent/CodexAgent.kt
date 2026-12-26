@@ -54,7 +54,7 @@ class CodexAgent : ExternalAgentTemplate() {
     override val kind = AgentKind.CODEX
     override val name = "Codex"
     override val installUrl = "https://github.com/openai/codex"
-    override val requiresApiKey = true
+    override val isApiKeyRequired = true
 
     override val commands: List<AgentCommand> = listOf(
         AgentCommand(
@@ -72,7 +72,7 @@ class CodexAgent : ExternalAgentTemplate() {
     // `false` guarantees `buildAgenticSystemPrompt` always inlines the full skill
     // catalog/content directly into the prompt sent to Codex, so it works regardless of
     // whether the workspace is a git repo or which Codex version is installed.
-    override val supportsNativeSkillDiscovery = false
+    override val isNativeSkillDiscoverySupported = false
 
     override val supportedModes: Set<AgentMode> = setOf(AgentMode.ASK, AgentMode.PLAN, AgentMode.AUTOPILOT)
 
@@ -80,7 +80,7 @@ class CodexAgent : ExternalAgentTemplate() {
      * Materializes [skill] into `<workDir>/.agents/skills/<folder-name>/` — the REPO-scoped
      * `$CWD/.agents/skills` location from Codex's documented skill-discovery spec. Kept as a
      * best-effort extra (harmless, and helps if `workDir` happens to be a git repo where this
-     * scope is confirmed to work) — but per [supportsNativeSkillDiscovery] above, the full
+     * scope is confirmed to work) — but per [isNativeSkillDiscoverySupported] above, the full
      * skill content is *always* also inlined directly into the system prompt, since this
      * folder's discovery is not reliable for non-git workspaces.
      *
@@ -143,8 +143,8 @@ class CodexAgent : ExternalAgentTemplate() {
         options: AgentRunOptions,
     ): List<String> = buildList {
         add(agentPath)
-        val readOnly = options.mode.isReadOnly
-        if (readOnly) {
+        val isReadOnly = options.mode.isReadOnly
+        if (isReadOnly) {
             // Global config overrides — like `-C`, they must precede `exec`.
             add("-c")
             add("sandbox_mode=\"read-only\"")
@@ -161,7 +161,7 @@ class CodexAgent : ExternalAgentTemplate() {
             add("resume")
             add(resumeSessionId)
         }
-        if (!readOnly) add("--dangerously-bypass-approvals-and-sandbox")
+        if (!isReadOnly) add("--dangerously-bypass-approvals-and-sandbox")
         add("--skip-git-repo-check")
         // Emits structured JSONL events on stdout — `thread.started`/`turn.*` lifecycle events
         // plus `item.started`/`item.completed` (wrapping an `agent_message`, `command_execution`,
@@ -248,13 +248,15 @@ class CodexAgent : ExternalAgentTemplate() {
 
             // The item's own `type` field (not the envelope's `type`) discriminates what kind
             // of item this is — see [handleCompletedItem].
-            "item.completed" -> handleCompletedItem(
-                CodexStreamJsonEventParser.item(event.fields),
-                onToken,
-                onToolCall,
-                onThinking,
-                output,
-            )
+            "item.completed" -> CodexStreamJsonEventParser.item(event.fields)?.let { item ->
+                handleCompletedItem(
+                    item,
+                    onToken,
+                    onToolCall,
+                    onThinking,
+                    output,
+                )
+            }
 
             // `item.started` only ever precedes a `command_execution` item with no output yet
             // (`aggregated_output` empty, `exit_code` null) — nothing worth surfacing mid-flight;
@@ -284,13 +286,12 @@ class CodexAgent : ExternalAgentTemplate() {
      *   defensively the same way.
      */
     private fun handleCompletedItem(
-        item: Map<String, Any>?,
+        item: Map<String, Any>,
         onToken: (String) -> Unit,
         onToolCall: (toolName: String, detail: String?) -> Unit,
         onThinking: (String) -> Unit,
         output: StringBuilder,
     ) {
-        if (item == null) return
         when (item["type"] as? String) {
             "agent_message" -> {
                 val text = item["text"] as? String
@@ -311,7 +312,7 @@ class CodexAgent : ExternalAgentTemplate() {
                 // Full, untruncated detail — the live timeline is allowed to be large; only
                 // the persisted copy gets capped (see truncatedForStorage()).
                 val detail = buildString {
-                    append(command ?: "")
+                    append(command.orEmpty())
                     if (exitCode != null) append(" (exit $exitCode)")
                 }
                 onToolCall("exec", detail)

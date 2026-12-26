@@ -156,7 +156,7 @@ fun agentWorkspaceSettingsSection() {
                 }
 
                 editorSettingsGroup(stringResource("settings.editor.git.title")) {
-                    val gitStatusEnabled by WorkspaceVcsStatus.enabled.collectAsState()
+                    val isGitStatusEnabled by WorkspaceVcsStatus.enabled.collectAsState()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
@@ -177,7 +177,7 @@ fun agentWorkspaceSettingsSection() {
                             )
                         }
                         Switch(
-                            checked = gitStatusEnabled,
+                            checked = isGitStatusEnabled,
                             onCheckedChange = WorkspaceVcsStatus::setEnabled,
                         )
                     }

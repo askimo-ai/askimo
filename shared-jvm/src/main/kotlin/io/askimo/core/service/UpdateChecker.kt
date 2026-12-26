@@ -8,6 +8,8 @@ import io.askimo.core.AppConstants.DOMAIN
 import io.askimo.core.VersionInfo
 import io.askimo.core.logging.logger
 import io.askimo.core.util.JsonUtils.json
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import java.net.URI
 import java.net.http.HttpClient
@@ -15,19 +17,26 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 
-@kotlinx.serialization.Serializable
+@Serializable
 data class GitHubRelease(
-    val tag_name: String,
+    @SerialName("tag_name") val tagName: String,
     val name: String,
-    val published_at: String,
-    val html_url: String,
-    val body_html: String?,
+    @SerialName("published_at") val publishedAt: String,
+    @SerialName("html_url") val htmlUrl: String,
+    @SerialName("body_html") val bodyHtml: String?,
 )
 
 /**
  * Information about a software release.
  *
- * @param versionsBehind How many releases the current install lags behind the latest.
+ * @property currentVersion Version of the running install.
+ * @property latestVersion Version of the latest GitHub release, without the `v` prefix.
+ * @property releaseName Display name of the latest release.
+ * @property releaseDate Publication date of the latest release (`yyyy-MM-dd`).
+ * @property downloadUrl Page where the latest release can be downloaded.
+ * @property releaseNotes Release notes of the latest release, as Markdown.
+ * @property isNewVersion Whether the latest release is newer than the current version.
+ * @property versionsBehind How many releases the current install lags behind the latest.
  *        Capped at [UpdateChecker.MAX_VERSIONS_BEHIND_CAP]. 0 means up to date.
  */
 data class UpdateInfo(
@@ -88,7 +97,7 @@ class UpdateChecker(
         if (releases.isEmpty()) return null
 
         val latest = releases.first()
-        val latestVersion = latest.tag_name.removePrefix("v")
+        val latestVersion = latest.tagName.removePrefix("v")
         val currentVersion = VersionInfo.version
 
         log.debug("Current version: $currentVersion, Latest version: $latestVersion")
@@ -99,9 +108,9 @@ class UpdateChecker(
             currentVersion = currentVersion,
             latestVersion = latestVersion,
             releaseName = latest.name,
-            releaseDate = formatReleaseDate(latest.published_at),
+            releaseDate = formatReleaseDate(latest.publishedAt),
             downloadUrl = "https://$DOMAIN/download/",
-            releaseNotes = htmlToMarkdown(latest.body_html.orEmpty()),
+            releaseNotes = htmlToMarkdown(latest.bodyHtml.orEmpty()),
             isNewVersion = isNewVersion,
             versionsBehind = if (isNewVersion) 1 else 0,
         )

@@ -26,7 +26,7 @@ class NetworkException(
     override fun getMessageKey() = "error.network"
 
     override fun getMessageArgs() = mapOf(
-        "endpoint" to (endpoint?.let { " at $it" } ?: ""),
+        "endpoint" to endpoint?.let { " at $it" }.orEmpty(),
     )
 
     // Transient connectivity blip (DNS hiccup, brief drop) — worth a backoff retry.
@@ -44,7 +44,7 @@ class AuthenticationException(
     override fun getMessageKey() = "error.authentication"
 
     override fun getMessageArgs() = mapOf(
-        "provider" to (provider?.let { " for $it" } ?: ""),
+        "provider" to provider?.let { " for $it" }.orEmpty(),
     )
 }
 
@@ -60,8 +60,8 @@ class RateLimitException(
     override fun getMessageKey() = "error.rate_limit"
 
     override fun getMessageArgs() = mapOf(
-        "retryAfter" to (retryAfterSeconds?.toString() ?: ""),
-        "provider" to (provider?.let { " ($it)" } ?: ""),
+        "retryAfter" to retryAfterSeconds?.toString().orEmpty(),
+        "provider" to provider?.let { " ($it)" }.orEmpty(),
     )
 
     // Provider explicitly asked us to slow down — worth a backoff retry.
@@ -81,7 +81,7 @@ class TimeoutException(
 
     override fun getMessageArgs() = mapOf(
         "timeout" to timeoutSeconds.toString(),
-        "provider" to (provider?.let { " ($it)" } ?: ""),
+        "provider" to provider?.let { " ($it)" }.orEmpty(),
     )
 
     // A slow response doesn't mean the next attempt will also time out — worth a backoff retry.
@@ -131,7 +131,7 @@ class ToolExecutionException(
 
     override fun getMessageArgs() = mapOf(
         "toolName" to toolName,
-        "details" to (errorDetails ?: ""),
+        "details" to errorDetails.orEmpty(),
     )
 }
 
@@ -146,7 +146,7 @@ class InsufficientCreditsException(
     override fun getMessageKey() = "error.insufficient_credits"
 
     override fun getMessageArgs() = mapOf(
-        "provider" to (provider?.let { " ($it)" } ?: ""),
+        "provider" to provider?.let { " ($it)" }.orEmpty(),
     )
 }
 
@@ -171,7 +171,8 @@ class ContextLengthException(
  *
  * This is non-retryable: the user must fix the underlying server/model issue first.
  *
- * @param details A short excerpt from the server error message for diagnostic display.
+ * @property details A short excerpt from the server error message for diagnostic display.
+ * @param cause The underlying exception, if any.
  */
 class LocalServerException(
     val details: String = "",
@@ -187,7 +188,8 @@ class LocalServerException(
  * is thrown, the caller must not persist the associated message, to avoid orphaned
  * attachment metadata pointing at a file that was never stored.
  *
- * @param details A short description of the failure (e.g. the missing file path).
+ * @property details A short description of the failure (e.g. the missing file path).
+ * @param cause The underlying exception, if any.
  */
 class AttachmentException(
     val details: String = "",
@@ -202,7 +204,9 @@ class AttachmentException(
  * or 529 Service Overloaded. This is typically transient — the provider's infrastructure is
  * temporarily overwhelmed. The request may succeed after a brief wait and retry.
  *
- * @param details A short excerpt from the server error message for diagnostic display.
+ * @property details A short excerpt from the server error message for diagnostic display.
+ * @property provider Name of the provider that returned the error, if known.
+ * @param cause The underlying exception, if any.
  */
 class RemoteServerException(
     val details: String = "",
@@ -212,7 +216,7 @@ class RemoteServerException(
     override fun getMessageKey() = "error.remote_server"
     override fun getMessageArgs() = mapOf(
         "details" to details,
-        "provider" to (provider?.let { " ($it)" } ?: ""),
+        "provider" to provider?.let { " ($it)" }.orEmpty(),
     )
 
     // Transient infrastructure overload on the provider's side — worth a backoff retry.
@@ -231,7 +235,7 @@ class ModelNotFoundChatException(
     override fun getMessageKey() = "error.model_not_found"
     override fun getMessageArgs() = mapOf(
         "model" to model,
-        "provider" to (provider?.let { " ($it)" } ?: ""),
+        "provider" to provider?.let { " ($it)" }.orEmpty(),
     )
 }
 
@@ -305,7 +309,7 @@ class ProviderNotConfiguredException :
 /**
  * No embedding model has been selected for the active provider instance.
  *
- * @param providerDisplayName The display name of the active provider instance (e.g. "ollama-local").
+ * @property providerDisplayName The display name of the active provider instance (e.g. "ollama-local").
  */
 class EmbeddingModelNotConfiguredException(
     val providerDisplayName: String,

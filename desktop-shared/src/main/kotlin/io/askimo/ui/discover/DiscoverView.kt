@@ -138,14 +138,30 @@ private fun abbreviateTokens(value: Long): String = when {
  * The Discover start page: actions for each kind of work, what to continue, compact stats,
  * a mixed Recent list, Explore cards for features not used yet, and token usage.
  *
- * Agent features appear only when [FeatureFlags.agentsEnabled] is on and [onNewAgentTask] is
- * provided; plan features only when [FeatureFlags.plansEnabled] is on.
+ * Agent features appear only when [FeatureFlags.areAgentsEnabled] is on and [onNewAgentTask] is
+ * provided; plan features only when [FeatureFlags.arePlansEnabled] is on.
  *
+ * @param userProfile the user's profile, used for the greeting; null shows a default name.
  * @param recentSessions chat sessions without a project, newest first.
+ * @param viewModel state of the page; refreshed each time the page is shown.
+ * @param onNewChat starts a new chat.
+ * @param onResumeSession opens the chat session with the given id.
+ * @param onNavigateToSessions opens the chat sessions list.
+ * @param onNavigateToProjects opens the projects list.
+ * @param onNavigateToPlans opens the plans list.
+ * @param onNavigateToSkills opens the agents screen from the agent runs stat.
+ * @param onNavigateToResourceCollections opens the resource collections list; when null, their stat is hidden.
+ * @param showTokenUsageCard whether the token usage card is shown.
+ * @param onToggleTokenUsageCard called when the user shows or hides the token usage card.
+ * @param onOpenSystemDiagnostics opens the system diagnostics from the token usage card.
+ * @param telemetry source of the token usage shown in the built-in token usage card.
+ * @param labelsBySessionId labels of each chat session, shown in the Recent list.
  * @param onNewAgentTask starts a new agent conversation in the given folder (null = current workspace).
  * @param onOpenAgentConversation opens a conversation in its workspace folder.
  * @param onOpenPlan opens a plan's detail view.
  * @param onOpenPlanRun opens a plan's detail view showing that run.
+ * @param modifier modifier applied to the page.
+ * @param tokenUsageContent optional replacement for the built-in token usage card content.
  */
 @Composable
 fun discoverView(
@@ -180,8 +196,8 @@ fun discoverView(
 
     val enabledKinds = buildSet {
         add(DiscoverKind.CHAT)
-        if (FeatureFlags.agentsEnabled && onNewAgentTask != null) add(DiscoverKind.AGENT)
-        if (FeatureFlags.plansEnabled) add(DiscoverKind.PLAN)
+        if (FeatureFlags.areAgentsEnabled && onNewAgentTask != null) add(DiscoverKind.AGENT)
+        if (FeatureFlags.arePlansEnabled) add(DiscoverKind.PLAN)
     }
     val activity = DiscoverActivity(
         chats = recentSessions.take(DiscoverActivity.RECENT_LIMIT).map(DiscoverItem::Chat),
@@ -192,7 +208,7 @@ fun discoverView(
     val openItem: (DiscoverItem) -> Unit = { item ->
         when (item) {
             is DiscoverItem.Chat -> onResumeSession(item.session.id)
-            is DiscoverItem.AgentConversation -> if (item.folderExists) onOpenAgentConversation(item.workspacePath, item.latestTurn.conversationId)
+            is DiscoverItem.AgentConversation -> if (item.isFolderPresent) onOpenAgentConversation(item.workspacePath, item.latestTurn.conversationId)
             is DiscoverItem.PlanRun -> onOpenPlanRun(item.plan, item.execution)
         }
     }
@@ -260,7 +276,7 @@ fun discoverView(
                                 DiscoverFeature.RESOURCE_COLLECTIONS -> (viewModel.totalResourceCollections ?: 0) > 0
                                 DiscoverFeature.PLANS -> (viewModel.totalPlanRuns ?: 0) > 0
                                 DiscoverFeature.AGENTS -> (viewModel.totalAgentRuns ?: 0) > 0
-                                else -> false
+                                DiscoverFeature.CHATS, DiscoverFeature.PROJECTS -> false
                             }
                         },
                         showAgents = DiscoverKind.AGENT in enabledKinds,
@@ -298,8 +314,8 @@ private fun headerSection(
         hour < 17 -> "discover.greeting.afternoon"
         else -> "discover.greeting.evening"
     }
-    val firstName = userProfile?.name?.split(" ")?.firstOrNull() ?: stringResource("user.profile.default_name")
-    var showCustomizeMenu by remember { mutableStateOf(false) }
+    val firstName = userProfile?.name?.run { split(" ").firstOrNull() } ?: stringResource("user.profile.default_name")
+    var isCustomizeMenuVisible by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -313,7 +329,7 @@ private fun headerSection(
 
         Box {
             IconButton(
-                onClick = { showCustomizeMenu = true },
+                onClick = { isCustomizeMenuVisible = true },
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
             ) {
                 Icon(
@@ -323,8 +339,8 @@ private fun headerSection(
                 )
             }
             AppComponents.dropdownMenu(
-                expanded = showCustomizeMenu,
-                onDismissRequest = { showCustomizeMenu = false },
+                expanded = isCustomizeMenuVisible,
+                onDismissRequest = { isCustomizeMenuVisible = false },
             ) {
                 DropdownMenuItem(
                     text = {
@@ -377,12 +393,12 @@ private fun actionsSection(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         actions.forEach { kind ->
-            val filled = kind == lastUsedKind
+            val isFilled = kind == lastUsedKind
             when (kind) {
                 DiscoverKind.CHAT -> discoverActionButton(
                     label = stringResource("chat.new"),
                     icon = Icons.Default.Add,
-                    filled = filled,
+                    filled = isFilled,
                     tag = discoverActionTag(kind),
                     onClick = onNewChat,
                 )
@@ -391,7 +407,7 @@ private fun actionsSection(
                     discoverActionButton(
                         label = stringResource("discover.action.new_agent_task"),
                         icon = Icons.Default.SmartToy,
-                        filled = filled,
+                        filled = isFilled,
                         tag = discoverActionTag(kind),
                         onClick = { onNewAgentTask(viewModel.lastUsedWorkspacePath) },
                     ) { dismiss ->
@@ -429,7 +445,7 @@ private fun actionsSection(
                     discoverActionButton(
                         label = stringResource("discover.action.run_plan"),
                         icon = Icons.Default.PlayCircle,
-                        filled = filled,
+                        filled = isFilled,
                         tag = discoverActionTag(kind),
                         onClick = onNavigateToPlans,
                         menu = if (recentPlans.isEmpty()) {
@@ -478,7 +494,7 @@ private fun discoverActionButton(
     onClick: () -> Unit,
     menu: (@Composable ColumnScope.(dismiss: () -> Unit) -> Unit)? = null,
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
+    var isMenuExpanded by remember { mutableStateOf(false) }
     val mainShape = if (menu == null) RoundedCornerShape(percent = 50) else RoundedCornerShape(topStartPercent = 50, bottomStartPercent = 50)
 
     Row(
@@ -500,7 +516,7 @@ private fun discoverActionButton(
             Box {
                 actionButtonPart(
                     filled = filled,
-                    onClick = { menuExpanded = true },
+                    onClick = { isMenuExpanded = true },
                     shape = RoundedCornerShape(topEndPercent = 50, bottomEndPercent = 50),
                     contentPadding = PaddingValues(start = 8.dp, end = 10.dp),
                     modifier = Modifier.width(36.dp).testTag(tag + ACTION_MENU_TAG_SUFFIX),
@@ -508,10 +524,10 @@ private fun discoverActionButton(
                     Icon(Icons.Default.ArrowDropDown, contentDescription = stringResource("discover.action.more"), modifier = Modifier.size(20.dp))
                 }
                 AppComponents.dropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
+                    expanded = isMenuExpanded,
+                    onDismissRequest = { isMenuExpanded = false },
                 ) {
-                    menu { menuExpanded = false }
+                    menu { isMenuExpanded = false }
                 }
             }
         }
@@ -568,11 +584,11 @@ private fun continueCard(
     onOpen: (DiscoverItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val enabled = item !is DiscoverItem.AgentConversation || item.folderExists
+    val isEnabled = item !is DiscoverItem.AgentConversation || item.isFolderPresent
     val card = @Composable {
         clickableCard(
-            onClick = if (enabled) ({ onOpen(item) }) else null,
-            modifier = modifier.testTag("discover.continue.${item.key}").alpha(if (enabled) 1f else DISABLED_ALPHA),
+            onClick = { onOpen(item) }.takeIf { isEnabled },
+            modifier = modifier.testTag("discover.continue.${item.key}").alpha(if (isEnabled) 1f else DISABLED_ALPHA),
             colors = AppColors.cardColors(AppColors.Elevation.RAISED),
         ) {
             Row(
@@ -593,7 +609,7 @@ private fun continueCard(
             }
         }
     }
-    if (enabled) card() else themedTooltip(text = stringResource("discover.agent.folder_missing"), modifier = modifier) { card() }
+    if (isEnabled) card() else themedTooltip(text = stringResource("discover.agent.folder_missing"), modifier = modifier) { card() }
 }
 
 private const val DISABLED_ALPHA = 0.5f
@@ -643,13 +659,13 @@ private fun statsSection(
         horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
     ) {
         statChip(stringResource("discover.stat.chats"), totalChats, DiscoverFeature.CHATS, onNavigateToSessions)
-        if (FeatureFlags.projectsEnabled) {
+        if (FeatureFlags.areProjectsEnabled) {
             statChip(stringResource("discover.stat.projects"), totalProjects, DiscoverFeature.PROJECTS, onNavigateToProjects)
         }
         if (onNavigateToResourceCollections != null) {
             statChip(stringResource("discover.stat.resource_collections"), totalResourceCollections, DiscoverFeature.RESOURCE_COLLECTIONS, onNavigateToResourceCollections)
         }
-        if (FeatureFlags.plansEnabled) {
+        if (FeatureFlags.arePlansEnabled) {
             statChip(stringResource("discover.stat.plans"), totalPlans, DiscoverFeature.PLANS, onNavigateToPlans)
         }
         if (showAgentRuns) {
@@ -734,7 +750,7 @@ private fun tokenUsageSection(
 ) {
     val refreshSignal by telemetry.refreshSignal.collectAsState()
     var selectedPeriod by remember { mutableStateOf<TokenUsagePeriod>(TokenUsagePeriod.PastMonth) }
-    var showCustomDialog by remember { mutableStateOf(false) }
+    var isCustomDialogVisible by remember { mutableStateOf(false) }
     var stats by remember { mutableStateOf<List<LlmInstanceStats>>(emptyList()) }
 
     LaunchedEffect(refreshSignal, selectedPeriod) {
@@ -748,13 +764,13 @@ private fun tokenUsageSection(
     val totalCalls = stats.sumOf { it.calls }
     val topModels = stats.take(5) // already ordered by tokens DESC from query
 
-    if (showCustomDialog) {
+    if (isCustomDialogVisible) {
         tokenUsageCustomDateDialog(
             onConfirm = { from, to ->
                 selectedPeriod = TokenUsagePeriod.Custom(from, to)
-                showCustomDialog = false
+                isCustomDialogVisible = false
             },
-            onDismiss = { showCustomDialog = false },
+            onDismiss = { isCustomDialogVisible = false },
         )
     }
 
@@ -764,7 +780,7 @@ private fun tokenUsageSection(
             onOpenSystemDiagnostics = onOpenSystemDiagnostics,
             selectedPeriod = selectedPeriod,
             onSelectPreset = { selectedPeriod = it },
-            onSelectCustom = { showCustomDialog = true },
+            onSelectCustom = { isCustomDialogVisible = true },
         )
         tokenUsageChartCard(
             totalTokens = totalTokens,
@@ -885,7 +901,7 @@ fun tokenUsageSectionHeader(
     onSelectPreset: (TokenUsagePeriod) -> Unit,
     onSelectCustom: () -> Unit,
 ) {
-    var showMenu by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
 
     // Build the button label: formatted date range for Custom, i18n key for presets
     val zone = ZoneId.systemDefault()
@@ -898,7 +914,10 @@ fun tokenUsageSectionHeader(
             "$fromStr – $toStr"
         }
 
-        else -> stringResource(selectedPeriod.labelKey)
+        is TokenUsagePeriod.Past24Hours,
+        is TokenUsagePeriod.PastWeek,
+        is TokenUsagePeriod.PastMonth,
+        -> stringResource(selectedPeriod.labelKey)
     }
 
     Row(
@@ -930,14 +949,14 @@ fun tokenUsageSectionHeader(
         ) {
             Box {
                 TextButton(
-                    onClick = { showMenu = true },
+                    onClick = { isMenuVisible = true },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                 ) {
                     Text("$periodLabel ▾", style = AppTextStyles.caption)
                 }
                 AppComponents.dropdownMenu(
-                    expanded = showMenu,
-                    onDismissRequest = { showMenu = false },
+                    expanded = isMenuVisible,
+                    onDismissRequest = { isMenuVisible = false },
                 ) {
                     listOf(
                         TokenUsagePeriod.Past24Hours,
@@ -948,7 +967,7 @@ fun tokenUsageSectionHeader(
                             text = { Text(stringResource(period.labelKey), style = AppTextStyles.body) },
                             onClick = {
                                 onSelectPreset(period)
-                                showMenu = false
+                                isMenuVisible = false
                             },
                             modifier = Modifier.widthIn(min = 220.dp).pointerHoverIcon(PointerIcon.Hand),
                         )
@@ -957,7 +976,7 @@ fun tokenUsageSectionHeader(
                         text = { Text(stringResource("discover.tokens.period.custom"), style = AppTextStyles.body) },
                         onClick = {
                             onSelectCustom()
-                            showMenu = false
+                            isMenuVisible = false
                         },
                         modifier = Modifier.widthIn(min = 220.dp).pointerHoverIcon(PointerIcon.Hand),
                     )
@@ -1225,9 +1244,9 @@ private fun exploreFeaturesSection(
     showAgents: Boolean,
 ) {
     val enabledCards = buildList {
-        if (FeatureFlags.mcpIntegrationEnabled) add(ExploreCardData(DiscoverFeature.MCP, "discover.explore.mcp.title", "discover.explore.mcp.desc", "https://$DOMAIN/docs/desktop/mcp-integration/"))
-        if (FeatureFlags.ragEnabled) add(ExploreCardData(DiscoverFeature.RESOURCE_COLLECTIONS, "discover.explore.rag.title", "discover.explore.rag.desc", "https://$DOMAIN/docs/desktop/rag/"))
-        if (FeatureFlags.plansEnabled) add(ExploreCardData(DiscoverFeature.PLANS, "discover.explore.plans.title", "discover.explore.plans.desc", "https://$DOMAIN/docs/desktop/plans/"))
+        if (FeatureFlags.isMcpIntegrationEnabled) add(ExploreCardData(DiscoverFeature.MCP, "discover.explore.mcp.title", "discover.explore.mcp.desc", "https://$DOMAIN/docs/desktop/mcp-integration/"))
+        if (FeatureFlags.isRagEnabled) add(ExploreCardData(DiscoverFeature.RESOURCE_COLLECTIONS, "discover.explore.rag.title", "discover.explore.rag.desc", "https://$DOMAIN/docs/desktop/rag/"))
+        if (FeatureFlags.arePlansEnabled) add(ExploreCardData(DiscoverFeature.PLANS, "discover.explore.plans.title", "discover.explore.plans.desc", "https://$DOMAIN/docs/desktop/plans/"))
         if (showAgents) add(ExploreCardData(DiscoverFeature.AGENTS, "discover.explore.agents.title", "discover.explore.agents.desc", "https://$DOMAIN/docs/desktop/skills/"))
     }.filterNot { isUsed(it.feature) }
     if (enabledCards.isEmpty()) return
@@ -1432,7 +1451,7 @@ private fun recentAgentRow(
     onOpen: (DiscoverItem) -> Unit,
 ) {
     val row = @Composable {
-        recentRow(item = item, icon = Icons.Default.SmartToy, enabled = item.folderExists, onOpen = onOpen) {
+        recentRow(item = item, icon = Icons.Default.SmartToy, enabled = item.isFolderPresent, onOpen = onOpen) {
             Text(
                 text = item.latestTurn.title,
                 style = AppTextStyles.body,
@@ -1443,7 +1462,7 @@ private fun recentAgentRow(
             Text(text = item.workspaceName, style = AppTextStyles.caption, maxLines = 1)
         }
     }
-    if (item.folderExists) row() else themedTooltip(text = stringResource("discover.agent.folder_missing")) { row() }
+    if (item.isFolderPresent) row() else themedTooltip(text = stringResource("discover.agent.folder_missing")) { row() }
 }
 
 @Composable

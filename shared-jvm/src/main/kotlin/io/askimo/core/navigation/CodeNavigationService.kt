@@ -9,6 +9,7 @@ import io.askimo.core.logging.logger
 import io.askimo.core.search.workspace.OpenBufferSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.transformWhile
 import java.nio.file.Path
@@ -72,6 +73,10 @@ class CodeNavigationService(providers: List<CodeNavigationProvider> = emptyList(
     }
 
     fun findUsages(request: NavigationRequest, scope: UsageScope = UsageScope.FAMILY): Flow<UsageEvent> = flow {
+        emitUsages(request, scope)
+    }
+
+    private suspend fun FlowCollector<UsageEvent>.emitUsages(request: NavigationRequest, scope: UsageScope) {
         var reason: String? = null
         for (provider in providersFor(request.language, request.root)) {
             var unavailable: UsageEvent.Unavailable? = null
@@ -84,7 +89,7 @@ class CodeNavigationService(providers: List<CodeNavigationProvider> = emptyList(
                     true
                 }
             }.collect { emit(it) }
-            val skipped = unavailable ?: return@flow
+            val skipped = unavailable ?: return
             log.debug("Find Usages: provider {} is unavailable: {}", provider.id, skipped.reason)
             reason = skipped.reason
         }

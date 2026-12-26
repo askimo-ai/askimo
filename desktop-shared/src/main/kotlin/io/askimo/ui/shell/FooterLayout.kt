@@ -40,36 +40,36 @@ fun footerContentLayout(
         if (!constraints.hasBoundedWidth) {
             val placeables = measurables.map { it.measure(loose) }
             val height = placeables.maxOf { it.height }.coerceIn(constraints.minHeight, constraints.maxHeight)
-            return@Layout layout(placeables.sumOf { it.width } + gap * placeables.lastIndex, height) {
+            layout(placeables.sumOf { it.width } + gap * placeables.lastIndex, height) {
                 var x = 0
                 placeables.forEach { placeable ->
                     placeable.place(x, (height - placeable.height) / 2)
                     x += placeable.width + gap
                 }
             }
-        }
+        } else {
+            val (startMeasurable, centerMeasurable, endMeasurable) = measurables
+            val width = constraints.maxWidth
 
-        val (startMeasurable, centerMeasurable, endMeasurable) = measurables
-        val width = constraints.maxWidth
+            val endPlaceable = endMeasurable.measure(loose)
+            val endX = width - endPlaceable.width
+            val beforeEnd = endX - if (endPlaceable.width > 0) gap else 0
 
-        val endPlaceable = endMeasurable.measure(loose)
-        val endX = width - endPlaceable.width
-        val beforeEnd = endX - if (endPlaceable.width > 0) gap else 0
+            val centerPlaceable = centerMeasurable.measure(loose.copy(maxWidth = beforeEnd.coerceAtLeast(0)))
+            val centerX = ((width - centerPlaceable.width) / 2)
+                .coerceAtMost(beforeEnd - centerPlaceable.width)
+                .coerceAtLeast(0)
 
-        val centerPlaceable = centerMeasurable.measure(loose.copy(maxWidth = beforeEnd.coerceAtLeast(0)))
-        val centerX = ((width - centerPlaceable.width) / 2)
-            .coerceAtMost(beforeEnd - centerPlaceable.width)
-            .coerceAtLeast(0)
+            val startLimit = if (centerPlaceable.width > 0) centerX - gap else beforeEnd
+            val startPlaceable = startMeasurable.measure(loose.copy(maxWidth = startLimit.coerceAtLeast(0)))
 
-        val startLimit = if (centerPlaceable.width > 0) centerX - gap else beforeEnd
-        val startPlaceable = startMeasurable.measure(loose.copy(maxWidth = startLimit.coerceAtLeast(0)))
-
-        val height = maxOf(startPlaceable.height, centerPlaceable.height, endPlaceable.height)
-            .coerceIn(constraints.minHeight, constraints.maxHeight)
-        layout(width, height) {
-            startPlaceable.place(0, (height - startPlaceable.height) / 2)
-            centerPlaceable.place(centerX, (height - centerPlaceable.height) / 2)
-            endPlaceable.place(endX, (height - endPlaceable.height) / 2)
+            val height = maxOf(startPlaceable.height, centerPlaceable.height, endPlaceable.height)
+                .coerceIn(constraints.minHeight, constraints.maxHeight)
+            layout(width, height) {
+                startPlaceable.place(0, (height - startPlaceable.height) / 2)
+                centerPlaceable.place(centerX, (height - centerPlaceable.height) / 2)
+                endPlaceable.place(endX, (height - endPlaceable.height) / 2)
+            }
         }
     }
 }

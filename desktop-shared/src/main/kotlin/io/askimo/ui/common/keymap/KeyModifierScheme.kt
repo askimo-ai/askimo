@@ -21,10 +21,10 @@ import androidx.compose.ui.input.pointer.isMetaPressed as isPointerMetaPressed
  * physical modifier keys.
  */
 data class ShortcutModifiers(
-    val requiresPrimaryModifier: Boolean,
-    val requiresCtrl: Boolean,
-    val requiresShift: Boolean,
-    val requiresAlt: Boolean,
+    val isPrimaryModifierRequired: Boolean,
+    val isCtrlRequired: Boolean,
+    val isShiftRequired: Boolean,
+    val isAltRequired: Boolean,
 )
 
 /**
@@ -71,18 +71,18 @@ internal object MacKeyModifierScheme : KeyModifierScheme {
     override val displaySeparator = ""
 
     override fun matches(modifiers: ShortcutModifiers, keyEvent: KeyEvent): Boolean {
-        if (keyEvent.isMetaPressed != modifiers.requiresPrimaryModifier) return false
-        if (keyEvent.isCtrlPressed != modifiers.requiresCtrl) return false
-        if (keyEvent.isShiftPressed != modifiers.requiresShift) return false
-        if (keyEvent.isAltPressed != modifiers.requiresAlt) return false
+        if (keyEvent.isMetaPressed != modifiers.isPrimaryModifierRequired) return false
+        if (keyEvent.isCtrlPressed != modifiers.isCtrlRequired) return false
+        if (keyEvent.isShiftPressed != modifiers.isShiftRequired) return false
+        if (keyEvent.isAltPressed != modifiers.isAltRequired) return false
         return true
     }
 
     override fun modifierLabels(modifiers: ShortcutModifiers): List<String> = buildList {
-        if (modifiers.requiresPrimaryModifier) add(Platform.modifierKey) // "⌘"
-        if (modifiers.requiresCtrl) add("⌃")
-        if (modifiers.requiresShift) add("⇧")
-        if (modifiers.requiresAlt) add("⌥")
+        if (modifiers.isPrimaryModifierRequired) add(Platform.modifierKey) // "⌘"
+        if (modifiers.isCtrlRequired) add("⌃")
+        if (modifiers.isShiftRequired) add("⇧")
+        if (modifiers.isAltRequired) add("⌥")
     }
 
     override fun keyLabel(key: Key): String = when (key) {
@@ -103,26 +103,26 @@ internal object MacKeyModifierScheme : KeyModifierScheme {
 /**
  * Windows/Linux modifier model: there is no separate OS-reserved key that can act as a
  * "primary modifier" distinct from Ctrl — Ctrl *is* the primary modifier. A shortcut's
- * [ShortcutModifiers.requiresCtrl] therefore collapses onto the same physical key as
- * [ShortcutModifiers.requiresPrimaryModifier] instead of stacking on top of it, and Meta
+ * [ShortcutModifiers.isCtrlRequired] therefore collapses onto the same physical key as
+ * [ShortcutModifiers.isPrimaryModifierRequired] instead of stacking on top of it, and Meta
  * (the Windows/Super key) never participates in any shortcut on these platforms.
  */
 internal object StandardKeyModifierScheme : KeyModifierScheme {
     override val displaySeparator = "+"
 
     override fun matches(modifiers: ShortcutModifiers, keyEvent: KeyEvent): Boolean {
-        val needsCtrl = modifiers.requiresPrimaryModifier || modifiers.requiresCtrl
-        if (keyEvent.isCtrlPressed != needsCtrl) return false
+        val isCtrlNeeded = modifiers.isPrimaryModifierRequired || modifiers.isCtrlRequired
+        if (keyEvent.isCtrlPressed != isCtrlNeeded) return false
         if (keyEvent.isMetaPressed) return false
-        if (keyEvent.isShiftPressed != modifiers.requiresShift) return false
-        if (keyEvent.isAltPressed != modifiers.requiresAlt) return false
+        if (keyEvent.isShiftPressed != modifiers.isShiftRequired) return false
+        if (keyEvent.isAltPressed != modifiers.isAltRequired) return false
         return true
     }
 
     override fun modifierLabels(modifiers: ShortcutModifiers): List<String> = buildList {
-        if (modifiers.requiresPrimaryModifier || modifiers.requiresCtrl) add("Ctrl")
-        if (modifiers.requiresShift) add("Shift")
-        if (modifiers.requiresAlt) add("Alt")
+        if (modifiers.isPrimaryModifierRequired || modifiers.isCtrlRequired) add("Ctrl")
+        if (modifiers.isShiftRequired) add("Shift")
+        if (modifiers.isAltRequired) add("Alt")
     }
 
     override fun keyLabel(key: Key): String = when (key) {

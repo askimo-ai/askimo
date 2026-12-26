@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.askimo.core.i18n.LocalizationManager
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.monitoring.SystemResourceMonitor
@@ -43,9 +44,11 @@ import org.koin.java.KoinJavaComponent.get
  * can pass its own `telemetryPanel` composable (community vs. Pro flavours
  * differ in implementation but share this outer shell).
  *
+ * @param onDismiss Called when the dialog is closed.
  * @param onExportTelemetry Called when the user clicks "Export CSV". The caller
  *   is responsible for picking a save path and invoking the telemetry export service.
  *   Pass `null` to hide the export button (e.g. when no telemetry data exists).
+ * @param telemetryContent The module-specific telemetry panel shown in the dialog.
  */
 @Composable
 fun systemResourcesDialog(
@@ -106,7 +109,7 @@ fun systemResourcesDialog(
                         )
                     },
                     label = stringResource("system.diagnostics.cpu.usage"),
-                    value = "%.1f%%".format(cpuUsage),
+                    value = "%.1f%%".format(LocalizationManager.getCurrentLocale(), cpuUsage),
                     modifier = Modifier.weight(1f),
                 )
             }

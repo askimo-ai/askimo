@@ -28,13 +28,13 @@ data class LineChange(
 )
 
 /**
- * A unified patch and its line changes. When [truncated], [patch] was cut at the last full line
+ * A unified patch and its line changes. When [isTruncated], [patch] was cut at the last full line
  * within the patch limits; [added] and [removed] always count the whole change.
  */
 data class UnifiedLineDiff(
     val changes: List<LineChange>,
     val patch: String,
-    val truncated: Boolean = false,
+    val isTruncated: Boolean = false,
     val added: Int = 0,
     val removed: Int = 0,
 )
@@ -122,7 +122,7 @@ object LineDiff {
         return UnifiedLineDiff(
             changes = lineChanges(patch),
             patch = unifiedPatch,
-            truncated = truncated,
+            isTruncated = truncated,
             added = patch.deltas.sumOf { it.target.lines.size },
             removed = patch.deltas.sumOf { it.source.lines.size },
         )

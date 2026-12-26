@@ -89,6 +89,7 @@ fun sessionMemoryDialog(
             )
         },
         content = {
+            val loadedMemory = sessionMemory
             if (isLoading) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -100,7 +101,7 @@ fun sessionMemoryDialog(
                         modifier = Modifier.padding(Spacing.large),
                     )
                 }
-            } else if (sessionMemory == null) {
+            } else if (loadedMemory == null) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = AppColors.cardColors(AppColors.Elevation.RAISED),
@@ -112,7 +113,7 @@ fun sessionMemoryDialog(
                     )
                 }
             } else {
-                val memory = sessionMemory!!
+                val memory = loadedMemory
 
                 // Memory Summary Section
                 Column(
@@ -131,7 +132,7 @@ fun sessionMemoryDialog(
                         Text(
                             text = stringResource(
                                 "developer.session.memory.word.count",
-                                countWords(memory.memorySummary ?: ""),
+                                countWords(memory.memorySummary.orEmpty()),
                             ),
                             style = AppTextStyles.caption,
                         )
@@ -326,9 +327,9 @@ private fun memoryMessageItem(messageJson: String) {
     val parsedMessage = remember(messageJson) {
         try {
             val jsonElement = JsonUtils.json.parseToJsonElement(messageJson)
-            val content = jsonElement.jsonObject["content"]?.toString()?.trim('"')?.replace("\\n", "\n") ?: ""
-            val type = jsonElement.jsonObject["type"]?.toString()?.trim('"') ?: "unknown"
-            val createdAt = jsonElement.jsonObject["createdAt"]?.toString()?.trim('"') ?: ""
+            val content = jsonElement.jsonObject["content"]?.run { toString().trim('"').replace("\\n", "\n") }.orEmpty()
+            val type = jsonElement.jsonObject["type"]?.run { toString().trim('"') } ?: "unknown"
+            val createdAt = jsonElement.jsonObject["createdAt"]?.run { toString().trim('"') }.orEmpty()
             Triple(content, type, createdAt)
         } catch (e: Exception) {
             log.debug("Failed to parse memory message JSON: {}", messageJson, e)

@@ -131,11 +131,11 @@ private fun usagesHeader(controller: CodeNavigationController, symbol: String) {
             )
         }
         val results = controller.results
-        val allCollapsed = results.isNotEmpty() && controller.collapsedPaths.size >= results.size
+        val areAllCollapsed = results.isNotEmpty() && controller.collapsedPaths.size >= results.size
         searchIconAction(
-            icon = if (allCollapsed) Icons.Default.UnfoldMore else Icons.Default.UnfoldLess,
-            description = stringResource(if (allCollapsed) "agents.search.action.expandAll" else "agents.search.action.collapseAll"),
-            onClick = { if (allCollapsed) controller.expandAll() else controller.collapseAll() },
+            icon = if (areAllCollapsed) Icons.Default.UnfoldMore else Icons.Default.UnfoldLess,
+            description = stringResource(if (areAllCollapsed) "agents.search.action.expandAll" else "agents.search.action.collapseAll"),
+            onClick = { if (areAllCollapsed) controller.expandAll() else controller.collapseAll() },
             isEnabled = results.isNotEmpty(),
         )
         searchIconAction(
@@ -152,11 +152,11 @@ private fun highlightSymbol(title: String, symbol: String, style: SpanStyle): An
     val start = title.indexOf(symbol)
     if (start < 0) {
         append(title)
-        return@buildAnnotatedString
+    } else {
+        append(title, 0, start)
+        withStyle(style) { append(symbol) }
+        append(title, start + symbol.length, title.length)
     }
-    append(title, 0, start)
-    withStyle(style) { append(symbol) }
-    append(title, start + symbol.length, title.length)
 }
 
 @Composable
@@ -265,7 +265,7 @@ private fun usagesNotices(controller: CodeNavigationController) {
 
             UsagesStatus.STOPPED -> searchNotice(text = stringResource("agents.search.status.stopped"), kind = SearchNoticeKind.INFO)
 
-            else -> Unit
+            UsagesStatus.SEARCHING, UsagesStatus.COMPLETED -> Unit
         }
         if (!controller.isExact && controller.results.isNotEmpty()) {
             searchNotice(

@@ -36,7 +36,7 @@ class CliUpdateService {
         val executable = try {
             ProcessHandle.current().info().command().orElse("")
         } catch (e: Exception) {
-            log.debug("Unable to detect installation method: ${e.message}")
+            log.debug("Unable to detect installation method: ${e.message ?: e.javaClass.simpleName}")
             return InstallMethod.UNKNOWN
         }
 

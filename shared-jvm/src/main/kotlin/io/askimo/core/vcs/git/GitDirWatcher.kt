@@ -34,10 +34,10 @@ internal class GitDirWatcher(private val onRepoChanged: (Path) -> Unit) : AutoCl
     private var service: WatchService? = null
 
     @Volatile
-    private var closed = false
+    private var isClosed = false
 
     fun register(repoRoot: Path) {
-        if (closed || !registered.add(repoRoot)) return
+        if (isClosed || !registered.add(repoRoot)) return
         val gitDir = GitRepoLocator.gitDirOf(repoRoot)
         if (gitDir == null) {
             log.debug("[git-status] no .git directory to watch for {}", repoRoot)
@@ -51,7 +51,7 @@ internal class GitDirWatcher(private val onRepoChanged: (Path) -> Unit) : AutoCl
 
     @Synchronized
     private fun ensureStarted(): WatchService? {
-        if (closed) return null
+        if (isClosed) return null
         service?.let { return it }
         val created = runCatching { FileSystems.getDefault().newWatchService() }.getOrNull() ?: return null
         service = created
@@ -76,7 +76,7 @@ internal class GitDirWatcher(private val onRepoChanged: (Path) -> Unit) : AutoCl
                 }
                 if (isRefDirectory && directory != null && repo != null) {
                     relevant.filter { it.kind() == StandardWatchEventKinds.ENTRY_CREATE }
-                        .mapNotNull { it.context()?.toString()?.let(directory::resolve) }
+                        .mapNotNull { event -> event.context()?.let { directory.resolve(it.toString()) } }
                         .filter(Files::isDirectory)
                         .forEach { registerRefTree(it, repo, watchService) }
                 }
@@ -105,7 +105,7 @@ internal class GitDirWatcher(private val onRepoChanged: (Path) -> Unit) : AutoCl
 
     @Synchronized
     override fun close() {
-        closed = true
+        isClosed = true
         service?.let { runCatching { it.close() } }
         service = null
         repoByKey.clear()
@@ -147,9 +147,9 @@ internal class GitDirWatcher(private val onRepoChanged: (Path) -> Unit) : AutoCl
                 normalized,
                 if (isRefDirectory) "ref" else "index/HEAD/packed-refs",
             )
-        }.onFailure {
+        }.onFailure { error ->
             registeredDirectories.remove(normalized)
-            log.debug("[git-status] cannot watch {}: {}", normalized, it.message)
+            log.debug("[git-status] cannot watch {}: {}", normalized, error.message)
         }
     }
 

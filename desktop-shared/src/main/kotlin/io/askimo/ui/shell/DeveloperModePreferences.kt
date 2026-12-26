@@ -19,14 +19,14 @@ import kotlinx.coroutines.flow.asStateFlow
  * The UI only shows the developer mode toggle if it's enabled in the config.
  */
 object DeveloperModePreferences {
-    private val _isActive = MutableStateFlow(AppConfig.developer.active)
+    private val _isActive = MutableStateFlow(AppConfig.developer.isActive)
     val isActive: StateFlow<Boolean> = _isActive.asStateFlow()
 
     /**
      * Check if developer mode is enabled in the configuration.
      * This controls whether the developer mode UI is shown.
      */
-    fun isEnabled(): Boolean = AppConfig.developer.enabled
+    fun isEnabled(): Boolean = AppConfig.developer.isEnabled
 
     /**
      * Set developer mode active state and persist to config file.

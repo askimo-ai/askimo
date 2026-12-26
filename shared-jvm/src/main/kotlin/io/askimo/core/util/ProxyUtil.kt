@@ -108,7 +108,7 @@ object ProxyUtil {
                             sa: SocketAddress?,
                             ioe: IOException?,
                         ) {
-                            log.error("Proxy connection failed for $uri", ioe)
+                            log.error("Proxy connection failed for ${uri ?: "unknown URI"}", ioe)
                         }
                     }
 
@@ -125,7 +125,7 @@ object ProxyUtil {
                     log.info("✓ HTTP/HTTPS proxy configured: ${proxyConfig.host}:${proxyConfig.port}")
                     ResolvedProxy(selector = proxySelector, authenticator = authenticator)
                 } catch (e: Exception) {
-                    log.error("Failed to configure HTTP/HTTPS proxy: ${e.message}", e)
+                    log.error("Failed to configure HTTP/HTTPS proxy: ${e.message ?: e.javaClass.simpleName}", e)
                     ResolvedProxy(selector = null, authenticator = null)
                 }
             }
@@ -144,14 +144,14 @@ object ProxyUtil {
                         )
 
                         override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {
-                            log.error("SOCKS5 proxy connection failed for $uri", ioe)
+                            log.error("SOCKS5 proxy connection failed for ${uri ?: "unknown URI"}", ioe)
                         }
                     }
 
                     log.info("✓ SOCKS5 proxy configured: ${proxyConfig.host}:${proxyConfig.port}")
                     ResolvedProxy(selector = proxySelector, authenticator = null)
                 } catch (e: Exception) {
-                    log.error("Failed to configure SOCKS5 proxy: ${e.message}", e)
+                    log.error("Failed to configure SOCKS5 proxy: ${e.message ?: e.javaClass.simpleName}", e)
                     ResolvedProxy(selector = null, authenticator = null)
                 }
             }

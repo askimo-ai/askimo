@@ -95,7 +95,7 @@ val desktopModule = module {
     }
     single { ChatDirectiveService(repository = get(), userProfileRepository = get(), projectRepository = get()) }
 
-    single { ResourceCollectionService(ragIndexer = get()) }
+    single { ResourceCollectionService() }
 
     single { get<DatabaseManager>().getUserPhraseSuggestionRepository() }
 

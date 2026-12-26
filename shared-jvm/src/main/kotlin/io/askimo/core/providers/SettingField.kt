@@ -7,10 +7,10 @@ package io.askimo.core.providers
 /**
  * Represents a configuration field in provider settings.
  */
-sealed class SettingField {
-    abstract val name: String
-    abstract val label: String
-    abstract val description: String
+sealed interface SettingField {
+    val name: String
+    val label: String
+    val description: String
 
     companion object {
         const val API_KEY = "apiKey"
@@ -35,14 +35,14 @@ sealed class SettingField {
         override val description: String,
         val value: String,
         val isPassword: Boolean = false,
-    ) : SettingField()
+    ) : SettingField
 
     data class NumberField(
         override val name: String,
         override val label: String,
         override val description: String,
         val value: Int,
-    ) : SettingField()
+    ) : SettingField
 
     data class EnumField(
         override val name: String,
@@ -50,7 +50,7 @@ sealed class SettingField {
         override val description: String,
         val value: String,
         val options: List<EnumOption>,
-    ) : SettingField()
+    ) : SettingField
 
     data class EnumOption(
         val value: String,

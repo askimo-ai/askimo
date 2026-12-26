@@ -37,6 +37,7 @@ class ChatSessionExporterService(
 ) {
     private val log = logger<ChatSessionExporterService>()
     private val timestampFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+    private var totalMessageCount = 0
 
     /**
      * Build the Markdown representation of a chat session in memory.
@@ -58,7 +59,7 @@ class ChatSessionExporterService(
             Result.success(out.toString())
         } catch (e: Exception) {
             log.error("Failed to build session Markdown", e)
-            Result.failure(Exception("Failed to export session: ${e.message}", e))
+            Result.failure(Exception("Failed to export session: ${e.message ?: e.javaClass.simpleName}", e))
         }
     }
 
@@ -97,7 +98,7 @@ class ChatSessionExporterService(
             Result.success(Unit)
         } catch (e: Exception) {
             log.error("Failed to export session to Markdown", e)
-            Result.failure(Exception("Failed to export session: ${e.message}", e))
+            Result.failure(Exception("Failed to export session: ${e.message ?: e.javaClass.simpleName}", e))
         }
     }
 
@@ -128,7 +129,7 @@ class ChatSessionExporterService(
             Result.success(Unit)
         } catch (e: Exception) {
             log.error("Failed to export session to JSON", e)
-            Result.failure(Exception("Failed to export session: ${e.message}", e))
+            Result.failure(Exception("Failed to export session: ${e.message ?: e.javaClass.simpleName}", e))
         }
     }
 
@@ -248,8 +249,8 @@ class ChatSessionExporterService(
         writer.appendLine("**Session ID**: ${session.id}")
         writer.appendLine("**Created**: ${session.createdAt.toJavaInstant().atOffset(ZoneOffset.UTC).format(timestampFormatter)}")
         writer.appendLine("**Last Updated**: ${session.updatedAt.toJavaInstant().atOffset(ZoneOffset.UTC).format(timestampFormatter)}")
-        if (session.directiveId != null) {
-            writer.appendLine("**Directive**: ${session.directiveId}")
+        session.directiveId?.let { directiveId ->
+            writer.appendLine("**Directive**: $directiveId")
         }
         writer.appendLine()
         writer.appendLine("---")
@@ -316,6 +317,4 @@ class ChatSessionExporterService(
         writer.appendLine()
         writer.appendLine("*Exported on: $exportTime*")
     }
-
-    private var totalMessageCount = 0
 }

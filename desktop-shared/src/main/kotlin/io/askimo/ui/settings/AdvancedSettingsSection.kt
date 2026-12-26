@@ -79,7 +79,7 @@ private val log = currentFileLogger()
 @Composable
 fun logLevelCard() {
     val currentLogLevel by ThemePreferences.logLevel.collectAsState()
-    var logLevelDropdownExpanded by remember { mutableStateOf(false) }
+    var isLogLevelDropdownExpanded by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -109,7 +109,7 @@ fun logLevelCard() {
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickableCard { logLevelDropdownExpanded = true },
+                                .clickableCard { isLogLevelDropdownExpanded = true },
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surface,
                             ),
@@ -138,8 +138,8 @@ fun logLevelCard() {
                     }
 
                     AppComponents.dropdownMenu(
-                        expanded = logLevelDropdownExpanded,
-                        onDismissRequest = { logLevelDropdownExpanded = false },
+                        expanded = isLogLevelDropdownExpanded,
+                        onDismissRequest = { isLogLevelDropdownExpanded = false },
                     ) {
                         val levels = LogLevel.entries
                         levels.forEachIndexed { index, level ->
@@ -158,7 +158,7 @@ fun logLevelCard() {
                                 },
                                 onClick = {
                                     ThemePreferences.setLogLevel(level)
-                                    logLevelDropdownExpanded = false
+                                    isLogLevelDropdownExpanded = false
                                 },
                                 isSelected = level == currentLogLevel,
                                 showDivider = index < levels.lastIndex,
@@ -385,7 +385,7 @@ fun modelsConfigurationSection() {
 @Composable
 fun memoryConfigurationSection() {
     var currentMode by remember { mutableStateOf(AppConfig.memory.mode) }
-    var dropdownExpanded by remember { mutableStateOf(false) }
+    var isDropdownExpanded by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -423,7 +423,7 @@ fun memoryConfigurationSection() {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickableCard { dropdownExpanded = true },
+                            .clickableCard { isDropdownExpanded = true },
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surface,
                         ),
@@ -451,8 +451,8 @@ fun memoryConfigurationSection() {
                     }
 
                     AppComponents.dropdownMenu(
-                        expanded = dropdownExpanded,
-                        onDismissRequest = { dropdownExpanded = false },
+                        expanded = isDropdownExpanded,
+                        onDismissRequest = { isDropdownExpanded = false },
                     ) {
                         MemoryMode.entries.forEachIndexed { index, mode ->
                             AppComponents.themedDropdownMenuItem(
@@ -471,7 +471,7 @@ fun memoryConfigurationSection() {
                                 onClick = {
                                     currentMode = mode
                                     AppConfig.updateField("memory.mode", mode)
-                                    dropdownExpanded = false
+                                    isDropdownExpanded = false
                                 },
                                 isSelected = mode == currentMode,
                                 showDivider = index < MemoryMode.entries.lastIndex,
@@ -488,15 +488,15 @@ fun memoryConfigurationSection() {
 fun typingSuggestionsSection() {
     val phraseHabitRefreshService = remember { GlobalContext.get().get<PhraseHabitRefreshService>() }
     val userProfileRepository = remember { GlobalContext.get().get<UserProfileRepository>() }
-    var aiExtractionEnabled by remember { mutableStateOf(AppConfig.suggestions.aiExtractionEnabled) }
-    var showConfirmDialog by remember { mutableStateOf(false) }
-    var showResetSuccess by remember { mutableStateOf(false) }
+    var isAiExtractionEnabled by remember { mutableStateOf(AppConfig.suggestions.isAiExtractionEnabled) }
+    var isConfirmDialogVisible by remember { mutableStateOf(false) }
+    var isResetSuccessVisible by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
 
-    LaunchedEffect(showResetSuccess) {
-        if (showResetSuccess) {
+    LaunchedEffect(isResetSuccessVisible) {
+        if (isResetSuccessVisible) {
             delay(2000.milliseconds)
-            showResetSuccess = false
+            isResetSuccessVisible = false
         }
     }
 
@@ -529,24 +529,24 @@ fun typingSuggestionsSection() {
                     )
                 }
                 Switch(
-                    checked = aiExtractionEnabled,
+                    checked = isAiExtractionEnabled,
                     onCheckedChange = { checked ->
-                        aiExtractionEnabled = checked
+                        isAiExtractionEnabled = checked
                         AppConfig.updateField("suggestions.aiExtractionEnabled", checked)
                     },
                 )
             }
 
-            if (aiExtractionEnabled) {
+            if (isAiExtractionEnabled) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.small),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    dangerButton(onClick = { showConfirmDialog = true }) {
+                    dangerButton(onClick = { isConfirmDialogVisible = true }) {
                         Text(stringResource("settings.suggestions.reset"))
                     }
 
-                    AnimatedVisibility(visible = showResetSuccess, enter = fadeIn(), exit = fadeOut()) {
+                    AnimatedVisibility(visible = isResetSuccessVisible, enter = fadeIn(), exit = fadeOut()) {
                         Text(
                             text = stringResource("settings.suggestions.reset.success"),
                             style = AppTextStyles.caption,
@@ -557,21 +557,21 @@ fun typingSuggestionsSection() {
         }
     }
 
-    if (showConfirmDialog) {
+    if (isConfirmDialogVisible) {
         AppComponents.alertDialog(
-            onDismissRequest = { showConfirmDialog = false },
+            onDismissRequest = { isConfirmDialogVisible = false },
             title = { Text(stringResource("settings.suggestions.reset")) },
             text = { Text(stringResource("settings.suggestions.reset.confirm")) },
             confirmButton = {
                 dangerButton(
                     onClick = {
-                        showConfirmDialog = false
+                        isConfirmDialogVisible = false
                         coroutineScope.launch {
                             suspendRunCatching {
                                 val profileId = userProfileRepository.getProfile().id
                                 phraseHabitRefreshService.resetSuggestions(profileId)
                             }.onSuccess {
-                                showResetSuccess = true
+                                isResetSuccessVisible = true
                             }.onFailure { e ->
                                 log.error("Failed to reset phrase suggestions", e)
                             }
@@ -582,7 +582,7 @@ fun typingSuggestionsSection() {
                 }
             },
             dismissButton = {
-                secondaryButton(onClick = { showConfirmDialog = false }) {
+                secondaryButton(onClick = { isConfirmDialogVisible = false }) {
                     Text(stringResource("settings.suggestions.reset.cancel"))
                 }
             },

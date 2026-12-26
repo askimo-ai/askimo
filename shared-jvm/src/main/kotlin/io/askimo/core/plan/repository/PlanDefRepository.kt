@@ -217,7 +217,7 @@ class PlanDefRepository {
         fun loadPlanFile(path: Path) = runCatching {
             val yaml = path.readText()
             val plan = PlanYamlParser.parse(yaml)
-            loaded += plan.copy(builtIn = true)
+            loaded += plan.copy(isBuiltIn = true)
             rawYamls[plan.id] = yaml
             log.debug("Loaded built-in plan '{}' from {}", plan.id, path.fileName)
         }.onFailure { e ->

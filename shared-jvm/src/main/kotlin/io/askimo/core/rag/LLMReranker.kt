@@ -7,6 +7,9 @@ package io.askimo.core.rag
 import dev.langchain4j.rag.content.Content
 import io.askimo.core.logging.logger
 import io.askimo.core.providers.ChatClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -42,7 +45,9 @@ class LLMReranker(
                 addAll(candidates.drop(this@LLMReranker.topNToConsider))
             }
         } catch (e: Exception) {
-            log.warn("LLM rerank failed: ${e.message}. Falling back to original order", e)
+            if (e is CancellationException) currentCoroutineContext().ensureActive()
+            // Still active => it was our withTimeout() expiring, handled below like any other failure.
+            log.warn("LLM rerank failed: ${e.message ?: e.javaClass.simpleName}. Falling back to original order", e)
             candidates
         }
     }

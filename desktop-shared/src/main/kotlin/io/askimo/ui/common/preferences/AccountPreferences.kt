@@ -57,10 +57,10 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
     private val dateFormatter = DateTimeFormatter.ISO_LOCAL_DATE_TIME
 
     private fun safePut(key: String, value: String) = runCatching { prefs.put(key, value) }
-        .onFailure { log.warn("AccountPreferences.put failed key='$key': ${it.message}") }
+        .onFailure { log.warn("AccountPreferences.put failed key='$key': ${it.message ?: it.javaClass.simpleName}") }
 
     private fun safeGet(key: String, default: String?): String? = runCatching { prefs.get(key, default) }
-        .onFailure { log.warn("AccountPreferences.get failed key='$key': ${it.message}") }
+        .onFailure { log.warn("AccountPreferences.get failed key='$key': ${it.message ?: it.javaClass.simpleName}") }
         .getOrDefault(default)
 
     private fun safePutBoolean(key: String, value: Boolean) = safePut(key, value.toString())
@@ -212,10 +212,10 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
      * positive from [StarPromptState.PERMANENTLY_DONE] — inferred once, then persisted.
      */
     fun hasStarredPositively(): Boolean {
-        safeGet("star.starred_positively", null)?.let { return it.toBooleanStrictOrNull() ?: false }
-        val inferredPositive = getStarPromptState() == StarPromptState.PERMANENTLY_DONE
-        safePutBoolean("star.starred_positively", inferredPositive)
-        return inferredPositive
+        safeGet("star.starred_positively", null)?.let { return it.toBooleanStrictOrNull() == true }
+        val isInferredPositive = getStarPromptState() == StarPromptState.PERMANENTLY_DONE
+        safePutBoolean("star.starred_positively", isInferredPositive)
+        return isInferredPositive
     }
 
     /** Call from the star prompt's "Star on GitHub" / "Already starred ✓" handlers only. */
@@ -316,7 +316,7 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
     fun setUiScale(scale: Float?) {
         if (scale == null) {
             runCatching { prefs.remove("perf.ui_scale") }
-                .onFailure { log.warn("AccountPreferences.remove failed key='perf.ui_scale': ${it.message}") }
+                .onFailure { log.warn("AccountPreferences.remove failed key='perf.ui_scale': ${it.message ?: it.javaClass.simpleName}") }
         } else {
             safePut("perf.ui_scale", scale.toString())
         }
@@ -339,5 +339,5 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
 
     /** Clears all preferences for this account (e.g. on logout or account removal). */
     fun clearAll() = runCatching { prefs.clear() }
-        .onFailure { log.warn("AccountPreferences.clear() failed: ${it.message}") }
+        .onFailure { log.warn("AccountPreferences.clear() failed: ${it.message ?: it.javaClass.simpleName}") }
 }

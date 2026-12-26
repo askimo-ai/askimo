@@ -34,7 +34,7 @@ object WorkspaceSearchPatterns {
         return Pattern.compile(source, flags)
     }
 
-    fun compile(request: WorkspaceSearchRequest): Pattern = compile(request.query, request.mode, request.caseSensitive, request.wholeWord)
+    fun compile(request: WorkspaceSearchRequest): Pattern = compile(request.query, request.mode, request.isCaseSensitive, request.isWholeWord)
 
     /** True when the query needs multiline search, which v1 does not support. */
     fun isMultiline(query: String, mode: SearchMode): Boolean {
@@ -66,34 +66,46 @@ object WorkspaceReplacement {
         var index = 0
         while (index < replacement.length) {
             val c = replacement[index]
-            if (c != '$' || index + 1 >= replacement.length) {
-                out.append(c)
-                index++
-                continue
+            val next = replacement.getOrNull(index + 1)
+            index = when {
+                c != '$' || next == null -> {
+                    out.append(c)
+                    index + 1
+                }
+
+                next == '$' -> {
+                    out.append('$')
+                    index + 2
+                }
+
+                !next.isAsciiDigit() || next.digitToInt() > match.groupCount() -> {
+                    out.append(c)
+                    index + 1
+                }
+
+                else -> appendGroup(match, replacement, index + 1, out)
             }
-            val next = replacement[index + 1]
-            if (next == '$') {
-                out.append('$')
-                index += 2
-                continue
-            }
-            if (!next.isAsciiDigit() || next.digitToInt() > match.groupCount()) {
-                out.append(c)
-                index++
-                continue
-            }
-            var group = next.digitToInt()
-            var end = index + 2
-            while (end < replacement.length && replacement[end].isAsciiDigit()) {
-                val candidate = group * 10 + replacement[end].digitToInt()
-                if (candidate > match.groupCount()) break
-                group = candidate
-                end++
-            }
-            match.group(group)?.let(out::append)
-            index = end
         }
         return out.toString()
+    }
+
+    /** Appends the longest valid group whose number starts at [digitIndex]; returns the index after it. */
+    private fun appendGroup(
+        match: java.util.regex.MatchResult,
+        replacement: String,
+        digitIndex: Int,
+        out: StringBuilder,
+    ): Int {
+        var group = replacement[digitIndex].digitToInt()
+        var end = digitIndex + 1
+        while (end < replacement.length && replacement[end].isAsciiDigit()) {
+            val candidate = group * 10 + replacement[end].digitToInt()
+            if (candidate > match.groupCount()) break
+            group = candidate
+            end++
+        }
+        match.group(group)?.let(out::append)
+        return end
     }
 
     private fun Char.isAsciiDigit(): Boolean = this in '0'..'9'
@@ -190,8 +202,8 @@ internal inline fun forEachLineMatch(
 internal data class TextScanResult(
     val matches: List<SearchMatch>,
     /** More matches exist than were kept. */
-    val overflow: Boolean,
-    val timedOut: Boolean,
+    val hasOverflow: Boolean,
+    val hasTimedOut: Boolean,
 )
 
 /** Thrown from [DeadlineCharSequence] when the per-file regex budget runs out. */
@@ -240,20 +252,21 @@ internal fun scanText(
 ): TextScanResult {
     val source: CharSequence = if (timeoutNanos == null) text else DeadlineCharSequence(text, System.nanoTime() + timeoutNanos, isCancelled)
     val matches = mutableListOf<SearchMatch>()
-    var overflow = false
+    var hasOverflow = false
     try {
         forEachLineMatch(source, pattern) { line, lineStart, lineEnd, matcher ->
             if (matches.size >= maxMatches) {
-                overflow = true
-                return@forEachLineMatch false
+                hasOverflow = true
+                false
+            } else {
+                matches += searchMatch(text, line, lineStart, lineEnd, matcher.start(), matcher.end())
+                true
             }
-            matches += searchMatch(text, line, lineStart, lineEnd, matcher.start(), matcher.end())
-            true
         }
     } catch (_: RegexBudgetExceeded) {
-        return TextScanResult(emptyList(), overflow = false, timedOut = true)
+        return TextScanResult(emptyList(), hasOverflow = false, hasTimedOut = true)
     }
-    return TextScanResult(matches, overflow, timedOut = false)
+    return TextScanResult(matches, hasOverflow, hasTimedOut = false)
 }
 
 /** Builds a [SearchMatch] from absolute offsets into [text]. */
@@ -295,7 +308,7 @@ internal fun buildPreview(
     // Use the room left at the end of a short line for more context before the match.
     if (end - start < PREVIEW_CHARS) start = max(contentStart, end - PREVIEW_CHARS)
     if (start > lineStart && text[start].isLowSurrogate()) start--
-    if (end in (start + 1) until lineEnd && text[end - 1].isHighSurrogate()) end++
+    if (end > start && end < lineEnd && text[end - 1].isHighSurrogate()) end++
 
     val preview = text.subSequence(start, end).toString().replace('\r', ' ')
     return SearchPreview(

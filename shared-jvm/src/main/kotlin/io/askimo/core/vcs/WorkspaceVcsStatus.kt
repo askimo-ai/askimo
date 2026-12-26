@@ -21,7 +21,7 @@ import java.nio.file.Path
  */
 object WorkspaceVcsStatus {
     private val log = logger<WorkspaceVcsStatus>()
-    private val enabledState = MutableStateFlow(AppConfig.gitStatus.enabled)
+    private val enabledState = MutableStateFlow(AppConfig.gitStatus.isEnabled)
 
     val enabled: StateFlow<Boolean> = enabledState.asStateFlow()
 

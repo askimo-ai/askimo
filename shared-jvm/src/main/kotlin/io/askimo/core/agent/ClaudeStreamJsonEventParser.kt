@@ -47,9 +47,13 @@ object ClaudeStreamJsonEventParser {
         if (!contentJson.startsWith("[")) return emptyList()
 
         return parseArray(contentJson).mapNotNull { item ->
-            val block = item as? Map<String, Any> ?: return@mapNotNull null
-            val blockType = block["type"] as? String ?: return@mapNotNull null
-            ContentBlock(type = blockType, fields = block.filterKeys { it != "type" })
+            val block = item as? Map<String, Any>
+            val blockType = block?.get("type") as? String
+            if (block == null || blockType == null) {
+                null
+            } else {
+                ContentBlock(type = blockType, fields = block.filterKeys { it != "type" })
+            }
         }
     }
 

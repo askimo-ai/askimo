@@ -90,6 +90,7 @@ import kotlinx.coroutines.withTimeout
 import java.awt.Desktop
 import java.io.File
 import java.net.URI
+import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import org.jetbrains.skia.Image as SkiaImage
@@ -120,18 +121,18 @@ private object DiagramCache {
     }
 
     fun get(key: String): ByteArray? {
-        memoryCache[key]?.let {
+        memoryCache[key]?.let { cachedBytes ->
             log.debug("✅ Cache HIT (memory) for key: {}", key)
-            return it
+            return cachedBytes
         }
 
         // Check disk cache in temp
         val cacheFile = File(cacheDir, "$key.png")
         return if (cacheFile.exists()) {
             try {
-                cacheFile.readBytes().also {
-                    memoryCache[key] = it // Store in memory for faster access
-                    log.debug("✅ Cache HIT (disk) for key: {}, size: {} bytes", key, it.size)
+                cacheFile.readBytes().also { bytes ->
+                    memoryCache[key] = bytes // Store in memory for faster access
+                    log.debug("✅ Cache HIT (disk) for key: {}, size: {} bytes", key, bytes.size)
                 }
             } catch (e: Exception) {
                 log.warn("Failed to read cache file: {}", e.message)
@@ -176,8 +177,8 @@ fun mermaidChart(
     var isLoading by remember { mutableStateOf(true) }
     var isMermaidCliAvailable by remember { mutableStateOf<Boolean?>(null) }
     var zoomLevel by remember { mutableStateOf(0.5f) }
-    var showFullScreenDialog by remember { mutableStateOf(false) }
-    var sanitizedDiagramCode by remember { mutableStateOf("") }
+    var isFullScreenDialogVisible by remember { mutableStateOf(false) }
+    val sanitizedDiagramCode by remember { mutableStateOf("") }
     var retryCount by remember(data.diagram) { mutableStateOf(0) }
     // Holds an AI-fixed diagram to use on retry; null means use the original
     var fixedDiagram by remember(data.diagram) { mutableStateOf<String?>(null) }
@@ -196,7 +197,7 @@ fun mermaidChart(
         val red = (surfaceColor.red * 255).toInt()
         val green = (surfaceColor.green * 255).toInt()
         val blue = (surfaceColor.blue * 255).toInt()
-        "#%02x%02x%02x".format(red, green, blue)
+        "#%02x%02x%02x".format(Locale.ROOT, red, green, blue)
     }
 
     // Re-run when diagram changes, when a fixed diagram arrives from AI retry, or on manual retry
@@ -248,12 +249,13 @@ fun mermaidChart(
                     log.debug("✅ Successfully rendered and cached diagram ({} bytes)", rendered.size)
 
                     // If this was an AI-fixed diagram, notify so the message can be persisted
-                    if (fixedDiagram != null && entityId != null) {
+                    val appliedFixedDiagram = fixedDiagram
+                    if (appliedFixedDiagram != null && entityId != null) {
                         EventBus.post(
                             DiagramFixedEvent(
                                 entityId = entityId,
                                 originalDiagram = data.diagram,
-                                fixedDiagram = fixedDiagram!!,
+                                fixedDiagram = appliedFixedDiagram,
                             ),
                         )
                         log.debug("Posted DiagramFixedEvent for entity {}", entityId)
@@ -264,7 +266,6 @@ fun mermaidChart(
                     isMermaidCliAvailable = false
                 } catch (e: CancellationException) {
                     // Composition left — don't treat this as a diagram error, just propagate
-                    log.debug("LaunchedEffect cancelled (composition left), skipping AI fix")
                     throw e
                 } catch (e: Exception) {
                     val parseError = e.message ?: "Unknown render error"
@@ -350,7 +351,6 @@ fun mermaidChart(
                             error = parseError
                         } catch (aiEx: CancellationException) {
                             // Composition left during AI fix — propagate, don't swallow
-                            log.debug("AI fix cancelled (composition left), propagating")
                             throw aiEx
                         } catch (aiEx: Exception) {
                             log.error("AI fix attempt failed", aiEx)
@@ -380,6 +380,8 @@ fun mermaidChart(
             error,
             imageData?.size,
         )
+        val currentError = error
+        val currentImageData = imageData
         when {
             // Still checking if CLI is available
             isMermaidCliAvailable == null -> {
@@ -421,7 +423,7 @@ fun mermaidChart(
             }
 
             // Error rendering (CLI is available but conversion failed)
-            error != null && error != "mermaid_cli_not_available" && isMermaidCliAvailable == true -> {
+            currentError != null && currentError != "mermaid_cli_not_available" && isMermaidCliAvailable == true -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     // Scrim behind the card
                     Box(
@@ -437,8 +439,8 @@ fun mermaidChart(
                         shape = MaterialTheme.shapes.large,
                     ) {
                         val clipboardManager = LocalClipboardManager.current
-                        var showDiagramCode by remember { mutableStateOf(false) }
-                        var showCopyFeedback by remember { mutableStateOf(false) }
+                        var isDiagramCodeVisible by remember { mutableStateOf(false) }
+                        var isCopyFeedbackVisible by remember { mutableStateOf(false) }
                         val coroutineScope = rememberCoroutineScope()
                         val diagramSource = fixedDiagram ?: data.diagram
 
@@ -454,7 +456,7 @@ fun mermaidChart(
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                text = error!!,
+                                text = currentError,
                                 style = AppTextStyles.caption,
                                 textAlign = TextAlign.Center,
                                 maxLines = 5,
@@ -476,9 +478,9 @@ fun mermaidChart(
                             }
 
                             // Toggle to inspect the diagram source that failed
-                            linkButton(onClick = { showDiagramCode = !showDiagramCode }) {
+                            linkButton(onClick = { isDiagramCodeVisible = !isDiagramCodeVisible }) {
                                 Text(
-                                    text = if (showDiagramCode) {
+                                    text = if (isDiagramCodeVisible) {
                                         stringResource("mermaid.error.code.hide")
                                     } else {
                                         stringResource("mermaid.error.code.show")
@@ -487,7 +489,7 @@ fun mermaidChart(
                                 )
                             }
 
-                            if (showDiagramCode) {
+                            if (isDiagramCodeVisible) {
                                 val codeScrollState = rememberScrollState()
                                 Box(modifier = Modifier.fillMaxWidth()) {
                                     Text(
@@ -507,10 +509,10 @@ fun mermaidChart(
                                     IconButton(
                                         onClick = {
                                             clipboardManager.setText(AnnotatedString(diagramSource))
-                                            showCopyFeedback = true
+                                            isCopyFeedbackVisible = true
                                             coroutineScope.launch {
                                                 delay(2000.milliseconds)
-                                                showCopyFeedback = false
+                                                isCopyFeedbackVisible = false
                                             }
                                         },
                                         modifier = Modifier
@@ -520,10 +522,10 @@ fun mermaidChart(
                                             .pointerHoverIcon(PointerIcon.Hand),
                                     ) {
                                         Icon(
-                                            imageVector = if (showCopyFeedback) Icons.Default.Check else Icons.Default.ContentCopy,
+                                            imageVector = if (isCopyFeedbackVisible) Icons.Default.Check else Icons.Default.ContentCopy,
                                             contentDescription = stringResource("mermaid.button.copy.code"),
                                             modifier = Modifier.size(14.dp),
-                                            tint = if (showCopyFeedback) {
+                                            tint = if (isCopyFeedbackVisible) {
                                                 MaterialTheme.colorScheme.primary
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -538,25 +540,25 @@ fun mermaidChart(
             }
 
             // Success - render PNG (CLI is available and conversion succeeded)
-            imageData != null && isMermaidCliAvailable == true -> {
+            currentImageData != null && isMermaidCliAvailable == true -> {
                 log.debug("Rendering PNG image")
                 diagramViewer(
-                    imageData = imageData!!,
+                    imageData = currentImageData,
                     sanitizedDiagram = sanitizedDiagramCode,
                     zoomLevel = zoomLevel,
                     onZoomIn = { zoomLevel = (zoomLevel + 0.1f).coerceAtMost(3f) },
                     onZoomOut = { zoomLevel = (zoomLevel - 0.1f).coerceAtLeast(0.5f) },
                     onResetZoom = { zoomLevel = 1f },
-                    onFullScreen = { showFullScreenDialog = true },
+                    onFullScreen = { isFullScreenDialogVisible = true },
                     modifier = Modifier.fillMaxWidth().wrapContentHeight(),
                 )
 
                 // Full-screen dialog
-                if (showFullScreenDialog && imageData != null) {
+                if (isFullScreenDialogVisible) {
                     fullScreenDiagramDialog(
-                        imageData = imageData!!,
+                        imageData = currentImageData,
                         sanitizedDiagram = sanitizedDiagramCode,
-                        onDismiss = { showFullScreenDialog = false },
+                        onDismiss = { isFullScreenDialogVisible = false },
                     )
                 }
             }
@@ -601,7 +603,7 @@ private fun mermaidSetupInstructions(
 
     var isNpmAvailable by remember { mutableStateOf<Boolean?>(null) }
     var isInstalling by remember { mutableStateOf(false) }
-    var installFailed by remember { mutableStateOf(false) }
+    var hasInstallFailed by remember { mutableStateOf(false) }
     var installLog by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
@@ -650,17 +652,17 @@ private fun mermaidSetupInstructions(
                         primaryButton(
                             onClick = {
                                 isInstalling = true
-                                installFailed = false
+                                hasInstallFailed = false
                                 installLog = ""
                                 coroutineScope.launch {
-                                    val success = mermaidService.installMermaidCli { line ->
+                                    val isSuccess = mermaidService.installMermaidCli { line ->
                                         installLog += line + "\n"
                                     }
                                     isInstalling = false
-                                    if (success) {
+                                    if (isSuccess) {
                                         onRecheck()
                                     } else {
-                                        installFailed = true
+                                        hasInstallFailed = true
                                     }
                                 }
                             },
@@ -709,7 +711,7 @@ private fun mermaidSetupInstructions(
                     }
                 }
 
-                if (installFailed) {
+                if (hasInstallFailed) {
                     Text(
                         text = stringResource("mermaid.setup.install.failed"),
                         style = AppTextStyles.body,
@@ -763,12 +765,14 @@ private fun downloadDiagramAsPng(imageData: ByteArray) {
             suggestedName = "mermaid-diagram",
             extension = "png",
             title = "Save Diagram",
-        ) ?: return@runBlocking
-        try {
-            file.writeBytes(imageData)
-            log.debug("Diagram saved to: {}", file.absolutePath)
-        } catch (e: Exception) {
-            log.error("Failed to save diagram", e)
+        )
+        if (file != null) {
+            try {
+                file.writeBytes(imageData)
+                log.debug("Diagram saved to: {}", file.absolutePath)
+            } catch (e: Exception) {
+                log.error("Failed to save diagram", e)
+            }
         }
     }
 }
@@ -788,7 +792,7 @@ private fun diagramViewer(
     modifier: Modifier = Modifier,
 ) {
     val clipboardManager = LocalClipboardManager.current
-    var showCopyFeedback by remember { mutableStateOf(false) }
+    var isCopyFeedbackVisible by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
 
     Row(modifier = modifier) {
@@ -801,7 +805,7 @@ private fun diagramViewer(
             )
 
             // Copy feedback
-            if (showCopyFeedback) {
+            if (isCopyFeedbackVisible) {
                 Text(
                     text = stringResource("mermaid.feedback.copied"),
                     modifier = Modifier
@@ -852,10 +856,10 @@ private fun diagramViewer(
                 IconButton(
                     onClick = {
                         clipboardManager.setText(AnnotatedString(sanitizedDiagram))
-                        showCopyFeedback = true
+                        isCopyFeedbackVisible = true
                         coroutineScope.launch {
                             delay(2000.milliseconds)
-                            showCopyFeedback = false
+                            isCopyFeedbackVisible = false
                         }
                     },
                     modifier = Modifier

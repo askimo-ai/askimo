@@ -74,22 +74,6 @@ import io.askimo.ui.settings.shortcutsSettingsSection
 import org.jetbrains.skia.Image
 import java.awt.Cursor
 
-enum class SettingsSection {
-    APPEARANCE,
-    AGENT_WORKSPACE,
-    AI_PROVIDER,
-    NETWORK,
-    WEB_SEARCH,
-    VOICE,
-    LOCAL_LLM,
-    NOTIFICATIONS,
-    SHORTCUTS,
-    MCP_SERVERS,
-    SKILLS,
-    ADVANCED,
-    ABOUT,
-}
-
 @Composable
 fun settingsViewWithSidebar(
     onClose: () -> Unit,
@@ -99,13 +83,13 @@ fun settingsViewWithSidebar(
 ) {
     // Sidebar width as a fraction of screen width (0.0 to 1.0) - load from preferences
     var sidebarWidthFraction by remember { mutableStateOf(ThemePreferences.getSettingsSidebarWidthFraction()) }
-    val backgroundActive = LocalBackgroundActive.current
+    val isBackgroundActive = LocalBackgroundActive.current
 
     // Settings view - full screen replacement with top header bar
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (backgroundActive) Transparent else MaterialTheme.colorScheme.background),
+            .background(if (isBackgroundActive) Transparent else MaterialTheme.colorScheme.background),
     ) {
         // Top Header Bar (full width)
         Row(
@@ -184,7 +168,7 @@ fun settingsViewWithSidebar(
                     modifier = Modifier
                         .width(calculatedWidth)
                         .fillMaxHeight()
-                        .background(if (backgroundActive) Transparent else MaterialTheme.colorScheme.background),
+                        .background(if (isBackgroundActive) Transparent else MaterialTheme.colorScheme.background),
                 ) {
                     Column(
                         modifier = Modifier
@@ -354,13 +338,29 @@ fun settingsViewWithSidebar(
         providerWizardDialog(viewModel = wizard)
     }
 
-    if (settingsViewModel.showSettingsDialog) {
+    if (settingsViewModel.isSettingsDialogVisible) {
         settingsConfigDialog(
             viewModel = settingsViewModel,
             onDismiss = { settingsViewModel.closeSettingsDialog() },
         )
     }
 } // End settingsViewWithSidebar function
+
+enum class SettingsSection {
+    APPEARANCE,
+    AGENT_WORKSPACE,
+    AI_PROVIDER,
+    NETWORK,
+    WEB_SEARCH,
+    VOICE,
+    LOCAL_LLM,
+    NOTIFICATIONS,
+    SHORTCUTS,
+    MCP_SERVERS,
+    SKILLS,
+    ADVANCED,
+    ABOUT,
+}
 
 @Composable
 private fun settingsSidebarItem(

@@ -53,7 +53,7 @@ fun labelsMenuItem(
     onManageLabels: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var showSubmenu by remember { mutableStateOf(false) }
+    var isSubmenuVisible by remember { mutableStateOf(false) }
     var itemWidth by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
     val fontScale = LocalFontScale.current
@@ -61,7 +61,7 @@ fun labelsMenuItem(
     Box {
         AppComponents.menuItem(
             text = { Text(stringResource("session.labels")) },
-            onClick = { showSubmenu = !showSubmenu },
+            onClick = { isSubmenuVisible = !isSubmenuVisible },
             leadingIcon = {
                 Icon(
                     Icons.AutoMirrored.Filled.Label,
@@ -83,11 +83,11 @@ fun labelsMenuItem(
             },
         )
 
-        if (showSubmenu) {
+        if (isSubmenuVisible) {
             Box(modifier = Modifier.offset(x = itemWidth, y = -Spacing.small)) {
                 AppComponents.dropdownMenu(
-                    expanded = showSubmenu,
-                    onDismissRequest = { showSubmenu = false },
+                    expanded = isSubmenuVisible,
+                    onDismissRequest = { isSubmenuVisible = false },
                 ) {
                     Column {
                         if (allLabels.isEmpty()) {
@@ -121,7 +121,7 @@ fun labelsMenuItem(
                         AppComponents.menuItem(
                             text = { Text(stringResource("session.labels.manage")) },
                             onClick = {
-                                showSubmenu = false
+                                isSubmenuVisible = false
                                 onDismiss()
                                 onManageLabels()
                             },

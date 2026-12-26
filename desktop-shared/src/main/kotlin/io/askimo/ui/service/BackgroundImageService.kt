@@ -67,8 +67,9 @@ object BackgroundImageService {
 
             // Remove any previously stored file (extension may differ from the new pick)
             dir.listFiles()
-                ?.filter { it.nameWithoutExtension == STORED_NAME }
-                ?.forEach { it.delete() }
+                .orEmpty()
+                .filter { it.nameWithoutExtension == STORED_NAME }
+                .forEach { it.delete() }
 
             val destFile = File(dir, "$STORED_NAME.$ext")
             Files.copy(sourceFile.toPath(), destFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
@@ -88,8 +89,9 @@ object BackgroundImageService {
     fun removeCustomBackground() {
         try {
             backgroundsDir.listFiles()
-                ?.filter { it.nameWithoutExtension == STORED_NAME }
-                ?.forEach { it.delete() }
+                .orEmpty()
+                .filter { it.nameWithoutExtension == STORED_NAME }
+                .forEach { it.delete() }
             log.info("Custom background removed")
         } catch (e: Exception) {
             log.error("Failed to remove custom background", e)

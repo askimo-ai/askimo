@@ -122,12 +122,12 @@ private fun diffRowsList(rows: List<WorkspaceReplaceDiffRow>) {
                     )
 
                     is WorkspaceReplaceDiffRow.Line -> Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(horizontal = Spacing.small)) {
-                        val changed = row.beforeChanges.isNotEmpty()
+                        val hasChanged = row.beforeChanges.isNotEmpty()
                         val removedColor = AppColors.diffRemovedColor()
                         val addedColor = AppColors.diffAddedColor()
-                        diffSide(row.line, highlighted(row.before, row.beforeChanges, removedColor, removed = true), changed, removed = true, lineNumberWidth)
+                        diffSide(row.line, highlighted(row.before, row.beforeChanges, removedColor, removed = true), hasChanged, removed = true, lineNumberWidth)
                         Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(AppColors.codeBlockBorderColor()))
-                        diffSide(row.line, highlighted(row.after, row.afterChanges, addedColor, removed = false), changed, removed = false, lineNumberWidth)
+                        diffSide(row.line, highlighted(row.after, row.afterChanges, addedColor, removed = false), hasChanged, removed = false, lineNumberWidth)
                     }
                 }
             }

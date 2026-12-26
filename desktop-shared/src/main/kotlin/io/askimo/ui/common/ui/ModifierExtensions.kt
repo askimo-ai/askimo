@@ -69,6 +69,7 @@ fun Modifier.clickableCard(
  * ) { ... }
  * ```
  *
+ * @param interactionSource The interaction source wired into the target control, whose focus state shows the ring.
  * @param shape Matches the target control's own shape so the ring hugs its bounds (default:
  *   circular, matching `IconButton`'s default ripple/touch-target shape).
  */

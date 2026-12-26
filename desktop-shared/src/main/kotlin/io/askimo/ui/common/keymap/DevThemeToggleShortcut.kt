@@ -27,21 +27,25 @@ import java.awt.event.KeyEvent as AwtKeyEvent
  */
 fun installDevThemeToggleShortcut() {
     KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher { event ->
-        if (event.id != AwtKeyEvent.KEY_PRESSED || event.keyCode != AwtKeyEvent.VK_B) {
-            return@addKeyEventDispatcher false
-        }
-        if (event.isAltDown || event.isShiftDown) return@addKeyEventDispatcher false
-
-        val primaryPressed = if (Platform.isMac) {
-            event.isMetaDown && !event.isControlDown
-        } else {
-            event.isControlDown
-        }
-        if (!primaryPressed) return@addKeyEventDispatcher false
-
-        if (!AppConfig.developer.enabled || !AppConfig.developer.active) return@addKeyEventDispatcher false
-
-        ThemePreferences.toggleDarkLightMode()
-        true
+        handleDevThemeToggleKey(event)
     }
+}
+
+private fun handleDevThemeToggleKey(event: AwtKeyEvent): Boolean {
+    if (event.id != AwtKeyEvent.KEY_PRESSED || event.keyCode != AwtKeyEvent.VK_B) {
+        return false
+    }
+    if (event.isAltDown || event.isShiftDown) return false
+
+    val isPrimaryPressed = if (Platform.isMac) {
+        event.isMetaDown && !event.isControlDown
+    } else {
+        event.isControlDown
+    }
+    if (!isPrimaryPressed) return false
+
+    if (!AppConfig.developer.isEnabled || !AppConfig.developer.isActive) return false
+
+    ThemePreferences.toggleDarkLightMode()
+    return true
 }

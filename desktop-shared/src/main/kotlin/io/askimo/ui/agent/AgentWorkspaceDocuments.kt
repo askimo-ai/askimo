@@ -26,6 +26,7 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.milliseconds
 
 private val log = currentFileLogger()
 
@@ -81,7 +82,7 @@ internal class AgentWorkspaceDocumentSession(
         scope.launch {
             loadInitial()
             while (isActive) {
-                delay(AppConfig.editor.externalChangePollMillis.toLong())
+                delay(AppConfig.editor.externalChangePollMillis.toLong().milliseconds)
                 checkForExternalChanges()
             }
         }
@@ -134,16 +135,18 @@ internal class AgentWorkspaceDocumentSession(
      * The recorded edits that lead from [from] to [to], oldest first, or null when no unbroken
      * chain of recorded edits connects them.
      */
-    fun recordedEditChain(from: String, to: String): List<AgentRecordedEdit>? = synchronized(recordedEdits) {
-        val chain = ArrayDeque<AgentRecordedEdit>()
-        var target = to
-        for (edit in recordedEdits.asReversed()) {
-            if (edit.after != target) break
-            chain.addFirst(edit)
-            if (edit.before == from) return@synchronized chain.toList()
-            target = edit.before
+    fun recordedEditChain(from: String, to: String): List<AgentRecordedEdit>? {
+        synchronized(recordedEdits) {
+            val chain = ArrayDeque<AgentRecordedEdit>()
+            var target = to
+            for (edit in recordedEdits.asReversed()) {
+                if (edit.after != target) break
+                chain.addFirst(edit)
+                if (edit.before == from) return chain.toList()
+                target = edit.before
+            }
+            return null
         }
-        null
     }
 
     private fun clearRecordedEdits() {
@@ -288,7 +291,7 @@ internal class AgentWorkspaceDocumentSession(
             saveJob?.cancel()
             if (!mutableState.value.isDirty || mutableState.value.hasExternalChanges) return
             saveJob = scope.launch {
-                delay(AppConfig.editor.autosaveDelayMillis.toLong())
+                delay(AppConfig.editor.autosaveDelayMillis.toLong().milliseconds)
                 synchronized(this@AgentWorkspaceDocumentSession) {
                     saveJob = null
                 }
@@ -297,15 +300,18 @@ internal class AgentWorkspaceDocumentSession(
         }
     }
 
-    private suspend fun persistChanges(): AgentWorkspaceSaveResult = lock.withLock {
+    private suspend fun persistChanges(): AgentWorkspaceSaveResult = lock.withLock { persistChangesLocked() }
+
+    /** Must only be called while holding [lock]. */
+    private suspend fun persistChangesLocked(): AgentWorkspaceSaveResult {
         val beforeSave = mutableState.value
-        if (!beforeSave.isDirty) return@withLock AgentWorkspaceSaveResult.SAVED
-        if (!beforeSave.isEditable) return@withLock AgentWorkspaceSaveResult.FAILED
-        if (beforeSave.hasExternalChanges) return@withLock AgentWorkspaceSaveResult.CONFLICT
-        val knownBaseline = baseline ?: return@withLock AgentWorkspaceSaveResult.FAILED
+        if (!beforeSave.isDirty) return AgentWorkspaceSaveResult.SAVED
+        if (!beforeSave.isEditable) return AgentWorkspaceSaveResult.FAILED
+        if (beforeSave.hasExternalChanges) return AgentWorkspaceSaveResult.CONFLICT
+        val knownBaseline = baseline ?: return AgentWorkspaceSaveResult.FAILED
 
         mutableState.value = beforeSave.copy(isSaving = true, saveError = null)
-        try {
+        return try {
             val savedText = beforeSave.text
             val attempt = withContext(Dispatchers.IO) {
                 writeIfUnchanged(
@@ -339,8 +345,9 @@ internal class AgentWorkspaceDocumentSession(
                     AgentWorkspaceSaveResult.SAVED
                 }
             }
+        } catch (exception: CancellationException) {
+            throw exception
         } catch (exception: Exception) {
-            if (exception is CancellationException) throw exception
             log.warn("Failed to save agent workspace file: {}", file, exception)
             mutableState.value = mutableState.value.copy(
                 isSaving = false,

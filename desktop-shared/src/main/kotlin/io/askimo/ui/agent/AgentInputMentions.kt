@@ -27,8 +27,14 @@ internal enum class AgentMentionKind {
 /**
  * One row in the mention popup.
  *
+ * @property id stable key of the row (the absolute path for file rows)
+ * @property kind whether the row is a single file or the "all open files" aggregate
+ * @property label primary text shown for the row, such as the file name
+ * @property detail secondary text, such as the workspace-relative path; also matched by the query
  * @property path absolute path for file rows; null for aggregate rows
+ * @property count number of files covered by an aggregate row
  * @property isSelected already attached, shown with a check mark
+ * @property isEnabled whether the row can be chosen; false when attachments are full
  */
 internal data class AgentMentionItem(
     val id: String,
@@ -69,11 +75,11 @@ internal fun removeAgentMentionToken(value: TextFieldValue, token: AgentMentionT
     val text = value.text
     var start = token.start
     var end = token.end
-    val spaceBefore = start > 0 && text[start - 1] == ' '
-    val spaceAfter = end < text.length && text[end] == ' '
+    val hasSpaceBefore = start > 0 && text[start - 1] == ' '
+    val hasSpaceAfter = end < text.length && text[end] == ' '
     when {
-        spaceBefore && (spaceAfter || end == text.length) -> start -= 1
-        start == 0 && spaceAfter -> end += 1
+        hasSpaceBefore && (hasSpaceAfter || end == text.length) -> start -= 1
+        start == 0 && hasSpaceAfter -> end += 1
     }
     return TextFieldValue(text = text.removeRange(start, end), selection = TextRange(start))
 }
@@ -89,15 +95,18 @@ internal class OpenFilesMentionProvider(
         val pinned = context.attachments.absolutePaths
         val files = context.openFilePaths.mapNotNull { path ->
             val normalized = File(path).toPath().toAbsolutePath().normalize()
-            if (!normalized.startsWith(root) || normalized == root) return@mapNotNull null
-            AgentMentionItem(
-                id = normalized.toString(),
-                kind = AgentMentionKind.FILE,
-                label = normalized.fileName.toString(),
-                detail = root.relativize(normalized).toString().replace(File.separatorChar, '/'),
-                path = normalized.toString(),
-                isSelected = normalized.toString() in pinned,
-            )
+            if (!normalized.startsWith(root) || normalized == root) {
+                null
+            } else {
+                AgentMentionItem(
+                    id = normalized.toString(),
+                    kind = AgentMentionKind.FILE,
+                    label = normalized.fileName.toString(),
+                    detail = root.relativize(normalized).toString().replace(File.separatorChar, '/'),
+                    path = normalized.toString(),
+                    isSelected = normalized.toString() in pinned,
+                )
+            }
         }
         val needle = query.lowercase(Locale.ROOT)
         val matches = files

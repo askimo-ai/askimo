@@ -79,7 +79,7 @@ internal data class GitDiffLine(
 internal data class GitDiffTruncation(val shownLines: Int, val added: Int, val removed: Int)
 
 /** The summary for a cut working-tree patch, or null when the whole patch is shown. */
-internal fun UnifiedLineDiff.truncation(): GitDiffTruncation? = if (truncated) {
+internal fun UnifiedLineDiff.truncation(): GitDiffTruncation? = if (isTruncated) {
     GitDiffTruncation(shownLines = patch.count { it == '\n' }, added = added, removed = removed)
 } else {
     null
@@ -105,9 +105,9 @@ internal fun parseGitDiffLines(patch: String, maxLineChars: Int = Int.MAX_VALUE)
     var newNumber = 0
     return patch.removeSuffix("\n").split('\n').map { raw ->
         val line = raw.removeSuffix("\r")
-        val inHunk = oldLeft > 0 || newLeft > 0
+        val isInHunk = oldLeft > 0 || newLeft > 0
         when {
-            inHunk && (line.isEmpty() || line[0] == ' ') -> {
+            isInHunk && (line.isEmpty() || line[0] == ' ') -> {
                 oldLeft = (oldLeft - 1).coerceAtLeast(0)
                 newLeft = (newLeft - 1).coerceAtLeast(0)
                 GitDiffLine(GitDiffLineKind.CONTEXT, line.drop(1), hunk, oldNumber++, newNumber++)
@@ -146,7 +146,7 @@ internal fun parseGitDiffLines(patch: String, maxLineChars: Int = Int.MAX_VALUE)
 
 private fun GitDiffLine.cutTo(maxChars: Int): GitDiffLine = if (text.length > maxChars) copy(text = text.cutTo(maxChars)) else this
 
-private fun MatchResult.hunkLength(group: Int): Int = groups[group]?.value?.toIntOrNull() ?: 1
+private fun MatchResult.hunkLength(group: Int): Int = groups[group]?.run { value.toIntOrNull() } ?: 1
 
 private fun String.cutTo(maxChars: Int): String = if (length > maxChars) take(maxChars) + CUT_LINE_SUFFIX else this
 
@@ -214,7 +214,7 @@ internal fun gitDiffView(
     val limits = AppConfig.gitDiff
     val lines = remember(patch, limits.maxLineChars) { parseGitDiffLines(patch, limits.maxLineChars) }
     val numberWidth = remember(lines) {
-        lines.maxOfOrNull { maxOf(it.oldLine ?: 0, it.newLine ?: 0) }?.toString()?.length ?: 1
+        lines.maxOfOrNull { maxOf(it.oldLine ?: 0, it.newLine ?: 0) }?.run { toString().length } ?: 1
     }
     val language = remember(filePath) {
         CodeLanguage.fromFileName(filePath.substringAfterLast('/').substringAfterLast('\\'))
@@ -322,7 +322,7 @@ private fun gitDiffRow(
             lineTint = AppColors.diffHunkHeaderColor()
         }
 
-        else -> {
+        GitDiffLineKind.HEADER, GitDiffLineKind.CONTEXT, GitDiffLineKind.NOTE -> {
             marker = ""
             markerColor = Color.Unspecified
             gutterTint = Color.Transparent

@@ -47,7 +47,7 @@ import kotlin.time.Duration.Companion.seconds
  * HTTP version is declared per-provider via [io.askimo.core.providers.ProviderSettings.httpVersion].
  *
  * @param T Provider-specific settings. Must implement both [io.askimo.core.providers.ProviderSettings] and [io.askimo.core.providers.HasBaseUrl].
- * @param apiDelegate Strategy that builds models and probes thinking support. Defaults to
+ * @property apiDelegate Strategy that builds models and probes thinking support. Defaults to
  * [ResponsesApiDelegate]; pass [CompletionsApiDelegate]
  * for providers that target `/v1/chat/completions`.
  */
@@ -153,7 +153,6 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
         return ProviderModelUtils.fetchModels(
             apiKey = resolveApiKey(settings),
             url = "${settings.baseUrl.trimEnd('/')}/models",
-            providerName = getProvider(),
             httpVersion = settings.httpVersion.toJdkVersion(),
         ).map { ModelDTO.of(getProvider(), it) }
     }
@@ -168,8 +167,8 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
     ): ChatClient {
         // Probe thinking support once — result is persisted in ModelCapabilitiesCache
         if (!ModelCapabilitiesCache.hasTestedThinkingSupport(getProvider(), settings.defaultModel)) {
-            val supportsThinking = probeThinkingSupport(settings)
-            ModelCapabilitiesCache.setThinkingSupport(getProvider(), settings.defaultModel, supportsThinking)
+            val isThinkingSupported = probeThinkingSupport(settings)
+            ModelCapabilitiesCache.setThinkingSupport(getProvider(), settings.defaultModel, isThinkingSupported)
         }
 
         // Create streaming model once — reused for both the tool probe and the real client
@@ -187,8 +186,8 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
             val modelName = settings.defaultModel
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
                 runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
-                    val supportsTools = probeToolSupport(modelName, streamingModel, executionMode)
-                    ModelCapabilitiesCache.setToolSupport(provider, modelName, supportsTools)
+                    val areToolsSupported = probeToolSupport(modelName, streamingModel, executionMode)
+                    ModelCapabilitiesCache.setToolSupport(provider, modelName, areToolsSupported)
                 }
             }
         }
@@ -203,8 +202,8 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
             val modelName = settings.defaultModel
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
                 runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
-                    val supportsImage = probeImageCapability(provider, modelName, streamingModel)
-                    ModelCapabilitiesCache.setImageSupport(provider, modelName, supportsImage)
+                    val isImageSupported = probeImageCapability(provider, modelName, streamingModel)
+                    ModelCapabilitiesCache.setImageSupport(provider, modelName, isImageSupported)
                 }
             }
         }

@@ -230,7 +230,7 @@ fun keyboardShortcutsList(
 private fun shortcutRow(description: String, keyBinding: String) {
     val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    var copied by remember { mutableStateOf(false) }
+    var wasCopied by remember { mutableStateOf(false) }
     val rowInteractionSource = remember { MutableInteractionSource() }
     val isHovered by rowInteractionSource.collectIsHoveredAsState()
     val rowBgColor by animateColorAsState(
@@ -263,14 +263,14 @@ private fun shortcutRow(description: String, keyBinding: String) {
                     indication = null,
                 ) {
                     clipboardManager.setText(AnnotatedString(keyBinding))
-                    copied = true
+                    wasCopied = true
                     scope.launch {
                         delay(1500.milliseconds)
-                        copied = false
+                        wasCopied = false
                     }
                 },
         ) {
-            if (copied) {
+            if (wasCopied) {
                 Icon(
                     Icons.Default.Check,
                     contentDescription = "Copied",

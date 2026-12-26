@@ -51,6 +51,7 @@ import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.currentFileLogger
 import io.askimo.ui.common.OrderedEventQueue
 import io.askimo.ui.common.preferences.ApplicationPreferences
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -128,7 +129,7 @@ internal fun mergeAskimoSlashEntries(
     }.toMap()
     return entries.map { entry ->
         val skill = skillsByName[normalizeAgentSlashName(entry.name)]
-        if (skill != null && entry.invocable) {
+        if (skill != null && entry.isInvocable) {
             entry.copy(
                 description = skill.description.ifBlank { entry.description },
                 source = AgentSlashSource.ASKIMO,
@@ -166,7 +167,7 @@ internal class AgentRunViewModel(
     private var skills: List<SkillDefinition> = skills
 
     @Volatile
-    private var skillsLoaded = initialSkillsLoaded
+    private var areSkillsLoaded = initialSkillsLoaded
 
     var slashEntries by mutableStateOf<List<AgentSlashEntry>>(emptyList())
         private set
@@ -187,6 +188,13 @@ internal class AgentRunViewModel(
     private var slashDiscoveryAttemptedAtMillis = 0L
     private var slashDiscoveryJob: Job? = null
     private val slashDiscoveryGeneration = java.util.concurrent.atomic.AtomicLong()
+
+    var isRunning by mutableStateOf(false)
+        private set
+
+    /** Native session id of the currently active conversation (e.g. Claude Code's `session_id`). */
+    var activeAgentSessionId by mutableStateOf<String?>(null)
+        private set
 
     // ── Agent selection ──────────────────────────────────────────────────────
     var agentStateMap by mutableStateOf<Map<String, AgentReadiness>>(emptyMap())
@@ -216,7 +224,7 @@ internal class AgentRunViewModel(
     val selectedAgentRaw: ExternalAgent?
         get() = allAgents.firstOrNull { it.id == selectedAgentId } ?: allAgents.firstOrNull()
 
-    val selectedAgentReady: Boolean
+    val isSelectedAgentReady: Boolean
         get() = agentStateMap[selectedAgent?.id] == AgentReadiness.READY
 
     /** Re-checks binary availability / auth for every known agent (off the UI thread). */
@@ -233,7 +241,7 @@ internal class AgentRunViewModel(
                     readiness
                 }
             }
-            if (skillsLoaded) refreshSlashEntries(force = true)
+            if (areSkillsLoaded) refreshSlashEntries(force = true)
             val warningAgentId = selectedAgentId
             val warning = withContext(Dispatchers.IO) {
                 allAgents.firstOrNull { it.id == warningAgentId }?.nonBlockingWarning
@@ -269,11 +277,11 @@ internal class AgentRunViewModel(
         private set
 
     /** Autopilot is confirmed once per conversation; reset by [startNewConversation] and [preload]. */
-    var autopilotConfirmed by mutableStateOf(false)
+    var isAutopilotConfirmed by mutableStateOf(false)
         private set
 
-    val needsAutopilotConfirmation: Boolean
-        get() = effectiveMode == AgentMode.AUTOPILOT && !autopilotConfirmed
+    val isAutopilotConfirmationNeeded: Boolean
+        get() = effectiveMode == AgentMode.AUTOPILOT && !isAutopilotConfirmed
 
     /** Mode of the last turn that finished successfully; drives [canImplementPlan]. */
     private var lastSuccessfulTurnMode by mutableStateOf<AgentMode?>(null)
@@ -281,7 +289,7 @@ internal class AgentRunViewModel(
     val canImplementPlan: Boolean
         get() = !isRunning &&
             lastSuccessfulTurnMode == AgentMode.PLAN &&
-            selectedAgent?.supportedModes?.contains(AgentMode.AGENT) == true
+            selectedAgent?.run { supportedModes.contains(AgentMode.AGENT) } == true
 
     /** Per-conversation permission decisions, including "Approve for this session" rules. */
     @Volatile
@@ -291,12 +299,12 @@ internal class AgentRunViewModel(
         if (isRunning) return
         selectedMode = mode
         ApplicationPreferences.setAgentMode(mode)
-        if (mode == AgentMode.AUTOPILOT && confirmed) autopilotConfirmed = true
+        if (mode == AgentMode.AUTOPILOT && confirmed) isAutopilotConfirmed = true
         modeNotice = null
     }
 
     fun confirmAutopilot() {
-        autopilotConfirmed = true
+        isAutopilotConfirmed = true
     }
 
     fun dismissModeNotice() {
@@ -315,14 +323,14 @@ internal class AgentRunViewModel(
 
     private fun resetConversationPermissions() {
         permissionGate = AgentPermissionGate(workDir)
-        autopilotConfirmed = false
+        isAutopilotConfirmed = false
         lastSuccessfulTurnMode = null
         modeNotice = null
     }
 
     fun updateSkills(updatedSkills: List<SkillDefinition>) {
-        val wasLoaded = skillsLoaded
-        skillsLoaded = true
+        val wasLoaded = areSkillsLoaded
+        areSkillsLoaded = true
         if (skills == updatedSkills) {
             if (!wasLoaded) refreshSlashEntries(force = true)
             return
@@ -347,7 +355,8 @@ internal class AgentRunViewModel(
         val signature = currentSkills.joinToString("|") {
             "${it.relativePath}:${it.name}:${it.description}:${it.absolutePath}:${it.content.hashCode()}"
         }
-        if (slashEntriesAgentId != null && slashEntriesAgentId != agent.id) {
+        val previousSlashEntriesAgentId = slashEntriesAgentId
+        if (previousSlashEntriesAgentId != null && previousSlashEntriesAgentId != agent.id) {
             slashEntries = emptyList()
             slashEntriesSkillsSignature = null
         }
@@ -383,7 +392,7 @@ internal class AgentRunViewModel(
         slashDiscoveryJob = scope.launch {
             val materialized = mutableListOf<AutoCloseable>()
             try {
-                if (agent.supportsNativeSkillDiscovery) {
+                if (agent.isNativeSkillDiscoverySupported) {
                     currentSkills.forEach { skill -> materialized += agent.materializeSkill(skill, workDir) }
                 }
                 val result = withContext(Dispatchers.IO) {
@@ -392,7 +401,7 @@ internal class AgentRunViewModel(
                 result.fold(
                     onSuccess = { entries ->
                         if (generation == slashDiscoveryGeneration.get()) {
-                            slashEntries = mergeAskimoSlashEntries(entries, currentSkills, agent.supportsNativeSkillDiscovery)
+                            slashEntries = mergeAskimoSlashEntries(entries, currentSkills, agent.isNativeSkillDiscoverySupported)
                             slashEntriesSkillsSignature = signature
                             slashEntriesUpdatedAtMillis = System.currentTimeMillis()
                             slashDiscoveryError = null
@@ -407,6 +416,8 @@ internal class AgentRunViewModel(
                         }
                     },
                 )
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
                 log.warn("Could not discover slash entries for agent {}: {}", agent.id, error.message, error)
                 if (generation == slashDiscoveryGeneration.get()) {
@@ -429,8 +440,8 @@ internal class AgentRunViewModel(
     }
 
     private fun notifyAgentFailure(agent: ExternalAgent, operation: AgentFailureOperation, error: Throwable) {
-        val authenticationRequired = error.isAuthenticationRequired()
-        if (authenticationRequired) {
+        val isAuthRequired = error.isAuthenticationRequired()
+        if (isAuthRequired) {
             authRequiredAgentIds.add(agent.id)
             agentStateMap = agentStateMap + (agent.id to AgentReadiness.NEEDS_SETUP)
         }
@@ -440,9 +451,9 @@ internal class AgentRunViewModel(
                 agentName = agent.name,
                 operation = operation,
                 errorMessage = error.message ?: agent.name,
-                authenticationRequired = authenticationRequired,
-                configurationHint = agent.configurationHint.takeIf { authenticationRequired },
-                configurationCommand = agent.configurationCommand.takeIf { authenticationRequired },
+                isAuthenticationRequired = isAuthRequired,
+                configurationHint = agent.configurationHint.takeIf { isAuthRequired },
+                configurationCommand = agent.configurationCommand.takeIf { isAuthRequired },
             ),
         )
     }
@@ -452,14 +463,14 @@ internal class AgentRunViewModel(
      * it as the user's global preference (unlike [selectAgent]) — this is a read-only
      * reconstruction of history, not a deliberate choice by the user.
      */
-    private fun restoreAgentForPreload(agentId: String?) {
-        if (agentId != null && allAgents.any { it.id == agentId }) {
+    private fun restoreAgentForPreload(agentId: String) {
+        if (allAgents.any { it.id == agentId }) {
             selectedAgentId = agentId
         }
     }
 
     // ── Conversation state ───────────────────────────────────────────────────
-    var messages by mutableStateOf(listOf<AgentTurnMessageDTO>())
+    var messages by mutableStateOf(emptyList<AgentTurnMessageDTO>())
         private set
 
     var draftInput by mutableStateOf(TextFieldValue(""))
@@ -473,15 +484,12 @@ internal class AgentRunViewModel(
         return true
     }
 
-    var isRunning by mutableStateOf(false)
-        private set
-
     /** Chronologically-ordered timeline for the *current* turn only — see [TurnTimelineEntry]. */
-    var timeline by mutableStateOf(listOf<TurnTimelineEntry>())
+    var timeline by mutableStateOf(emptyList<TurnTimelineEntry>())
         private set
 
     /** Completed turns' groups, keyed by that turn's finalized AI message id. */
-    var completedGroups by mutableStateOf(mapOf<String, List<TurnTimelineGroup>>())
+    var completedGroups by mutableStateOf(emptyMap<String, List<TurnTimelineGroup>>())
         private set
 
     /** True until the first token/tool-call/thinking chunk arrives — drives the "Thinking…" row. */
@@ -493,10 +501,6 @@ internal class AgentRunViewModel(
         private set
 
     var elapsedSeconds by mutableStateOf(0)
-        private set
-
-    /** Native session id of the currently active conversation (e.g. Claude Code's `session_id`). */
-    var activeAgentSessionId by mutableStateOf<String?>(null)
         private set
 
     /** Askimo-side identifier grouping every turn of the current conversation in history. */
@@ -591,9 +595,10 @@ internal class AgentRunViewModel(
      */
     private suspend fun appendTimelineEntry(turnId: Long, entry: TurnTimelineEntry) {
         timelineMutex.withLock {
-            if (turnId != currentTurnId.get()) return@withLock
-            completeRunningTools()
-            timeline = timeline.appendDeduped(entry)
+            if (turnId == currentTurnId.get()) {
+                completeRunningTools()
+                timeline = timeline.appendDeduped(entry)
+            }
         }
     }
 
@@ -650,22 +655,23 @@ internal class AgentRunViewModel(
     private fun enqueueAgentApproval(turnId: Long, request: AgentApprovalRequest) {
         scope.launch {
             approvalMutex.withLock {
-                if (!isRunning || turnId != currentTurnId.get()) {
-                    denyAgentApproval(request)
-                    return@withLock
-                }
-                if (approvalTurnByRequestId.containsKey(request.requestId)) {
-                    log.warn("Ignoring duplicate agent approval request {}", request.requestId)
-                    denyAgentApproval(request)
-                    return@withLock
-                }
+                when {
+                    !isRunning || turnId != currentTurnId.get() -> denyAgentApproval(request)
 
-                approvalTurnByRequestId[request.requestId] = turnId
-                pendingAgentApprovals = pendingAgentApprovals + request
-                approvalTimeoutJobs[request.requestId] = scope.launch {
-                    delay(approvalTimeout)
-                    log.warn("Agent approval request {} timed out", request.requestId)
-                    resolveAgentApproval(request.requestId, denyActionId(request))
+                    approvalTurnByRequestId.containsKey(request.requestId) -> {
+                        log.warn("Ignoring duplicate agent approval request {}", request.requestId)
+                        denyAgentApproval(request)
+                    }
+
+                    else -> {
+                        approvalTurnByRequestId[request.requestId] = turnId
+                        pendingAgentApprovals = pendingAgentApprovals + request
+                        approvalTimeoutJobs[request.requestId] = scope.launch {
+                            delay(approvalTimeout)
+                            log.warn("Agent approval request {} timed out", request.requestId)
+                            resolveAgentApproval(request.requestId, denyActionId(request))
+                        }
+                    }
                 }
             }
         }
@@ -674,15 +680,17 @@ internal class AgentRunViewModel(
     fun resolveAgentApproval(requestId: String, actionId: String) {
         scope.launch {
             approvalMutex.withLock {
-                val request = pendingAgentApprovals.firstOrNull { it.requestId == requestId } ?: return@withLock
-                val resolved = try {
-                    request.resolve(actionId)
-                } catch (e: Exception) {
-                    log.error("Failed to resolve agent approval request {}: {}", requestId, e.message, e)
-                    request.isResolved
+                val request = pendingAgentApprovals.firstOrNull { it.requestId == requestId }
+                if (request != null) {
+                    val wasResolved = try {
+                        request.resolve(actionId)
+                    } catch (e: Exception) {
+                        log.error("Failed to resolve agent approval request {}: {}", requestId, e.message, e)
+                        request.isResolved
+                    }
+                    // Also drop cards the agent already withdrew, so they don't linger until the turn ends.
+                    if (wasResolved || request.isResolved) removeAgentApproval(request)
                 }
-                // Also drop cards the agent already withdrew, so they don't linger until the turn ends.
-                if (resolved || request.isResolved) removeAgentApproval(request)
             }
         }
     }
@@ -743,9 +751,9 @@ internal class AgentRunViewModel(
                 // Close this turn's event queue and await full drain before taking the
                 // snapshot below — otherwise an already-enqueued (but not yet applied) token
                 // could still land after this "final" read, corrupting the forced snapshot.
-                timelineSession?.let {
-                    it.queue.close()
-                    it.job?.join()
+                timelineSession?.let { session ->
+                    session.queue.close()
+                    session.job?.join()
                 }
                 // Freeze any still-running tool entry as DONE, then capture the snapshot while
                 // still holding the lock — reading `timeline` in a separate statement after
@@ -888,7 +896,10 @@ internal class AgentRunViewModel(
         activeAgentSessionId = turns.lastOrNull()?.agentSessionId
         // Restore (without persisting to prefs) the exact agent this conversation was run
         // with, then lock the picker — a history conversation must keep using that agent.
-        restoreAgentForPreload(turns.lastOrNull()?.agentId ?: turns.firstOrNull()?.agentId)
+        val preloadAgentId = turns.lastOrNull()?.agentId ?: turns.firstOrNull()?.agentId
+        if (preloadAgentId != null) {
+            restoreAgentForPreload(preloadAgentId)
+        }
         isAgentSelectionLocked = true
         resetConversationPermissions()
         isRunning = false
@@ -921,7 +932,7 @@ internal class AgentRunViewModel(
         // (e.g. Claude Code) this collapses to a one-line instruction, since materializeSkill
         // below already makes every skill discoverable via the agent's own Skill tool, right
         // alongside its own pre-installed skills — no catalog/content duplication needed.
-        val systemPrompt = buildAgenticSystemPrompt(turnSkills, agentHasNativeSkillDiscovery = agent.supportsNativeSkillDiscovery)
+        val systemPrompt = buildAgenticSystemPrompt(turnSkills, agentHasNativeSkillDiscovery = agent.isNativeSkillDiscoverySupported)
         val requestedMode = selectedMode
         val runOptions = AgentRunOptions(mode = requestedMode, permissionGate = permissionGate)
         // runTracked may still lower the mode (see onModeChanged below); this tracks the mode the turn really ran in.
@@ -1053,12 +1064,13 @@ internal class AgentRunViewModel(
                                 modeLabel(mode),
                             )
                             turnTimelineQueue.enqueue {
-                                if (turnId != currentTurnId.get()) return@enqueue
-                                modeNotice = notice
-                                // A policy refusal (reason given) applies to later turns too, so show the
-                                // mode the agent can really use instead of retrying every turn.
-                                if (reason != null) selectedMode = mode
-                                appendTimelineEntry(turnId, TurnTimelineEntry.Status(notice))
+                                if (turnId == currentTurnId.get()) {
+                                    modeNotice = notice
+                                    // A policy refusal (reason given) applies to later turns too, so show the
+                                    // mode the agent can really use instead of retrying every turn.
+                                    if (reason != null) selectedMode = mode
+                                    appendTimelineEntry(turnId, TurnTimelineEntry.Status(notice))
+                                }
                             }
                         },
                     )
@@ -1218,6 +1230,8 @@ internal class AgentRunViewModel(
                 EventBus.post(AgentRunTitleUpdatedEvent(conversationId = conversationId, newTitle = aiTitle))
                 log.debug("AI title generated for agent conversation {}: {}", conversationId, aiTitle)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             log.debug("Failed to generate AI title for agent conversation {}: {}", conversationId, e.message)
         }
@@ -1259,19 +1273,21 @@ internal class AgentRunViewModel(
  */
 internal val AGENT_APPROVAL_TIMEOUT: Duration = 10.minutes
 
+private val AUTHENTICATION_REQUIRED_PHRASES = listOf(
+    "authentication required",
+    "not authenticated",
+    "not logged in",
+    "please log in",
+    "please login",
+)
+
 internal fun Throwable.isAuthenticationRequired(): Boolean {
     val seen = mutableSetOf<Throwable>()
     var current: Throwable? = this
     while (current != null && seen.add(current)) {
         if (current is AgentAuthenticationRequiredException) return true
         val message = current.message.orEmpty()
-        if (
-            message.contains("authentication required", ignoreCase = true) ||
-            message.contains("not authenticated", ignoreCase = true) ||
-            message.contains("not logged in", ignoreCase = true) ||
-            message.contains("please log in", ignoreCase = true) ||
-            message.contains("please login", ignoreCase = true)
-        ) {
+        if (AUTHENTICATION_REQUIRED_PHRASES.any { phrase -> message.contains(phrase, ignoreCase = true) }) {
             return true
         }
         current = current.cause

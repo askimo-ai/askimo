@@ -40,6 +40,47 @@ import java.net.URI
 private object UrlInputDialog
 private val log = logger<UrlInputDialog>()
 
+/** Validates [url]'s format and checks that it answers an HTTP GET. */
+private suspend fun validateUrlAccessibility(url: String): Result<Unit> = withContext(Dispatchers.IO) {
+    try {
+        val uri = URI(url)
+
+        // Check URL format
+        when {
+            uri.scheme !in listOf("http", "https") -> {
+                Result.failure(Exception("URL must start with http:// or https://"))
+            }
+
+            uri.host == null -> {
+                Result.failure(Exception("Invalid URL: missing host"))
+            }
+
+            else -> {
+                // Try to access the URL with GET request
+                val urlConnection = uri.toURL().openConnection() as HttpURLConnection
+                urlConnection.requestMethod = "GET"
+                urlConnection.connectTimeout = 5000
+                urlConnection.readTimeout = 5000
+                urlConnection.instanceFollowRedirects = true
+
+                try {
+                    val responseCode = urlConnection.responseCode
+                    if (responseCode in 200..399) {
+                        Result.success(Unit)
+                    } else {
+                        Result.failure(Exception("URL returned HTTP $responseCode"))
+                    }
+                } finally {
+                    urlConnection.disconnect()
+                }
+            }
+        }
+    } catch (e: Exception) {
+        log.debug("URL validation failed for $url", e)
+        Result.failure(Exception("Cannot access URL: ${e.message ?: "Unknown error"}"))
+    }
+}
+
 /**
  * Dialog for entering and validating a URL.
  * Validates the URL format and checks if it's accessible via HTTP GET.
@@ -56,43 +97,6 @@ fun urlInputDialog(
     var isValidating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
-
-    // Validate URL format and accessibility
-    suspend fun validateUrlAccessibility(url: String): Result<Unit> = withContext(Dispatchers.IO) {
-        try {
-            val uri = URI(url)
-
-            // Check URL format
-            if (uri.scheme !in listOf("http", "https")) {
-                return@withContext Result.failure(Exception("URL must start with http:// or https://"))
-            }
-
-            if (uri.host == null) {
-                return@withContext Result.failure(Exception("Invalid URL: missing host"))
-            }
-
-            // Try to access the URL with GET request
-            val urlConnection = uri.toURL().openConnection() as HttpURLConnection
-            urlConnection.requestMethod = "GET"
-            urlConnection.connectTimeout = 5000
-            urlConnection.readTimeout = 5000
-            urlConnection.instanceFollowRedirects = true
-
-            try {
-                val responseCode = urlConnection.responseCode
-                if (responseCode in 200..399) {
-                    Result.success(Unit)
-                } else {
-                    Result.failure(Exception("URL returned HTTP $responseCode"))
-                }
-            } finally {
-                urlConnection.disconnect()
-            }
-        } catch (e: Exception) {
-            log.debug("URL validation failed for $url", e)
-            Result.failure(Exception("Cannot access URL: ${e.message ?: "Unknown error"}"))
-        }
-    }
 
     fun handleAdd() {
         val url = urlInput.trim()
@@ -145,8 +149,8 @@ fun urlInputDialog(
 
             OutlinedTextField(
                 value = urlInput,
-                onValueChange = {
-                    urlInput = it
+                onValueChange = { newUrl ->
+                    urlInput = newUrl
                     urlError = null
                 },
                 label = { Text(stringResource("knowledgesource.dialog.url.label")) },

@@ -28,10 +28,10 @@ private data class DurationComponents(
 )
 
 private fun decompose(ms: Long): DurationComponents = DurationComponents(
-    days = ms / 86400000,
-    hours = ms % 86400000 / 3600000,
-    minutes = ms % 3600000 / 60000,
-    seconds = ms % 60000 / 1000,
+    days = ms / 86_400_000,
+    hours = ms % 86_400_000 / 3_600_000,
+    minutes = ms % 3_600_000 / 60_000,
+    seconds = ms % 60_000 / 1000,
     millis = ms % 1000,
 )
 

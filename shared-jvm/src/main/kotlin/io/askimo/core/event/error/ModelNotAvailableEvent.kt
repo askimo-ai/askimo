@@ -15,10 +15,12 @@ import kotlin.time.Instant
  * Emitted when a model is not available and cannot be used.
  * UI should display an appropriate error message to the user.
  *
- * @param provider The model provider (e.g., OLLAMA, OPENAI, GEMINI)
- * @param modelName The name of the unavailable model
- * @param isEmbedding True if this is an embedding model, false for chat model
- * @param reason Detailed reason why the model is not available
+ * @property provider The model provider (e.g., OLLAMA, OPENAI, GEMINI)
+ * @property modelName The name of the unavailable model
+ * @property isEmbedding True if this is an embedding model, false for chat model
+ * @property reason Detailed reason why the model is not available
+ * @property timestamp When the event occurred
+ * @property source Event source/category for filtering
  */
 data class ModelNotAvailableEvent(
     val provider: ModelProvider,

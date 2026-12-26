@@ -76,8 +76,8 @@ fun editDirectiveDialog(
     ) {
         OutlinedTextField(
             value = name,
-            onValueChange = {
-                name = it
+            onValueChange = { newName ->
+                name = newName
                 nameError = null
             },
             label = { Text(stringResource("directive.edit.name.label")) },
@@ -91,8 +91,8 @@ fun editDirectiveDialog(
 
         OutlinedTextField(
             value = content,
-            onValueChange = {
-                content = it
+            onValueChange = { newContent ->
+                content = newContent
                 contentError = null
             },
             label = { Text(stringResource("directive.edit.content.label")) },

@@ -7,7 +7,6 @@ package io.askimo.desktop.settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import io.askimo.core.context.AppContext
 import io.askimo.core.error.AppError
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.ProviderInstanceSavedEvent
@@ -48,13 +47,14 @@ enum class WizardStep { TYPE_PICKER, CONFIG, MODEL }
  * On successful save, emits [ProviderInstanceSavedEvent] on [EventBus] so that
  * [AIProviderViewModel] can refresh its active-configuration display without direct coupling.
  *
+ * @param scope   Scope for the wizard's background work (saving, model fetching).
+ * @param providerInstanceService Lists, validates, adds and updates provider instances.
  * @param onClose Called when the wizard should be dismissed (both on cancel and after a
  *                successful save). The caller ([AIProviderViewModel]) sets its
  *                [AIProviderViewModel.wizardViewModel] reference to null in response.
  */
 class ProviderWizardViewModel(
     private val scope: CoroutineScope,
-    private val appContext: AppContext,
     private val providerInstanceService: ProviderInstanceService,
     private val onClose: () -> Unit,
 ) {
@@ -67,7 +67,7 @@ class ProviderWizardViewModel(
 
     // ── Feedback ─────────────────────────────────────────────────────────────────────────────
 
-    var showSuccessMessage by mutableStateOf(false)
+    var isSuccessMessageVisible by mutableStateOf(false)
         private set
 
     var successMessage by mutableStateOf("")
@@ -159,7 +159,7 @@ class ProviderWizardViewModel(
     var connectionErrorHelp by mutableStateOf<String?>(null)
         private set
 
-    var connectionTestSuccess by mutableStateOf(false)
+    var isConnectionTestSuccess by mutableStateOf(false)
         private set
 
     // ── Model picker ──────────────────────────────────────────────────────────────────────────
@@ -298,7 +298,7 @@ class ProviderWizardViewModel(
         resetWizardFormState()
 
         val defaultSettings = ProviderRegistry.getFactory(providerType)?.defaultSettings()
-        providerConfigFields = defaultSettings?.getConfigFields(LocalizationManager.messageResolver) ?: emptyList()
+        providerConfigFields = defaultSettings?.getConfigFields(LocalizationManager.messageResolver).orEmpty()
         providerFieldValues = providerConfigFields.mapNotNull { field ->
             when (field) {
                 is ProviderConfigField.ApiKeyField -> field.name to field.value
@@ -397,7 +397,7 @@ class ProviderWizardViewModel(
     /** Called when the user explicitly clicks "Next" on the CONFIG step (add mode). */
     fun advanceToModelPicker() {
         val candidateName = newInstanceDisplayName.ifBlank {
-            selectedProvider?.let { ProviderRegistry.getProviderDisplayName(it) } ?: ""
+            selectedProvider?.let { ProviderRegistry.getProviderDisplayName(it) }.orEmpty()
         }
         if (!providerInstanceService.isDisplayNameAvailable(candidateName)) {
             displayNameError = LocalizationManager.getString("provider.instance.name.duplicate", candidateName.trim())
@@ -409,7 +409,7 @@ class ProviderWizardViewModel(
 
     /**
      * Saves the instance. On success:
-     * 1. Sets [showSuccessMessage] with a human-readable confirmation.
+     * 1. Sets [isSuccessMessageVisible] with a human-readable confirmation.
      * 2. Emits [ProviderInstanceSavedEvent] on [EventBus].
      * 3. Calls [closeProviderWizard] → [onClose] to tear this VM down.
      */
@@ -421,12 +421,13 @@ class ProviderWizardViewModel(
             return
         }
 
-        val candidateName = if (editingInstance != null) {
-            editingInstanceDisplayName.ifBlank { editingInstance!!.displayName }
+        val editing = editingInstance
+        val candidateName = if (editing != null) {
+            editingInstanceDisplayName.ifBlank { editing.displayName }
         } else {
             newInstanceDisplayName.ifBlank { ProviderRegistry.getProviderDisplayName(provider) }
         }
-        val excludingId = editingInstance?.id
+        val excludingId = editing?.id
         if (!providerInstanceService.isDisplayNameAvailable(candidateName, excludingId = excludingId)) {
             displayNameError = LocalizationManager.getString("provider.instance.name.duplicate", candidateName.trim())
             return
@@ -443,11 +444,7 @@ class ProviderWizardViewModel(
 
             val result = withContext(Dispatchers.IO) {
                 try {
-                    val newSettings = try {
-                        buildValidatedSettings(provider)
-                    } catch (e: SettingsValidationException) {
-                        return@withContext e.failure
-                    }
+                    val newSettings = buildValidatedSettings(provider)
 
                     val pendingModel = pendingModelForNewProvider?.takeIf { it.isNotBlank() }
                         ?: newSettings.defaultModel
@@ -458,9 +455,10 @@ class ProviderWizardViewModel(
                     }
 
                     try {
-                        if (editingInstance != null) {
-                            val displayName = editingInstanceDisplayName.ifBlank { editingInstance!!.displayName }
-                            val updated = editingInstance!!.copy(displayName = displayName, settings = settingsWithModel)
+                        val currentEditing = editingInstance
+                        if (currentEditing != null) {
+                            val displayName = editingInstanceDisplayName.ifBlank { currentEditing.displayName }
+                            val updated = currentEditing.copy(displayName = displayName, settings = settingsWithModel)
                             providerInstanceService.update(updated).getOrThrow()
                             savedInstanceId = updated.id
                             savedDisplayName = displayName
@@ -478,13 +476,15 @@ class ProviderWizardViewModel(
                         ProviderTestResult.Success
                     } catch (e: Exception) {
                         log.error("Error saving instance", e)
-                        val appError = (e as? AppError) ?: (e.cause as? AppError)
+                        val appError = e as? AppError ?: e.cause as? AppError
                         if (appError is AppError.DuplicateEntry) {
                             ProviderTestResult.Failure("A provider named \"${appError.value.trim()}\" already exists")
                         } else {
                             ProviderTestResult.Failure("Failed to save provider instance")
                         }
                     }
+                } catch (e: SettingsValidationException) {
+                    e.failure
                 } catch (e: Exception) {
                     log.error("Error saving instance", e)
                     ProviderTestResult.Failure(
@@ -498,7 +498,7 @@ class ProviderWizardViewModel(
             when (result) {
                 is ProviderTestResult.Success -> {
                     successMessage = if (wasAdding) "Provider \"$savedDisplayName\" added" else "Provider settings updated"
-                    showSuccessMessage = true
+                    isSuccessMessageVisible = true
                     EventBus.emit(
                         ProviderInstanceSavedEvent(
                             instanceId = savedInstanceId,
@@ -525,7 +525,7 @@ class ProviderWizardViewModel(
     /**
      * Resolves the base settings for [provider], applies the current [providerFieldValues],
      * and validates the result. Throws [SettingsValidationException] on any failure so that
-     * callers inside a `withContext` block can simply `return@withContext e.failure`.
+     * callers can simply map it to `e.failure` in a dedicated catch clause.
      */
     private fun buildValidatedSettings(provider: ModelProvider): ProviderSettings {
         // For new template instances, use templateBaseSettings (which carries isTemplate=true,
@@ -571,25 +571,25 @@ class ProviderWizardViewModel(
 
             val result = withContext(Dispatchers.IO) {
                 try {
-                    try {
-                        buildValidatedSettings(provider)
-                    } catch (e: SettingsValidationException) {
-                        return@withContext e.failure
-                    }
+                    buildValidatedSettings(provider)
 
                     val factory = ProviderRegistry.getFactory(provider)
-                        ?: return@withContext ProviderTestResult.Failure("No factory found for provider")
-
-                    @Suppress("UNCHECKED_CAST")
-                    val models = (factory as ChatModelFactory<ProviderSettings>)
-                        .availableModels((editingInstance?.settings ?: templateBaseSettings ?: factory.defaultSettings()).applyConfigFields(providerFieldValues))
-
-                    isLoadingModels = false
-                    if (models.isNotEmpty()) {
-                        ProviderTestResult.Success
+                    if (factory == null) {
+                        ProviderTestResult.Failure("No factory found for provider")
                     } else {
-                        ProviderTestResult.Failure(message = LocalizationManager.getString("provider.connection.failed"), helpText = null)
+                        @Suppress("UNCHECKED_CAST")
+                        val models = (factory as ChatModelFactory<ProviderSettings>)
+                            .availableModels((editingInstance?.settings ?: templateBaseSettings ?: factory.defaultSettings()).applyConfigFields(providerFieldValues))
+
+                        isLoadingModels = false
+                        if (models.isNotEmpty()) {
+                            ProviderTestResult.Success
+                        } else {
+                            ProviderTestResult.Failure(message = LocalizationManager.getString("provider.connection.failed"), helpText = null)
+                        }
                     }
+                } catch (e: SettingsValidationException) {
+                    e.failure
                 } catch (e: Exception) {
                     log.error("Error auto-fetching models for provider config", e)
                     ProviderTestResult.Failure(
@@ -604,14 +604,14 @@ class ProviderWizardViewModel(
                 is ProviderTestResult.Success -> {
                     connectionError = null
                     connectionErrorHelp = null
-                    connectionTestSuccess = true
+                    isConnectionTestSuccess = true
                     loadModelsForSelectedProvider()
                 }
 
                 is ProviderTestResult.Failure -> {
                     connectionError = result.message
                     connectionErrorHelp = result.helpText
-                    connectionTestSuccess = false
+                    isConnectionTestSuccess = false
                 }
             }
         }
@@ -623,41 +623,47 @@ class ProviderWizardViewModel(
         isLoadingModels = true
 
         scope.launch {
-            val provider = selectedProvider ?: run {
+            val provider = selectedProvider
+            if (provider == null) {
                 isLoadingModels = false
                 availableModels = emptyList()
                 modelError = "Provider not set"
                 pendingModelForNewProvider = null
-                return@launch
-            }
-
-            withContext(Dispatchers.IO) {
-                val factory = ProviderRegistry.getFactory(provider) ?: run {
-                    isLoadingModels = false
-                    availableModels = emptyList()
-                    modelError = "No model factory registered for provider: ${provider.name.lowercase()}"
-                    pendingModelForNewProvider = null
-                    return@withContext
-                }
-
-                @Suppress("UNCHECKED_CAST")
-                val models = (factory as ChatModelFactory<ProviderSettings>)
-                    .availableModels((editingInstance?.settings ?: templateBaseSettings ?: factory.defaultSettings()).applyConfigFields(providerFieldValues))
-
-                isLoadingModels = false
-                if (models.isEmpty()) {
-                    availableModels = emptyList()
-                    modelError = "No models available for ${provider.name.lowercase()}"
-                    modelErrorHelp = factory.getNoModelsHelpText()
-                    pendingModelForNewProvider = null
-                } else {
-                    availableModels = models
-                    modelError = null
-                    modelErrorHelp = null
-                    val prev = editingInstance?.settings?.defaultModel ?: ""
-                    pendingModelForNewProvider = prev.takeIf { it.isNotBlank() && models.any { m -> m.modelId == it } }
+            } else {
+                withContext(Dispatchers.IO) {
+                    loadModelsFromFactory(provider)
                 }
             }
+        }
+    }
+
+    /** Blocking part of [loadModelsForSelectedProvider]; must run off the UI thread. */
+    private fun loadModelsFromFactory(provider: ModelProvider) {
+        val factory = ProviderRegistry.getFactory(provider)
+        if (factory == null) {
+            isLoadingModels = false
+            availableModels = emptyList()
+            modelError = "No model factory registered for provider: ${provider.name.lowercase()}"
+            pendingModelForNewProvider = null
+            return
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        val models = (factory as ChatModelFactory<ProviderSettings>)
+            .availableModels((editingInstance?.settings ?: templateBaseSettings ?: factory.defaultSettings()).applyConfigFields(providerFieldValues))
+
+        isLoadingModels = false
+        if (models.isEmpty()) {
+            availableModels = emptyList()
+            modelError = "No models available for ${provider.name.lowercase()}"
+            modelErrorHelp = factory.getNoModelsHelpText()
+            pendingModelForNewProvider = null
+        } else {
+            availableModels = models
+            modelError = null
+            modelErrorHelp = null
+            val prev = editingInstance?.run { settings.defaultModel }.orEmpty()
+            pendingModelForNewProvider = prev.takeIf { it.isNotBlank() && models.any { m -> m.modelId == it } }
         }
     }
 
@@ -666,7 +672,7 @@ class ProviderWizardViewModel(
         templateBaseSettings = null
         connectionError = null
         connectionErrorHelp = null
-        connectionTestSuccess = false
+        isConnectionTestSuccess = false
         pendingModelForNewProvider = null
         availableModels = emptyList()
         isLoadingModels = false
@@ -684,7 +690,7 @@ class ProviderWizardViewModel(
     }
 
     private fun validateConfigFields(fields: Map<String, String>, configFields: List<ProviderConfigField>): Boolean = configFields.all { field ->
-        if (field.required) {
+        if (field.isRequired) {
             if (field is ProviderConfigField.ApiKeyField && field.hasExistingValue) {
                 true
             } else {

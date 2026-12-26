@@ -18,6 +18,7 @@ import io.askimo.core.event.error.IndexingErrorType
 import io.askimo.core.event.system.ShellErrorEvent
 import io.askimo.core.logging.logger
 import io.askimo.core.rag.LuceneIndexer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -51,8 +52,8 @@ class HybridIndexer(
 
     init {
         val activeInstance = runCatching { AppContext.getInstance().params.activeInstance }.getOrNull()
-        telemetryProvider = activeInstance?.providerType?.name?.lowercase() ?: "unknown"
-        telemetryModel = activeInstance?.settings?.embeddingModel?.takeIf { it.isNotBlank() }
+        telemetryProvider = activeInstance?.run { providerType.name.lowercase() } ?: "unknown"
+        telemetryModel = activeInstance?.run { settings.embeddingModel.takeIf { it.isNotBlank() } }
             ?: embeddingModel.javaClass.simpleName
     }
 
@@ -82,6 +83,8 @@ class HybridIndexer(
      * flushes **outside** the lock so the expensive `embedAll` call never holds
      * [batchMutex], preventing other coroutines from blocking indefinitely.
      *
+     * @param segment The segment to store and index.
+     * @param filePath Source file of [segment], used to record its segment mapping.
      * @param embedInput What gets embedded for [segment] — defaults to [segment] itself.
      *   Pass a differently-prefixed [TextSegment] (same metadata, different text) to apply
      *   contextual chunk prefixing without changing what's stored/cited.
@@ -141,6 +144,8 @@ class HybridIndexer(
                 batchMutex.withLock { savePendingMappings() }
                 if (flushCount > 0) (embeddingStore as? JVectorEmbeddingStore)?.save()
                 true
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.warn("Failed to save pending mappings", e)
                 false
@@ -228,6 +233,10 @@ class HybridIndexer(
                 ),
             )
             false
+        } catch (e: CancellationException) {
+            // Must come after the TimeoutCancellationException handler: a real cancellation
+            // (e.g. indexing job cancelled) must propagate, not be reported as "Indexing Failed".
+            throw e
         } catch (e: Exception) {
             // FK violation = project deleted while indexing. Already logged as WARN in
             // savePendingMappings — do NOT surface a user-facing error for this.
@@ -255,38 +264,43 @@ class HybridIndexer(
                 e,
             )
 
-            val fileNames = filePaths.map { it.fileName.toString() }.toSet()
-            val displayNames = if (fileNames.size <= 3) {
-                fileNames.joinToString()
-            } else {
-                "${fileNames.take(3).joinToString()} and ${fileNames.size - 3} more"
-            }
-
-            if (e.isInputTooLargeError()) {
-                // Surface as a prominent dialog (ERROR channel) so the user sees it
-                // immediately, not just a passive notification-bell entry.
-                EventBus.emit(
-                    IndexingErrorEvent(
-                        projectId = containerId,
-                        errorType = IndexingErrorType.EMBEDDING_INPUT_TOO_LARGE,
-                        details = mapOf(
-                            "files" to displayNames,
-                            "message" to (e.message ?: ""),
-                        ),
-                    ),
-                )
-            }
-            // Always keep a ShellErrorEvent so the notification-bell retains history
-            // even after the dialog is dismissed.
-            EventBus.emit(
-                ShellErrorEvent(
-                    cause = e,
-                    title = "Indexing Failed",
-                    errorMessage = "Failed to index files [$displayNames]: ${e.message}",
-                ),
-            )
+            emitIndexingFailure(e, filePaths)
             false
         }
+    }
+
+    /** Reports a failed embedding batch to the user: a dialog for oversized input, and always a notification. */
+    private suspend fun emitIndexingFailure(e: Exception, filePaths: List<Path>) {
+        val fileNames = filePaths.map { it.fileName.toString() }.toSet()
+        val displayNames = if (fileNames.size <= 3) {
+            fileNames.joinToString()
+        } else {
+            "${fileNames.take(3).joinToString()} and ${fileNames.size - 3} more"
+        }
+
+        if (e.isInputTooLargeError()) {
+            // Surface as a prominent dialog (ERROR channel) so the user sees it
+            // immediately, not just a passive notification-bell entry.
+            EventBus.emit(
+                IndexingErrorEvent(
+                    projectId = containerId,
+                    errorType = IndexingErrorType.EMBEDDING_INPUT_TOO_LARGE,
+                    details = mapOf(
+                        "files" to displayNames,
+                        "message" to e.message.orEmpty(),
+                    ),
+                ),
+            )
+        }
+        // Always keep a ShellErrorEvent so the notification-bell retains history
+        // even after the dialog is dismissed.
+        EventBus.emit(
+            ShellErrorEvent(
+                cause = e,
+                title = "Indexing Failed",
+                errorMessage = "Failed to index files [$displayNames]: ${e.message ?: e.javaClass.simpleName}",
+            ),
+        )
     }
 
     /**
@@ -345,12 +359,10 @@ class HybridIndexer(
      * - "input is too large" / "too many tokens"
      */
     private fun Exception.isInputTooLargeError(): Boolean {
-        val msg = message?.lowercase() ?: ""
-        val causeMsg = cause?.message?.lowercase() ?: ""
-        return (
-            msg.contains("too large") || msg.contains("too many tokens") ||
-                causeMsg.contains("too large") || causeMsg.contains("too many tokens")
-            )
+        val msg = message?.lowercase().orEmpty()
+        val causeMsg = cause?.message?.lowercase().orEmpty()
+        return msg.contains("too large") || msg.contains("too many tokens") ||
+            causeMsg.contains("too large") || causeMsg.contains("too many tokens")
     }
 
     /**

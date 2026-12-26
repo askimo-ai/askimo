@@ -58,7 +58,7 @@ fun exportSessionDialog(
     onExport: (String) -> Unit,
 ) {
     var filePath by remember { mutableStateOf("") }
-    var showFileBrowser by remember { mutableStateOf(false) }
+    var isFileBrowserVisible by remember { mutableStateOf(false) }
 
     val fileChooserTitle = stringResource("session.export.file.chooser.title")
 
@@ -77,7 +77,7 @@ fun exportSessionDialog(
     }
 
     // Native file chooser via FileKit
-    if (showFileBrowser) {
+    if (isFileBrowserVisible) {
         LaunchedEffect(Unit) {
             val baseName = File(filePath).nameWithoutExtension
             val target = FileDialogUtils.pickSavePath(
@@ -88,7 +88,7 @@ fun exportSessionDialog(
             if (target != null) {
                 filePath = target.absolutePath
             }
-            showFileBrowser = false
+            isFileBrowserVisible = false
         }
     }
 
@@ -156,7 +156,7 @@ fun exportSessionDialog(
                 colors = AppColors.outlinedTextFieldColors(),
             )
             IconButton(
-                onClick = { showFileBrowser = true },
+                onClick = { isFileBrowserVisible = true },
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
             ) {
                 Icon(

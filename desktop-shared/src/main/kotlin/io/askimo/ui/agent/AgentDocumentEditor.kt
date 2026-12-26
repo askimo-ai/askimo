@@ -63,7 +63,7 @@ internal data class AgentDocumentEditorContext(
     val canAddFileToAgent: Boolean = true,
     val onOpenTerminal: (() -> Unit)? = null,
     val lineChanges: List<LineChange> = emptyList(),
-    val gitBlameEnabled: Boolean = false,
+    val isGitBlameEnabled: Boolean = false,
     val gitBlame: VcsBlame? = null,
     val onToggleGitBlame: (() -> Unit)? = null,
     val onOpenGitCommit: (GitCommitRef) -> Unit = {},
@@ -124,11 +124,11 @@ internal fun rememberAgentFileContextMenuItems(
     val currentOnOpenTerminal by rememberUpdatedState(onOpenTerminal)
     val currentOnShowGitHistory by rememberUpdatedState(onShowGitHistory)
     val currentOnToggleGitBlame by rememberUpdatedState(onToggleGitBlame)
-    val currentGitBlameEnabled by rememberUpdatedState(gitBlameEnabled)
+    val isCurrentGitBlameEnabled by rememberUpdatedState(gitBlameEnabled)
     val currentOnCompareWithHead by rememberUpdatedState(onCompareWithHead)
     val currentOnRevertToHead by rememberUpdatedState(onRevertToHead)
     val currentOnAddDiffToAgent by rememberUpdatedState(onAddDiffToAgent)
-    val currentCanAddDiffToAgent by rememberUpdatedState(canAddDiffToAgent)
+    val canCurrentlyAddDiffToAgent by rememberUpdatedState(canAddDiffToAgent)
     return remember(
         addFileLabel,
         openTerminalLabel,
@@ -187,7 +187,7 @@ internal fun rememberAgentFileContextMenuItems(
                             AppContextMenuItem(
                                 label = addDiffToAgentLabel,
                                 icon = Icons.Default.AttachFile,
-                                enabled = currentCanAddDiffToAgent,
+                                enabled = canCurrentlyAddDiffToAgent,
                                 onClick = onClick,
                             ),
                         )
@@ -204,7 +204,7 @@ internal fun rememberAgentFileContextMenuItems(
                     currentOnToggleGitBlame?.let { onClick ->
                         add(
                             AppContextMenuItem(
-                                label = if (currentGitBlameEnabled) hideBlameLabel else annotateBlameLabel,
+                                label = if (isCurrentGitBlameEnabled) hideBlameLabel else annotateBlameLabel,
                                 icon = Icons.AutoMirrored.Filled.CallSplit,
                                 onClick = onClick,
                             ),

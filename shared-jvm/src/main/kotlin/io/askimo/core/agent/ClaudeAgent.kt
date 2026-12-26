@@ -68,11 +68,11 @@ class ClaudeAgent : ExternalAgentTemplate() {
 
     override val configurationHint = "Run 'claude login' in a terminal to authenticate with your Anthropic account, then return here."
 
-    override val supportsNativeSkillDiscovery = true
+    override val isNativeSkillDiscoverySupported = true
 
     override val supportedModes: Set<AgentMode> = AgentMode.entries.toSet()
 
-    override val keepsStdinOpen = true
+    override val shouldKeepStdinOpen = true
 
     @Volatile
     private var controlProtocol: ClaudeControlProtocol? = null
@@ -202,7 +202,7 @@ class ClaudeAgent : ExternalAgentTemplate() {
 
                     val model = event.fields["model"] as? String
 
-                    if (AppConfig.developer.enabled && AppConfig.developer.active) {
+                    if (AppConfig.developer.isEnabled && AppConfig.developer.isActive) {
                         // Dev mode: surface model, permission mode, tool/MCP counts, cwd —
                         // useful for debugging how the CLI is actually running.
                         val toolCount = (event.fields["tools"] as? String)
@@ -279,7 +279,7 @@ class ClaudeAgent : ExternalAgentTemplate() {
                 // One user message per turn: closing stdin lets Claude exit once it is done.
                 turn.endInput()
                 val subtype = event.fields["subtype"] as? String
-                val isError = event.fields["is_error"] as? Boolean ?: false
+                val isError = event.fields["is_error"] as? Boolean == true
                 val result = event.fields["result"] as? String
 
                 if (isError) {

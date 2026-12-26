@@ -25,7 +25,9 @@ import io.askimo.ui.common.theme.AppColors
  * Success / completion icon (CheckCircle).
  * Uses onSurface — safe across all 8 themes including dark mode.
  *
+ * @param contentDescription Accessibility description, or null if decorative.
  * @param size 24.dp standard; use 32/64.dp for hero placement in dialogs.
+ * @param modifier Modifier applied to the icon.
  */
 @Composable
 fun successIcon(
@@ -81,7 +83,9 @@ fun notIndexedIcon(
  * Warning icon. Used for non-destructive but important alerts (e.g. confirm dialogs).
  * Tinted error@80% — visually distinct without being as alarming as a full error.
  *
+ * @param contentDescription Accessibility description, or null if decorative.
  * @param size 24.dp standard; use 32.dp for dialog headers.
+ * @param modifier Modifier applied to the icon.
  */
 @Composable
 fun warningIcon(

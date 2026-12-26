@@ -41,7 +41,7 @@ object DetectUserIntentCommand {
         toolVectorIndex: ToolVectorIndex? = null,
     ): IntentDetectionResult {
         val allTools = (availableTools + mcpTools).filter {
-            (it.strategy and ToolStrategy.INTENT_BASED) != 0
+            it.hasStrategy(ToolStrategy.INTENT_BASED)
         }
 
         // ── Layer 1: keyword classifier ───────────────────────────────────
@@ -52,11 +52,11 @@ object DetectUserIntentCommand {
 
         // ── Layer 2: vector similarity ────────────────────────────────────
         val keywordToolNames = keywordTools.map { it.specification.name() }.toSet()
-        val vectorMatches = toolVectorIndex?.search(userMessage) ?: emptyList()
+        val vectorMatches = toolVectorIndex?.search(userMessage).orEmpty()
         val vectorOnlyTools = vectorMatches
             .filter { (tool, _) ->
                 tool.specification.name() !in keywordToolNames &&
-                    (tool.strategy and ToolStrategy.INTENT_BASED) != 0
+                    tool.hasStrategy(ToolStrategy.INTENT_BASED)
             }
             .map { (tool, _) -> tool }
 
@@ -85,7 +85,7 @@ object DetectUserIntentCommand {
                 earlyConfidence,
                 mcpTools.size,
             )
-            mcpTools.filter { (it.strategy and ToolStrategy.INTENT_BASED) != 0 }
+            mcpTools.filter { it.hasStrategy(ToolStrategy.INTENT_BASED) }
         } else {
             emptyList()
         }

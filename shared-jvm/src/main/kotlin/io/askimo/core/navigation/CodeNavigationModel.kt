@@ -55,9 +55,9 @@ sealed interface UsageEvent {
     data class Started(val providerId: String, val isExact: Boolean) : UsageEvent
 
     /** The usages of one file, in line order. */
-    data class FileUsages(val file: Path, val locations: List<CodeLocation>, val fromOpenBuffer: Boolean = false) : UsageEvent
+    data class FileUsages(val file: Path, val locations: List<CodeLocation>, val isFromOpenBuffer: Boolean = false) : UsageEvent
 
-    data class Completed(val count: Int, val truncated: Boolean, val warnings: List<String> = emptyList()) : UsageEvent
+    data class Completed(val count: Int, val isTruncated: Boolean, val warnings: List<String> = emptyList()) : UsageEvent
 
     /** The provider can't answer now (for example, its language server is starting); the next provider is tried. */
     data class Unavailable(val reason: String) : UsageEvent

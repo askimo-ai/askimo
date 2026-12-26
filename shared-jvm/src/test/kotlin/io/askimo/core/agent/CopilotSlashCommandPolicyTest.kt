@@ -19,13 +19,13 @@ class CopilotSlashCommandPolicyTest {
             name = "Code-Reviewer",
             description = "Review code",
             source = AgentSlashSource.AGENT_PROJECT,
-            invocable = true,
+            isInvocable = true,
         ),
         AgentSlashEntry(
             name = "pr-stack",
             description = "Copilot built-in skill",
             source = AgentSlashSource.AGENT_BUILTIN,
-            invocable = false,
+            isInvocable = false,
         ),
     )
 

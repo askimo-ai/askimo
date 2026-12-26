@@ -7,6 +7,7 @@ package io.askimo.tools.web
 import io.askimo.core.logging.logger
 import io.askimo.core.util.httpGet
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -61,15 +62,16 @@ class SerplyBackend(private val apiKey: String) : SearchBackend {
         val results = root["results"]?.jsonArray ?: return emptyList()
 
         // `num` is an upper bound Serply treats loosely, so trim here as well.
-        results.take(maxResults).mapNotNull { element ->
-            val obj = element.jsonObject
-            val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim() ?: return@mapNotNull null
-            val url = obj["link"]?.jsonPrimitive?.contentOrNull?.trim() ?: return@mapNotNull null
-            val snippet = obj["description"]?.jsonPrimitive?.contentOrNull?.trim() ?: ""
-            SearchResult(title = title, url = url, snippet = snippet)
-        }
+        results.take(maxResults).mapNotNull { element -> toSearchResult(element.jsonObject) }
     } catch (e: Exception) {
         log.warn("Failed to parse Serply response: {}", e.message)
         emptyList()
+    }
+
+    private fun toSearchResult(obj: JsonObject): SearchResult? {
+        val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim() ?: return null
+        val url = obj["link"]?.jsonPrimitive?.contentOrNull?.trim() ?: return null
+        val snippet = obj["description"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        return SearchResult(title = title, url = url, snippet = snippet)
     }
 }

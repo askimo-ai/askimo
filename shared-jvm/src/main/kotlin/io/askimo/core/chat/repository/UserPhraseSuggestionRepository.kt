@@ -54,13 +54,13 @@ class UserPhraseSuggestionRepository internal constructor(
     fun getCategories(profileId: String): Map<String, List<PhraseVariant>> = queries
         .selectByProfileId(profileId)
         .executeAsList()
-        .map {
+        .map { row ->
             PhraseVariant(
-                id = it.id,
-                categoryKey = it.category_key,
-                phrase = it.phrase,
-                usageCount = it.usage_count,
-                updatedAt = it.updated_at,
+                id = row.id,
+                categoryKey = row.category_key,
+                phrase = row.phrase,
+                usageCount = row.usage_count,
+                updatedAt = row.updated_at,
             )
         }
         .groupBy { it.categoryKey }
@@ -108,41 +108,51 @@ class UserPhraseSuggestionRepository internal constructor(
             val exactMatch = existingVariants.firstOrNull { it.phrase.equals(normalizedPhrase, ignoreCase = true) }
             if (exactMatch != null) {
                 queries.touchVariant(updatedAt = now, id = exactMatch.id)
-                return@transaction
+            } else {
+                insertVariantAndEvict(profileId, normalizedKey, normalizedPhrase, existingVariants, now)
             }
+        }
+    }
 
-            // New variant for this category.
-            val newId = UUID.randomUUID().toString()
-            queries.insertVariant(
-                id = newId,
-                profileId = profileId,
-                categoryKey = normalizedKey,
-                phrase = normalizedPhrase,
-                createdAt = now,
-                updatedAt = now,
-            )
+    /** Inserts a new variant for [normalizedKey] and applies the capacity rules; must run inside a transaction. */
+    private fun insertVariantAndEvict(
+        profileId: String,
+        normalizedKey: String,
+        normalizedPhrase: String,
+        existingVariants: List<PhraseVariant>,
+        now: Instant,
+    ) {
+        // New variant for this category.
+        val newId = UUID.randomUUID().toString()
+        queries.insertVariant(
+            id = newId,
+            profileId = profileId,
+            categoryKey = normalizedKey,
+            phrase = normalizedPhrase,
+            createdAt = now,
+            updatedAt = now,
+        )
 
-            // Evict the least-recently-touched variant if this category is now over capacity.
-            val updatedVariants = existingVariants + PhraseVariant(newId, normalizedKey, normalizedPhrase, 1, now)
-            if (updatedVariants.size > MAX_VARIANTS_PER_CATEGORY) {
-                val toEvict = updatedVariants.minBy { it.updatedAt }
-                queries.deleteById(toEvict.id)
-            }
+        // Evict the least-recently-touched variant if this category is now over capacity.
+        val updatedVariants = existingVariants + PhraseVariant(newId, normalizedKey, normalizedPhrase, 1, now)
+        if (updatedVariants.size > MAX_VARIANTS_PER_CATEGORY) {
+            val toEvict = updatedVariants.minBy { it.updatedAt }
+            queries.deleteById(toEvict.id)
+        }
 
-            // Evict the entire least-recently-touched category if the profile is now over its
-            // cap. The new category is excluded from the stale-candidate pool before taking
-            // the minimum — otherwise a timestamp tie or wall-clock rollback could make it
-            // "win" as stalest, and a post-filter would then skip eviction entirely, leaving
-            // the profile over MAX_CATEGORIES.
-            val categoryCount = getCategories(profileId).keys.size
-            if (categoryCount > MAX_CATEGORIES) {
-                val recencyByCategory = getCategories(profileId)
-                    .filterKeys { it != normalizedKey }
-                    .mapValues { (_, variants) -> variants.maxOf { it.updatedAt } }
-                val staleCategory = recencyByCategory.minByOrNull { it.value }?.key
-                if (staleCategory != null) {
-                    getCategories(profileId)[staleCategory]?.forEach { queries.deleteById(it.id) }
-                }
+        // Evict the entire least-recently-touched category if the profile is now over its
+        // cap. The new category is excluded from the stale-candidate pool before taking
+        // the minimum — otherwise a timestamp tie or wall-clock rollback could make it
+        // "win" as stalest, and a post-filter would then skip eviction entirely, leaving
+        // the profile over MAX_CATEGORIES.
+        val categoryCount = getCategories(profileId).keys.size
+        if (categoryCount > MAX_CATEGORIES) {
+            val recencyByCategory = getCategories(profileId)
+                .filterKeys { it != normalizedKey }
+                .mapValues { (_, variants) -> variants.maxOf { it.updatedAt } }
+            val staleCategory = recencyByCategory.minByOrNull { it.value }?.key
+            if (staleCategory != null) {
+                getCategories(profileId)[staleCategory]?.forEach { queries.deleteById(it.id) }
             }
         }
     }

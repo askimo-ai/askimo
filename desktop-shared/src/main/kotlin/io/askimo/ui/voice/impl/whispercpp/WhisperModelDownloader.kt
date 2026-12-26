@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.io.InputStream
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -61,7 +62,9 @@ object WhisperModelDownloader {
      * The result is checked against `Content-Length` (when present) and [isPlausibleSize] before
      * being kept, so a mirror's 200 HTML/error body can't be moved in and treated as valid.
      *
+     * @param tier The model tier to download.
      * @param baseUrl Source host/path for [tier]'s file, e.g. [VoiceConfig.whisperModelBaseUrl].
+     * @param onProgress Called with `(bytesDownloaded, totalBytes)` as the download progresses.
      * @throws VoiceServiceException on network failure, non-2xx response, or a downloaded file
      *   that fails the size checks above.
      */
@@ -69,11 +72,17 @@ object WhisperModelDownloader {
         tier: WhisperModelCatalog,
         baseUrl: String = VoiceConfig().whisperModelBaseUrl,
         onProgress: (bytesDownloaded: Long, totalBytes: Long) -> Unit = { _, _ -> },
-    ): Path = withContext(Dispatchers.IO) {
+    ): Path = withContext(Dispatchers.IO) { downloadToModelsDir(tier, baseUrl, onProgress) }
+
+    private suspend fun downloadToModelsDir(
+        tier: WhisperModelCatalog,
+        baseUrl: String,
+        onProgress: (bytesDownloaded: Long, totalBytes: Long) -> Unit,
+    ): Path {
         val finalPath = modelPath(tier)
         if (Files.exists(finalPath)) {
             if (isPlausibleSize(tier, Files.size(finalPath))) {
-                return@withContext finalPath
+                return finalPath
             }
             log.warn(
                 "Existing whisper model file {} is smaller than expected ({} bytes) — treating as " +
@@ -86,35 +95,11 @@ object WhisperModelDownloader {
 
         Files.createDirectories(AskimoHome.whisperModelsDir())
         val partPath = finalPath.resolveSibling("${tier.fileName}.part")
-        val downloadUrl = tier.downloadUrl(baseUrl)
-
-        val client = ProxyUtil.configureProxy(HttpClient.newBuilder(), downloadUrl)
-            .connectTimeout(Duration.ofSeconds(30))
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .build()
-        val request = HttpRequest.newBuilder()
-            .uri(URI(downloadUrl))
-            .timeout(Duration.ofHours(2))
-            .GET()
-            .build()
-
-        log.info("Downloading whisper model {} from {}", tier.fileName, downloadUrl)
-        val response = try {
-            client.send(request, HttpResponse.BodyHandlers.ofInputStream())
-        } catch (e: Exception) {
-            throw VoiceServiceException("Failed to connect to Hugging Face to download ${tier.fileName}: ${e.message}", e)
-        }
-
-        if (response.statusCode() !in 200..299) {
-            throw VoiceServiceException(
-                "Downloading ${tier.fileName} failed (HTTP ${response.statusCode()}). The Hugging Face repo " +
-                    "file layout may have changed — see WhisperModelCatalog.",
-            )
-        }
-
+        val response = openDownloadStream(tier, tier.downloadUrl(baseUrl))
         val totalBytes = response.headers().firstValueAsLong("Content-Length").orElse(-1L)
         var downloadedBytes = 0L
 
+        var wasStreamed = false
         try {
             response.body().use { input ->
                 Files.newOutputStream(partPath).use { output ->
@@ -129,14 +114,15 @@ object WhisperModelDownloader {
                     }
                 }
             }
+            wasStreamed = true
         } catch (e: CancellationException) {
             // Real cancellation (see WhisperModelDownloadManager.cancelDownload) — don't wrap it,
             // or cancellation propagation breaks and the caller treats it as a download error.
-            Files.deleteIfExists(partPath)
             throw e
         } catch (e: Exception) {
-            Files.deleteIfExists(partPath)
-            throw VoiceServiceException("Download of ${tier.fileName} failed or was cancelled: ${e.message}", e)
+            throw VoiceServiceException("Download of ${tier.fileName} failed or was cancelled: ${e.message ?: e.javaClass.simpleName}", e)
+        } finally {
+            if (!wasStreamed) Files.deleteIfExists(partPath)
         }
 
         try {
@@ -145,6 +131,43 @@ object WhisperModelDownloader {
             Files.move(partPath, finalPath, StandardCopyOption.REPLACE_EXISTING)
         }
 
+        verifyDownloadedSize(tier, finalPath, downloadedBytes, totalBytes)
+        log.info("Downloaded whisper model {} ({} bytes) to {}", tier.fileName, downloadedBytes, finalPath)
+        return finalPath
+    }
+
+    /** Sends the download request and returns the 2xx response whose body streams [tier]'s file. */
+    private fun openDownloadStream(tier: WhisperModelCatalog, downloadUrl: String): HttpResponse<InputStream> {
+        val client = ProxyUtil.configureProxy(HttpClient.newBuilder(), downloadUrl)
+            .connectTimeout(Duration.ofSeconds(30))
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .build()
+        val request = HttpRequest.newBuilder()
+            .uri(URI(downloadUrl))
+            .timeout(Duration.ofHours(2))
+            .GET()
+            .build()
+
+        log.info("Downloading whisper model {} from {}", tier.fileName, downloadUrl)
+        val response = try {
+            client.send(request, HttpResponse.BodyHandlers.ofInputStream())
+        } catch (e: Exception) {
+            throw VoiceServiceException("Failed to connect to Hugging Face to download ${tier.fileName}: ${e.message ?: e.javaClass.simpleName}", e)
+        }
+
+        if (response.statusCode() !in 200..299) {
+            throw VoiceServiceException(
+                "Downloading ${tier.fileName} failed (HTTP ${response.statusCode()}). The Hugging Face repo " +
+                    "file layout may have changed — see WhisperModelCatalog.",
+            )
+        }
+        return response
+    }
+
+    /**
+     * Deletes [finalPath] and throws when the download doesn't match `Content-Length` or [isPlausibleSize].
+     */
+    private fun verifyDownloadedSize(tier: WhisperModelCatalog, finalPath: Path, downloadedBytes: Long, totalBytes: Long) {
         // A mirror's 200 HTML/error body, or a size/Content-Length mismatch, must not be trusted
         // as a valid model — isDownloaded would otherwise short-circuit on it forever.
         if (totalBytes != -1L && downloadedBytes != totalBytes) {
@@ -161,9 +184,6 @@ object WhisperModelDownloader {
                     "error page from the mirror rather than the model file. The file was deleted; please retry.",
             )
         }
-
-        log.info("Downloaded whisper model {} ({} bytes) to {}", tier.fileName, downloadedBytes, finalPath)
-        finalPath
     }
 
     /** Deletes a previously downloaded model file, e.g. when the user switches tiers to free disk space. */

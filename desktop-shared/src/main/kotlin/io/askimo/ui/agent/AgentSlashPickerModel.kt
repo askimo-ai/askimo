@@ -11,12 +11,6 @@ import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.normalizeAgentSlashName
 import java.util.Locale
 
-internal data class AgentSlashToken(
-    val start: Int,
-    val end: Int,
-    val query: String,
-)
-
 internal fun findAgentSlashToken(value: TextFieldValue): AgentSlashToken? {
     if (!value.selection.collapsed) return null
     val cursor = value.selection.start
@@ -28,6 +22,12 @@ internal fun findAgentSlashToken(value: TextFieldValue): AgentSlashToken? {
     if (query.any(Char::isWhitespace)) return null
     return AgentSlashToken(start, end, query)
 }
+
+internal data class AgentSlashToken(
+    val start: Int,
+    val end: Int,
+    val query: String,
+)
 
 internal fun filterAgentSlashEntries(entries: List<AgentSlashEntry>, query: String): List<AgentSlashEntry> {
     val normalizedQuery = query.lowercase(Locale.ROOT)
@@ -43,9 +43,11 @@ internal fun filterAgentSlashEntries(entries: List<AgentSlashEntry>, query: Stri
 internal fun skillsExplicitlyInvoked(input: String, skills: List<SkillDefinition>): List<SkillDefinition> {
     val command = input.trimStart()
         .takeIf { it.startsWith("/") }
-        ?.drop(1)
-        ?.takeWhile { !it.isWhitespace() }
-        ?.takeIf { it.isNotBlank() }
+        ?.run {
+            drop(1)
+                .takeWhile { !it.isWhitespace() }
+                .takeIf { it.isNotBlank() }
+        }
         ?: return emptyList()
     val normalizedCommand = normalizeAgentSlashName(command)
     return skills.filter { skill ->

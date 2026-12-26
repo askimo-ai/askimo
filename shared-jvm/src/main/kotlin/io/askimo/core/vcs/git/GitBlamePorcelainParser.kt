@@ -21,25 +21,25 @@ internal object GitBlamePorcelainParser {
             val rawCommitId = match.groupValues[1]
             val lineNumber = match.groupValues[3].toInt()
             val metadata = LineMetadata()
-            var foundContent = false
+            var hasFoundContent = false
             while (source.hasNext()) {
                 val line = source.next()
                 if (line.startsWith('\t')) {
-                    foundContent = true
+                    hasFoundContent = true
                     break
                 }
                 metadata.read(line)
             }
-            if (!foundContent) throw IllegalArgumentException("Missing git blame porcelain content")
+            require(hasFoundContent) { "Missing git blame porcelain content" }
 
-            val uncommitted = rawCommitId.all { it == '0' }
+            val isUncommitted = rawCommitId.all { it == '0' }
             lines += VcsBlameLine(
                 lineNumber = lineNumber,
-                commitId = rawCommitId.takeUnless { uncommitted },
-                author = if (uncommitted) "Not Committed Yet" else metadata.author,
+                commitId = rawCommitId.takeUnless { isUncommitted },
+                author = if (isUncommitted) "Not Committed Yet" else metadata.author,
                 authorTime = metadata.authorTime,
                 summary = metadata.summary,
-                uncommitted = uncommitted,
+                isUncommitted = isUncommitted,
                 path = metadata.path,
                 previousCommitId = metadata.previousCommitId,
                 previousPath = metadata.previousPath,

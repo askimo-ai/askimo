@@ -39,7 +39,7 @@ class TerminalPanelState internal constructor(
     private val log = logger<TerminalPanelState>()
     private val sessions = mutableMapOf<String, JediTermWidget>()
     private var context: WorkspaceStateContext? = null
-    private var workspacePersistenceEnabled = false
+    private var isWorkspacePersistenceEnabled = false
 
     var isOpen by mutableStateOf(false)
         private set
@@ -52,7 +52,7 @@ class TerminalPanelState internal constructor(
     internal var selectedTabId by mutableStateOf<String?>(null)
         private set
 
-    internal var selectedTool by mutableStateOf(TerminalPanelTool.Terminal)
+    internal var selectedTool by mutableStateOf(TerminalPanelTool.TERMINAL)
         private set
 
     /** Changes on every [bind], so views of closed shells are recreated. */
@@ -81,7 +81,7 @@ class TerminalPanelState internal constructor(
 
     /** Opens the panel on the Quick Runs tool; the tool appears only when the panel gets a Quick Run state. */
     fun showQuickRuns() {
-        selectTool(TerminalPanelTool.QuickRuns)
+        selectTool(TerminalPanelTool.QUICK_RUNS)
         open()
     }
 
@@ -92,7 +92,7 @@ class TerminalPanelState internal constructor(
     }
 
     internal fun disableWorkspacePersistence() {
-        workspacePersistenceEnabled = false
+        isWorkspacePersistenceEnabled = false
     }
 
     /**
@@ -101,7 +101,7 @@ class TerminalPanelState internal constructor(
      */
     internal suspend fun activateWorkspace(next: WorkspaceStateContext) {
         if (next == context) {
-            workspacePersistenceEnabled = true
+            isWorkspacePersistenceEnabled = true
             persist()
             return
         }
@@ -113,8 +113,8 @@ class TerminalPanelState internal constructor(
         closeSessions()
         generation++
         context = next
-        workspacePersistenceEnabled = true
-        isOpen = saved.panelOpen
+        isWorkspacePersistenceEnabled = true
+        isOpen = saved.isPanelOpen
         panelHeight = saved.panelHeightDp.dp
         tabs.clear()
         tabs.addAll(saved.tabs)
@@ -198,12 +198,12 @@ class TerminalPanelState internal constructor(
     }
 
     private fun persist() {
-        val context = context?.takeIf { workspacePersistenceEnabled } ?: return
+        val context = context?.takeIf { isWorkspacePersistenceEnabled } ?: return
         store.set(
             TerminalStateSection,
             context,
             WorkspaceTerminalState(
-                panelOpen = isOpen,
+                isPanelOpen = isOpen,
                 panelHeightDp = panelHeight.value.roundToInt(),
                 tabs = tabs.toList(),
                 selectedTabId = selectedTabId,

@@ -65,6 +65,7 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.focusRequesterAutoFocus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,6 +101,8 @@ fun editProjectDialog(
             } else {
                 dialogState.setError("Project not found")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             dialogState.setError(e, "Failed to load project")
         } finally {
@@ -107,6 +110,7 @@ fun editProjectDialog(
         }
     }
 
+    val currentProject = project
     when {
         isLoading -> {
             AppComponents.scaffoldDialog(
@@ -143,7 +147,7 @@ fun editProjectDialog(
                     )
                 },
                 title = { Text("Error") },
-                text = { inlineErrorMessage(errorMessage = dialogState.errorMessage) },
+                text = { dialogState.errorMessage?.let { message -> inlineErrorMessage(errorMessage = message) } },
                 confirmButton = {
                     primaryButton(onClick = onDismiss) {
                         Text(stringResource("dialog.close"))
@@ -152,9 +156,9 @@ fun editProjectDialog(
             )
         }
 
-        project != null -> {
+        currentProject != null -> {
             editProjectFormDialog(
-                project = project!!,
+                project = currentProject,
                 onDismiss = onDismiss,
                 onSave = onSave,
                 onSetDefaultDirective = onSetDefaultDirective,
@@ -174,12 +178,12 @@ private fun editProjectFormDialog(
     onSetDefaultDirective: (projectId: String, directiveId: String?) -> Unit,
 ) {
     var projectName by remember { mutableStateOf(project.name) }
-    var projectDescription by remember { mutableStateOf(project.description ?: "") }
+    var projectDescription by remember { mutableStateOf(project.description.orEmpty()) }
 
     val chatDirectiveService = remember { DatabaseManager.getInstance().let { ChatDirectiveService(repository = it.getChatDirectiveRepository()) } }
     var availableDirectives by remember { mutableStateOf<List<ChatDirective>>(emptyList()) }
     var selectedDefaultDirectiveId by remember { mutableStateOf(project.defaultDirectiveId) }
-    var showDirectiveMenu by remember { mutableStateOf(false) }
+    var isDirectiveMenuVisible by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         availableDirectives = withContext(Dispatchers.IO) {
@@ -192,8 +196,8 @@ private fun editProjectFormDialog(
         parseKnowledgeSourceConfigs(project.knowledgeSources)
     }
     var knowledgeSources by remember { mutableStateOf(initialSources) }
-    var showAddSourceMenu by remember { mutableStateOf(false) }
-    var showUrlInputDialog by remember { mutableStateOf(false) }
+    var isAddSourceMenuVisible by remember { mutableStateOf(false) }
+    var isUrlInputDialogVisible by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     var nameError by remember { mutableStateOf<String?>(null) }
@@ -215,7 +219,7 @@ private fun editProjectFormDialog(
     fun handleAddSource(typeInfo: KnowledgeSourceItem.TypeInfo) {
         scope.launch {
             val newSources = sourceBrowser.handleAddSource(typeInfo) {
-                showUrlInputDialog = true
+                isUrlInputDialogVisible = true
             }
             knowledgeSources = knowledgeSources + newSources
         }
@@ -263,8 +267,8 @@ private fun editProjectFormDialog(
         stickyHeader = {
             OutlinedTextField(
                 value = projectName,
-                onValueChange = {
-                    projectName = it
+                onValueChange = { newName ->
+                    projectName = newName
                     nameError = null
                 },
                 label = { Text(stringResource("project.new.dialog.name.label")) },
@@ -309,7 +313,7 @@ private fun editProjectFormDialog(
 
                 Box {
                     OutlinedButton(
-                        onClick = { showAddSourceMenu = true },
+                        onClick = { isAddSourceMenuVisible = true },
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -319,15 +323,15 @@ private fun editProjectFormDialog(
                     }
 
                     AppComponents.dropdownMenu(
-                        expanded = showAddSourceMenu,
-                        onDismissRequest = { showAddSourceMenu = false },
+                        expanded = isAddSourceMenuVisible,
+                        onDismissRequest = { isAddSourceMenuVisible = false },
                     ) {
                         KnowledgeSourceItem.availableTypes.forEachIndexed { index, typeInfo ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        showAddSourceMenu = false
+                                        isAddSourceMenuVisible = false
                                         handleAddSource(typeInfo)
                                     }
                                     .pointerHoverIcon(PointerIcon.Hand)
@@ -367,7 +371,7 @@ private fun editProjectFormDialog(
                         ?: stringResource("project.dialog.defaultDirective.none")
 
                     OutlinedButton(
-                        onClick = { showDirectiveMenu = true },
+                        onClick = { isDirectiveMenuVisible = true },
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                     ) {
                         Text(selectedDirectiveName, overflow = TextOverflow.Ellipsis, maxLines = 1)
@@ -375,14 +379,14 @@ private fun editProjectFormDialog(
                     }
 
                     AppComponents.dropdownMenu(
-                        expanded = showDirectiveMenu,
-                        onDismissRequest = { showDirectiveMenu = false },
+                        expanded = isDirectiveMenuVisible,
+                        onDismissRequest = { isDirectiveMenuVisible = false },
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    showDirectiveMenu = false
+                                    isDirectiveMenuVisible = false
                                     selectedDefaultDirectiveId = null
                                     onSetDefaultDirective(project.id, null)
                                 }
@@ -397,7 +401,7 @@ private fun editProjectFormDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        showDirectiveMenu = false
+                                        isDirectiveMenuVisible = false
                                         selectedDefaultDirectiveId = directive.id
                                         onSetDefaultDirective(project.id, directive.id)
                                     }
@@ -430,9 +434,9 @@ private fun editProjectFormDialog(
     )
 
     // Show URL input dialog when requested
-    if (showUrlInputDialog) {
+    if (isUrlInputDialogVisible) {
         urlInputDialog(
-            onDismiss = { showUrlInputDialog = false },
+            onDismiss = { isUrlInputDialogVisible = false },
             onUrlAdded = { url ->
                 knowledgeSources = knowledgeSources + KnowledgeSourceItem.Url(
                     id = UUID.randomUUID().toString(),

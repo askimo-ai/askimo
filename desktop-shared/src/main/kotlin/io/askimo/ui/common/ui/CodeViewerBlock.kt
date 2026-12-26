@@ -51,6 +51,7 @@ import io.askimo.ui.common.theme.Spacing
  * @param code     The raw text / code to display.
  * @param language Optional language hint for syntax highlighting (e.g. "kotlin", "json").
  *                 Pass `null` to render plain monospace text.
+ * @param hScrollState Horizontal scroll state of the code area, shared with its scrollbar.
  * @param modifier Modifier applied to the outermost [Box].
  */
 @Composable
