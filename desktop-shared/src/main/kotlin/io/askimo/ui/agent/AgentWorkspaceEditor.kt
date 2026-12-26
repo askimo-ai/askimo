@@ -116,6 +116,8 @@ internal fun agentWorkspaceEditor(
     onCursorChange: (AgentEditorCursor?) -> Unit = {},
     revealRequest: AgentEditorRevealRequest? = null,
     onRevealHandled: (Long, Boolean) -> Unit = { _, _ -> },
+    changesRequest: AgentEditorChangesRequest? = null,
+    onChangesRequestHandled: (Long) -> Unit = {},
     onAddSelectionToAgent: ((AgentEditorSelection) -> Unit)? = null,
     onAddFileToAgent: ((File) -> Unit)? = null,
     onAddPatchToAgent: ((AgentAttachment) -> Boolean)? = null,
@@ -713,6 +715,25 @@ internal fun agentWorkspaceEditor(
                 ?.takeIf { it.result.patch.isNotEmpty() }
             val changesSnapshot = readyDiff?.let { AgentGitChangesSnapshot(it.result, it.baseline, documentSession) }
             val historyRepoRoot = gitHistoryRepo(activeFile, vcs, vcsSnapshot)?.root
+            fun openChanges(changes: AgentGitChangesSnapshot) {
+                gitDialog.open(
+                    AgentGitDialogRequest(
+                        path = activePath,
+                        displayPath = displayPath,
+                        view = AgentGitDialogView.Changes,
+                        changes = changes,
+                        repoRoot = historyRepoRoot,
+                    ),
+                )
+            }
+            changesRequest?.takeIf { it.path == activePath }?.let { request ->
+                agentEditorChangesRequestEffect(
+                    request = request,
+                    outcome = agentGitChangesOutcome(gitDiff, activeDocument.isLoaded, activeDocument.text),
+                    onOpen = { changesSnapshot?.let(::openChanges) },
+                    onHandled = onChangesRequestHandled,
+                )
+            }
             val isGitBlameEnabled = gitBlameEnabledPaths[activePath] == true
             val gitBlame = rememberGitBlame(
                 vcs = vcs,
@@ -776,19 +797,7 @@ internal fun agentWorkspaceEditor(
                                 )
                             }
                         },
-                        onCompareWithHead = changesSnapshot?.let { changes ->
-                            {
-                                gitDialog.open(
-                                    AgentGitDialogRequest(
-                                        path = activePath,
-                                        displayPath = displayPath,
-                                        view = AgentGitDialogView.Changes,
-                                        changes = changes,
-                                        repoRoot = historyRepoRoot,
-                                    ),
-                                )
-                            }
-                        },
+                        onCompareWithHead = changesSnapshot?.let { changes -> { openChanges(changes) } },
                         onRevertToHead = if (readyDiff != null) {
                             {
                                 pendingRevert = AgentGitRevertRequest(displayPath, documentSession, readyDiff.baseline)

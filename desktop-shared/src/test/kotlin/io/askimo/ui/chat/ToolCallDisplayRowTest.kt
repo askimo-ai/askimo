@@ -30,9 +30,9 @@ class ToolCallDisplayRowTest {
     lateinit var workspace: File
 
     @Test
-    fun `read row shows the file and lines and opens the file at its first line`() {
-        val opened = mutableListOf<Pair<File, Int?>>()
-        val files = ToolCallFiles(workspace) { file, line -> opened += file to line }
+    fun `read row shows the file and lines and both open the file at its lines`() {
+        val opened = mutableListOf<Triple<File, Int?, Int?>>()
+        val files = ToolCallFiles(workspace) { file, startLine, endLine -> opened += Triple(file, startLine, endLine) }
         val panel = File(workspace, "src/ui/Panel.kt")
 
         runComposeUiTest {
@@ -62,9 +62,60 @@ class ToolCallDisplayRowTest {
             onNodeWithText("weather_lookup").assertExists()
 
             onNodeWithText("Panel.kt").performClick()
+            onNodeWithText("L1–90").performClick()
         }
 
-        assertEquals(listOf(panel.absoluteFile.normalize() to 1), opened)
+        val expected = Triple(panel.absoluteFile.normalize(), 1, 90)
+        assertEquals(listOf(expected, expected), opened)
+    }
+
+    @Test
+    fun `finished edits show a diff link per file that opens the file's changes`() {
+        val diffs = mutableListOf<File>()
+        val opened = mutableListOf<File>()
+        val files = ToolCallFiles(workspace, onShowDiff = { diffs += it }) { file, _, _ -> opened += file }
+        val view = File(workspace, "ui/agent/AgentView.kt")
+
+        runComposeUiTest {
+            setContent {
+                askimoTheme(lightColorScheme(), FontSettings()) {
+                    toolCallsSection(
+                        toolCalls = listOf(
+                            ToolCallInfo(
+                                toolName = "Edit",
+                                status = ToolCallStatus.DONE,
+                                display = ToolCallDisplay(ToolCallKind.EDIT, paths = listOf(view.path), startLine = 229, endLine = 236),
+                            ),
+                            ToolCallInfo(
+                                toolName = "apply_patch",
+                                status = ToolCallStatus.DONE,
+                                display = ToolCallDisplay(ToolCallKind.EDIT, paths = listOf("a.kt", "b.kt")),
+                            ),
+                            ToolCallInfo(
+                                toolName = "Write",
+                                status = ToolCallStatus.RUNNING,
+                                display = ToolCallDisplay(ToolCallKind.CREATE, paths = listOf("New.kt")),
+                            ),
+                        ),
+                        isExpanded = true,
+                        onToggle = {},
+                        files = files,
+                    )
+                }
+            }
+
+            // Only the single-file edit has one in its header; the running write has none.
+            onAllNodesWithText("Show diff").assertCountEquals(1)
+            onNodeWithText("Show diff").performClick()
+
+            // Expanding the multi-file edit adds a link per file.
+            onNodeWithText("and 1 more").performClick()
+            onAllNodesWithText("Show diff").assertCountEquals(3)
+            onAllNodesWithText("Show diff")[2].performClick()
+        }
+
+        assertEquals(listOf(view.absoluteFile.normalize(), File(workspace, "b.kt").absoluteFile.normalize()), diffs)
+        assertEquals(emptyList<File>(), opened)
     }
 
     @Test
@@ -95,6 +146,8 @@ class ToolCallDisplayRowTest {
             onNodeWithText("Running").assertExists()
             onNodeWithText("./gradlew test").assertExists()
 
+            // Without the Agent view's files there is no diff link.
+            onAllNodesWithText("Show diff").assertCountEquals(0)
             onNodeWithText("Edited").performClick()
             onNodeWithText("New text").assertExists()
             onNodeWithText("val y = 2").assertExists()
@@ -113,7 +166,7 @@ class ToolCallDisplayRowTest {
 
     @Test
     fun `folders are shown relative to the workspace`() {
-        val files = ToolCallFiles(workspace) { _, _ -> }
+        val files = ToolCallFiles(workspace) { _, _, _ -> }
 
         assertEquals("src${File.separator}ui", files.folderOf("src/ui/Panel.kt"))
         assertEquals("src${File.separator}ui", files.folderOf(File(workspace, "src/ui/Panel.kt").path))

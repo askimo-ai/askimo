@@ -885,10 +885,7 @@ internal fun agenticRunArea(
                             val selectedAgent = viewModel.selectedAgentRaw
                             val selectedAgentReadiness = selectedAgent?.let { viewModel.agentStateMap[it.id] }
                             val selectedAgentStatus = when {
-                                viewModel.isRunning -> stringResource(
-                                    "agents.footer.running",
-                                    formatAgentElapsedTime(viewModel.elapsedSeconds),
-                                )
+                                viewModel.isRunning -> stringResource("agents.view.workspace.switcher.running")
 
                                 selectedAgent == null -> stringResource("agents.view.agent.not.installed")
 

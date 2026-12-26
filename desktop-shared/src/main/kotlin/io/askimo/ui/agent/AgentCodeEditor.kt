@@ -720,13 +720,18 @@ private fun editableDocument(
     LaunchedEffect(revealRequest?.id, editorText, document.text) {
         val request = revealRequest?.takeIf { it.path == path }
         if (request != null && textState.text.contentEquals(document.text)) {
-            val range = agentEditorRevealRange(
-                text = editorText,
-                line = request.line,
-                startColumn = request.startColumn,
-                endColumn = request.endColumn,
-                matchedText = request.matchedText,
-            )
+            val endLine = request.endLine
+            val range = if (endLine != null) {
+                agentEditorLineRange(editorText, startLine = request.line, endLine = endLine)
+            } else {
+                agentEditorRevealRange(
+                    text = editorText,
+                    line = request.line,
+                    startColumn = request.startColumn,
+                    endColumn = request.endColumn,
+                    matchedText = request.matchedText,
+                )
+            }
             if (range != null) {
                 expandFoldsForSelection(range)
                 textState.edit { selection = range }

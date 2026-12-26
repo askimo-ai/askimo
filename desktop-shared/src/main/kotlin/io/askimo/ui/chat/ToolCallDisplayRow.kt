@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.style.TextDecoration
@@ -45,12 +46,14 @@ import java.io.File
 
 /**
  * How tool-call rows show and open files. Only the Agent view provides one: [workspaceRoot]
- * resolves relative paths and shortens folder names, [onOpenFile] opens a file at an optional
- * 1-based line. Without it, file names are shown but not clickable.
+ * resolves relative paths and shortens folder names, [onOpenFile] opens a file at optional
+ * 1-based lines (the first line, and the last one to select through), and [onShowDiff], when set,
+ * opens an edited file with its Git changes. Without it, file names are shown but not clickable.
  */
 internal class ToolCallFiles(
     workspaceRoot: File,
-    private val onOpenFile: (file: File, line: Int?) -> Unit,
+    private val onShowDiff: ((File) -> Unit)? = null,
+    private val onOpenFile: (file: File, startLine: Int?, endLine: Int?) -> Unit,
 ) {
     private val root = workspaceRoot.absoluteFile.normalize()
 
@@ -65,7 +68,10 @@ internal class ToolCallFiles(
     /** Folder of [path] relative to the workspace root, the full folder outside it, or null at the root. */
     fun folderOf(path: String): String? = File(displayPath(path)).parent
 
-    fun open(path: String, line: Int?) = onOpenFile(resolve(path), line)
+    fun open(path: String, startLine: Int? = null, endLine: Int? = null) = onOpenFile(resolve(path), startLine, endLine)
+
+    /** Runs [onShowDiff] for [path], or returns null when diffs can't be shown. */
+    fun showDiffAction(path: String): (() -> Unit)? = onShowDiff?.let { show -> { show(resolve(path)) } }
 }
 
 /** Whether a row can show [ToolCallDisplay]; otherwise it falls back to the tool name. */
@@ -97,24 +103,27 @@ internal fun RowScope.toolCallDisplayLine(
         Text(text = toolCallVerb(display.kind, isRunning), style = AppTextStyles.hint, maxLines = 1)
         when (display.kind) {
             ToolCallKind.READ, ToolCallKind.EDIT, ToolCallKind.CREATE, ToolCallKind.DELETE, ToolCallKind.LIST -> {
-                val line = display.startLine
+                val path = display.paths.first()
+                val isOpenable = display.kind != ToolCallKind.DELETE && display.kind != ToolCallKind.LIST
+                val onOpen = files?.takeIf { isOpenable }?.let { f -> { f.open(path, display.startLine, display.endLine) } }
                 toolFileChip(
-                    path = display.paths.first(),
+                    path = path,
                     files = files,
-                    line = line,
                     isFolder = display.kind == ToolCallKind.LIST,
-                    isOpenable = display.kind != ToolCallKind.DELETE && display.kind != ToolCallKind.LIST,
+                    onOpen = onOpen,
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (display.paths.size > 1) secondaryText(stringResource("tool.call.more.paths", display.paths.size - 1))
-                toolCallLines(display)?.let { secondaryText(it) }
+                toolCallLines(display)?.let { lines -> toolLinkText(lines, AppColors.secondaryIconColor(), onOpen) }
+                // A multi-file edit shows one link per file in its expanded path list instead.
+                if (!isRunning && display.paths.size == 1) showDiffLink(display, path, files)
             }
 
             ToolCallKind.MOVE -> {
-                toolFileChip(display.paths.first(), files, isOpenable = false, modifier = Modifier.weight(1f, fill = false))
+                toolFileChip(display.paths.first(), files, modifier = Modifier.weight(1f, fill = false))
                 display.paths.getOrNull(1)?.let { target ->
                     secondaryText("→")
-                    toolFileChip(target, files, modifier = Modifier.weight(1f, fill = false))
+                    toolFileChip(target, files, onOpen = files?.let { f -> { f.open(target) } }, modifier = Modifier.weight(1f, fill = false))
                 }
             }
 
@@ -156,29 +165,32 @@ internal fun RowScope.toolCallDisplayLine(
 internal fun toolCallPathList(display: ToolCallDisplay, files: ToolCallFiles?) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.micro)) {
         display.paths.forEach { path ->
-            Row { toolFileChip(path, files, isOpenable = display.kind != ToolCallKind.DELETE, modifier = Modifier.weight(1f, fill = false)) }
+            val onOpen = files?.takeIf { display.kind != ToolCallKind.DELETE }?.let { f -> { f.open(path) } }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+            ) {
+                toolFileChip(path, files, onOpen = onOpen, modifier = Modifier.weight(1f, fill = false))
+                showDiffLink(display, path, files)
+            }
         }
     }
 }
 
 /**
- * File icon, file name and folder; the name opens the file (at [line]) when [files] is set and
- * [isOpenable]. The tooltip shows the full path.
+ * File icon, file name and folder; the name runs [onOpen] when set (the Agent view, for files it
+ * can open). The tooltip shows the full path.
  */
 @Composable
 private fun toolFileChip(
     path: String,
     files: ToolCallFiles?,
     modifier: Modifier = Modifier,
-    line: Int? = null,
     isFolder: Boolean = false,
-    isOpenable: Boolean = true,
+    onOpen: (() -> Unit)? = null,
 ) {
     val name = File(path).name.ifEmpty { path }
     val folder = files?.folderOf(path) ?: File(path).parent
-    val onOpen = files?.takeIf { isOpenable }?.let { { it.open(path, line) } }
-    val interaction = remember { MutableInteractionSource() }
-    val isHovered by interaction.collectIsHoveredAsState()
 
     themedTooltip(text = if (files != null) files.resolve(path).path else path, modifier = modifier) {
         Row(
@@ -190,21 +202,10 @@ private fun toolFileChip(
             } else {
                 fileTypeIcon(name, size = 14.dp)
             }
-            Text(
+            toolLinkText(
                 text = name,
-                style = AppTextStyles.hint,
                 color = if (onOpen != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                textDecoration = if (onOpen != null && isHovered) TextDecoration.Underline else null,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = if (onOpen != null) {
-                    Modifier
-                        .hoverable(interaction)
-                        .clickable(interactionSource = interaction, indication = null, onClick = onOpen)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                } else {
-                    Modifier
-                },
+                onClick = onOpen,
             )
             folder?.let { folderPath ->
                 Text(
@@ -218,6 +219,42 @@ private fun toolFileChip(
             }
         }
     }
+}
+
+/**
+ * "Show diff" after an edited or created file, in the Agent view with Git status on. It opens the
+ * file's uncommitted changes against `HEAD`, not only this call's edit, as the tooltip says.
+ */
+@Composable
+private fun showDiffLink(display: ToolCallDisplay, path: String, files: ToolCallFiles?) {
+    if (display.kind != ToolCallKind.EDIT && display.kind != ToolCallKind.CREATE) return
+    val onShowDiff = files?.showDiffAction(path) ?: return
+    themedTooltip(text = stringResource("tool.call.show.diff.tooltip")) {
+        toolLinkText(stringResource("tool.call.show.diff"), MaterialTheme.colorScheme.primary, onShowDiff)
+    }
+}
+
+/** One-line text that, when [onClick] is set, shows a hand cursor and an underline on hover. */
+@Composable
+private fun toolLinkText(text: String, color: Color, onClick: (() -> Unit)?) {
+    val interaction = remember { MutableInteractionSource() }
+    val isHovered by interaction.collectIsHoveredAsState()
+    Text(
+        text = text,
+        style = AppTextStyles.hint,
+        color = color,
+        textDecoration = if (onClick != null && isHovered) TextDecoration.Underline else null,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = if (onClick != null) {
+            Modifier
+                .hoverable(interaction)
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                .pointerHoverIcon(PointerIcon.Hand)
+        } else {
+            Modifier
+        },
+    )
 }
 
 @Composable

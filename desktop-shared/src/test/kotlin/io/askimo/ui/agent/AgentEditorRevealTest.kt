@@ -49,4 +49,13 @@ class AgentEditorRevealTest {
             agentEditorRevealRange(text, line = 1, startColumn = 1, endColumn = 1_501, matchedText = "x".repeat(1_000)),
         )
     }
+
+    @Test
+    fun `selects whole lines backwards so the caret is on the first line`() {
+        val text = "one\r\ntwo\r\nthree\r\nfour"
+
+        assertEquals(TextRange(15, 5), agentEditorLineRange(text, startLine = 2, endLine = 3))
+        assertEquals(TextRange(text.length, 10), agentEditorLineRange(text, startLine = 3, endLine = 90))
+        assertNull(agentEditorLineRange(text, startLine = 5, endLine = 9))
+    }
 }

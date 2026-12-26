@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,6 +25,7 @@ import io.askimo.core.chat.dto.TurnTimelineGroup
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.OpenFileInEditorEvent
 import io.askimo.core.util.parseFileUrl
+import io.askimo.core.vcs.WorkspaceVcsStatus
 import io.askimo.ui.chat.ToolCallFiles
 import io.askimo.ui.chat.messageBubble
 import io.askimo.ui.chat.turnTimelineView
@@ -59,7 +62,8 @@ fun agentMessageList(
         verticalArrangement = Arrangement.spacedBy(Spacing.extraLarge),
     ) {
         val onLinkClick = remember(workspaceRoot) { agentLinkClickHandler(workspaceRoot) }
-        val toolCallFiles = remember(workspaceRoot) { agentToolCallFiles(workspaceRoot) }
+        val isGitStatusEnabled by WorkspaceVcsStatus.enabled.collectAsState()
+        val toolCallFiles = remember(workspaceRoot, isGitStatusEnabled) { agentToolCallFiles(workspaceRoot, isGitStatusEnabled) }
         messages.forEachIndexed { index, turn ->
             val message = turn.toRenderableMessage()
             val isStreamingMessage = !message.isUser && message.id == null
@@ -156,9 +160,19 @@ internal fun agentLinkClickHandler(workspaceRoot: File): LocalFileLinkClickHandl
         ?.let { EventBus.post(OpenFileInEditorEvent(it.path)) }
 }
 
-/** Tool-call file names open the file at the tool's line; files the agent has since deleted are ignored. */
-internal fun agentToolCallFiles(workspaceRoot: File): ToolCallFiles = ToolCallFiles(workspaceRoot) { file, line ->
-    if (file.isFile) EventBus.post(OpenFileInEditorEvent(file.path, line))
+/**
+ * Tool-call file names open the file at the tool's line, and with [canShowDiff] edited files get a
+ * "Show diff" link that opens them with their Git changes. Files the agent has since deleted are ignored.
+ */
+internal fun agentToolCallFiles(workspaceRoot: File, canShowDiff: Boolean): ToolCallFiles = ToolCallFiles(
+    workspaceRoot,
+    onShowDiff = if (canShowDiff) {
+        { file -> if (file.isFile) EventBus.post(OpenFileInEditorEvent(file.path, shouldShowChanges = true)) }
+    } else {
+        null
+    },
+) { file, startLine, endLine ->
+    if (file.isFile) EventBus.post(OpenFileInEditorEvent(file.path, startLine, endLine))
 }
 
 /**

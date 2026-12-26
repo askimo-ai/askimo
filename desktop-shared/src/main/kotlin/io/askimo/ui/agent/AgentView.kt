@@ -212,6 +212,8 @@ fun agentsView(
             }
             var editorRevealRequest by remember(currentWorkspace.path) { mutableStateOf<AgentEditorRevealRequest?>(null) }
             var lastRevealRequestId by remember { mutableLongStateOf(0L) }
+            var editorChangesRequest by remember(currentWorkspace.path) { mutableStateOf<AgentEditorChangesRequest?>(null) }
+            var lastChangesRequestId by remember { mutableLongStateOf(0L) }
             LaunchedEffect(currentWorkspace.id, workDir) {
                 EventBus.internalEvents
                     .filterIsInstance<OpenFileInEditorEvent>()
@@ -225,6 +227,9 @@ fun agentsView(
                             updateTabs(openedTabs)
                             val path = openedTabs.activePath
                             val line = event.line
+                            if (path != null && event.shouldShowChanges) {
+                                editorChangesRequest = AgentEditorChangesRequest(id = ++lastChangesRequestId, path = path)
+                            }
                             if (path != null && line != null) {
                                 editorRevealRequest = AgentEditorRevealRequest(
                                     id = ++lastRevealRequestId,
@@ -234,6 +239,7 @@ fun agentsView(
                                     endColumn = 0,
                                     matchedText = "",
                                     origin = AgentEditorRevealOrigin.LINK,
+                                    endLine = event.endLine,
                                 )
                             }
                         } else {
@@ -273,6 +279,7 @@ fun agentsView(
             var lastEditorSearchCommandId by remember { mutableLongStateOf(0L) }
             LaunchedEffect(tabs.activePath) {
                 if (editorRevealRequest?.path != tabs.activePath) editorRevealRequest = null
+                if (editorChangesRequest?.path != tabs.activePath) editorChangesRequest = null
             }
             val agentViewFocusRequester = remember { FocusRequester() }
             var hasAgentViewFocus by remember { mutableStateOf(false) }
@@ -672,6 +679,10 @@ fun agentsView(
                                 onCursorChange = { editorCursor = it },
                                 revealRequest = editorRevealRequest,
                                 onRevealHandled = ::onEditorRevealHandled,
+                                changesRequest = editorChangesRequest,
+                                onChangesRequestHandled = { id ->
+                                    if (editorChangesRequest?.id == id) editorChangesRequest = null
+                                },
                                 onAddSelectionToAgent = { selection ->
                                     toAgentAttachment(workDir, File(selection.path))?.let { file ->
                                         attachments = attachments.addSelection(selection.toAttachment(file))
