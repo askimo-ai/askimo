@@ -51,7 +51,7 @@ class GitignoreParser(private val rootPath: Path) {
                 }
             }
         } catch (e: Exception) {
-            log.debug("Could not read git config for global excludesfile: ${e.message}")
+            log.debug("Could not read git config for global excludesfile: ${e.message ?: e.javaClass.simpleName}")
         }
 
         // Add standard locations if they exist
@@ -106,7 +106,7 @@ class GitignoreParser(private val rootPath: Path) {
             return false
         }
 
-        var ignored = false
+        var isIgnored = false
         var matchedPattern: IgnorePattern? = null
 
         // Apply patterns in order (later patterns override earlier ones)
@@ -132,15 +132,15 @@ class GitignoreParser(private val rootPath: Path) {
             }
 
             // Check if pattern matches the path relative to .gitignore location
-            val matches = pattern.regex.matches(pathRelativeToGitignore)
+            val isMatch = pattern.regex.matches(pathRelativeToGitignore)
 
-            if (matches) {
+            if (isMatch) {
                 // Directory-only patterns only match directories
                 if (pattern.isDirectoryOnly && !isDirectory) {
                     continue
                 }
 
-                ignored = if (pattern.isNegation) {
+                isIgnored = if (pattern.isNegation) {
                     false // Negation pattern un-ignores the file
                 } else {
                     true // Normal pattern ignores the file
@@ -151,19 +151,19 @@ class GitignoreParser(private val rootPath: Path) {
 
         // Per gitignore spec, a negated pattern cannot re-include a file if one
         // of its parent directories is itself ignored.
-        if (!ignored && matchedPattern?.isNegation == true && hasIgnoredAncestor(path)) {
-            ignored = true
+        if (!isIgnored && matchedPattern?.isNegation == true && hasIgnoredAncestor(path)) {
+            isIgnored = true
             log.trace(
                 "Negation pattern '${matchedPattern.pattern}' overridden for $absoluteRelativePath " +
                     "because a parent directory is ignored",
             )
         }
 
-        if (ignored && matchedPattern != null) {
+        if (isIgnored && matchedPattern != null) {
             log.trace("Path excluded by gitignore filter: $absoluteRelativePath (pattern: '${matchedPattern.pattern}', regex: '${matchedPattern.regex.pattern}')")
         }
 
-        return ignored
+        return isIgnored
     }
 
     /**
@@ -220,7 +220,7 @@ class GitignoreFilter : IndexingFilter {
         try {
             GitignoreParser(gitRoot).takeIf { it.hasPatterns() }
         } catch (e: Exception) {
-            log.warn("Failed to parse .gitignore for $gitRoot: ${e.message}")
+            log.warn("Failed to parse .gitignore for $gitRoot: ${e.message ?: e.javaClass.simpleName}")
             null
         }
     }

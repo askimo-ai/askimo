@@ -63,7 +63,7 @@ internal fun agentModePicker(
     enabled: Boolean,
     onSelect: (AgentMode) -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var isExpanded by remember { mutableStateOf(false) }
     val shownMode = effectiveMode ?: selectedMode
     val tooltip = if (agent != null && effectiveMode != null && effectiveMode != selectedMode) {
         stringResource(
@@ -86,7 +86,7 @@ internal fun agentModePicker(
                     .clickableRounded(
                         shape = MaterialTheme.shapes.small,
                         enabled = enabled,
-                        onClick = { expanded = true },
+                        onClick = { isExpanded = true },
                     )
                     .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default),
             ) {
@@ -109,17 +109,17 @@ internal fun agentModePicker(
                 }
             }
         }
-        if (expanded) {
+        if (isExpanded) {
             val gapPx = with(LocalDensity.current) { Spacing.extraSmall.roundToPx() }
             AppComponents.anchoredPopup(
                 positionProvider = remember(gapPx) { AboveAnchorPopupPositionProvider(gapPx) },
-                onDismissRequest = { expanded = false },
+                onDismissRequest = { isExpanded = false },
             ) {
                 Column(modifier = Modifier.width(IntrinsicSize.Max)) {
                     AgentMode.entries.forEachIndexed { index, mode ->
-                        val supported = agent?.supportedModes?.contains(mode) ?: true
+                        val isSupported = agent?.run { supportedModes.contains(mode) } != false
                         AppComponents.themedDropdownMenuItem(
-                            enabled = supported,
+                            enabled = isSupported,
                             isSelected = mode == selectedMode,
                             showDivider = index < AgentMode.entries.lastIndex,
                             text = {
@@ -127,22 +127,22 @@ internal fun agentModePicker(
                                     Text(
                                         text = stringResource(agentModeLabelKey(mode)),
                                         style = AppTextStyles.body,
-                                        color = if (supported) modeLabelColor(mode) else AppColors.disabledContentColor(),
+                                        color = if (isSupported) modeLabelColor(mode) else AppColors.disabledContentColor(),
                                     )
                                     Text(
-                                        text = if (supported || agent == null) {
+                                        text = if (isSupported || agent == null) {
                                             stringResource(agentModeDescriptionKey(mode))
                                         } else {
                                             stringResource("agents.mode.unsupported", agent.name)
                                         },
                                         style = AppTextStyles.hint,
-                                        color = if (supported) AppColors.secondaryIconColor() else AppColors.disabledContentColor(),
+                                        color = if (isSupported) AppColors.secondaryIconColor() else AppColors.disabledContentColor(),
                                     )
                                 }
                             },
                             onClick = {
-                                expanded = false
-                                if (supported) onSelect(mode)
+                                isExpanded = false
+                                if (isSupported) onSelect(mode)
                             },
                         )
                     }

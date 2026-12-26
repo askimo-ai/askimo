@@ -36,15 +36,14 @@ import io.askimo.ui.terminal.TerminalPanelTool
 
 /**
  * Icon rail on the left edge of the bottom panel that switches between Terminal and Quick Runs.
- * It is hidden when there is no [quickRunPanelState], so terminal-only hosts keep the plain terminal panel.
+ * Hosts show it only when there is a [quickRunPanelState], so terminal-only hosts keep the plain terminal panel.
  */
 @Composable
 internal fun bottomPanelToolRail(
-    quickRunPanelState: QuickRunPanelState?,
+    quickRunPanelState: QuickRunPanelState,
     selectedTool: TerminalPanelTool,
     onSelectTool: (TerminalPanelTool) -> Unit,
 ) {
-    if (quickRunPanelState == null) return
     val runningCount = quickRunPanelState.runningCount
     val terminalLabel = stringResource("quickRun.tool.terminal")
     val quickRunsLabel = stringResource("quickRun.tool.quickRuns")
@@ -60,7 +59,7 @@ internal fun bottomPanelToolRail(
         // Tooltips go above the icons: one beside them would be hidden by the Swing terminal.
         themedTooltip(text = terminalLabel, placement = TooltipPlacement.TOP) {
             IconButton(
-                onClick = { onSelectTool(TerminalPanelTool.Terminal) },
+                onClick = { onSelectTool(TerminalPanelTool.TERMINAL) },
                 modifier = Modifier
                     .size(36.dp)
                     .pointerHoverIcon(PointerIcon.Hand)
@@ -69,7 +68,7 @@ internal fun bottomPanelToolRail(
                 Icon(
                     imageVector = Icons.Default.Terminal,
                     contentDescription = terminalLabel,
-                    tint = if (selectedTool == TerminalPanelTool.Terminal) {
+                    tint = if (selectedTool == TerminalPanelTool.TERMINAL) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -80,7 +79,7 @@ internal fun bottomPanelToolRail(
         Box {
             themedTooltip(text = quickRunsLabel, placement = TooltipPlacement.TOP) {
                 IconButton(
-                    onClick = { onSelectTool(TerminalPanelTool.QuickRuns) },
+                    onClick = { onSelectTool(TerminalPanelTool.QUICK_RUNS) },
                     modifier = Modifier
                         .size(36.dp)
                         .pointerHoverIcon(PointerIcon.Hand)
@@ -89,7 +88,7 @@ internal fun bottomPanelToolRail(
                     Icon(
                         imageVector = Icons.Default.PlayArrow,
                         contentDescription = quickRunsLabel,
-                        tint = if (selectedTool == TerminalPanelTool.QuickRuns) {
+                        tint = if (selectedTool == TerminalPanelTool.QUICK_RUNS) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant

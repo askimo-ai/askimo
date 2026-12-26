@@ -57,7 +57,7 @@ class ProjectService(
                 IndexingRequestedEvent(
                     containerId = createdProject.id,
                     containerType = IndexingContainerType.PROJECT,
-                    watchForChanges = true,
+                    shouldWatchForChanges = true,
                 ),
             )
             log.debug("Emitted indexing event for project ${createdProject.id}")
@@ -72,14 +72,14 @@ class ProjectService(
      * @return `true` if the project was deleted, `false` if it was not found.
      */
     fun deleteProject(projectId: String): Boolean {
-        val deleted = projectRepository.deleteProject(projectId)
-        if (deleted) {
+        val wasDeleted = projectRepository.deleteProject(projectId)
+        if (wasDeleted) {
             val projectDir = AskimoHome.projectsDir().resolve(projectId)
             projectDir.toFile().deleteRecursively()
             log.debug("Deleted project directory at {}", projectDir)
             EventBus.post(ContainerDeletedEvent(containerId = projectId, containerType = IndexingContainerType.PROJECT))
             log.debug("Deleted project $projectId and emitted ContainerDeletedEvent")
         }
-        return deleted
+        return wasDeleted
     }
 }

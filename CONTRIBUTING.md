@@ -12,7 +12,7 @@ Before opening a new issue, please search existing ones to avoid duplicates.
 
 ## Development Setup
 
-Requirements: **JDK 21+**, **Gradle** (wrapper included).
+Requirements: **JDK 25+**, **Gradle** (wrapper included).
 
 ```bash
 # Clone your fork

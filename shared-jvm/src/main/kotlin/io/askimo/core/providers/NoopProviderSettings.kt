@@ -7,7 +7,7 @@ package io.askimo.core.providers
 object NoopProviderSettings : ProviderSettings {
     override val defaultModel: String = ""
 
-    override fun describe(): List<String> = listOf()
+    override fun describe(): List<String> = emptyList()
 
     override fun getFields(): List<SettingField> = emptyList()
 

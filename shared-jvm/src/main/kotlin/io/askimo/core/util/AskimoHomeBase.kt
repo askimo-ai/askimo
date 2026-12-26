@@ -26,7 +26,7 @@ interface AskimoHomeBase {
      * Respects the ASKIMO_HOME environment variable override.
      */
     fun rootBase(): Path {
-        val override = System.getenv("ASKIMO_HOME")?.trim()?.takeIf { it.isNotEmpty() }
+        val override = System.getenv("ASKIMO_HOME")?.run { trim().takeIf { it.isNotEmpty() } }
         val userHome = System.getProperty("user.home")
         val base = override?.let { Paths.get(it) } ?: Paths.get(userHome).resolve(".askimo")
         return base.toAbsolutePath().normalize()

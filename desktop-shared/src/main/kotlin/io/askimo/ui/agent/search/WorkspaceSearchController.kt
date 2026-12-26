@@ -54,7 +54,7 @@ internal data class WorkspaceSearchFileResult(
     val path: String,
     val relativePath: String,
     val matches: List<SearchMatch>,
-    val fromOpenBuffer: Boolean,
+    val isFromOpenBuffer: Boolean,
 )
 
 /** An open document's text when a search starts, and the document's later texts. */
@@ -73,7 +73,7 @@ internal data class WorkspaceSearchForm(
     val isRegex: Boolean = false,
     val includeText: String = "",
     val excludeText: String = "",
-    val showDetails: Boolean = false,
+    val isDetailsVisible: Boolean = false,
     val scopePath: String? = null,
     val isReplaceMode: Boolean = false,
     val replacement: String = "",
@@ -165,7 +165,7 @@ internal class WorkspaceSearchController(
         private set
     var excludeText by mutableStateOf(initial.excludeText)
         private set
-    var showDetails by mutableStateOf(initial.showDetails)
+    var isDetailsVisible by mutableStateOf(initial.isDetailsVisible)
         private set
 
     /** Shows the replacement field, file checkboxes, and replace previews. */
@@ -260,7 +260,7 @@ internal class WorkspaceSearchController(
             isReplacing -> WorkspaceReplaceBlocker.BUSY
             status == WorkspaceSearchStatus.SEARCHING -> WorkspaceReplaceBlocker.SEARCHING
             status != WorkspaceSearchStatus.COMPLETED || results.isEmpty() -> WorkspaceReplaceBlocker.NO_RESULTS
-            completion?.truncated == true -> WorkspaceReplaceBlocker.TRUNCATED
+            completion?.isTruncated == true -> WorkspaceReplaceBlocker.TRUNCATED
             previewStatus == WorkspaceReplacePreviewStatus.INVALID_PATTERN -> WorkspaceReplaceBlocker.INVALID_PATTERN
             previewStatus != WorkspaceReplacePreviewStatus.READY -> WorkspaceReplaceBlocker.PREPARING
             replaceTargets().isEmpty() -> WorkspaceReplaceBlocker.NOTHING_SELECTED
@@ -272,7 +272,7 @@ internal class WorkspaceSearchController(
 
     /** The text that replaces match [index] of [result], or null until the preview has rendered it. */
     fun replacementFor(result: WorkspaceSearchFileResult, index: Int): String? = if (isRegex && '$' in replacementText) {
-        previews[result.path]?.replacements?.getOrNull(index)
+        previews[result.path]?.run { replacements.getOrNull(index) }
     } else {
         replacementText
     }
@@ -327,9 +327,9 @@ internal class WorkspaceSearchController(
     }
 
     fun onQueryChange(value: TextFieldValue) {
-        val changed = value.text != queryField.text
+        val hasChanged = value.text != queryField.text
         queryField = value
-        if (changed) {
+        if (hasChanged) {
             persist()
             scheduleSearch()
         }
@@ -384,10 +384,10 @@ internal class WorkspaceSearchController(
     fun onReplacementChange(text: String) {
         if (text == replacementText) return
         // Only regex replacements with `$` references differ per match, so only they need a new preview.
-        val rendersPerMatch = isRegex && ('$' in text || '$' in replacementText)
+        val shouldRenderPerMatch = isRegex && ('$' in text || '$' in replacementText)
         replacementText = text
         persist()
-        if (rendersPerMatch && previewStatus != WorkspaceReplacePreviewStatus.NONE) {
+        if (shouldRenderPerMatch && previewStatus != WorkspaceReplacePreviewStatus.NONE) {
             previewDebounceJob?.cancel()
             previewDebounceJob = scope.launch {
                 delay(debounceMillis())
@@ -461,7 +461,7 @@ internal class WorkspaceSearchController(
             diff = WorkspaceReplaceDiff(result, rows = null, isLoading = false)
             return
         }
-        diff = WorkspaceReplaceDiff(result, rows = diff?.rows?.takeIf { diff?.result?.path == result.path }, isLoading = true)
+        diff = WorkspaceReplaceDiff(result, rows = diff?.takeIf { it.result.path == result.path }?.rows, isLoading = true)
         diffJob = scope.launch {
             val rows = try {
                 WorkspaceReplacer.diff(result, spec)
@@ -481,7 +481,7 @@ internal class WorkspaceSearchController(
     }
 
     fun toggleDetails() {
-        showDetails = !showDetails
+        isDetailsVisible = !isDetailsVisible
         persist()
     }
 
@@ -534,8 +534,11 @@ internal class WorkspaceSearchController(
     }
 
     private fun replaceTargets(): List<Pair<WorkspaceSearchFileResult, WorkspaceReplaceFilePreview>> = results.mapNotNull { result ->
-        if (result.path in excludedPaths || result.path in replaceIssues) return@mapNotNull null
-        previews[result.path]?.takeIf { it.issue == null }?.let { result to it }
+        if (result.path in excludedPaths || result.path in replaceIssues) {
+            null
+        } else {
+            previews[result.path]?.takeIf { it.issue == null }?.let { result to it }
+        }
     }
 
     private fun replaceSpec(): WorkspaceReplaceSpec? {
@@ -551,11 +554,11 @@ internal class WorkspaceSearchController(
     private fun preparePreview() {
         previewJob?.cancel()
         previewDebounceJob?.cancel()
-        val ready = isReplaceMode &&
+        val isReady = isReplaceMode &&
             status == WorkspaceSearchStatus.COMPLETED &&
             results.isNotEmpty() &&
-            completion?.truncated != true
-        if (!ready) {
+            completion?.isTruncated != true
+        if (!isReady) {
             previews = emptyMap()
             previewStatus = WorkspaceReplacePreviewStatus.NONE
             return
@@ -571,9 +574,10 @@ internal class WorkspaceSearchController(
         previewStatus = WorkspaceReplacePreviewStatus.PREPARING
         previewJob = scope.launch {
             val prepared = WorkspaceReplacer.prepare(files, spec)
-            if (generation != searchGeneration) return@launch
-            previews = prepared
-            previewStatus = WorkspaceReplacePreviewStatus.READY
+            if (generation == searchGeneration) {
+                previews = prepared
+                previewStatus = WorkspaceReplacePreviewStatus.READY
+            }
         }
     }
 
@@ -616,8 +620,8 @@ internal class WorkspaceSearchController(
             root = root,
             query = text,
             mode = if (isRegex) SearchMode.REGEX else SearchMode.LITERAL,
-            caseSensitive = isCaseSensitive,
-            wholeWord = isWholeWord,
+            isCaseSensitive = isCaseSensitive,
+            isWholeWord = isWholeWord,
             includeGlobs = WorkspaceSearchGlobs.includeGlobs(includeText),
             excludeGlobs = WorkspaceSearchGlobs.excludeGlobs(excludeText),
             scope = scopeFolder,
@@ -646,17 +650,17 @@ internal class WorkspaceSearchController(
         val found = TreeMap<String, WorkspaceSearchFileResult>(RESULT_ORDER)
         var foundMatches = 0
         var scanned = 0L
-        var shownOnce = false
-        var dirty = false
+        var wasShownOnce = false
+        var isDirty = false
 
         // The previous results stay on screen until the first flush, so typing doesn't flash an empty list.
         fun flush() {
             if (generation != searchGeneration) return
-            if (dirty || !shownOnce) {
+            if (isDirty || !wasShownOnce) {
                 results = found.values.toList()
                 matchCount = foundMatches
-                shownOnce = true
-                dirty = false
+                wasShownOnce = true
+                isDirty = false
             }
             filesScanned = scanned
         }
@@ -669,37 +673,38 @@ internal class WorkspaceSearchController(
         }
         try {
             searcher.search(request, buffers.map { OpenBufferSnapshot(Path.of(it.path), it.text) }).collect { event ->
-                if (generation != searchGeneration) return@collect
-                when (event) {
-                    is WorkspaceSearchEvent.Started -> {
-                        backend = event.backend
-                        fallbackReason = event.fallbackReason
-                    }
+                if (generation == searchGeneration) {
+                    when (event) {
+                        is WorkspaceSearchEvent.Started -> {
+                            backend = event.backend
+                            fallbackReason = event.fallbackReason
+                        }
 
-                    is WorkspaceSearchEvent.FileMatches -> {
-                        val result = fileResult(event)
-                        found.put(result.relativePath, result)?.let { foundMatches -= it.matches.size }
-                        foundMatches += result.matches.size
-                        dirty = true
-                    }
+                        is WorkspaceSearchEvent.FileMatches -> {
+                            val result = fileResult(event)
+                            found.put(result.relativePath, result)?.let { foundMatches -= it.matches.size }
+                            foundMatches += result.matches.size
+                            isDirty = true
+                        }
 
-                    is WorkspaceSearchEvent.Progress -> scanned = event.filesScanned
+                        is WorkspaceSearchEvent.Progress -> scanned = event.filesScanned
 
-                    is WorkspaceSearchEvent.Completed -> {
-                        scanned = maxOf(scanned, event.filesScanned)
-                        flush()
-                        completion = event
-                        status = WorkspaceSearchStatus.COMPLETED
-                        preparePreview()
-                    }
+                        is WorkspaceSearchEvent.Completed -> {
+                            scanned = maxOf(scanned, event.filesScanned)
+                            flush()
+                            completion = event
+                            status = WorkspaceSearchStatus.COMPLETED
+                            preparePreview()
+                        }
 
-                    is WorkspaceSearchEvent.Failed -> {
-                        found.clear()
-                        foundMatches = 0
-                        dirty = true
-                        flush()
-                        failure = event
-                        status = WorkspaceSearchStatus.FAILED
+                        is WorkspaceSearchEvent.Failed -> {
+                            found.clear()
+                            foundMatches = 0
+                            isDirty = true
+                            flush()
+                            failure = event
+                            status = WorkspaceSearchStatus.FAILED
+                        }
                     }
                 }
             }
@@ -715,7 +720,7 @@ internal class WorkspaceSearchController(
             if (generation == searchGeneration) {
                 found.clear()
                 foundMatches = 0
-                dirty = true
+                isDirty = true
                 flush()
                 failure = WorkspaceSearchEvent.Failed(WorkspaceSearchFailure.ERROR, e.message ?: e.javaClass.simpleName, e)
                 status = WorkspaceSearchStatus.FAILED
@@ -731,7 +736,7 @@ internal class WorkspaceSearchController(
             path = file.toString(),
             relativePath = root.relativize(file).joinToString("/"),
             matches = event.matches,
-            fromOpenBuffer = event.fromOpenBuffer,
+            isFromOpenBuffer = event.isFromOpenBuffer,
         )
     }
 
@@ -752,7 +757,7 @@ internal class WorkspaceSearchController(
                 isRegex = isRegex,
                 includeText = includeText,
                 excludeText = excludeText,
-                showDetails = showDetails,
+                isDetailsVisible = isDetailsVisible,
                 scopePath = scopeFolder?.toString(),
                 isReplaceMode = isReplaceMode,
                 replacement = replacementText,
@@ -762,14 +767,16 @@ internal class WorkspaceSearchController(
 
     private companion object {
         /** Folder by folder, ignoring case, so a folder's files stay together. */
-        val RESULT_ORDER = Comparator<String> { a, b ->
+        val RESULT_ORDER = Comparator<String> { a, b -> compareFolderByFolder(a, b) }
+
+        private fun compareFolderByFolder(a: String, b: String): Int {
             val left = a.split('/')
             val right = b.split('/')
             for (i in 0 until minOf(left.size, right.size)) {
                 val byName = left[i].compareTo(right[i], ignoreCase = true).takeIf { it != 0 } ?: left[i].compareTo(right[i])
-                if (byName != 0) return@Comparator byName
+                if (byName != 0) return byName
             }
-            left.size.compareTo(right.size)
+            return left.size.compareTo(right.size)
         }
     }
 }

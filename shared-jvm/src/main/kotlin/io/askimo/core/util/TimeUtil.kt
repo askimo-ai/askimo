@@ -106,7 +106,7 @@ object TimeUtil {
         val totalSeconds = durationMs / 1_000
         if (totalSeconds == 0L) return lessThanOne
         val hours = totalSeconds / 3_600
-        val minutes = (totalSeconds % 3_600) / 60
+        val minutes = totalSeconds % 3_600 / 60
         val seconds = totalSeconds % 60
         return buildString {
             if (hours > 0) append("${hours}$hourLabel ")

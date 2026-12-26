@@ -24,15 +24,15 @@ object SkillImporter {
     /**
      * Result of an import operation.
      */
-    sealed class ImportResult {
+    sealed interface ImportResult {
         /**
          * Import succeeded. [skillCount] skills were found in [targetDir].
          * The directory is a full git clone — users can pull updates, commit changes, and push.
          */
-        data class Success(val targetDir: Path, val skillCount: Int) : ImportResult()
+        data class Success(val targetDir: Path, val skillCount: Int) : ImportResult
 
         /** Import failed with [message]. */
-        data class Failure(val message: String) : ImportResult()
+        data class Failure(val message: String) : ImportResult
     }
 
     /**
@@ -91,7 +91,7 @@ object SkillImporter {
 
             val skillRoot = if (subDir != null) targetDir.resolve(subDir) else targetDir
             if (!Files.isDirectory(skillRoot)) {
-                return ImportResult.Failure("Subdirectory '$subDir' not found in repository.")
+                return ImportResult.Failure("Subdirectory '${subDir ?: "."}' not found in repository.")
             }
 
             val skillCount = SkillRepository.countSkills(skillRoot)

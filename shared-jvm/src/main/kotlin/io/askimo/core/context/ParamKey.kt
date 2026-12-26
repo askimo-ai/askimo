@@ -12,7 +12,7 @@ enum class ParamKey(
     val key: String,
     val type: String,
     val description: String,
-    val secure: Boolean = false,
+    val isSecure: Boolean = false,
     val isSupported: (ProviderSettings) -> Boolean,
     val getValue: (AppContextParams, ProviderSettings) -> Any?,
     val setValue: (AppContextParams, ProviderSettings, String) -> Unit,
@@ -30,7 +30,7 @@ enum class ParamKey(
     API_KEY(
         key = "api_key",
         type = "String",
-        secure = true,
+        isSecure = true,
         description = "API key for the current provider",
         isSupported = { it is HasApiKey },
         getValue = { _, settings -> (settings as HasApiKey).apiKey },
@@ -65,7 +65,7 @@ enum class ParamKey(
         try {
             setValue(params, providerSettings, value)
         } catch (e: Exception) {
-            throw IllegalArgumentException("❌ Failed to set '$key': expected type $type. ${e.message}", e)
+            throw IllegalArgumentException("❌ Failed to set '$key': expected type $type. ${e.message ?: e.javaClass.simpleName}", e)
         }
     }
 }

@@ -48,7 +48,7 @@ class CodeUsagesPanelTest {
                     ),
                 )
                 emit(UsageEvent.FileUsages(root.resolve("B.kt"), listOf(location(root, "B.kt", 3, 0))))
-                emit(UsageEvent.Completed(count = 3, truncated = false))
+                emit(UsageEvent.Completed(count = 3, isTruncated = false))
             },
         )
         val opened = mutableListOf<Pair<String, Int>>()

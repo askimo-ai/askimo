@@ -104,8 +104,10 @@ abstract class AcpExternalAgent : ExternalAgentTemplate() {
             if (cancelRequested.get()) throw AgentCancelledException()
             terminateProcess(process)
             output
+        } catch (e: AgentCancelledException) {
+            throw e
         } catch (e: Exception) {
-            if (cancelRequested.get() && e !is AgentCancelledException) {
+            if (cancelRequested.get()) {
                 throw AgentCancelledException()
             }
             throw e
@@ -149,12 +151,12 @@ abstract class AcpExternalAgent : ExternalAgentTemplate() {
 
     protected fun terminateProcess(process: Process) {
         process.destroy()
-        val exited = try {
+        val hasExited = try {
             process.waitFor(3, TimeUnit.SECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
         }
-        if (!exited) process.destroyForcibly()
+        if (!hasExited) process.destroyForcibly()
     }
 }

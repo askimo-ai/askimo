@@ -61,7 +61,7 @@ class SecureKeyManagerMacOSIntegrationTest {
         // Store using SecureKeyManager (this is what the application uses)
         val storeResult = SecureKeyManager.storeSecuredKey(provider, LONG_API_KEY)
         println("Store result: $storeResult")
-        assertTrue(storeResult.success, "SecureKeyManager should successfully store the API key")
+        assertTrue(storeResult.isSuccess, "SecureKeyManager should successfully store the API key")
         assertEquals(SecureKeyManager.StorageMethod.KEYCHAIN, storeResult.method, "Should use keychain storage on macOS")
 
         // Retrieve using SecureKeyManager
@@ -114,7 +114,7 @@ class SecureKeyManagerMacOSIntegrationTest {
 
         // Store the key
         val storeResult = SecureKeyManager.storeSecuredKey(provider, testKey)
-        assertTrue(storeResult.success, "Should store key successfully")
+        assertTrue(storeResult.isSuccess, "Should store key successfully")
 
         // Verify it's stored
         val retrievedKey = SecureKeyManager.retrieveSecretKey(provider)
@@ -134,7 +134,7 @@ class SecureKeyManagerMacOSIntegrationTest {
         val provider = generateTestProvider("storage-method")
 
         val storeResult = SecureKeyManager.storeSecuredKey(provider, LONG_API_KEY)
-        assertTrue(storeResult.success, "Should store successfully")
+        assertTrue(storeResult.isSuccess, "Should store successfully")
         assertEquals(SecureKeyManager.StorageMethod.KEYCHAIN, storeResult.method, "Should use keychain on macOS")
         assertNull(storeResult.warningMessage, "Should not have warning message for keychain storage")
     }

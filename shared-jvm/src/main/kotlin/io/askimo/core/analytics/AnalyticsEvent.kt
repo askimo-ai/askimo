@@ -71,19 +71,21 @@ internal object AnalyticsDeviceInfo {
      * Stable across app sessions for the same installation; regenerated on reinstall.
      * Falls back to `"unknown"` only when the home directory is completely inaccessible.
      */
-    val installId: String by lazy {
+    val installId: String by lazy { loadOrCreateInstallId() }
+
+    private fun loadOrCreateInstallId(): String {
         val path = runCatching { AskimoHome.base().resolve(INSTALL_ID_FILE) }.getOrNull()
-            ?: return@lazy "unknown"
+            ?: return "unknown"
         if (Files.exists(path)) {
             val existing = runCatching { path.readText().trim() }.getOrNull()
-            if (!existing.isNullOrBlank()) return@lazy existing
+            if (!existing.isNullOrBlank()) return existing
         }
         val id = UUID.randomUUID().toString()
         runCatching {
             Files.createDirectories(path.parent)
             path.writeText(id)
         }
-        id
+        return id
     }
 
     /** `"native"` when running under GraalVM substrate, otherwise the JVM major version. */

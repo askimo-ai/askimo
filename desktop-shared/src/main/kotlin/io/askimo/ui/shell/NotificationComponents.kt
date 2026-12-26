@@ -99,18 +99,6 @@ import io.askimo.ui.common.theme.linkifyUrls
 import io.askimo.ui.terminal.freezeTerminalWhileShown
 import java.awt.Desktop
 import java.net.URI
-/**
- * Wrapper to give each notification event a stable unique key for [LazyColumn].
- *
- * For indexing events, [id] is derived from both containerId and [IndexingContainerType]
- * (see [indexingNotificationId]), since a project and a resource collection can share the
- * same id. Reusing this id across an indexing run's queued/started/completed/failed
- * lifecycle lets [id] double as the dedup key — no separate containerId field needed.
- */
-data class NotificationEventItem(
-    val id: String,
-    val event: Event,
-)
 
 /** Stable dedup key for indexing lifecycle events belonging to the same container. */
 private fun indexingNotificationId(containerId: String, containerType: IndexingContainerType): String = "indexing_${containerType}_$containerId"
@@ -137,7 +125,7 @@ private fun llamaModelDownloadNotificationId(fileName: String): String = "llama_
  */
 @Composable
 fun notificationIcon(onShowUpdateDetails: () -> Unit) {
-    var showEventPopup by remember { mutableStateOf(false) }
+    var isEventPopupVisible by remember { mutableStateOf(false) }
     val events = remember { mutableStateListOf<NotificationEventItem>() }
     var unreadCount by remember { mutableStateOf(0) }
     var eventCounter by remember { mutableStateOf(0) }
@@ -173,24 +161,24 @@ fun notificationIcon(onShowUpdateDetails: () -> Unit) {
     // User-facing events (UpdateAvailableEvent, ShellErrorEvent, …)
     LaunchedEffect(Unit) {
         EventBus.userEvents.collect { event ->
-            if (!event.presentation.showsNotification) return@collect
+            if (event.presentation.shouldShowNotification) {
+                if (event is AgentFailureEvent) {
+                    upsertEvent(NotificationEventItem(event.notificationId, event))
+                } else {
+                    val uniqueId = "${eventCounter++}_${event.timestamp.toEpochMilliseconds()}"
+                    events.add(0, NotificationEventItem(uniqueId, event))
+                    unreadCount++
+                    trimEvents()
+                }
 
-            if (event is AgentFailureEvent) {
-                upsertEvent(NotificationEventItem(event.notificationId, event))
-            } else {
-                val uniqueId = "${eventCounter++}_${event.timestamp.toEpochMilliseconds()}"
-                events.add(0, NotificationEventItem(uniqueId, event))
-                unreadCount++
-                trimEvents()
-            }
-
-            if (event is UpdateAvailableEvent &&
-                AccountPreferences.device().getDismissedUpdateVersion() != event.latestVersion
-            ) {
-                showEventPopup = true
-            }
-            if (event is ShellErrorEvent) {
-                showEventPopup = true
+                if (event is UpdateAvailableEvent &&
+                    AccountPreferences.device().getDismissedUpdateVersion() != event.latestVersion
+                ) {
+                    isEventPopupVisible = true
+                }
+                if (event is ShellErrorEvent) {
+                    isEventPopupVisible = true
+                }
             }
         }
     }
@@ -198,135 +186,133 @@ fun notificationIcon(onShowUpdateDetails: () -> Unit) {
     // Indexing events — deduplicated by the stable indexing id (containerId + containerType).
     LaunchedEffect(Unit) {
         EventBus.internalEvents.collect { event ->
-            if (!event.presentation.showsNotification &&
-                event !is LlamaBinaryDownloadCancelledEvent &&
-                event !is LlamaModelDownloadCancelledEvent
+            if (event.presentation.shouldShowNotification ||
+                event is LlamaBinaryDownloadCancelledEvent ||
+                event is LlamaModelDownloadCancelledEvent
             ) {
-                return@collect
-            }
-
-            when (event) {
-                is IndexingQueuedEvent,
-                is IndexingStartedEvent,
-                -> {
-                    val notificationId = when (event) {
-                        is IndexingQueuedEvent -> indexingNotificationId(event.containerId, event.containerType)
-                        else -> (event as IndexingStartedEvent).let { indexingNotificationId(it.containerId, it.containerType) }
+                when (event) {
+                    is IndexingQueuedEvent,
+                    is IndexingStartedEvent,
+                    -> {
+                        val notificationId = when (event) {
+                            is IndexingQueuedEvent -> indexingNotificationId(event.containerId, event.containerType)
+                            else -> (event as IndexingStartedEvent).let { indexingNotificationId(it.containerId, it.containerType) }
+                        }
+                        upsertEvent(NotificationEventItem(id = notificationId, event = event))
                     }
-                    upsertEvent(NotificationEventItem(id = notificationId, event = event))
-                }
 
-                is IndexingCompletedEvent -> {
-                    upsertEvent(
-                        NotificationEventItem(
-                            id = indexingNotificationId(event.containerId, event.containerType),
-                            event = event,
-                        ),
-                    )
-                    // Badge-only — don't force-open popup
-                }
+                    is IndexingCompletedEvent -> {
+                        upsertEvent(
+                            NotificationEventItem(
+                                id = indexingNotificationId(event.containerId, event.containerType),
+                                event = event,
+                            ),
+                        )
+                        // Badge-only — don't force-open popup
+                    }
 
-                is IndexingFailedEvent -> {
-                    upsertEvent(
-                        NotificationEventItem(
-                            id = indexingNotificationId(event.containerId, event.containerType),
-                            event = event,
-                        ),
-                    )
-                    showEventPopup = true // User must see failures
-                }
+                    is IndexingFailedEvent -> {
+                        upsertEvent(
+                            NotificationEventItem(
+                                id = indexingNotificationId(event.containerId, event.containerType),
+                                event = event,
+                            ),
+                        )
+                        isEventPopupVisible = true // User must see failures
+                    }
 
-                is FileRemovedFromIndexEvent -> {
-                    // Not deduped — each removal is its own notification.
-                    events.add(
-                        0,
-                        NotificationEventItem(
-                            id = "${eventCounter++}_${event.timestamp.toEpochMilliseconds()}",
-                            event = event,
-                        ),
-                    )
-                    unreadCount++
-                    trimEvents()
-                }
+                    is FileRemovedFromIndexEvent -> {
+                        // Not deduped — each removal is its own notification.
+                        events.add(
+                            0,
+                            NotificationEventItem(
+                                id = "${eventCounter++}_${event.timestamp.toEpochMilliseconds()}",
+                                event = event,
+                            ),
+                        )
+                        unreadCount++
+                        trimEvents()
+                    }
 
-                is WhisperModelDownloadStartedEvent -> {
-                    upsertEvent(NotificationEventItem(id = whisperDownloadNotificationId(event.tierName), event = event))
-                }
+                    is WhisperModelDownloadStartedEvent -> {
+                        upsertEvent(NotificationEventItem(id = whisperDownloadNotificationId(event.tierName), event = event))
+                    }
 
-                is WhisperModelDownloadCompletedEvent -> {
-                    upsertEvent(
-                        NotificationEventItem(
-                            id = whisperDownloadNotificationId(event.tierName),
-                            event = event,
-                        ),
-                    )
-                    // Badge-only — don't force-open popup
-                }
+                    is WhisperModelDownloadCompletedEvent -> {
+                        upsertEvent(
+                            NotificationEventItem(
+                                id = whisperDownloadNotificationId(event.tierName),
+                                event = event,
+                            ),
+                        )
+                        // Badge-only — don't force-open popup
+                    }
 
-                is WhisperModelDownloadFailedEvent -> {
-                    upsertEvent(
-                        NotificationEventItem(
-                            id = whisperDownloadNotificationId(event.tierName),
-                            event = event,
-                        ),
-                    )
-                    showEventPopup = true // User must see failures
-                }
+                    is WhisperModelDownloadFailedEvent -> {
+                        upsertEvent(
+                            NotificationEventItem(
+                                id = whisperDownloadNotificationId(event.tierName),
+                                event = event,
+                            ),
+                        )
+                        isEventPopupVisible = true // User must see failures
+                    }
 
-                is LlamaBinaryDownloadStartedEvent -> {
-                    upsertEvent(NotificationEventItem(id = llamaBinaryDownloadNotificationId(event.platformId), event = event))
-                }
+                    is LlamaBinaryDownloadStartedEvent -> {
+                        upsertEvent(NotificationEventItem(id = llamaBinaryDownloadNotificationId(event.platformId), event = event))
+                    }
 
-                is LlamaBinaryDownloadCompletedEvent -> {
-                    upsertEvent(
-                        NotificationEventItem(
-                            id = llamaBinaryDownloadNotificationId(event.platformId),
-                            event = event,
-                        ),
-                    )
-                    // Badge-only — don't force-open popup
-                }
+                    is LlamaBinaryDownloadCompletedEvent -> {
+                        upsertEvent(
+                            NotificationEventItem(
+                                id = llamaBinaryDownloadNotificationId(event.platformId),
+                                event = event,
+                            ),
+                        )
+                        // Badge-only — don't force-open popup
+                    }
 
-                is LlamaBinaryDownloadFailedEvent -> {
-                    upsertEvent(
-                        NotificationEventItem(
-                            id = llamaBinaryDownloadNotificationId(event.platformId),
-                            event = event,
-                        ),
-                    )
-                    showEventPopup = true // User must see failures
-                }
+                    is LlamaBinaryDownloadFailedEvent -> {
+                        upsertEvent(
+                            NotificationEventItem(
+                                id = llamaBinaryDownloadNotificationId(event.platformId),
+                                event = event,
+                            ),
+                        )
+                        isEventPopupVisible = true // User must see failures
+                    }
 
-                is LlamaBinaryDownloadCancelledEvent -> {
-                    removeEventById(llamaBinaryDownloadNotificationId(event.platformId))
-                }
+                    is LlamaBinaryDownloadCancelledEvent -> {
+                        removeEventById(llamaBinaryDownloadNotificationId(event.platformId))
+                    }
 
-                is LlamaModelDownloadStartedEvent -> {
-                    upsertEvent(NotificationEventItem(id = llamaModelDownloadNotificationId(event.fileName), event = event))
-                }
+                    is LlamaModelDownloadStartedEvent -> {
+                        upsertEvent(NotificationEventItem(id = llamaModelDownloadNotificationId(event.fileName), event = event))
+                    }
 
-                is LlamaModelDownloadCompletedEvent -> {
-                    upsertEvent(
-                        NotificationEventItem(
-                            id = llamaModelDownloadNotificationId(event.fileName),
-                            event = event,
-                        ),
-                    )
-                    // Badge-only — don't force-open popup
-                }
+                    is LlamaModelDownloadCompletedEvent -> {
+                        upsertEvent(
+                            NotificationEventItem(
+                                id = llamaModelDownloadNotificationId(event.fileName),
+                                event = event,
+                            ),
+                        )
+                        // Badge-only — don't force-open popup
+                    }
 
-                is LlamaModelDownloadFailedEvent -> {
-                    upsertEvent(
-                        NotificationEventItem(
-                            id = llamaModelDownloadNotificationId(event.fileName),
-                            event = event,
-                        ),
-                    )
-                    showEventPopup = true // User must see failures
-                }
+                    is LlamaModelDownloadFailedEvent -> {
+                        upsertEvent(
+                            NotificationEventItem(
+                                id = llamaModelDownloadNotificationId(event.fileName),
+                                event = event,
+                            ),
+                        )
+                        isEventPopupVisible = true // User must see failures
+                    }
 
-                is LlamaModelDownloadCancelledEvent -> {
-                    removeEventById(llamaModelDownloadNotificationId(event.fileName))
+                    is LlamaModelDownloadCancelledEvent -> {
+                        removeEventById(llamaModelDownloadNotificationId(event.fileName))
+                    }
                 }
             }
         }
@@ -335,14 +321,14 @@ fun notificationIcon(onShowUpdateDetails: () -> Unit) {
     Box {
         IconButton(
             onClick = {
-                if (showEventPopup) {
+                if (isEventPopupVisible) {
                     // Closing — persist dismissed version
                     val latestUpdate = events.firstNotNullOfOrNull { it.event as? UpdateAvailableEvent }
                     if (latestUpdate != null) {
                         AccountPreferences.device().setDismissedUpdateVersion(latestUpdate.latestVersion)
                     }
                 }
-                showEventPopup = !showEventPopup
+                isEventPopupVisible = !isEventPopupVisible
             },
             modifier = Modifier
                 .size(32.dp)
@@ -376,14 +362,14 @@ fun notificationIcon(onShowUpdateDetails: () -> Unit) {
             }
         }
 
-        if (showEventPopup) {
+        if (isEventPopupVisible) {
             // The popup opens upward from the footer, over the terminal panel.
             freezeTerminalWhileShown()
             Popup(
                 alignment = Alignment.BottomEnd,
                 offset = IntOffset(0, -40),
                 onDismissRequest = {
-                    showEventPopup = false
+                    isEventPopupVisible = false
                     // Persist the latest update version so the popup won't auto-reopen for it
                     val latestUpdate = events.mapNotNull { it.event as? UpdateAvailableEvent }.firstOrNull()
                     if (latestUpdate != null) {
@@ -402,7 +388,7 @@ fun notificationIcon(onShowUpdateDetails: () -> Unit) {
                     notificationPopup(
                         events = events,
                         onShowUpdateDetails = onShowUpdateDetails,
-                        onDismissPopup = { showEventPopup = false },
+                        onDismissPopup = { isEventPopupVisible = false },
                         onRemoveEvent = { item ->
                             events.remove(item)
                             if (unreadCount > 0) unreadCount--
@@ -417,6 +403,19 @@ fun notificationIcon(onShowUpdateDetails: () -> Unit) {
         }
     }
 }
+
+/**
+ * Wrapper to give each notification event a stable unique key for [LazyColumn].
+ *
+ * For indexing events, [id] is derived from both containerId and [IndexingContainerType]
+ * (see [indexingNotificationId]), since a project and a resource collection can share the
+ * same id. Reusing this id across an indexing run's queued/started/completed/failed
+ * lifecycle lets [id] double as the dedup key — no separate containerId field needed.
+ */
+data class NotificationEventItem(
+    val id: String,
+    val event: Event,
+)
 
 /**
  * Popup content listing all accumulated [NotificationEventItem]s.
@@ -630,7 +629,7 @@ fun notificationEventCard(
         is ShellErrorEvent -> event.title ?: stringResource("event.shell.error")
 
         is AgentFailureEvent -> when {
-            event.authenticationRequired -> stringResource("event.agent.authentication.required", event.agentName)
+            event.isAuthenticationRequired -> stringResource("event.agent.authentication.required", event.agentName)
             event.operation == AgentFailureOperation.SLASH_DISCOVERY -> stringResource("event.agent.discovery.failed", event.agentName)
             else -> stringResource("event.agent.run.failed", event.agentName)
         }
@@ -876,9 +875,9 @@ fun notificationEventCard(
 
             // ── Expandable stack trace (ShellErrorEvent) ────────────────────────────
             if (isShellError) {
-                var showCause by remember { mutableStateOf(false) }
-                expandErrorButton(expanded = showCause, onToggle = { showCause = !showCause })
-                if (showCause) {
+                var isCauseVisible by remember { mutableStateOf(false) }
+                expandErrorButton(expanded = isCauseVisible, onToggle = { isCauseVisible = !isCauseVisible })
+                if (isCauseVisible) {
                     SelectionContainer {
                         Text(
                             text = event.cause.stackTraceToString(),
@@ -891,9 +890,9 @@ fun notificationEventCard(
 
             // ── Expandable error message (IndexingFailedEvent) ──────────────────────
             if (isIndexingFailed) {
-                var showError by remember { mutableStateOf(false) }
-                expandErrorButton(expanded = showError, onToggle = { showError = !showError })
-                if (showError) {
+                var isErrorVisible by remember { mutableStateOf(false) }
+                expandErrorButton(expanded = isErrorVisible, onToggle = { isErrorVisible = !isErrorVisible })
+                if (isErrorVisible) {
                     SelectionContainer {
                         Text(
                             text = event.errorMessage,
@@ -905,7 +904,7 @@ fun notificationEventCard(
             }
 
             val configurationCommand = agentFailure?.configurationCommand
-            if (agentFailure?.authenticationRequired == true && configurationCommand != null) {
+            if (agentFailure?.isAuthenticationRequired == true && configurationCommand != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

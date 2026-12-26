@@ -26,8 +26,8 @@ class DeriveSkillMdRelativePathTest {
     @Test
     fun `existing folder skill with lowercase entry file is saved back to that same lowercase file`() {
         val skillsDir = skillsDir()
-        val skillFolder = skillsDir.resolve("coding/reviewer").also { it.createDirectories() }
-        val entryFile = skillFolder.resolve("skill.md").also { it.writeText("---\nname: Reviewer\n---\nContent") }
+        val skillFolder = skillsDir.resolve("coding/reviewer").apply { createDirectories() }
+        val entryFile = skillFolder.resolve("skill.md").apply { writeText("---\nname: Reviewer\n---\nContent") }
 
         val skill = SkillDefinition(
             relativePath = "coding/reviewer.md", // virtual form, as SkillRepository's folder-loader produces
@@ -44,8 +44,8 @@ class DeriveSkillMdRelativePathTest {
     @Test
     fun `existing folder skill with uppercase entry file is saved back to that same uppercase file`() {
         val skillsDir = skillsDir()
-        val skillFolder = skillsDir.resolve("coding/reviewer").also { it.createDirectories() }
-        val entryFile = skillFolder.resolve("SKILL.md").also { it.writeText("---\nname: Reviewer\n---\nContent") }
+        val skillFolder = skillsDir.resolve("coding/reviewer").apply { createDirectories() }
+        val entryFile = skillFolder.resolve("SKILL.md").apply { writeText("---\nname: Reviewer\n---\nContent") }
 
         val skill = SkillDefinition(
             relativePath = "coding/reviewer.md",

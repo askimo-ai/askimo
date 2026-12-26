@@ -68,7 +68,6 @@ fun navigationSidebar(
     width: Dp,
     widthAnimationKey: Any? = null,
     currentView: View,
-    isProjectsExpanded: Boolean,
     isSessionsExpanded: Boolean,
     projectsViewModel: ProjectsViewModel,
     sessionsViewModel: SessionsViewModel,
@@ -101,7 +100,6 @@ fun navigationSidebar(
     onNavigateToAbout: () -> Unit,
     onNavigateToPlans: () -> Unit = {},
     onNavigateToSkills: () -> Unit = {},
-    onNavigateToDiscover: () -> Unit = {},
     onNavigateToResourceCollections: () -> Unit = {},
 ) {
     val isProjectsSelected = currentView == View.PROJECTS
@@ -212,7 +210,7 @@ private fun communityUserProfileSection(
 ) {
     val fontScale = LocalFontScale.current
     val avatarImage = rememberAvatarImage(profile)
-    var showMenu by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
 
     if (isExpanded) {
         Box {
@@ -222,7 +220,7 @@ private fun communityUserProfileSection(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                    ) { showMenu = true }
+                    ) { isMenuVisible = true }
                     .pointerHoverIcon(PointerIcon.Hand)
                     .padding(Spacing.small),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
@@ -247,9 +245,9 @@ private fun communityUserProfileSection(
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                     )
-                    profile?.occupation?.let {
+                    profile?.occupation?.let { occupation ->
                         Text(
-                            text = it,
+                            text = occupation,
                             style = AppTextStyles.caption,
                             maxLines = 1,
                         )
@@ -264,8 +262,8 @@ private fun communityUserProfileSection(
             }
             Box(modifier = Modifier.align(Alignment.CenterEnd)) {
                 communityProfileMenu(
-                    showMenu = showMenu,
-                    onDismiss = { showMenu = false },
+                    showMenu = isMenuVisible,
+                    onDismiss = { isMenuVisible = false },
                     onEditUserProfile = onEditUserProfile,
                     onNavigateToSettings = onNavigateToSettings,
                     onNavigateToAbout = onNavigateToAbout,
@@ -293,7 +291,7 @@ private fun communityUserProfileSection(
                     },
                     label = null,
                     selected = false,
-                    onClick = { showMenu = true },
+                    onClick = { isMenuVisible = true },
                     modifier = Modifier
                         .padding(vertical = Spacing.small)
                         .pointerHoverIcon(PointerIcon.Hand),
@@ -301,8 +299,8 @@ private fun communityUserProfileSection(
                 )
             }
             communityProfileMenu(
-                showMenu = showMenu,
-                onDismiss = { showMenu = false },
+                showMenu = isMenuVisible,
+                onDismiss = { isMenuVisible = false },
                 onEditUserProfile = onEditUserProfile,
                 onNavigateToSettings = onNavigateToSettings,
                 onNavigateToAbout = onNavigateToAbout,

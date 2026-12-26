@@ -83,13 +83,13 @@ object NonInteractiveCommandParser {
     }
 
     private class ParameterizedParsedLine(
-        private val command: String,
+        command: String,
         private val parameters: List<String>,
     ) : ParsedLine {
         private val allWords = listOf(command) + parameters
         private val fullLine = allWords.joinToString(" ")
 
-        override fun word() = parameters.firstOrNull() ?: ""
+        override fun word() = parameters.firstOrNull().orEmpty()
 
         override fun wordCursor() = 0
 

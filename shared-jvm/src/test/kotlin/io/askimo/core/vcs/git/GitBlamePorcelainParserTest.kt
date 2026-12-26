@@ -41,7 +41,7 @@ class GitBlamePorcelainParserTest {
         assertEquals("Jane Developer", lines[0].author)
         assertEquals(1_700_000_000L, lines[0].authorTime)
         assertEquals("add initial content", lines[0].summary)
-        assertTrue(lines[1].uncommitted)
+        assertTrue(lines[1].isUncommitted)
         assertNull(lines[1].commitId)
         assertEquals("Not Committed Yet", lines[1].author)
     }
@@ -83,7 +83,7 @@ class GitBlamePorcelainParserTest {
         assertEquals("new \"q\" é.txt", lines[1].path)
         assertEquals(root, lines[1].previousCommitId)
         assertEquals("old é.txt", lines[1].previousPath)
-        assertTrue(lines[2].uncommitted)
+        assertTrue(lines[2].isUncommitted)
         assertEquals("src/new file.txt", lines[2].path)
         assertEquals(rename, lines[2].previousCommitId)
         assertEquals("src/new file.txt", lines[2].previousPath)

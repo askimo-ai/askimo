@@ -79,7 +79,7 @@ class NestedScrollInScrollingWrapper(config: Config = Config.empty) :
 
             if (node is KtLambdaExpression) {
                 val wrapperName = enclosingCallName(node)
-                if (wrapperName in SCROLLING_WRAPPERS) {
+                if (wrapperName != null && wrapperName in SCROLLING_WRAPPERS) {
                     report(
                         Finding(
                             entity = Entity.from(expression),

@@ -72,7 +72,7 @@ internal class GitWorkspaceStatusProvider(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val snapshotState = MutableStateFlow(VcsStatusSnapshot.EMPTY)
     private var runningBatches = 0
-    private var gitAvailable: Boolean? = null
+    private var isGitAvailable: Boolean? = null
     private val baselineCache = BaselineCache(BASELINE_CACHE_SIZE)
 
     /** History runs apart from status, so a long walk never delays status refreshes, and the other way round. */
@@ -83,11 +83,11 @@ internal class GitWorkspaceStatusProvider(
         }
     }
     private val historyDispatcher = historyExecutor.asCoroutineDispatcher()
-    private val historyRunner = GitCommandRunner(config.commandTimeoutMillis.toLong(), interactive = true)
+    private val historyRunner = GitCommandRunner(config.commandTimeoutMillis.toLong(), isInteractive = true)
     private val history = GitFileHistory(historyRunner, historyDispatcher)
 
     @Volatile
-    private var closed = false
+    private var isClosed = false
 
     override val snapshot: StateFlow<VcsStatusSnapshot> = snapshotState.asStateFlow()
 
@@ -118,33 +118,29 @@ internal class GitWorkspaceStatusProvider(
     }
 
     override suspend fun baselineContent(file: Path, maxBytes: Int): VcsBaseline {
-        if (closed) return VcsBaseline.Unavailable
+        if (isClosed) return VcsBaseline.Unavailable
         val path = normalized(file)
         return try {
             runInterruptible(dispatcher) { loadBaseline(path, maxBytes) }
-        } catch (e: CancellationException) {
-            log.debug("[git-diff] baseline load for {} cancelled", path)
-            throw e
         } catch (e: RejectedExecutionException) {
+            log.debug("[git-diff] baseline request rejected; provider closed", e)
             VcsBaseline.Unavailable
         }
     }
 
     override suspend fun blame(file: Path, contents: String, maxBytes: Int): VcsBlame {
-        if (closed) return VcsBlame.Unavailable
+        if (isClosed) return VcsBlame.Unavailable
         val path = normalized(file)
         return try {
             runInterruptible(dispatcher) { loadBlame(path, contents, maxBytes.coerceAtLeast(0)) }
-        } catch (e: CancellationException) {
-            log.debug("[git-blame] request for {} cancelled", path)
-            throw e
         } catch (e: RejectedExecutionException) {
+            log.debug("[git-blame] request rejected; provider closed", e)
             VcsBlame.Unavailable
         }
     }
 
     override fun fileHistory(file: Path, from: VcsHistoryCursor?, limit: Int): Flow<VcsHistoryEvent> {
-        if (closed) return flowOf(VcsHistoryEvent.End(VcsHistoryEnd.UNAVAILABLE, null))
+        if (isClosed) return flowOf(VcsHistoryEvent.End(VcsHistoryEnd.UNAVAILABLE, null))
         val path = normalized(file)
         return history.stream({ historyTarget(path) }, from, limit)
     }
@@ -164,7 +160,7 @@ internal class GitWorkspaceStatusProvider(
     }
 
     private suspend fun <T> onHistoryThread(unavailable: T, block: () -> T): T {
-        if (closed || historyRunner.gitExecutable == null) return unavailable
+        if (isClosed || historyRunner.gitExecutable == null) return unavailable
         return try {
             runInterruptible(historyDispatcher) { block() }
         } catch (e: RejectedExecutionException) {
@@ -204,7 +200,7 @@ internal class GitWorkspaceStatusProvider(
                 return VcsBlame.NotTracked
             }
 
-            else -> Unit
+            VcsFileStatus.MODIFIED, VcsFileStatus.RENAMED, VcsFileStatus.CONFLICTED, null -> Unit
         }
         val repoInfo = snapshotState.value.repos[repoRoot]
         if (repoInfo?.headOid == null && repoInfo != null) {
@@ -257,7 +253,7 @@ internal class GitWorkspaceStatusProvider(
         log.debug(
             "[git-blame] {}: {} line(s) for {} in {} ms",
             path,
-            (result as? VcsBlame.Lines)?.lines?.size ?: 0,
+            (result as? VcsBlame.Lines)?.run { lines.size } ?: 0,
             result.javaClass.simpleName,
             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt),
         )
@@ -310,14 +306,14 @@ internal class GitWorkspaceStatusProvider(
             "[git-diff] baseline for {}: {}{} in {} ms",
             path,
             result.javaClass.simpleName,
-            (result as? VcsBaseline.Text)?.let { " (${it.content.length} char(s))" } ?: "",
+            (result as? VcsBaseline.Text)?.let { " (${it.content.length} char(s))" }.orEmpty(),
             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt),
         )
         return result
     }
 
     override fun close() {
-        closed = true
+        isClosed = true
         baselineCache.clear()
         history.clear()
         log.debug("[git-status] provider closing for {} ({} batch(es) running)", workspaceRoot, runningBatches)
@@ -338,8 +334,8 @@ internal class GitWorkspaceStatusProvider(
                     apply(commands.tryReceive().getOrNull() ?: break)
                 }
                 // First real work: find git off the UI thread. Without git the provider stays empty.
-                val available = gitAvailable ?: resolveGit()
-                if (!available) continue
+                val isAvailable = isGitAvailable ?: resolveGit()
+                if (!isAvailable) continue
                 val batches = scheduler.nextBatches(maxConcurrent - runningBatches)
                 batches.forEach { batch ->
                     runningBatches++
@@ -352,9 +348,9 @@ internal class GitWorkspaceStatusProvider(
                     )
                     scope.launch {
                         val failure = runCatching { execute(batch) }
-                            .getOrElse {
-                                log.warn("[git-status] batch for {} crashed", batch.repoRoot, it)
-                                GitFailure(GitFailure.Kind.CRASHED, "${it.javaClass.simpleName}: ${it.message}")
+                            .getOrElse { error ->
+                                log.warn("[git-status] batch for {} crashed", batch.repoRoot, error)
+                                GitFailure(GitFailure.Kind.CRASHED, "${error.javaClass.simpleName}: ${error.message.orEmpty()}")
                             }
                         commands.trySend(Command.Completed(batch, failure))
                     }
@@ -376,7 +372,7 @@ internal class GitWorkspaceStatusProvider(
         } else {
             log.warn("[git-status] git executable not found; no git decorations for {}", workspaceRoot)
         }
-        return (git != null).also { gitAvailable = it }
+        return (git != null).also { isGitAvailable = it }
     }
 
     private fun apply(command: Command) {
@@ -417,8 +413,8 @@ internal class GitWorkspaceStatusProvider(
                 runningBatches--
                 val failure = command.failure
                 log.debug("[git-status] batch finished: repo={}, success={}", command.batch.repoRoot, failure == null)
-                val pausedNow = scheduler.complete(command.batch, success = failure == null, failure = failure)
-                if (pausedNow && failure != null) reportPaused(command.batch.repoRoot, failure)
+                val isPausedNow = scheduler.complete(command.batch, success = failure == null, failure = failure)
+                if (isPausedNow && failure != null) reportPaused(command.batch.repoRoot, failure)
             }
         }
     }
@@ -490,7 +486,7 @@ internal class GitWorkspaceStatusProvider(
     private data class BaselineKey(val path: Path, val headOid: String, val maxBytes: Int)
 
     /** Small LRU of committed file versions; a commit id never changes content, so entries never go stale. */
-    private class BaselineCache(private val capacity: Int) {
+    private class BaselineCache(capacity: Int) {
         private val entries = object : LinkedHashMap<BaselineKey, VcsBaseline>(capacity, LOAD_FACTOR, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<BaselineKey, VcsBaseline>?) = size > capacity
         }
@@ -541,7 +537,7 @@ internal class GitWorkspaceStatusProvider(
         }
 
         /** The first few items, for log lines. */
-        private fun <T> List<T>.sample(label: (T) -> String = { it.toString() }): String = take(LOG_SAMPLE_SIZE).joinToString(prefix = "[", postfix = if (size > LOG_SAMPLE_SIZE) ", …]" else "]", transform = label)
+        private fun <T : Any> List<T>.sample(label: (T) -> String = { it.toString() }): String = take(LOG_SAMPLE_SIZE).joinToString(prefix = "[", postfix = if (size > LOG_SAMPLE_SIZE) ", …]" else "]", transform = label)
 
         /** Literal pathspec relative to [repoRoot], so names containing `*`, `?` or `[` are not treated as globs. */
         fun pathspecOf(repoRoot: Path, path: Path): String {

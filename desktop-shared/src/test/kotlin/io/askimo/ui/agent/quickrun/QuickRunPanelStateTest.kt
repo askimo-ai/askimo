@@ -156,15 +156,15 @@ class QuickRunPanelStateTest {
             harness.panel.startAndJoin("tracked")
             await { harness.panel.sessions.singleOrNull()?.status == QuickRunStatus.Running }
             harness.panel.startAndJoin("tracked")
-            assertEquals(listOf(QuickRunLaunch.Start), harness.launches.toList())
+            assertEquals(listOf(QuickRunLaunch.START), harness.launches.toList())
 
             harness.panel.restart("tracked").join()
-            assertEquals(listOf(QuickRunLaunch.Start, QuickRunLaunch.Restart), harness.launches.toList())
+            assertEquals(listOf(QuickRunLaunch.START, QuickRunLaunch.RESTART), harness.launches.toList())
 
             harness.panel.stop("tracked").join()
             harness.panel.startAndJoin("tracked")
             assertEquals(
-                listOf(QuickRunLaunch.Start, QuickRunLaunch.Restart, QuickRunLaunch.Start),
+                listOf(QuickRunLaunch.START, QuickRunLaunch.RESTART, QuickRunLaunch.START),
                 harness.launches.toList(),
             )
         } finally {

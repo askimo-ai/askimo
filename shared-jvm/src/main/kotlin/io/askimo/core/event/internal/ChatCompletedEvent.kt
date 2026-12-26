@@ -15,7 +15,7 @@ import kotlin.time.Instant
  */
 data class ChatCompletedEvent(
     val sessionId: String,
-    val failed: Boolean = false,
+    val hasFailed: Boolean = false,
     /**
      * Short, plain-text (markdown stripped) preview of the completed AI response, capped to a
      * small length (see `stripMarkdownForPreview`). Null on failure/cancellation, or an empty
@@ -29,5 +29,5 @@ data class ChatCompletedEvent(
 ) : Event {
     override val type = EventType.INTERNAL
 
-    override fun getDetails() = "Chat completed for session $sessionId (failed=$failed)"
+    override fun getDetails() = "Chat completed for session $sessionId (failed=$hasFailed)"
 }

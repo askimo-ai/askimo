@@ -43,7 +43,7 @@ import java.util.Locale
  * Application context holding session-specific parameters and state.
  * Implemented as a singleton to ensure a single instance across the application.
  *
- * @param params The parameters defining the current application context.
+ * @property params The parameters defining the current application context.
  */
 class AppContext private constructor(
     val params: AppContextParams,
@@ -154,7 +154,7 @@ class AppContext private constructor(
      */
     @Volatile
     private var cachedUserMemory: UserMemorySummary? = null
-    private var userMemoryLoaded = false
+    private var isUserMemoryLoaded = false
 
     init {
         // Listen for model change events and invalidate the cached utility client
@@ -220,10 +220,12 @@ class AppContext private constructor(
         val providerType = params.providerInstances.firstOrNull { it.id == instanceId }?.providerType
         params.removeInstance(instanceId)
         // Evict provider-level capability cache when there are no remaining instances of that type
-        if (providerType != null && params.instancesForType(providerType).isEmpty()) {
-            ProviderRegistry.getFactory(providerType)?.let {
-                ModelCapabilitiesCache.invalidateForProvider(providerType)
-            }
+        if (
+            providerType != null &&
+            params.instancesForType(providerType).isEmpty() &&
+            ProviderRegistry.getFactory(providerType) != null
+        ) {
+            ModelCapabilitiesCache.invalidateForProvider(providerType)
         }
     }
 
@@ -497,10 +499,10 @@ class AppContext private constructor(
      * - Creates a new instance every time
      * - Properly integrates memory into the LangChain4j AI service
      *
+     * @param sessionId The chat session this client is created for.
      * @param retriever Optional content retriever for RAG (Retrieval-Augmented Generation).
      *                  If provided, the client will be created with RAG capabilities.
-     * @param memory Optional chat memory for conversation context. If provided, memory will be
-     *               integrated into the LangChain4j AI service.
+     * @param memory Chat memory for conversation context, integrated into the LangChain4j AI service.
      * @return A newly created [ChatClient] instance
      * @throws IllegalStateException if no model factory is registered for the current provider.
      */
@@ -610,12 +612,12 @@ class AppContext private constructor(
      * @return The cached [UserMemorySummary], or empty summary if not yet loaded or repository is unavailable
      */
     fun getUserMemory(): UserMemorySummary {
-        if (userMemoryLoaded) {
+        if (isUserMemoryLoaded) {
             return cachedUserMemory ?: UserMemorySummary()
         }
 
         synchronized(this) {
-            if (userMemoryLoaded) {
+            if (isUserMemoryLoaded) {
                 return cachedUserMemory ?: UserMemorySummary()
             }
 
@@ -642,12 +644,12 @@ class AppContext private constructor(
                 }
 
                 cachedUserMemory = summary
-                userMemoryLoaded = true
+                isUserMemoryLoaded = true
                 log.debug("Loaded user memory: {} facts", summary.facts.size)
                 return summary
             } catch (e: Exception) {
                 log.warn("Failed to load user memory: {}", e.message)
-                userMemoryLoaded = true
+                isUserMemoryLoaded = true
                 return UserMemorySummary()
             }
         }
@@ -660,7 +662,7 @@ class AppContext private constructor(
     fun invalidateUserMemoryCache() {
         synchronized(this) {
             cachedUserMemory = null
-            userMemoryLoaded = false
+            isUserMemoryLoaded = false
             log.debug("Invalidated cached user memory")
         }
     }

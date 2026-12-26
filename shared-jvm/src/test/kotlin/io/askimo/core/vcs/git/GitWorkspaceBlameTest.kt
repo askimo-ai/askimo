@@ -42,7 +42,7 @@ class GitWorkspaceBlameTest {
             assertEquals("Test Author", blame.lines[0].author)
             assertEquals("tracked.txt", blame.lines[0].path)
             assertNull(blame.lines[0].previousCommitId, "a root commit has no previous commit")
-            assertTrue(blame.lines[1].uncommitted)
+            assertTrue(blame.lines[1].isUncommitted)
             assertEquals("Not Committed Yet", blame.lines[1].author)
             assertEquals(commitId, blame.lines[1].previousCommitId)
             assertIs<VcsBlame.NotTracked>(provider.blame(repo.resolve("new.txt"), "new\n", 1024))

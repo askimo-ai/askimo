@@ -242,8 +242,8 @@ internal object WorkspaceReplacer {
         }
         if (document != null) {
             // Opened after the preview: the editor's text is what gets replaced, if the file is unchanged on disk.
-            val unchanged = withContext(Dispatchers.IO) { readFile(result.path).fingerprint == preview.fingerprint }
-            if (!unchanged) return FileOutcome.Failed(WorkspaceReplaceIssue(WorkspaceReplaceProblem.CHANGED))
+            val isUnchanged = withContext(Dispatchers.IO) { readFile(result.path).fingerprint == preview.fingerprint }
+            if (!isUnchanged) return FileOutcome.Failed(WorkspaceReplaceIssue(WorkspaceReplaceProblem.CHANGED))
             return applyDocument(document, result, expectedText = null, spec)
         }
         return withContext(Dispatchers.IO) { applyDisk(result, preview.fingerprint, spec) }
@@ -359,12 +359,18 @@ internal object WorkspaceReplacer {
         result: WorkspaceSearchFileResult,
         spec: WorkspaceReplaceSpec,
         contextLines: Int = 3,
-    ): List<WorkspaceReplaceDiffRow>? = withContext(Dispatchers.IO) {
-        val text = editableDocument(result.path)?.state?.value?.text
+    ): List<WorkspaceReplaceDiffRow>? = withContext(Dispatchers.IO) { currentDiff(result, spec, contextLines) }
+
+    private fun currentDiff(
+        result: WorkspaceSearchFileResult,
+        spec: WorkspaceReplaceSpec,
+        contextLines: Int,
+    ): List<WorkspaceReplaceDiffRow>? {
+        val text = editableDocument(result.path)?.run { state.value.text }
             ?: (readFile(result.path) as? AgentWorkspaceFileIO.Text)?.text
-            ?: return@withContext null
-        val planned = planAgainst(text, result.matches, spec) ?: return@withContext null
-        diffRows(text, planned, contextLines)
+            ?: return null
+        val planned = planAgainst(text, result.matches, spec) ?: return null
+        return diffRows(text, planned, contextLines)
     }
 
     private fun editableDocument(path: String): AgentWorkspaceDocumentSession? = AgentWorkspaceDocumentSessions.find(path)?.takeIf { session ->
@@ -376,13 +382,13 @@ internal object WorkspaceReplacer {
     /** The edits for [text], or null when they are not exactly at [matches]' positions. */
     private fun planAgainst(text: String, matches: List<SearchMatch>, spec: WorkspaceReplaceSpec): List<PlannedEdit>? {
         val planned = WorkspaceReplaceEdits.plan(text, spec.pattern, spec.replacement, spec.mode)
-        val same = planned.size == matches.size &&
+        val isSame = planned.size == matches.size &&
             planned.indices.all { i ->
                 val edit = planned[i]
                 val match = matches[i]
                 edit.line == match.line && edit.startColumn == match.startColumn && edit.endColumn == match.endColumn
             }
-        return planned.takeIf { same }
+        return planned.takeIf { isSame }
     }
 }
 
@@ -412,34 +418,39 @@ internal fun diffRows(text: String, planned: List<PlannedEdit>, contextLines: In
     }
     val rows = mutableListOf<WorkspaceReplaceDiffRow>()
     var previous = 0
-    shown.forEach { line ->
+    for (line in shown) {
         if (line > previous + 1) rows += WorkspaceReplaceDiffRow.Gap(line - previous - 1)
         previous = line
         val before = lineText(line)
         val edits = editsByLine[line].orEmpty()
-        if (edits.isEmpty()) {
-            rows += WorkspaceReplaceDiffRow.Line(line, before, before, emptyList(), emptyList())
-            return@forEach
+        rows += if (edits.isEmpty()) {
+            WorkspaceReplaceDiffRow.Line(line, before, before, emptyList(), emptyList())
+        } else {
+            changedLineRow(line, before, edits)
         }
-        val after = StringBuilder()
-        val beforeChanges = mutableListOf<IntRange>()
-        val afterChanges = mutableListOf<IntRange>()
-        var cursor = 0
-        edits.forEach { edit ->
-            val start = edit.startColumn
-            val end = edit.endColumn
-            after.append(before, cursor, start)
-            val replacement = edit.edit.newText.displayable()
-            afterChanges += after.length until after.length + replacement.length
-            after.append(replacement)
-            beforeChanges += start until end
-            cursor = end
-        }
-        after.append(before, cursor, before.length)
-        rows += WorkspaceReplaceDiffRow.Line(line, before, after.toString(), beforeChanges, afterChanges)
     }
     if (shown.isNotEmpty() && previous < lineCount) rows += WorkspaceReplaceDiffRow.Gap(lineCount - previous)
     return rows
+}
+
+/** The row for [line] with [edits] applied to its displayable text [before]. */
+private fun changedLineRow(line: Int, before: String, edits: List<PlannedEdit>): WorkspaceReplaceDiffRow.Line {
+    val after = StringBuilder()
+    val beforeChanges = mutableListOf<IntRange>()
+    val afterChanges = mutableListOf<IntRange>()
+    var cursor = 0
+    edits.forEach { edit ->
+        val start = edit.startColumn
+        val end = edit.endColumn
+        after.append(before, cursor, start)
+        val replacement = edit.edit.newText.displayable()
+        afterChanges += after.length until after.length + replacement.length
+        after.append(replacement)
+        beforeChanges += start until end
+        cursor = end
+    }
+    after.append(before, cursor, before.length)
+    return WorkspaceReplaceDiffRow.Line(line, before, after.toString(), beforeChanges, afterChanges)
 }
 
 /** One character per character, so ranges stay valid: tabs and BOMs become spaces, line breaks become ⏎. */

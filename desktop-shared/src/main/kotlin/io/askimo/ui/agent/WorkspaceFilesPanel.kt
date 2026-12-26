@@ -59,7 +59,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -92,6 +91,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import io.askimo.core.logging.currentFileLogger
+import io.askimo.core.util.suspendRunCatching
 import io.askimo.core.vcs.VcsFileStatus
 import io.askimo.core.vcs.VcsStatusSnapshot
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
@@ -130,16 +130,16 @@ private val log = currentFileLogger()
 
 // ── Domain model ──────────────────────────────────────────────────────────────
 
-private sealed class WorkspaceNode {
-    abstract val file: File
-    abstract val displayName: String
+private sealed interface WorkspaceNode {
+    val file: File
+    val displayName: String
 }
 
-private data class WorkspaceFolderNode(override val file: File) : WorkspaceNode() {
+private data class WorkspaceFolderNode(override val file: File) : WorkspaceNode {
     override val displayName: String = file.name.ifEmpty { file.path }
 }
 
-private data class WorkspaceFileNode(override val file: File) : WorkspaceNode() {
+private data class WorkspaceFileNode(override val file: File) : WorkspaceNode {
     override val displayName: String = file.name
 }
 
@@ -151,11 +151,17 @@ private data class WorkspaceRenderItem(val node: WorkspaceNode, val depth: Int)
  * File tree panel for the workspace directory used during a skill run.
  *
  * @param workDir          Root directory to display.
+ * @param vcs              Supplies the VCS status shown for visible tree entries.
  * @param refreshKey       Increment to force a full reload (e.g. after a new run).
  * @param onOpenFile       If provided, opens clicked files in the caller's editor pane.
  * @param onQuickOpenFile  If provided, shows a quick-open button in the header.
+ * @param openFilePath     Absolute path of the active editor file, highlighted in the tree.
  * @param revealOpenFileRequestKey Incremented to reveal the active editor file in the tree.
  * @param onRevealOpenFile Requests revealing the active editor file.
+ * @param onFileRenamed    Called with the old and new file after a rename in the tree.
+ * @param onFileDeleted    Called with each file deleted from the tree.
+ * @param onOpenTerminal   Opens a terminal in the given directory.
+ * @param onFindInFolder   If provided, adds a "Find in folder" menu item that searches the given folder.
  */
 @Composable
 internal fun workspaceFilesPanel(
@@ -172,7 +178,6 @@ internal fun workspaceFilesPanel(
     onOpenTerminal: (File) -> Unit = {},
     onFindInFolder: ((File) -> Unit)? = null,
 ) {
-    val scope = rememberCoroutineScope()
     var rootChildren by remember(workDir, refreshKey) { mutableStateOf<List<WorkspaceNode>>(emptyList()) }
     var isLoading by remember(workDir, refreshKey) { mutableStateOf(true) }
     val expandedPaths = remember(workDir) { mutableStateMapOf(workDir.absolutePath to true) }
@@ -204,7 +209,7 @@ internal fun workspaceFilesPanel(
     // Pair(parentDir, isFolder)
     var newItemTarget by remember { mutableStateOf<Pair<File, Boolean>?>(null) }
     var newItemName by remember { mutableStateOf("") }
-    var headerMenuExpanded by remember { mutableStateOf(false) }
+    var isHeaderMenuExpanded by remember { mutableStateOf(false) }
 
     // ── Multi-selection state ─────────────────────────────────────────────────
     val selectedPaths = remember(workDir) { mutableStateMapOf<String, Boolean>() }
@@ -237,7 +242,7 @@ internal fun workspaceFilesPanel(
     LaunchedEffect(workspaceWatcher) {
         val changeEvents = Channel<List<Path>>(Channel.UNLIMITED)
         val watcherJob = launch(Dispatchers.IO) {
-            runCatching {
+            suspendRunCatching {
                 runInterruptible(Dispatchers.IO) {
                     workspaceWatcher.run { paths -> changeEvents.trySend(paths) }
                 }
@@ -267,10 +272,10 @@ internal fun workspaceFilesPanel(
     }
 
     fun toggleExpand(path: String) {
-        val expanding = !(expandedPaths[path] ?: false)
-        expandedPaths[path] = expanding
+        val isExpanding = expandedPaths[path] != true
+        expandedPaths[path] = isExpanding
         val nioPath = File(path).toPath()
-        if (expanding) {
+        if (isExpanding) {
             workspaceWatcher.register(nioPath)
         } else if (path != rootPath) {
             workspaceWatcher.unregister(nioPath)
@@ -312,8 +317,8 @@ internal fun workspaceFilesPanel(
             ) {
                 selectedRowPath = null
             }
-            val deleted = node.file.deleteRecursively()
-            if (deleted) onFileDeleted?.invoke(node.file)
+            val wasDeleted = node.file.deleteRecursively()
+            if (wasDeleted) onFileDeleted?.invoke(node.file)
             selectedPaths.remove(node.file.absolutePath)
         }
         refresh()
@@ -360,37 +365,33 @@ internal fun workspaceFilesPanel(
         normalizedOpenFilePath.toFile().isFile
 
     LaunchedEffect(revealOpenFileRequestKey, openFilePath, rootChildren, isLoading) {
-        if (revealOpenFileRequestKey == 0 || revealOpenFileRequestKey == lastRevealedRequestKey || isLoading) {
-            return@LaunchedEffect
-        }
-        val targetPath = normalizedOpenFilePath ?: return@LaunchedEffect
-        if (!canRevealOpenFile) return@LaunchedEffect
+        val isRevealPending = revealOpenFileRequestKey != 0 && revealOpenFileRequestKey != lastRevealedRequestKey && !isLoading
+        val targetPath = normalizedOpenFilePath
+        if (isRevealPending && targetPath != null && canRevealOpenFile) {
+            expandedPaths[rootPath] = true
+            val parentPaths = mutableListOf<File>()
+            var parent = targetPath.parent?.toFile()
+            while (parent != null && parent.toPath().toAbsolutePath().normalize() != normalizedWorkDirPath) {
+                parentPaths += parent
+                parent = parent.parentFile
+            }
+            if (parent?.toPath()?.toAbsolutePath()?.normalize() == normalizedWorkDirPath) {
+                parentPaths.asReversed().forEach { directory ->
+                    expandedPaths[directory.absolutePath] = true
+                    workspaceWatcher.register(directory.toPath())
+                }
+                withFrameNanos { }
 
-        expandedPaths[rootPath] = true
-        val parentPaths = mutableListOf<File>()
-        var parent = targetPath.parent?.toFile()
-        while (parent != null && parent.toPath().toAbsolutePath().normalize() != normalizedWorkDirPath) {
-            parentPaths += parent
-            parent = parent.parentFile
-        }
-        if (parent?.toPath()?.toAbsolutePath()?.normalize() != normalizedWorkDirPath) {
-            return@LaunchedEffect
-        }
-
-        parentPaths.asReversed().forEach { directory ->
-            expandedPaths[directory.absolutePath] = true
-            workspaceWatcher.register(directory.toPath())
-        }
-        withFrameNanos { }
-
-        val renderItems = buildWorkspaceTree(rootNode, rootChildren, expandedPaths)
-        val targetIndex = renderItems.indexOfFirst { item ->
-            item.node is WorkspaceFileNode &&
-                item.node.file.toPath().toAbsolutePath().normalize() == targetPath
-        }
-        if (targetIndex >= 0) {
-            lastRevealedRequestKey = revealOpenFileRequestKey
-            listState.animateScrollToItem(targetIndex)
+                val renderItems = buildWorkspaceTree(rootNode, rootChildren, expandedPaths)
+                val targetIndex = renderItems.indexOfFirst { item ->
+                    item.node is WorkspaceFileNode &&
+                        item.node.file.toPath().toAbsolutePath().normalize() == targetPath
+                }
+                if (targetIndex >= 0) {
+                    lastRevealedRequestKey = revealOpenFileRequestKey
+                    listState.animateScrollToItem(targetIndex)
+                }
+            }
         }
     }
 
@@ -607,7 +608,7 @@ internal fun workspaceFilesPanel(
                     Box {
                         themedTooltip(text = stringResource("agents.view.workspace.new")) {
                             IconButton(
-                                onClick = { headerMenuExpanded = true },
+                                onClick = { isHeaderMenuExpanded = true },
                                 modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
                             ) {
                                 Icon(
@@ -618,14 +619,14 @@ internal fun workspaceFilesPanel(
                                 )
                             }
                         }
-                        dropdownMenu(expanded = headerMenuExpanded, onDismissRequest = { headerMenuExpanded = false }) {
+                        dropdownMenu(expanded = isHeaderMenuExpanded, onDismissRequest = { isHeaderMenuExpanded = false }) {
                             DropdownMenuItem(
                                 text = { Text(stringResource("agents.view.workspace.new.folder")) },
                                 leadingIcon = { Icon(Icons.Default.CreateNewFolder, null, modifier = Modifier.size(16.dp)) },
                                 onClick = {
                                     newItemTarget = Pair(workDir, true)
                                     newItemName = ""
-                                    headerMenuExpanded = false
+                                    isHeaderMenuExpanded = false
                                 },
                                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                             )
@@ -635,7 +636,7 @@ internal fun workspaceFilesPanel(
                                 onClick = {
                                     newItemTarget = Pair(workDir, false)
                                     newItemName = ""
-                                    headerMenuExpanded = false
+                                    isHeaderMenuExpanded = false
                                 },
                                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                             )
@@ -660,7 +661,7 @@ internal fun workspaceFilesPanel(
                     // ── Open workdir in Finder/Explorer ─────────────────────────
                     themedTooltip(text = stringResource("agents.view.workdir.open")) {
                         IconButton(
-                            onClick = { runCatching { Desktop.getDesktop().open(workDir.also { it.mkdirs() }) } },
+                            onClick = { runCatching { Desktop.getDesktop().open(workDir.apply { mkdirs() }) } },
                             modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
                         ) {
                             Icon(
@@ -713,22 +714,23 @@ internal fun workspaceFilesPanel(
                     }
                     // Debug bridge between the git snapshot and the rows: shows whether status paths match tree paths.
                     LaunchedEffect(vcsSnapshot, renderItems) {
-                        if (vcsSnapshot === VcsStatusSnapshot.EMPTY) return@LaunchedEffect
-                        val decorated = renderItems.count { !vcsSnapshot.decorationFor(it.node).isEmpty }
-                        log.debug(
-                            "[git-status] tree: {} of {} rendered row(s) decorated (snapshot: {} changed file(s), {} dirty folder(s), {} repo(s))",
-                            decorated,
-                            renderItems.size,
-                            vcsSnapshot.files.size,
-                            vcsSnapshot.dirtyFolders.size,
-                            vcsSnapshot.repos.size,
-                        )
-                        if (decorated == 0 && vcsSnapshot.files.isNotEmpty()) {
+                        if (vcsSnapshot !== VcsStatusSnapshot.EMPTY) {
+                            val decorated = renderItems.count { !vcsSnapshot.decorationFor(it.node).isEmpty }
                             log.debug(
-                                "[git-status] tree: no row matched; snapshot paths e.g. {}, row paths e.g. {}",
-                                vcsSnapshot.files.keys.take(3),
-                                renderItems.take(3).map { it.node.file.toPath().toAbsolutePath().normalize() },
+                                "[git-status] tree: {} of {} rendered row(s) decorated (snapshot: {} changed file(s), {} dirty folder(s), {} repo(s))",
+                                decorated,
+                                renderItems.size,
+                                vcsSnapshot.files.size,
+                                vcsSnapshot.dirtyFolders.size,
+                                vcsSnapshot.repos.size,
                             )
+                            if (decorated == 0 && vcsSnapshot.files.isNotEmpty()) {
+                                log.debug(
+                                    "[git-status] tree: no row matched; snapshot paths e.g. {}, row paths e.g. {}",
+                                    vcsSnapshot.files.keys.take(3),
+                                    renderItems.take(3).map { it.node.file.toPath().toAbsolutePath().normalize() },
+                                )
+                            }
                         }
                     }
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -738,7 +740,7 @@ internal fun workspaceFilesPanel(
                                 workspaceNodeRow(
                                     node = item.node,
                                     depth = item.depth,
-                                    isExpanded = expandedPaths[path] ?: false,
+                                    isExpanded = expandedPaths[path] == true,
                                     isWorkspaceRoot = item.node == rootNode,
                                     isSelected = if (selectedRowPath != null) {
                                         selectedRowPath == path
@@ -832,11 +834,12 @@ internal fun workspaceFilesPanel(
         }
 
         // ── Bottom panel: File viewer ──────────────────────────────────────
-        if (selectedFile != null && onOpenFile == null) {
+        val previewFile = selectedFile
+        if (previewFile != null && onOpenFile == null) {
             Box(modifier = Modifier.weight(0.6f).fillMaxWidth()) {
                 filePreviewPane(
-                    path = selectedFile!!.absolutePath,
-                    displayName = selectedFile!!.name,
+                    path = previewFile.absolutePath,
+                    displayName = previewFile.name,
                     onClose = { selectedFile = null },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -874,7 +877,7 @@ private fun workspaceNodeRow(
     onFindInFolder: ((File) -> Unit)? = null,
     gitDecoration: WorkspaceGitDecoration = WorkspaceGitDecoration.NONE,
 ) {
-    var showContextMenu by remember { mutableStateOf(false) }
+    var isContextMenuVisible by remember { mutableStateOf(false) }
     val renameFocusRequester = remember { FocusRequester() }
     val currentOnPress by rememberUpdatedState(onPress)
     // Shared and remembered: without an explicit source, `Modifier.onClick` resets its gesture
@@ -967,7 +970,7 @@ private fun workspaceNodeRow(
                         Modifier.onClick(
                             interactionSource = rowInteractionSource,
                             matcher = PointerMatcher.mouse(PointerButton.Secondary),
-                            onClick = { showContextMenu = true },
+                            onClick = { isContextMenuVisible = true },
                         )
                     } else {
                         Modifier
@@ -1084,8 +1087,8 @@ private fun workspaceNodeRow(
 
         // ── Context menu ───────────────────────────────────────────────
         dropdownMenu(
-            expanded = showContextMenu && !isRenaming,
-            onDismissRequest = { showContextMenu = false },
+            expanded = isContextMenuVisible && !isRenaming,
+            onDismissRequest = { isContextMenuVisible = false },
             offset = DpOffset(x = 0.dp, y = 0.dp),
         ) {
             if (isMultiSelected && selectedCount > 1) {
@@ -1095,162 +1098,162 @@ private fun workspaceNodeRow(
                     leadingIcon = { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
                     onClick = {
                         onRequestDelete(node)
-                        showContextMenu = false
+                        isContextMenuVisible = false
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                 )
-                return@dropdownMenu
-            }
-            when (node) {
-                is WorkspaceFolderNode -> {
-                    DropdownMenuItem(
-                        text = { Text(stringResource("agents.view.workspace.new.file.here")) },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, modifier = Modifier.size(16.dp)) },
-                        onClick = {
-                            onNewFileHere(node.file)
-                            showContextMenu = false
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource("agents.view.workspace.new.subfolder")) },
-                        leadingIcon = { Icon(Icons.Default.CreateNewFolder, null, modifier = Modifier.size(16.dp)) },
-                        onClick = {
-                            onNewSubfolderHere(node.file)
-                            showContextMenu = false
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
-                    HorizontalDivider()
-                    if (!isWorkspaceRoot) {
+            } else {
+                when (node) {
+                    is WorkspaceFolderNode -> {
+                        DropdownMenuItem(
+                            text = { Text(stringResource("agents.view.workspace.new.file.here")) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                onNewFileHere(node.file)
+                                isContextMenuVisible = false
+                            },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource("agents.view.workspace.new.subfolder")) },
+                            leadingIcon = { Icon(Icons.Default.CreateNewFolder, null, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                onNewSubfolderHere(node.file)
+                                isContextMenuVisible = false
+                            },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        )
+                        HorizontalDivider()
+                        if (!isWorkspaceRoot) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource("action.rename")) },
+                                leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null, modifier = Modifier.size(16.dp)) },
+                                onClick = {
+                                    onStartRename(node)
+                                    isContextMenuVisible = false
+                                },
+                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text(stringResource("agents.view.workdir.open")) },
+                            leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                runCatching { Desktop.getDesktop().open(node.file) }
+                                isContextMenuVisible = false
+                            },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource("agents.view.workspace.open.terminal")) },
+                            leadingIcon = { Icon(Icons.Default.Terminal, null, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                onOpenTerminal(node.file)
+                                isContextMenuVisible = false
+                            },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource("agents.view.workspace.copy.path")) },
+                            leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                workspaceCopyToClipboard(node.file.absolutePath)
+                                isContextMenuVisible = false
+                            },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        )
+                        if (onFindInFolder != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource("agents.search.findInFolder")) },
+                                leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(16.dp)) },
+                                onClick = {
+                                    onFindInFolder(node.file)
+                                    isContextMenuVisible = false
+                                },
+                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                            )
+                        }
+                        if (!isWorkspaceRoot) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
+                                onClick = {
+                                    onRequestDelete(node)
+                                    isContextMenuVisible = false
+                                },
+                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                            )
+                        }
+                    }
+
+                    is WorkspaceFileNode -> {
                         DropdownMenuItem(
                             text = { Text(stringResource("action.rename")) },
                             leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null, modifier = Modifier.size(16.dp)) },
                             onClick = {
                                 onStartRename(node)
-                                showContextMenu = false
+                                isContextMenuVisible = false
                             },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         )
-                    }
-                    DropdownMenuItem(
-                        text = { Text(stringResource("agents.view.workdir.open")) },
-                        leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp)) },
-                        onClick = {
-                            runCatching { Desktop.getDesktop().open(node.file) }
-                            showContextMenu = false
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource("agents.view.workspace.open.terminal")) },
-                        leadingIcon = { Icon(Icons.Default.Terminal, null, modifier = Modifier.size(16.dp)) },
-                        onClick = {
-                            onOpenTerminal(node.file)
-                            showContextMenu = false
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource("agents.view.workspace.copy.path")) },
-                        leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
-                        onClick = {
-                            workspaceCopyToClipboard(node.file.absolutePath)
-                            showContextMenu = false
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
-                    if (onFindInFolder != null) {
                         DropdownMenuItem(
-                            text = { Text(stringResource("agents.search.findInFolder")) },
-                            leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(16.dp)) },
+                            text = { Text(stringResource("agents.view.workspace.duplicate")) },
+                            leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
                             onClick = {
-                                onFindInFolder(node.file)
-                                showContextMenu = false
+                                onDuplicate(node)
+                                isContextMenuVisible = false
                             },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         )
-                    }
-                    if (!isWorkspaceRoot) {
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text(stringResource("agents.view.workspace.open.file")) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                runCatching { Desktop.getDesktop().open(node.file) }
+                                isContextMenuVisible = false
+                            },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource("agents.view.workspace.open.folder")) },
+                            leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                runCatching { Desktop.getDesktop().open(node.file.parentFile) }
+                                isContextMenuVisible = false
+                            },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource("agents.view.workspace.open.terminal")) },
+                            leadingIcon = { Icon(Icons.Default.Terminal, null, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                node.file.parentFile?.let(onOpenTerminal)
+                                isContextMenuVisible = false
+                            },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource("agents.view.workspace.copy.path")) },
+                            leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                workspaceCopyToClipboard(node.file.absolutePath)
+                                isContextMenuVisible = false
+                            },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        )
                         HorizontalDivider()
                         DropdownMenuItem(
                             text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
                             leadingIcon = { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
                             onClick = {
                                 onRequestDelete(node)
-                                showContextMenu = false
+                                isContextMenuVisible = false
                             },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         )
                     }
-                }
-
-                is WorkspaceFileNode -> {
-                    DropdownMenuItem(
-                        text = { Text(stringResource("action.rename")) },
-                        leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null, modifier = Modifier.size(16.dp)) },
-                        onClick = {
-                            onStartRename(node)
-                            showContextMenu = false
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource("agents.view.workspace.duplicate")) },
-                        leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
-                        onClick = {
-                            onDuplicate(node)
-                            showContextMenu = false
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text(stringResource("agents.view.workspace.open.file")) },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, modifier = Modifier.size(16.dp)) },
-                        onClick = {
-                            runCatching { Desktop.getDesktop().open(node.file) }
-                            showContextMenu = false
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource("agents.view.workspace.open.folder")) },
-                        leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp)) },
-                        onClick = {
-                            runCatching { Desktop.getDesktop().open(node.file.parentFile) }
-                            showContextMenu = false
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource("agents.view.workspace.open.terminal")) },
-                        leadingIcon = { Icon(Icons.Default.Terminal, null, modifier = Modifier.size(16.dp)) },
-                        onClick = {
-                            node.file.parentFile?.let(onOpenTerminal)
-                            showContextMenu = false
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource("agents.view.workspace.copy.path")) },
-                        leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
-                        onClick = {
-                            workspaceCopyToClipboard(node.file.absolutePath)
-                            showContextMenu = false
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
-                        leadingIcon = { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
-                        onClick = {
-                            onRequestDelete(node)
-                            showContextMenu = false
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
                 }
             }
         }
@@ -1444,7 +1447,7 @@ private fun VcsStatusSnapshot.decorationFor(node: WorkspaceNode): WorkspaceGitDe
 
         is WorkspaceFolderNode -> WorkspaceGitDecoration(
             status = statusOf(path)?.takeIf { it == VcsFileStatus.UNTRACKED },
-            folderHasChanges = isDirtyFolder(path),
+            hasFolderChanges = isDirtyFolder(path),
             repo = repos[path],
         )
     }

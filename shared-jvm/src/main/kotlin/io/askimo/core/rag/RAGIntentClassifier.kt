@@ -11,6 +11,9 @@ import dev.langchain4j.data.message.UserMessage
 import io.askimo.core.config.AppConfig
 import io.askimo.core.logging.logger
 import io.askimo.core.providers.ChatClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -28,6 +31,7 @@ enum class RAGIntent { RAG, SEARCH, SKIP }
  * [RAGIntent.RAG] and query expansion is enabled (`rag.md` Section 5), up to two additional
  * query rewrites extracted from the same classification response (no extra LLM call):
  *
+ * @property intent How the user's message should be answered: with retrieval, search, or directly.
  * @property paraphrase Same question, reworded with different vocabulary (synonym/terminology
  *   mismatch, e.g. "retry logic" ↔ "backoff policy").
  * @property docStyle Declarative, heading/summary-style rewrite of the query's topic — the way
@@ -82,7 +86,9 @@ class RAGIntentClassifier(
         log.debug("RAG Classification: ${result.intent} (response: $response)")
         result
     } catch (e: Exception) {
-        log.warn("Intent classification failed: ${e.message}. Defaulting to RAG", e)
+        if (e is CancellationException) currentCoroutineContext().ensureActive()
+        // Still active => it was our withTimeout() expiring, handled below like any other failure.
+        log.warn("Intent classification failed: ${e.message ?: e.javaClass.simpleName}. Defaulting to RAG", e)
         RagClassification(RAGIntent.RAG)
     }
 
@@ -171,13 +177,13 @@ class RAGIntentClassifier(
         val recentContext = if (history.isEmpty()) {
             "No previous conversation"
         } else {
-            history.takeLast(4).joinToString("\n") {
+            history.takeLast(4).joinToString("\n") { message ->
                 val role = when {
-                    it.type().name.contains("USER") -> "User"
-                    it.type().name.contains("AI") -> "AI"
-                    else -> it.type().name
+                    message.type().name.contains("USER") -> "User"
+                    message.type().name.contains("AI") -> "AI"
+                    else -> message.type().name
                 }
-                val text = it.getTextContent()
+                val text = message.getTextContent()
                 val content = text.take(150)
                 "$role: $content${if (text.length > 150) "..." else ""}"
             }
@@ -190,7 +196,7 @@ class RAGIntentClassifier(
                 knowledgeSourcePaths.joinToString("\n") { "- $it" } + "\n"
         }
 
-        val responseInstructions = if (AppConfig.rag.queryExpansionEnabled) {
+        val responseInstructions = if (AppConfig.rag.isQueryExpansionEnabled) {
             """
             Respond in this format:
             INTENT: <RAG, SEARCH, or SKIP>

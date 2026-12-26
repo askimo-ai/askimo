@@ -45,13 +45,16 @@ sealed interface DiscoverItem {
     /**
      * An agent conversation, represented by its latest turn.
      *
-     * @property folderExists false when the workspace folder is gone; such items can't be opened.
+     * @property latestTurn the most recent run of the conversation; supplies its activity time and id.
+     * @property workspaceName display name of the conversation's workspace.
+     * @property workspacePath path of the conversation's workspace folder.
+     * @property isFolderPresent false when the workspace folder is gone; such items can't be opened.
      */
     data class AgentConversation(
         val latestTurn: AgentRunRecord,
         val workspaceName: String,
         val workspacePath: String,
-        val folderExists: Boolean,
+        val isFolderPresent: Boolean,
     ) : DiscoverItem {
         override val kind get() = DiscoverKind.AGENT
         override val lastActivity get() = latestTurn.createdAt

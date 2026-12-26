@@ -6,17 +6,17 @@ package io.askimo.ui.chat
 
 /**
  * Represents different creation modes for the chat input.
- * This sealed class allows for type-safe handling of different input modes
+ * This sealed interface allows for type-safe handling of different input modes
  * and easy extension to new modes in the future (e.g., Video, WebSearch).
  */
-sealed class CreationMode {
+sealed interface CreationMode {
     /**
      * Default chat mode - uses regular chat model
      */
-    data object Chat : CreationMode()
+    data object Chat : CreationMode
 
     /**
      * Image creation mode - uses image generation model
      */
-    data object Image : CreationMode()
+    data object Image : CreationMode
 }

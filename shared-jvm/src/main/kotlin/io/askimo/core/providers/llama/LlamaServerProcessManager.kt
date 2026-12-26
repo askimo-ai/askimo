@@ -117,9 +117,9 @@ object LlamaServerProcessManager {
 
     /** Observable running state of a `llama-server` child process, for Settings UI. */
     data class LlamaServerStatus(
-        val running: Boolean = false,
+        val isRunning: Boolean = false,
         val modelFileName: String? = null,
-        val embeddingMode: Boolean = false,
+        val isEmbeddingMode: Boolean = false,
         /** Local port the running `llama-server` child process is bound to (not the stable [proxyBaseUrl] port). */
         val port: Int? = null,
         /**
@@ -129,8 +129,8 @@ object LlamaServerProcessManager {
          * source of truth per slot so every consumer sees the same in-progress state instead of
          * drifting out of sync during a (sometimes multi-minute) model load.
          */
-        val loading: Boolean = false,
-        /** Which model is being loaded while [loading] is true; null otherwise. */
+        val isLoading: Boolean = false,
+        /** Which model is being loaded while [isLoading] is true; null otherwise. */
         val loadingModelFileName: String? = null,
     )
 
@@ -138,7 +138,7 @@ object LlamaServerProcessManager {
      * All mutable state for one independently-managed `llama-server` child process. See the
      * class doc for why chat and embedding each get their own slot instead of sharing one.
      */
-    private class ChildSlot(val embeddingMode: Boolean) {
+    private class ChildSlot(val isEmbeddingMode: Boolean) {
         val mutex = Mutex()
 
         @Volatile var process: Process? = null
@@ -165,11 +165,11 @@ object LlamaServerProcessManager {
          */
         val activeRequestCount = java.util.concurrent.atomic.AtomicInteger(0)
 
-        val status = MutableStateFlow(LlamaServerStatus(embeddingMode = embeddingMode))
+        val status = MutableStateFlow(LlamaServerStatus(isEmbeddingMode = isEmbeddingMode))
     }
 
-    private val chatSlot = ChildSlot(embeddingMode = false)
-    private val embeddingSlot = ChildSlot(embeddingMode = true)
+    private val chatSlot = ChildSlot(isEmbeddingMode = false)
+    private val embeddingSlot = ChildSlot(isEmbeddingMode = true)
 
     private fun slotFor(embeddingMode: Boolean): ChildSlot = if (embeddingMode) embeddingSlot else chatSlot
 
@@ -182,7 +182,7 @@ object LlamaServerProcessManager {
      * to show "server reachable on port N" even before any `.gguf` model has been downloaded.
      */
     data class ProxyStatus(
-        val running: Boolean = false,
+        val isRunning: Boolean = false,
         val port: Int? = null,
     )
 
@@ -199,19 +199,19 @@ object LlamaServerProcessManager {
      * was immediately undone by the next chat message rebuilding its client. Reset to `false` by
      * [startProxy], so explicit Start always wins.
      */
-    @Volatile private var engineManuallyStopped = false
+    @Volatile private var wasEngineManuallyStopped = false
 
     /**
      * The stable local endpoint to configure as the `baseUrl` for the built-in local LLM
      * provider. Starts the reverse proxy (not the `llama-server` child — that only starts lazily
      * on first real request) on first access — unless the user explicitly stopped the engine
-     * (see [engineManuallyStopped]), in which case this still returns the last-known (now
+     * (see [wasEngineManuallyStopped]), in which case this still returns the last-known (now
      * unreachable) URL rather than silently restarting it, so the next request fails with a
      * clear "connection refused"-style error instead of quietly reviving a stopped engine.
      */
     val proxyBaseUrl: String
         get() {
-            if (!engineManuallyStopped) {
+            if (!wasEngineManuallyStopped) {
                 ensureProxyStarted()
             }
             return "http://127.0.0.1:$proxyPort/v1"
@@ -225,10 +225,10 @@ object LlamaServerProcessManager {
      * [writeModelsList]), as soon as the engine binary is downloaded — the actual `llama-server`
      * child process(es) are a separate concern (see [loadModel]/[unloadModel]/[unloadModels])
      * that still only start once a real request names a downloaded model, or the user picks one
-     * in Settings. Clears [engineManuallyStopped] — an explicit Start always undoes a prior Stop.
+     * in Settings. Clears [wasEngineManuallyStopped] — an explicit Start always undoes a prior Stop.
      */
     fun startProxy() {
-        engineManuallyStopped = false
+        wasEngineManuallyStopped = false
         ensureProxyStarted()
     }
 
@@ -237,10 +237,10 @@ object LlamaServerProcessManager {
      * and shuts down the reverse-proxy endpoint, so [proxyBaseUrl] binds a fresh port if accessed
      * again. Used by the Settings "Local LLM" binary switch's "off" position — contrast with
      * [unloadModel]/[unloadModels], which only free a model's process while leaving the proxy up.
-     * Sets [engineManuallyStopped] so it stays stopped until [startProxy] is called again.
+     * Sets [wasEngineManuallyStopped] so it stays stopped until [startProxy] is called again.
      */
     suspend fun stopProxy() {
-        engineManuallyStopped = true
+        wasEngineManuallyStopped = true
         unloadModels()
         proxyServer?.stop(1)
         proxyServer = null
@@ -274,17 +274,17 @@ object LlamaServerProcessManager {
         server.start()
         proxyServer = server
         proxyExecutor = executor
-        _proxyStatus.value = ProxyStatus(running = true, port = proxyPort)
+        _proxyStatus.value = ProxyStatus(isRunning = true, port = proxyPort)
         log.info("llama local-LLM reverse proxy listening on 127.0.0.1:{}", proxyPort)
 
         startIdleWatcherIfNeeded()
     }
 
-    private var idleWatcherStarted = false
+    private var hasIdleWatcherStarted = false
 
     private fun startIdleWatcherIfNeeded() {
-        if (idleWatcherStarted) return
-        idleWatcherStarted = true
+        if (hasIdleWatcherStarted) return
+        hasIdleWatcherStarted = true
         CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
             while (isActive) {
                 delay(Duration.ofMinutes(1).toMillis().milliseconds)
@@ -301,11 +301,11 @@ object LlamaServerProcessManager {
         val idleFor = Duration.between(slot.lastUsedAt, Instant.now())
         if (slot.process != null && idleFor.toMinutes() >= IDLE_UNLOAD_TIMEOUT_MINUTES) {
             slot.mutex.withLock {
-                val stillIdle = Duration.between(slot.lastUsedAt, Instant.now()).toMinutes() >= IDLE_UNLOAD_TIMEOUT_MINUTES
-                if (slot.process != null && stillIdle && slot.activeRequestCount.get() == 0) {
+                val isStillIdle = Duration.between(slot.lastUsedAt, Instant.now()).toMinutes() >= IDLE_UNLOAD_TIMEOUT_MINUTES
+                if (slot.process != null && isStillIdle && slot.activeRequestCount.get() == 0) {
                     log.info(
                         "llama-server ({}) idle for {} minutes — stopping to free memory",
-                        if (slot.embeddingMode) "embedding" else "chat",
+                        if (slot.isEmbeddingMode) "embedding" else "chat",
                         idleFor.toMinutes(),
                     )
                     stopSlotLocked(slot)
@@ -342,33 +342,34 @@ object LlamaServerProcessManager {
         val slot = slotFor(entry.isEmbedding)
         val resolvedPooling = if (entry.isEmbedding) entry.poolingType else null
         slot.mutex.withLock {
-            val alreadyLoaded = slot.process?.isAlive == true &&
+            val isAlreadyLoaded = slot.process?.isAlive == true &&
                 slot.modelFileName == entry.fileName &&
                 slot.poolingType == resolvedPooling
-            if (alreadyLoaded) return@withLock
-            slot.status.value = slot.status.value.copy(loading = true, loadingModelFileName = entry.fileName)
-            try {
-                stopSlotLocked(slot)
-                startSlotLocked(slot, modelPath, entry.isEmbedding)
-            } catch (e: CancellationException) {
-                // Not a real startup failure — the Settings page's last-used-model warm-up runs
-                // this from a LaunchedEffect (see localLlmBinaryCard), so leaving/recomposing
-                // that effect cancels this coroutine normally. CancellationException is a
-                // subclass of Exception, so without this it'd otherwise be caught below and
-                // misreported as the child process failing to start.
-                throw e
-            } catch (e: Exception) {
-                EventBus.post(
-                    LlamaServerStartFailedEvent(
-                        modelFileName = entry.fileName,
-                        isEmbedding = entry.isEmbedding,
-                        cause = e,
-                    ),
-                )
-                throw e
-            } finally {
-                if (slot.status.value.loading) {
-                    slot.status.value = slot.status.value.copy(loading = false, loadingModelFileName = null)
+            if (!isAlreadyLoaded) {
+                slot.status.value = slot.status.value.copy(isLoading = true, loadingModelFileName = entry.fileName)
+                try {
+                    stopSlotLocked(slot)
+                    startSlotLocked(slot, modelPath, entry.isEmbedding)
+                } catch (e: CancellationException) {
+                    // Not a real startup failure — the Settings page's last-used-model warm-up runs
+                    // this from a LaunchedEffect (see localLlmBinaryCard), so leaving/recomposing
+                    // that effect cancels this coroutine normally. CancellationException is a
+                    // subclass of Exception, so without this it'd otherwise be caught below and
+                    // misreported as the child process failing to start.
+                    throw e
+                } catch (e: Exception) {
+                    EventBus.post(
+                        LlamaServerStartFailedEvent(
+                            modelFileName = entry.fileName,
+                            isEmbedding = entry.isEmbedding,
+                            cause = e,
+                        ),
+                    )
+                    throw e
+                } finally {
+                    if (slot.status.value.isLoading) {
+                        slot.status.value = slot.status.value.copy(isLoading = false, loadingModelFileName = null)
+                    }
                 }
             }
         }
@@ -467,8 +468,8 @@ object LlamaServerProcessManager {
             // otherwise fail with an opaque "exited before becoming healthy" error — see
             // LlamaModelDownloader.validationError's doc.
             if (entry != null) {
-                LlamaModelDownloader.validationError(entry)?.let {
-                    writeError(exchange, 500, it)
+                LlamaModelDownloader.validationError(entry)?.let { message ->
+                    writeError(exchange, 500, message)
                     return
                 }
             } else if (Files.size(modelPath) == 0L) {
@@ -490,16 +491,16 @@ object LlamaServerProcessManager {
                         cause = e,
                     ),
                 )
-                writeError(exchange, 502, "Local LLM proxy error: ${e.message}")
+                writeError(exchange, 502, "Local LLM proxy error: ${e.message ?: e.javaClass.simpleName}")
                 return
             }
             acquiredSlot = slot
             forwardRequest(exchange, targetPort, bodyBytes)
         } catch (e: Exception) {
             log.warn("llama proxy request failed: {}", e.message, e)
-            runCatching { writeError(exchange, 502, "Local LLM proxy error: ${e.message}") }
+            runCatching { writeError(exchange, 502, "Local LLM proxy error: ${e.message ?: e.javaClass.simpleName}") }
         } finally {
-            acquiredSlot?.activeRequestCount?.decrementAndGet()
+            acquiredSlot?.run { activeRequestCount.decrementAndGet() }
             exchange.close()
         }
     }
@@ -539,14 +540,14 @@ object LlamaServerProcessManager {
         if (bodyBytes.isEmpty()) return null
         return try {
             val json = appJson.parseToJsonElement(String(bodyBytes, Charsets.UTF_8))
-            json.jsonObject["model"]?.jsonPrimitive?.contentOrNull
+            json.jsonObject["model"]?.run { jsonPrimitive.contentOrNull }
         } catch (_: Exception) {
             null
         }
     }
 
     private fun forwardRequest(exchange: HttpExchange, targetPort: Int, bodyBytes: ByteArray) {
-        val targetUri = URI("http://127.0.0.1:$targetPort${exchange.requestURI.path}${exchange.requestURI.rawQuery?.let { "?$it" } ?: ""}")
+        val targetUri = URI("http://127.0.0.1:$targetPort${exchange.requestURI.path}${exchange.requestURI.rawQuery?.let { "?$it" }.orEmpty()}")
         val requestBuilder = HttpRequest.newBuilder(targetUri)
             // Mirrors the outer, client-facing timeout so raising it actually extends how long a
             // slow local prefill/generation is allowed to take end-to-end. Previously hardcoded
@@ -602,18 +603,18 @@ object LlamaServerProcessManager {
         val fileName = modelPath.fileName.toString()
         val resolvedPooling = if (embeddingMode) LlamaModelCatalog.fromFileName(fileName)?.poolingType ?: "mean" else null
 
-        val alreadyLoaded = slot.process?.isAlive == true &&
+        val isAlreadyLoaded = slot.process?.isAlive == true &&
             slot.modelFileName == fileName &&
             slot.poolingType == resolvedPooling
 
-        if (!alreadyLoaded) {
-            slot.status.value = slot.status.value.copy(loading = true, loadingModelFileName = fileName)
+        if (!isAlreadyLoaded) {
+            slot.status.value = slot.status.value.copy(isLoading = true, loadingModelFileName = fileName)
             try {
                 stopSlotLocked(slot)
                 startSlotLocked(slot, modelPath, embeddingMode)
             } finally {
-                if (slot.status.value.loading) {
-                    slot.status.value = slot.status.value.copy(loading = false, loadingModelFileName = null)
+                if (slot.status.value.isLoading) {
+                    slot.status.value = slot.status.value.copy(isLoading = false, loadingModelFileName = null)
                 }
             }
         }
@@ -632,7 +633,7 @@ object LlamaServerProcessManager {
                 log.warn(
                     "Stopping llama-server ({}) with {} still-active request(s) after waiting {}s — " +
                         "forcing stop anyway (in-flight connection(s) may be interrupted)",
-                    if (slot.embeddingMode) "embedding" else "chat",
+                    if (slot.isEmbeddingMode) "embedding" else "chat",
                     slot.activeRequestCount.get(),
                     DRAIN_TIMEOUT_SECONDS,
                 )
@@ -649,7 +650,7 @@ object LlamaServerProcessManager {
         // Preserve loading/loadingModelFileName (set by the caller swapping models) instead of
         // resetting status — otherwise the "loading" indicator would flicker off between the
         // stop-old-process phase and the new process starting to load.
-        slot.status.value = slot.status.value.copy(running = false, modelFileName = null, port = null)
+        slot.status.value = slot.status.value.copy(isRunning = false, modelFileName = null, port = null)
         logSlotStatuses()
     }
 
@@ -705,29 +706,29 @@ object LlamaServerProcessManager {
             // --flash-attn takes an explicit value (on/off/auto) on current builds (older
             // releases used a bare boolean switch) — passing no value makes the CLI parser
             // swallow the *next* argument as its value instead, so a value must always be given.
-            val cacheQuantized = AppConfig.localLlm.cacheTypeK != "f16" || AppConfig.localLlm.cacheTypeV != "f16"
+            val isCacheQuantized = AppConfig.localLlm.cacheTypeK != "f16" || AppConfig.localLlm.cacheTypeV != "f16"
             add("--flash-attn")
             add(
                 when {
-                    cacheQuantized -> "on"
-                    AppConfig.localLlm.flashAttn -> "auto"
+                    isCacheQuantized -> "on"
+                    AppConfig.localLlm.isFlashAttnEnabled -> "auto"
                     else -> "off"
                 },
             )
-            if (AppConfig.localLlm.noMmap) {
+            if (AppConfig.localLlm.isMmapDisabled) {
                 add("--no-mmap")
             }
-            if (AppConfig.localLlm.mlock) {
+            if (AppConfig.localLlm.isMlockEnabled) {
                 add("--mlock")
             }
             if (AppConfig.localLlm.numParallel > 1) {
                 add("--parallel")
                 add(AppConfig.localLlm.numParallel.toString())
-                if (AppConfig.localLlm.contBatching) {
+                if (AppConfig.localLlm.isContBatchingEnabled) {
                     add("--cont-batching")
                 }
             }
-            if (AppConfig.localLlm.noWarmup) {
+            if (AppConfig.localLlm.isWarmupDisabled) {
                 add("--no-warmup")
             }
             if (AppConfig.localLlm.numaMode.isNotBlank()) {
@@ -747,10 +748,11 @@ object LlamaServerProcessManager {
                 add(AppConfig.localLlm.ropeFreqScale.toString())
             }
             add("--jinja")
-            if (embeddingMode) {
+            // poolingType is non-null exactly when embeddingMode (see its declaration above).
+            if (poolingType != null) {
                 add("--embedding")
                 add("--pooling")
-                add(poolingType!!)
+                add(poolingType)
             }
         }
 
@@ -777,13 +779,15 @@ object LlamaServerProcessManager {
 
         // waitForHealthy's own destroyForcibly() only fires on its normal timeout path. If
         // this coroutine is cancelled while suspended here (e.g. Settings is navigated away
-        // from mid-load), slot.process is never assigned and the child leaks. Catch Throwable
-        // (not just Exception) so cancellation cleans up too, then rethrow.
+        // from mid-load), slot.process is never assigned and the child leaks. Clean up in
+        // `finally` (not a catch) so any failure — cancellation included — kills the child while
+        // the original exception keeps propagating.
+        var isHealthy = false
         try {
             waitForHealthy(port, process, recentOutput)
-        } catch (t: Throwable) {
-            process.destroyForcibly()
-            throw t
+            isHealthy = true
+        } finally {
+            if (!isHealthy) process.destroyForcibly()
         }
 
         slot.process = process
@@ -791,16 +795,16 @@ object LlamaServerProcessManager {
         slot.modelFileName = modelPath.fileName.toString()
         slot.poolingType = poolingType
         slot.status.value = LlamaServerStatus(
-            running = true,
+            isRunning = true,
             modelFileName = slot.modelFileName,
-            embeddingMode = embeddingMode,
+            isEmbeddingMode = embeddingMode,
             port = port,
         )
         logSlotStatuses()
         // Persists whichever model actually became resident in this slot — covers both manual
         // Select/Start clicks and automatic swaps from a real request (see ensureModelLoaded) —
         // so the next app launch can restore it automatically. See AppConfig.LocalLlmConfig's doc.
-        AppConfig.updateField("localLlm.lastSelectedModelFileName", slot.modelFileName ?: "")
+        AppConfig.updateField("localLlm.lastSelectedModelFileName", slot.modelFileName.orEmpty())
         AppConfig.updateField("localLlm.lastSelectedModelIsEmbedding", embeddingMode)
     }
 
@@ -878,15 +882,15 @@ object LlamaServerProcessManager {
         log.info(
             "llama-server slots — chat: running={}, model={}, port={}, loading={} (loadingModel={}); " +
                 "embedding: running={}, model={}, port={}, loading={} (loadingModel={})",
-            chatSlot.status.value.running,
+            chatSlot.status.value.isRunning,
             chatSlot.status.value.modelFileName,
             chatSlot.status.value.port,
-            chatSlot.status.value.loading,
+            chatSlot.status.value.isLoading,
             chatSlot.status.value.loadingModelFileName,
-            embeddingSlot.status.value.running,
+            embeddingSlot.status.value.isRunning,
             embeddingSlot.status.value.modelFileName,
             embeddingSlot.status.value.port,
-            embeddingSlot.status.value.loading,
+            embeddingSlot.status.value.isLoading,
             embeddingSlot.status.value.loadingModelFileName,
         )
     }

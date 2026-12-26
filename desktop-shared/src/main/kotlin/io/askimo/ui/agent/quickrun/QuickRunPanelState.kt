@@ -26,6 +26,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
@@ -58,8 +60,8 @@ class QuickRunPanelState internal constructor(
     installShutdownHook: Boolean = true,
     private val onLaunch: (QuickRunLaunch) -> Unit = ::trackQuickRunLaunch,
 ) {
-    private val ownerJob: Job? = if (scope == null) SupervisorJob() else null
-    private val stateScope = scope ?: CoroutineScope(ownerJob!! + Dispatchers.Default)
+    private val stateScope = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val ownerJob: Job? = if (scope == null) stateScope.coroutineContext[Job] else null
     private val log = logger<QuickRunPanelState>()
     private val sessionMutex = Mutex()
     private val disposalMutex = Mutex()
@@ -74,6 +76,7 @@ class QuickRunPanelState internal constructor(
                 try {
                     disposeAndJoin()
                 } catch (error: Exception) {
+                    if (error is CancellationException) currentCoroutineContext().ensureActive()
                     log.warn("Could not stop Quick Run sessions during application shutdown", error)
                 }
             }
@@ -108,12 +111,12 @@ class QuickRunPanelState internal constructor(
             activeWorkspace.collectLatest { workspace ->
                 val context = workspace?.let(::WorkspaceStateContext)
                 switchWorkspace(context)
-                if (context == null) return@collectLatest
-
-                quickRunStore.loadedWorkspaceContext.filter { it == context }.first()
-                if (currentWorkspaceContext() == context) {
-                    quickRunStore.state.collect { state ->
-                        synchronizeSessions(context, state.items)
+                if (context != null) {
+                    quickRunStore.loadedWorkspaceContext.filter { it == context }.first()
+                    if (currentWorkspaceContext() == context) {
+                        quickRunStore.state.collect { state ->
+                            synchronizeSessions(context, state.items)
+                        }
                     }
                 }
             }
@@ -142,12 +145,12 @@ class QuickRunPanelState internal constructor(
                 if (session.isActive) {
                     selectedSessionId = quickRunId
                     quickRunStore.recordRun(quickRunId)
-                    return@withLock
+                    return
                 }
                 removeSessionLocked(quickRunId, session)
                 session = null
             }
-            val launches = session == null || !session.isActive
+            val shouldLaunch = session == null || !session.isActive
             if (session == null) {
                 session = sessionFactory(
                     quickRun,
@@ -162,7 +165,7 @@ class QuickRunPanelState internal constructor(
             selectedSessionId = quickRunId
             quickRunStore.recordRun(quickRunId)
             session.start()
-            if (launches) onLaunch(QuickRunLaunch.Start)
+            if (shouldLaunch) onLaunch(QuickRunLaunch.START)
         }
     }
 
@@ -219,8 +222,7 @@ class QuickRunPanelState internal constructor(
 
     internal fun closeSession(quickRunId: String): Job = stateScope.launch {
         sessionMutex.withLock {
-            val session = sessionsById[quickRunId] ?: return@withLock
-            removeSessionLocked(quickRunId, session)
+            sessionsById[quickRunId]?.let { session -> removeSessionLocked(quickRunId, session) }
         }
     }
 
@@ -233,26 +235,28 @@ class QuickRunPanelState internal constructor(
         terminalBackground: Color = Color.BLACK,
         terminalForeground: Color = Color.WHITE,
     ): Job = stateScope.launch {
-        sessionMutex.withLock {
-            val current = quickRunStore.state.value.items.firstOrNull { it.id == quickRunId } ?: return@withLock
-            var session = sessionsById[quickRunId] ?: return@withLock
-            if (session.quickRun != current) {
-                removeSessionLocked(quickRunId, session)
-                session = sessionFactory(
-                    current,
-                    requireReadyWorkspace().root,
-                    stateScope,
-                    terminalBackground,
-                    terminalForeground,
-                )
-                sessionsById[quickRunId] = session
-                mutableSessions.add(session)
-            }
-            selectedSessionId = quickRunId
-            quickRunStore.recordRun(quickRunId)
-            session.restart()
-            onLaunch(QuickRunLaunch.Restart)
+        sessionMutex.withLock { restartLocked(quickRunId, terminalBackground, terminalForeground) }
+    }
+
+    private suspend fun restartLocked(quickRunId: String, terminalBackground: Color, terminalForeground: Color) {
+        val current = quickRunStore.state.value.items.firstOrNull { it.id == quickRunId } ?: return
+        var session = sessionsById[quickRunId] ?: return
+        if (session.quickRun != current) {
+            removeSessionLocked(quickRunId, session)
+            session = sessionFactory(
+                current,
+                requireReadyWorkspace().root,
+                stateScope,
+                terminalBackground,
+                terminalForeground,
+            )
+            sessionsById[quickRunId] = session
+            mutableSessions.add(session)
         }
+        selectedSessionId = quickRunId
+        quickRunStore.recordRun(quickRunId)
+        session.restart()
+        onLaunch(QuickRunLaunch.RESTART)
     }
 
     /** Stops and closes all sessions. The sessions list is cleared after cleanup completes. */
@@ -295,8 +299,8 @@ class QuickRunPanelState internal constructor(
         if (workspaceContext != context) return
         val current = quickRuns.associateBy { it.id }
         val obsolete = sessionsById.keys - current.keys
-        obsolete.forEach { id ->
-            val removed = sessionsById[id] ?: return@forEach
+        for (id in obsolete) {
+            val removed = sessionsById[id] ?: continue
             removeSessionLocked(id, removed)
         }
     }
@@ -305,7 +309,7 @@ class QuickRunPanelState internal constructor(
         withContext(NonCancellable) { session.close() }
         sessionsById.remove(quickRunId)
         mutableSessions.remove(session)
-        if (selectedSessionId == quickRunId) selectedSessionId = mutableSessions.firstOrNull()?.quickRun?.id
+        if (selectedSessionId == quickRunId) selectedSessionId = mutableSessions.firstOrNull()?.run { quickRun.id }
     }
 
     private fun requireReadyWorkspace(): WorkspaceStateContext {
@@ -358,8 +362,8 @@ internal sealed interface QuickRunDialogRequest {
 }
 
 internal enum class QuickRunLaunch(val analyticsAction: String) {
-    Start("start"),
-    Restart("restart"),
+    START("start"),
+    RESTART("restart"),
 }
 
 private val QuickRunSession.isActive: Boolean

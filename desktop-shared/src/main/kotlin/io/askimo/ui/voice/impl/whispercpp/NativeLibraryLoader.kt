@@ -47,7 +47,7 @@ object NativeLibraryLoader {
     private val log = logger<NativeLibraryLoader>()
 
     @Volatile
-    private var loaded = false
+    private var isLoaded = false
     private val lock = Any()
 
     /**
@@ -122,9 +122,9 @@ object NativeLibraryLoader {
     /** Idempotent — extraction + [System.load] only happen once per JVM process. */
     @Suppress("UnsafeDynamicallyLoadedCode")
     fun ensureLoaded() {
-        if (loaded) return
+        if (isLoaded) return
         synchronized(lock) {
-            if (loaded) return
+            if (isLoaded) return
             val target = detectPlatformTarget()
             val destDir = AskimoHome.base().resolve("natives").resolve("whisper").resolve(target.resourceDir)
             val resourceRoot = "natives/whisper/${target.resourceDir}/"
@@ -147,7 +147,7 @@ object NativeLibraryLoader {
             log.info("Loading whisper.cpp native library from {}", mainLibPath)
             System.load(mainLibPath.toAbsolutePath().toString())
             loadGgmlBackendPlugins(destDir)
-            loaded = true
+            isLoaded = true
         }
     }
 
@@ -214,7 +214,7 @@ object NativeLibraryLoader {
         val resourceUrl = javaClass.classLoader.getResource(resourceRoot)
         if (resourceUrl != null && resourceUrl.protocol == "file") {
             // Exploded classpath (IDE run / test) — list the directory directly.
-            return File(resourceUrl.toURI()).listFiles()?.map { it.name } ?: emptyList()
+            return File(resourceUrl.toURI()).listFiles()?.map { it.name }.orEmpty()
         }
 
         // Packaged jar — read the manifest listing written alongside the natives at build time.

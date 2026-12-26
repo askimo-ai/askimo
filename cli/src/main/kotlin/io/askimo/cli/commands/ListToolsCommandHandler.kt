@@ -42,11 +42,11 @@ class ListToolsCommandHandler : CommandHandler {
                 log.display("  • $name")
                 if (desc.isNotEmpty()) {
                     // Handle multi-line descriptions
-                    desc.lines().forEachIndexed { index, line ->
+                    desc.lines().forEachIndexed { index, descLine ->
                         if (index == 0) {
-                            log.display("    $line")
-                        } else if (line.trim().isNotEmpty()) {
-                            log.display("    $line")
+                            log.display("    $descLine")
+                        } else if (descLine.trim().isNotEmpty()) {
+                            log.display("    $descLine")
                         }
                     }
                 }

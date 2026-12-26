@@ -42,7 +42,6 @@ object ChatRequestTransformers {
     fun addCustomSystemMessagesAndRemoveDuplicates(
         sessionId: String?,
         chatRequest: ChatRequest,
-        memoryId: Any?,
         provider: ModelProvider,
         settings: ProviderSettings,
     ): ChatRequest {
@@ -104,7 +103,7 @@ object ChatRequestTransformers {
                 log.debug("Dropping consecutive duplicate {} message: {}", msg.type(), getMessageDeduplicationKey(msg).take(100))
                 acc
             } else {
-                acc.also { it.add(msg) }
+                acc.apply { add(msg) }
             }
         }
 
@@ -218,7 +217,7 @@ object ChatRequestTransformers {
             message.contents()
                 .filterIsInstance<TextContent>()
                 .joinToString("\n") { it.text() }
-                .takeIf { it.isNotBlank() } ?: ""
+                .takeIf { it.isNotBlank() }.orEmpty()
         }
 
         is AiMessage -> {
@@ -283,17 +282,6 @@ object ChatRequestTransformers {
 
         else -> ""
     }
-
-    /**
-     * Extracts text content for deduplication and token counting.
-     * For multimodal UserMessages, extracts only TextContent parts; images remain in the message.
-     * For AiMessage with tool calls, includes tool-call ids in the key.
-     *
-     * @deprecated Use [getMessageTextForTokens] for token counting or [getMessageDeduplicationKey] for deduplication instead.
-     * This method conflates two separate concerns and should be replaced with the specialized methods.
-     */
-    @Deprecated("Use getMessageTextForTokens() or getMessageDeduplicationKey() instead")
-    private fun getMessageText(message: ChatMessage): String = getMessageTextForTokens(message)
 
     /**
      * Groups messages into truncation units: ToolExecutionResultMessage always stays with preceding message.

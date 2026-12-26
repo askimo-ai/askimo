@@ -28,7 +28,7 @@ object IndexingCoordinatorProviderRegistry {
     private val log = logger<IndexingCoordinatorProvider>()
 
     @Volatile
-    private var initialized = false
+    private var isInitialized = false
 
     init {
         ensureInitialized()
@@ -39,16 +39,16 @@ object IndexingCoordinatorProviderRegistry {
      * This is called automatically but can be called explicitly if needed.
      */
     private fun ensureInitialized() {
-        if (!initialized) {
+        if (!isInitialized) {
             synchronized(this) {
-                if (!initialized) {
+                if (!isInitialized) {
                     // Register built-in providers
                     registerBuiltInProviders()
 
                     // Auto-discover providers via ServiceLoader
                     loadProvidersFromServiceLoader()
 
-                    initialized = true
+                    isInitialized = true
                 }
             }
         }
@@ -75,7 +75,7 @@ object IndexingCoordinatorProviderRegistry {
             }
         } catch (e: Exception) {
             // Log error but don't fail initialization
-            System.err.println("Failed to load providers from ServiceLoader: ${e.message}")
+            System.err.println("Failed to load providers from ServiceLoader: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
@@ -118,7 +118,7 @@ object IndexingCoordinatorProviderRegistry {
     fun clear() {
         synchronized(this) {
             providers.clear()
-            initialized = false
+            isInitialized = false
         }
     }
 }

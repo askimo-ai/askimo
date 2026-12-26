@@ -150,14 +150,15 @@ internal fun agenticRunArea(
     homeHeader: (@Composable () -> Unit)? = null,
 ) {
     LaunchedEffect(viewModel, skills, skillsLoaded, viewModel.selectedAgentId) {
-        if (!skillsLoaded) return@LaunchedEffect
-        viewModel.updateSkills(skills)
-        viewModel.refreshSlashEntries()
+        if (skillsLoaded) {
+            viewModel.updateSkills(skills)
+            viewModel.refreshSlashEntries()
+        }
     }
     LaunchedEffect(viewModel.slashEntries) {
         onAgentSkillCountChanged(
-            viewModel.slashEntries.count {
-                it.source in setOf(
+            viewModel.slashEntries.count { entry ->
+                entry.source in setOf(
                     AgentSlashSource.AGENT_PROJECT,
                     AgentSlashSource.AGENT_PERSONAL,
                     AgentSlashSource.AGENT_PLUGIN,
@@ -170,7 +171,7 @@ internal fun agenticRunArea(
     // The draft stays on the workspace-scoped view model so it survives panel collapse.
     val inputText = viewModel.draftInput
     val inputFocusRequester = remember { FocusRequester() }
-    var agentDropdownExpanded by remember { mutableStateOf(false) }
+    var isAgentDropdownExpanded by remember { mutableStateOf(false) }
     var dismissedSlashToken by remember { mutableStateOf<String?>(null) }
     var slashPickerSelectedIndex by remember { mutableStateOf(0) }
     val slashToken = remember(inputText) { findAgentSlashToken(inputText) }
@@ -178,7 +179,7 @@ internal fun agenticRunArea(
     val filteredSlashEntries = remember(viewModel.slashEntries, slashToken?.query) {
         slashToken?.let { filterAgentSlashEntries(viewModel.slashEntries, it.query) }.orEmpty()
     }
-    val slashPickerExpanded = slashToken != null && slashTokenKey != dismissedSlashToken
+    val isSlashPickerExpanded = slashToken != null && slashTokenKey != dismissedSlashToken
 
     LaunchedEffect(slashToken?.start, slashToken?.query, viewModel.selectedAgentId) {
         if (slashToken != null) viewModel.refreshSlashEntries()
@@ -189,7 +190,7 @@ internal fun agenticRunArea(
 
     fun insertSlashEntry(entry: AgentSlashEntry) {
         val token = slashToken ?: return
-        if (!entry.invocable) return
+        if (!entry.isInvocable) return
         viewModel.draftInput = replaceAgentSlashToken(inputText, token, entry)
         dismissedSlashToken = null
     }
@@ -204,7 +205,7 @@ internal fun agenticRunArea(
     }
     var dismissedMentionToken by remember { mutableStateOf<String?>(null) }
     var mentionSelectedIndex by remember { mutableStateOf(0) }
-    val mentionPickerExpanded = !slashPickerExpanded && mentionItems.isNotEmpty() && mentionToken?.key != dismissedMentionToken
+    val isMentionPickerExpanded = !isSlashPickerExpanded && mentionItems.isNotEmpty() && mentionToken?.key != dismissedMentionToken
 
     LaunchedEffect(mentionToken?.key) {
         mentionSelectedIndex = mentionItems.indexOfFirst { it.isEnabled }.coerceAtLeast(0)
@@ -245,8 +246,8 @@ internal fun agenticRunArea(
     fun sendMessage() {
         val agent = viewModel.selectedAgent ?: return
         val text = inputText.text.trim()
-        if (text.isBlank() || !viewModel.selectedAgentReady || viewModel.isRunning) return
-        if (viewModel.needsAutopilotConfirmation) {
+        if (text.isBlank() || !viewModel.isSelectedAgentReady || viewModel.isRunning) return
+        if (viewModel.isAutopilotConfirmationNeeded) {
             autopilotConfirmReason = AutopilotConfirmReason.SEND
             return
         }
@@ -267,12 +268,12 @@ internal fun agenticRunArea(
     // chatInputField's caching. Hidden entirely when disabled; unlike before, a not-yet-downloaded
     // LOCAL_WHISPER_FFM model no longer hides the mic — attempting to record instead shows
     // voiceModelRequiredDialog (see voiceRecordingController.modelDownloadPromptRequested below).
-    var voiceInputEnabled by remember { mutableStateOf(false) }
-    var voiceAutoSendTranscript by remember { mutableStateOf(false) }
+    var isVoiceInputEnabled by remember { mutableStateOf(false) }
+    var isVoiceAutoSendEnabled by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val voice = withContext(Dispatchers.IO) { AppConfig.voice }
-        voiceInputEnabled = voice.enabled
-        voiceAutoSendTranscript = voice.autoSendTranscript
+        isVoiceInputEnabled = voice.isEnabled
+        isVoiceAutoSendEnabled = voice.shouldAutoSendTranscript
     }
 
     // Snapshot of inputText.text taken the moment live dictation first starts overwriting the
@@ -292,48 +293,51 @@ internal fun agenticRunArea(
 
             // Fully hands-free mode: run immediately instead of waiting for the user to press
             // Run. Off by default — see AppConfig.voice.autoSendTranscript.
-            if (voiceAutoSendTranscript && newText.isNotBlank() && !viewModel.isRunning) {
+            if (isVoiceAutoSendEnabled && newText.isNotBlank() && !viewModel.isRunning) {
                 sendMessage()
             }
         },
     )
     val toggleVoiceRecording: () -> Unit = {
-        if (voiceInputEnabled) voiceRecordingController.toggle()
+        if (isVoiceInputEnabled) voiceRecordingController.toggle()
     }
     cancelVoiceRecordingOnSend = { voiceRecordingController.cancelAll() }
 
-    fun handleAgentInputShortcut(keyEvent: androidx.compose.ui.input.key.KeyEvent): Boolean = when (KeyMapManager.handleKeyEvent(keyEvent)) {
-        KeyMapManager.AppShortcut.NEW_LINE -> {
-            val cursor = inputText.selection.start
-            val newText = inputText.text.substring(0, cursor) + "\n" + inputText.text.substring(cursor)
-            viewModel.draftInput = TextFieldValue(text = newText, selection = TextRange(cursor + 1))
-            true
-        }
-
-        KeyMapManager.AppShortcut.SEND_MESSAGE -> {
-            if (inputText.text.isNotBlank() && viewModel.selectedAgentReady && !viewModel.isRunning) sendMessage()
-            true
-        }
-
-        KeyMapManager.AppShortcut.ATTACH_FILE -> {
-            if (!viewModel.isRunning) {
-                currentAttachmentContext.onSearchFiles()
+    fun handleAgentInputShortcut(keyEvent: androidx.compose.ui.input.key.KeyEvent): Boolean {
+        val shortcut = KeyMapManager.handleKeyEvent(keyEvent)
+        return when {
+            shortcut == KeyMapManager.AppShortcut.NEW_LINE -> {
+                val cursor = inputText.selection.start
+                val newText = inputText.text.substring(0, cursor) + "\n" + inputText.text.substring(cursor)
+                viewModel.draftInput = TextFieldValue(text = newText, selection = TextRange(cursor + 1))
                 true
-            } else {
-                false
             }
-        }
 
-        KeyMapManager.AppShortcut.TOGGLE_VOICE_RECORDING -> {
-            if (voiceInputEnabled && !viewModel.isRunning) {
-                toggleVoiceRecording()
+            shortcut == KeyMapManager.AppShortcut.SEND_MESSAGE -> {
+                if (inputText.text.isNotBlank() && viewModel.isSelectedAgentReady && !viewModel.isRunning) sendMessage()
                 true
-            } else {
-                false
             }
-        }
 
-        else -> false
+            shortcut == KeyMapManager.AppShortcut.ATTACH_FILE -> {
+                if (!viewModel.isRunning) {
+                    currentAttachmentContext.onSearchFiles()
+                    true
+                } else {
+                    false
+                }
+            }
+
+            shortcut == KeyMapManager.AppShortcut.TOGGLE_VOICE_RECORDING -> {
+                if (isVoiceInputEnabled && !viewModel.isRunning) {
+                    toggleVoiceRecording()
+                    true
+                } else {
+                    false
+                }
+            }
+
+            else -> false
+        }
     }
 
     // Live captions, Siri/Alexa-style — writes the growing transcript straight into the input
@@ -534,14 +538,14 @@ internal fun agenticRunArea(
                         ) {
                             Column(modifier = Modifier.padding(Spacing.medium), verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
                                 Text(
-                                    text = viewModel.selectedAgentRaw?.configurationHint ?: "",
+                                    text = viewModel.selectedAgentRaw?.configurationHint.orEmpty(),
                                     style = AppTextStyles.caption,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 TextButton(
                                     onClick = {
-                                        viewModel.selectedAgentRaw?.id?.let { agentId ->
-                                            viewModel.refreshAgentStates(recheckAgentId = agentId)
+                                        viewModel.selectedAgentRaw?.let { agent ->
+                                            viewModel.refreshAgentStates(recheckAgentId = agent.id)
                                         }
                                     },
                                 ) {
@@ -700,8 +704,8 @@ internal fun agenticRunArea(
                     onImplementPlan = viewModel::implementPlan,
                 )
                 val agentInputInteractionSource = remember { MutableInteractionSource() }
-                val agentInputFocused by agentInputInteractionSource.collectIsFocusedAsState()
-                val agentInputBorderColor = if (agentInputFocused) {
+                val isAgentInputFocused by agentInputInteractionSource.collectIsFocusedAsState()
+                val agentInputBorderColor = if (isAgentInputFocused) {
                     MaterialTheme.colorScheme.onSurface
                 } else {
                     MaterialTheme.colorScheme.outlineVariant
@@ -709,7 +713,7 @@ internal fun agenticRunArea(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(if (agentInputFocused) 2.dp else 1.dp, agentInputBorderColor, RoundedCornerShape(4.dp))
+                        .border(if (isAgentInputFocused) 2.dp else 1.dp, agentInputBorderColor, RoundedCornerShape(4.dp))
                         .clip(RoundedCornerShape(4.dp)),
                 ) {
                     if (!attachmentContext.attachments.isEmpty || attachmentContext.activeAttachment != null) {
@@ -738,7 +742,7 @@ internal fun agenticRunArea(
                             modifier = Modifier.fillMaxWidth()
                                 .focusRequester(inputFocusRequester)
                                 .onImeAwarePreviewKeyEvent(inputText.composition) { keyEvent ->
-                                    if (slashPickerExpanded) {
+                                    if (isSlashPickerExpanded) {
                                         when (keyEvent.key) {
                                             Key.DirectionDown -> {
                                                 if (filteredSlashEntries.isNotEmpty()) {
@@ -766,7 +770,7 @@ internal fun agenticRunArea(
 
                                             else -> handleAgentInputShortcut(keyEvent)
                                         }
-                                    } else if (mentionPickerExpanded) {
+                                    } else if (isMentionPickerExpanded) {
                                         when (keyEvent.key) {
                                             Key.DirectionDown -> {
                                                 moveMentionSelection(1)
@@ -805,7 +809,7 @@ internal fun agenticRunArea(
                             ),
                         )
 
-                        if (slashPickerExpanded) {
+                        if (isSlashPickerExpanded) {
                             AppComponents.anchoredPopup(
                                 positionProvider = remember { AboveAnchorPopupPositionProvider(0) },
                                 onDismissRequest = { dismissedSlashToken = slashTokenKey },
@@ -827,7 +831,7 @@ internal fun agenticRunArea(
                             }
                         }
 
-                        if (mentionPickerExpanded) {
+                        if (isMentionPickerExpanded) {
                             AppComponents.anchoredPopup(
                                 positionProvider = remember { AboveAnchorPopupPositionProvider(0) },
                                 onDismissRequest = { dismissedMentionToken = mentionToken?.key },
@@ -865,7 +869,7 @@ internal fun agenticRunArea(
                                 agent = viewModel.selectedAgent,
                                 enabled = !viewModel.isRunning,
                                 onSelect = { mode ->
-                                    if (mode == AgentMode.AUTOPILOT && !viewModel.autopilotConfirmed) {
+                                    if (mode == AgentMode.AUTOPILOT && !viewModel.isAutopilotConfirmed) {
                                         autopilotConfirmReason = AutopilotConfirmReason.SELECT
                                     } else {
                                         viewModel.selectMode(mode)
@@ -875,11 +879,11 @@ internal fun agenticRunArea(
 
                             // Compact agent picker — locked once the conversation has a turn in it
                             // (fresh run or re-opened history), so it can't be switched mid-session.
-                            val agentPickerEnabled = viewModel.allAgents.isNotEmpty() &&
+                            val isAgentPickerEnabled = viewModel.allAgents.isNotEmpty() &&
                                 !viewModel.isRunning &&
                                 !viewModel.isAgentSelectionLocked
                             val selectedAgent = viewModel.selectedAgentRaw
-                            val selectedAgentReadiness = selectedAgent?.id?.let(viewModel.agentStateMap::get)
+                            val selectedAgentReadiness = selectedAgent?.let { viewModel.agentStateMap[it.id] }
                             val selectedAgentStatus = when {
                                 viewModel.isRunning -> stringResource(
                                     "agents.footer.running",
@@ -897,7 +901,7 @@ internal fun agenticRunArea(
 
                                 else -> stringResource("agents.footer.checking")
                             }
-                            val selectedAgentReady = selectedAgentReadiness == AgentReadiness.READY && !viewModel.isRunning
+                            val isSelectedAgentReady = selectedAgentReadiness == AgentReadiness.READY && !viewModel.isRunning
                             val agentPickerTooltip = buildString {
                                 append(selectedAgent?.name ?: stringResource("agents.view.no.agent"))
                                 append(" · ")
@@ -919,10 +923,10 @@ internal fun agenticRunArea(
                                             }
                                             .clickableRounded(
                                                 shape = MaterialTheme.shapes.small,
-                                                enabled = agentPickerEnabled,
-                                                onClick = { agentDropdownExpanded = true },
+                                                enabled = isAgentPickerEnabled,
+                                                onClick = { isAgentDropdownExpanded = true },
                                             )
-                                            .pointerHoverIcon(if (agentPickerEnabled) PointerIcon.Hand else PointerIcon.Default),
+                                            .pointerHoverIcon(if (isAgentPickerEnabled) PointerIcon.Hand else PointerIcon.Default),
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
@@ -941,7 +945,7 @@ internal fun agenticRunArea(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
                                             }
-                                            if (!selectedAgentReady) {
+                                            if (!isSelectedAgentReady) {
                                                 Text(
                                                     text = selectedAgentStatus,
                                                     style = AppTextStyles.hint,
@@ -959,7 +963,7 @@ internal fun agenticRunArea(
                                                     maxLines = 1,
                                                 )
                                             }
-                                            if (agentPickerEnabled) {
+                                            if (isAgentPickerEnabled) {
                                                 Icon(
                                                     Icons.Default.ExpandMore,
                                                     contentDescription = null,
@@ -970,11 +974,11 @@ internal fun agenticRunArea(
                                         }
                                     }
                                 }
-                                if (agentDropdownExpanded) {
+                                if (isAgentDropdownExpanded) {
                                     val gapPx = with(LocalDensity.current) { Spacing.extraSmall.roundToPx() }
                                     AppComponents.anchoredPopup(
                                         positionProvider = remember(gapPx) { AboveAnchorPopupPositionProvider(gapPx) },
-                                        onDismissRequest = { agentDropdownExpanded = false },
+                                        onDismissRequest = { isAgentDropdownExpanded = false },
                                     ) {
                                         Column(modifier = Modifier.width(IntrinsicSize.Max)) {
                                             viewModel.allAgents.forEach { agent ->
@@ -1018,10 +1022,10 @@ internal fun agenticRunArea(
                                                         }
                                                     },
                                                     onClick = {
-                                                        if (agentPickerEnabled) {
+                                                        if (isAgentPickerEnabled) {
                                                             viewModel.selectAgent(agent.id)
                                                         }
-                                                        agentDropdownExpanded = false
+                                                        isAgentDropdownExpanded = false
                                                     },
                                                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                                                 )
@@ -1035,7 +1039,7 @@ internal fun agenticRunArea(
                             // ── Voice input (🎤) — hidden entirely when disabled in Settings > Voice ──
                             // Placed right beside Send. Live captions (when supported —
                             // see StreamingSpeechToTextService) are written directly into the input field.
-                            if (voiceInputEnabled) {
+                            if (isVoiceInputEnabled) {
                                 voiceRecordingControls(
                                     controller = voiceRecordingController,
                                     enabled = !viewModel.isRunning,
@@ -1054,7 +1058,7 @@ internal fun agenticRunArea(
                                     }
                                 },
                                 enabled = viewModel.isRunning ||
-                                    (viewModel.selectedAgentReady && inputText.text.isNotBlank()),
+                                    (viewModel.isSelectedAgentReady && inputText.text.isNotBlank()),
                                 colors = AppColors.primaryIconButtonColors(),
                                 modifier = Modifier
                                     .size(36.dp)
@@ -1080,7 +1084,7 @@ internal fun agenticRunArea(
     // ── Voice model-required dialog ──────────────────────────────────────────
     // See ChatInputField.kt's matching dialog for the full rationale — shown instead of
     // starting a recording when the configured STT provider needs a one-time model download.
-    if (voiceRecordingController.modelDownloadPromptRequested) {
+    if (voiceRecordingController.isModelDownloadPromptRequested) {
         voiceModelRequiredDialog(onDismiss = voiceRecordingController::dismissModelDownloadPrompt)
     }
 }
@@ -1124,8 +1128,8 @@ private fun agentInputControlsBar(
         } else {
             oneLineWidth.coerceAtLeast(constraints.minWidth)
         }
-        val oneLine = oneLineWidth <= width
-        val height = if (oneLine) {
+        val canFitOneLine = oneLineWidth <= width
+        val height = if (canFitOneLine) {
             maxOf(leadingPlaceable.height, trailingPlaceable.height)
         } else {
             leadingPlaceable.height + gap + trailingPlaceable.height
@@ -1134,7 +1138,7 @@ private fun agentInputControlsBar(
 
         layout(width, constrainedHeight) {
             val trailingX = width - trailingPlaceable.width
-            if (oneLine) {
+            if (canFitOneLine) {
                 leadingPlaceable.placeRelative(0, (constrainedHeight - leadingPlaceable.height) / 2)
                 trailingPlaceable.placeRelative(trailingX, (constrainedHeight - trailingPlaceable.height) / 2)
             } else {
@@ -1153,7 +1157,7 @@ internal fun skillsContextPill(
     onNavigateToSkillsSettings: () -> Unit,
     maxVisibleSkills: Int = 4,
 ) {
-    var skillsListExpanded by remember { mutableStateOf(false) }
+    var isSkillsListExpanded by remember { mutableStateOf(false) }
 
     if (skills.isNotEmpty() || agentSkillCount > 0) {
         var pillHeightPx by remember { mutableStateOf(0) }
@@ -1162,7 +1166,7 @@ internal fun skillsContextPill(
                 color = AppColors.surfaceColor(AppColors.Elevation.RAISED),
                 shape = MaterialTheme.shapes.small,
                 modifier = Modifier
-                    .clickableRounded(shape = MaterialTheme.shapes.small, onClick = { skillsListExpanded = true })
+                    .clickableRounded(shape = MaterialTheme.shapes.small, onClick = { isSkillsListExpanded = true })
                     .pointerHoverIcon(PointerIcon.Hand)
                     .onGloballyPositioned { coordinates -> pillHeightPx = coordinates.size.height },
             ) {
@@ -1222,13 +1226,13 @@ internal fun skillsContextPill(
                 }
             }
 
-            if (skillsListExpanded) {
+            if (isSkillsListExpanded) {
                 freezeTerminalWhileShown()
                 val skillsListState = rememberLazyListState()
                 Popup(
                     alignment = Alignment.TopStart,
                     offset = IntOffset(0, pillHeightPx + with(LocalDensity.current) { 4.dp.roundToPx() }),
-                    onDismissRequest = { skillsListExpanded = false },
+                    onDismissRequest = { isSkillsListExpanded = false },
                     properties = PopupProperties(focusable = true),
                 ) {
                     appPopupTheme {
@@ -1264,7 +1268,7 @@ internal fun skillsContextPill(
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clickable(onClick = { skillsListExpanded = false })
+                                                    .clickable(onClick = { isSkillsListExpanded = false })
                                                     .pointerHoverIcon(PointerIcon.Hand)
                                                     .padding(horizontal = Spacing.medium, vertical = Spacing.small),
                                                 verticalAlignment = Alignment.Top,
@@ -1310,7 +1314,7 @@ internal fun skillsContextPill(
                                         .fillMaxWidth()
                                         .clickable(
                                             onClick = {
-                                                skillsListExpanded = false
+                                                isSkillsListExpanded = false
                                                 onNavigateToSkillsSettings()
                                             },
                                         )
@@ -1424,14 +1428,14 @@ private fun androidx.compose.foundation.layout.ColumnScope.agentSlashPickerConte
                         key = { _, entry -> "${entry.source.name}-${entry.name}" },
                     ) { index, entry ->
                         val source = entry.source
-                        val selected = index == selectedIndex
-                        val enabled = entry.invocable
-                        val contentColor = if (enabled) {
+                        val isSelected = index == selectedIndex
+                        val isEnabled = entry.isInvocable
+                        val contentColor = if (isEnabled) {
                             MaterialTheme.colorScheme.onSurface
                         } else {
                             AppColors.disabledContentColor()
                         }
-                        val supportingColor = if (enabled) {
+                        val supportingColor = if (isEnabled) {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         } else {
                             AppColors.disabledContentColor()
@@ -1440,17 +1444,17 @@ private fun androidx.compose.foundation.layout.ColumnScope.agentSlashPickerConte
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(
-                                    if (selected) {
+                                    if (isSelected) {
                                         AppColors.surfaceColor(AppColors.Elevation.SELECTED)
                                     } else {
                                         Color.Transparent
                                     },
                                 )
                                 .clickable(
-                                    enabled = enabled,
+                                    enabled = isEnabled,
                                     onClick = { onSelect(index, entry) },
                                 )
-                                .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+                                .pointerHoverIcon(if (isEnabled) PointerIcon.Hand else PointerIcon.Default)
                                 .padding(horizontal = Spacing.medium, vertical = Spacing.small),
                             verticalAlignment = Alignment.Top,
                             horizontalArrangement = Arrangement.spacedBy(Spacing.small),
@@ -1591,14 +1595,18 @@ private fun AgentSlashSource.labelKey(): String = when (this) {
  * prompt for information the agent can already see and load on demand itself.
  */
 internal fun buildAgenticSystemPrompt(skills: List<SkillDefinition>, agentHasNativeSkillDiscovery: Boolean): String = buildString {
-    if (agentHasNativeSkillDiscovery) {
-        appendLine("You are an autonomous assistant. Use any of your available skills that match the user's goal.")
-        return@buildString
+    when {
+        agentHasNativeSkillDiscovery ->
+            appendLine("You are an autonomous assistant. Use any of your available skills that match the user's goal.")
+
+        skills.isEmpty() ->
+            appendLine("You are an autonomous assistant. Accomplish the user's goal using your best judgment.")
+
+        else -> appendSkillCatalog(skills)
     }
-    if (skills.isEmpty()) {
-        appendLine("You are an autonomous assistant. Accomplish the user's goal using your best judgment.")
-        return@buildString
-    }
+}
+
+private fun StringBuilder.appendSkillCatalog(skills: List<SkillDefinition>) {
     appendLine("You are an autonomous assistant with access to the following specialized skill sets.")
     appendLine("Review the user's goal and autonomously select and apply the most relevant skill(s) to accomplish it.")
     appendLine("You may combine multiple skills when the goal spans several areas.")

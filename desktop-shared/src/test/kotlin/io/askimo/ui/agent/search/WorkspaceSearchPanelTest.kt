@@ -39,7 +39,7 @@ class WorkspaceSearchPanelTest {
         val searcher = WorkspaceSearchControllerTest.FakeSearcher { _, _ ->
             emit(WorkspaceSearchEvent.FileMatches(root.resolve("src/A.kt"), listOf(match(line = 2), match(line = 5))))
             emit(WorkspaceSearchEvent.FileMatches(root.resolve("B.kt"), listOf(match(line = 1))))
-            emit(WorkspaceSearchEvent.Completed(filesScanned = 2, matchCount = 3, truncated = false))
+            emit(WorkspaceSearchEvent.Completed(filesScanned = 2, matchCount = 3, isTruncated = false))
         }
         val opened = mutableListOf<Pair<String, Int>>()
 
@@ -73,7 +73,7 @@ class WorkspaceSearchPanelTest {
         Files.writeString(file, "val needle = 1\n")
         val searcher = WorkspaceSearchControllerTest.FakeSearcher { _, _ ->
             emit(WorkspaceSearchEvent.FileMatches(file, listOf(match(line = 1))))
-            emit(WorkspaceSearchEvent.Completed(filesScanned = 1, matchCount = 1, truncated = false))
+            emit(WorkspaceSearchEvent.Completed(filesScanned = 1, matchCount = 1, isTruncated = false))
         }
         lateinit var controller: WorkspaceSearchController
 
@@ -108,7 +108,7 @@ class WorkspaceSearchPanelTest {
         val searcher = WorkspaceSearchControllerTest.FakeSearcher { _, _ ->
             emit(WorkspaceSearchEvent.Started(SearchBackend.JVM_FALLBACK, "ripgrep at /app/resources/rg is not executable"))
             emit(WorkspaceSearchEvent.FileMatches(root.resolve("A.kt"), listOf(match(line = 1))))
-            emit(WorkspaceSearchEvent.Completed(filesScanned = 1, matchCount = 1, truncated = false))
+            emit(WorkspaceSearchEvent.Completed(filesScanned = 1, matchCount = 1, isTruncated = false))
         }
 
         runComposeUiTest {

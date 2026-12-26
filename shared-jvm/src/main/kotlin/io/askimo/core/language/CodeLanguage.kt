@@ -50,7 +50,7 @@ enum class CodeLanguage(
         comments = CommentSyntax.C_STYLE,
         highlighting = Highlighting.Keywords(HighlightKeywords.JAVA),
         folding = setOf(FoldStyle.BRACKETS),
-        navigation = NavigationSpec(ReservedWords.JAVA, allowsDollarInIdentifiers = true),
+        navigation = NavigationSpec(ReservedWords.JAVA, areDollarInIdentifiersAllowed = true),
     ),
     JAVASCRIPT(
         id = "javascript",
@@ -60,7 +60,7 @@ enum class CodeLanguage(
         comments = CommentSyntax.C_STYLE,
         highlighting = Highlighting.Keywords(HighlightKeywords.JAVASCRIPT),
         folding = setOf(FoldStyle.BRACKETS),
-        navigation = NavigationSpec(ReservedWords.JAVASCRIPT, allowsDollarInIdentifiers = true),
+        navigation = NavigationSpec(ReservedWords.JAVASCRIPT, areDollarInIdentifiersAllowed = true),
     ),
     TYPESCRIPT(
         id = "typescript",
@@ -69,7 +69,7 @@ enum class CodeLanguage(
         comments = CommentSyntax.C_STYLE,
         highlighting = Highlighting.Keywords(HighlightKeywords.JAVASCRIPT),
         folding = setOf(FoldStyle.BRACKETS),
-        navigation = NavigationSpec(ReservedWords.TYPESCRIPT, allowsDollarInIdentifiers = true),
+        navigation = NavigationSpec(ReservedWords.TYPESCRIPT, areDollarInIdentifiersAllowed = true),
     ),
     PYTHON(
         id = "python",
@@ -241,7 +241,7 @@ enum class CodeLanguage(
         }
 
         /** The language of [path] from its file name or extension, or null when it isn't recognized. */
-        fun fromPath(path: Path): CodeLanguage? = path.fileName?.toString()?.let(::fromFileName)
+        fun fromPath(path: Path): CodeLanguage? = path.fileName?.let { fromFileName(it.toString()) }
 
         /** The language of [fileName] (no directories), matched case-insensitively. */
         fun fromFileName(fileName: String): CodeLanguage? {
@@ -256,12 +256,15 @@ enum class CodeLanguage(
          * info such as `go title=main.go`, where only the first word names the language.
          */
         fun resolve(hint: String?): CodeLanguage? {
-            val token = hint?.trim()?.lowercase()
-                ?.substringBefore(' ')
-                ?.substringBefore('\t')
-                ?.substringBefore(',')
-                ?.substringBefore('{')
-                ?.takeIf { it.isNotEmpty() }
+            val token = hint?.run {
+                trim()
+                    .lowercase()
+                    .substringBefore(' ')
+                    .substringBefore('\t')
+                    .substringBefore(',')
+                    .substringBefore('{')
+                    .takeIf { it.isNotEmpty() }
+            }
                 ?: return null
             return byName[token] ?: fromFileName(token)
         }

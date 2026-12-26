@@ -61,7 +61,7 @@ internal object DeclarationPatterns {
     )
 
     // C family: `Type name`, `Type *name`, `Type<T> name`, `[Attr] public Type name`, `void Type::name`.
-    private val TYPED_TOKEN = """(?:[@\w][\w:<>\[\]?,.]*|<[^<>]*>|\[[^\]]*\])"""
+    private const val TYPED_TOKEN = """(?:[@\w][\w:<>\[\]?,.]*|<[^<>]*>|\[[^\]]*\])"""
     private val TYPED_SEGMENT = Regex("""^\s*(?:$TYPED_TOKEN(?:\s+|\s*[*&^]+\s*))+$""")
     private val TYPED_AFTER = Regex("""^\s*(?:\(|=(?!=)|;|,|\)|\[|:(?!:)|\{|$)""")
     private val QUALIFIER = Regex("""(?:[\w<>]+::)+$""")
@@ -78,12 +78,13 @@ internal object DeclarationPatterns {
         "synchronized", "native", "transient", "strictfp", "async", "friend", "mutable", "out", "ref", "params",
     )
 
-    private val TYPED = Rule { _, before, after ->
-        if (!TYPED_AFTER.containsMatchIn(after)) return@Rule false
+    private val TYPED = Rule { _, before, after -> TYPED_AFTER.containsMatchIn(after) && endsWithTypeSegment(before) }
+
+    private fun endsWithTypeSegment(before: String): Boolean {
         val segment = QUALIFIER.replace(before.substring(before.indexOfLast { it in "(,;{}" } + 1), "")
-        if (!TYPED_SEGMENT.matches(segment)) return@Rule false
+        if (!TYPED_SEGMENT.matches(segment)) return false
         val words = WORD.findAll(segment).map { it.value }.toList()
-        words.isNotEmpty() &&
+        return words.isNotEmpty() &&
             words.none { it in NON_TYPE_WORDS } &&
             words.last() !in TYPE_KEYWORDS_NEEDING_NAME &&
             !words.all { it in MODIFIERS }

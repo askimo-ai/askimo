@@ -31,16 +31,16 @@ import java.nio.file.Path
  * - `model` — agent-agnostic; the caller decides which model to use.
  * - `tools` — the active agent and MCP configuration controls tool availability.
  *
- * @param relativePath  Relative path from `skillsDir()`, e.g. `"coding/review/code-reviewer.md"`.
- *                      The path segments form the category tree shown in the UI.
- * @param name          Human-readable display name (from frontmatter `name:`, or derived from file name).
- * @param description   Short description shown in the skills panel (optional).
- * @param visibility    Controls sync behaviour — [SkillVisibility.PRIVATE] skills never leave the device.
- * @param content       Raw markdown body used verbatim as the system prompt.
- * @param absolutePath  Absolute [Path] to the source file on disk.
- * @param systemPrompt  Human-authored body from `skill.md` only (no supplemental merging).
- *                      Use this for display; [content] is the full merged prompt sent to agents.
- * @param supplementalFileNames Names of supplemental files (relative to skill folder) merged into [content].
+ * @property relativePath  Relative path from `skillsDir()`, e.g. `"coding/review/code-reviewer.md"`.
+ *                         The path segments form the category tree shown in the UI.
+ * @property name          Human-readable display name (from frontmatter `name:`, or derived from file name).
+ * @property description   Short description shown in the skills panel (optional).
+ * @property visibility    Controls sync behaviour — [SkillVisibility.PRIVATE] skills never leave the device.
+ * @property content       Raw markdown body used verbatim as the system prompt.
+ * @property absolutePath  Absolute [Path] to the source file on disk.
+ * @property systemPrompt  Human-authored body from `skill.md` only (no supplemental merging).
+ *                         Use this for display; [content] is the full merged prompt sent to agents.
+ * @property supplementalFileNames Names of supplemental files (relative to skill folder) merged into [content].
  */
 data class SkillDefinition(
     val relativePath: String,

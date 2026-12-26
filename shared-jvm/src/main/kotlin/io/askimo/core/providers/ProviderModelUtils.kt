@@ -36,14 +36,13 @@ object ProviderModelUtils {
     fun fetchModels(
         apiKey: String,
         url: String,
-        providerName: ModelProvider,
         httpVersion: HttpClient.Version = HttpClient.Version.HTTP_2,
     ): List<String> {
         val (_, body) = httpGet(url, headers = mapOf("Authorization" to "Bearer $apiKey"), httpVersion = httpVersion)
         val jsonElement = appJson.parseToJsonElement(body)
         val data = jsonElement.jsonObject["data"]?.jsonArray.orEmpty()
         return data
-            .mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }
+            .mapNotNull { it.jsonObject["id"]?.run { jsonPrimitive.contentOrNull } }
             .distinct()
             .sorted()
     }

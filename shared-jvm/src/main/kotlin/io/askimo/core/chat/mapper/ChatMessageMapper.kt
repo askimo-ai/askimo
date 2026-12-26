@@ -61,11 +61,9 @@ object ChatMessageMapper {
      * Convert a FileAttachmentDTO to domain object.
      * Note: messageId and sessionId are managed separately via the repository layer
      * (not stored in the FileAttachment domain object in the new reference-counted model).
-     *
-     * @param sessionId The session ID (not stored in domain, used by caller for context)
      */
-    fun FileAttachmentDTO.toDomain(sessionId: String): FileAttachment = FileAttachment(
-        id = this.id.takeIf { it.isNotEmpty() } ?: "", // Will be auto-generated
+    fun FileAttachmentDTO.toDomain(): FileAttachment = FileAttachment(
+        id = this.id.takeIf { it.isNotEmpty() }.orEmpty(), // Will be auto-generated
         fileName = this.fileName,
         mimeType = this.mimeType,
         size = this.size,
@@ -76,8 +74,6 @@ object ChatMessageMapper {
 
     /**
      * Convert a list of FileAttachmentDTOs to domain objects.
-     *
-     * @param sessionId The session ID to associate with the attachments
      */
-    fun List<FileAttachmentDTO>.toDomain(sessionId: String): List<FileAttachment> = this.map { it.toDomain(sessionId) }
+    fun List<FileAttachmentDTO>.toDomain(): List<FileAttachment> = this.map { it.toDomain() }
 }

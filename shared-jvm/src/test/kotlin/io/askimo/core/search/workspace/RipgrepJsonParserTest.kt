@@ -67,7 +67,7 @@ class RipgrepJsonParserTest {
         val parser = parser()
         parser.feed("""{"data":{"stats":{"searches":42,"searches_with_match":0}},"type":"summary"}""")
 
-        assertTrue(parser.summarySeen)
+        assertTrue(parser.hasSeenSummary)
         assertEquals(42, parser.filesScanned)
     }
 
@@ -107,21 +107,21 @@ class RipgrepJsonParserTest {
         val events = parser.feed(begin("min.js"), match("min.js", 1, "a a a a a", 0 to 1, 2 to 3, 4 to 5, 6 to 7, 8 to 9), end("min.js"))
 
         assertEquals(2, events.single().matches.size)
-        assertTrue(parser.truncated)
-        assertFalse(parser.capReached)
+        assertTrue(parser.isTruncated)
+        assertFalse(parser.isCapReached)
     }
 
     @Test
     fun `the total cap stops the search`() {
         val parser = parser(total = 3)
         val first = parser.feed(begin("a.txt"), match("a.txt", 1, "x x", 0 to 1, 2 to 3), end("a.txt"))
-        assertFalse(parser.capReached)
+        assertFalse(parser.isCapReached)
         val second = parser.feed(begin("b.txt"), match("b.txt", 1, "x x", 0 to 1, 2 to 3), end("b.txt"))
 
         assertEquals(2, first.single().matches.size)
         assertEquals(1, second.single().matches.size)
-        assertTrue(parser.capReached)
-        assertTrue(parser.truncated)
+        assertTrue(parser.isCapReached)
+        assertTrue(parser.isTruncated)
         assertEquals(3, parser.matchCount)
     }
 
@@ -140,6 +140,6 @@ class RipgrepJsonParserTest {
     fun `blank lines are not output`() {
         val parser = parser()
         assertNull(parser.accept(""))
-        assertFalse(parser.sawOutput)
+        assertFalse(parser.hasSeenOutput)
     }
 }

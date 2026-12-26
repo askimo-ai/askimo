@@ -9,13 +9,13 @@ import kotlinx.serialization.Serializable
 /**
  * A workspace file, a line range, or an inline Git patch attached to one agent turn.
  *
- * @param relativePath Path relative to the workspace root, always `/`-separated.
- * @param sizeBytes    File size when it was attached — display only.
- * @param startLine    First selected line (1-based), or null for the whole file.
- * @param endLine      Last selected line (1-based, inclusive), or null for the whole file.
- * @param selectedText Selected text, already clipped to the prompt limits.
- * @param isTruncated  Whether inline content was clipped.
- * @param patchContent Unified diff content for a generated patch attachment.
+ * @property relativePath Path relative to the workspace root, always `/`-separated.
+ * @property sizeBytes    File size when it was attached — display only.
+ * @property startLine    First selected line (1-based), or null for the whole file.
+ * @property endLine      Last selected line (1-based, inclusive), or null for the whole file.
+ * @property selectedText Selected text, already clipped to the prompt limits.
+ * @property isTruncated  Whether inline content was clipped.
+ * @property patchContent Unified diff content for a generated patch attachment.
  */
 @Serializable
 data class AgentAttachment(

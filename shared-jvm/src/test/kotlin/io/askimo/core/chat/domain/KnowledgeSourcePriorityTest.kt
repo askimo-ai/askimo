@@ -15,7 +15,7 @@ class KnowledgeSourcePriorityTest {
     fun `sources saved before priority existed decode as normal`() {
         val saved = KnowledgeSourceSerializer.serialize(
             listOf(
-                LocalFoldersKnowledgeSourceConfig("/repo/src", watchForChanges = false),
+                LocalFoldersKnowledgeSourceConfig("/repo/src", shouldWatchForChanges = false),
                 LocalFilesKnowledgeSourceConfig("/repo/spec.pdf"),
                 UrlKnowledgeSourceConfig("https://example.com/docs"),
             ),
@@ -27,7 +27,7 @@ class KnowledgeSourcePriorityTest {
 
         assertEquals(3, sources.size)
         assertTrue(sources.all { it.priority == KnowledgeSourcePriority.NORMAL })
-        assertEquals(false, (sources[0] as LocalFoldersKnowledgeSourceConfig).watchForChanges)
+        assertEquals(false, (sources[0] as LocalFoldersKnowledgeSourceConfig).shouldWatchForChanges)
     }
 
     @Test
@@ -67,7 +67,7 @@ class KnowledgeSourcePriorityTest {
 
     @Test
     fun `withPriority keeps the source type and its other fields`() {
-        val folder = LocalFoldersKnowledgeSourceConfig("/repo/src", watchForChanges = false, config = mapOf("excludePatterns" to "build"))
+        val folder = LocalFoldersKnowledgeSourceConfig("/repo/src", shouldWatchForChanges = false, config = mapOf("excludePatterns" to "build"))
 
         val updated = folder.withPriority(KnowledgeSourcePriority.ALWAYS_PRIORITIZE)
 

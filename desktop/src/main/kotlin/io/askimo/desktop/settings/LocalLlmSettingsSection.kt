@@ -71,6 +71,7 @@ import io.askimo.core.providers.llama.ModelRamFit
 import io.askimo.core.providers.openaicompatible.OpenAiCompatibleSettings
 import io.askimo.core.providers.openaicompatible.OpenAiCompatibleTemplate
 import io.askimo.core.util.AskimoHome
+import io.askimo.core.util.suspendRunCatching
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
@@ -165,7 +166,7 @@ private fun localLlmBinaryCard() {
     val platform: LlamaServerPlatform? = remember { LlamaServerCatalog.detectCurrentPlatform() }
 
     val binaryDownloadState by LlamaDownloadManager.binaryDownload.collectAsState()
-    val downloading = binaryDownloadState != null && binaryDownloadState?.error == null
+    val isDownloading = binaryDownloadState != null && binaryDownloadState?.error == null
     var isDownloaded by remember {
         mutableStateOf(platform != null && LlamaServerDownloader.isDownloaded(platform))
     }
@@ -187,10 +188,10 @@ private fun localLlmBinaryCard() {
     // app-scoped rather than tied to this Composable's lifecycle (see LlamaDownloadManager).
     LaunchedEffect(binaryDownloadState, platform) {
         if (platform != null && binaryDownloadState == null) {
-            val nowDownloaded = LlamaServerDownloader.isDownloaded(platform)
-            if (nowDownloaded != isDownloaded) {
-                isDownloaded = nowDownloaded
-                installedVersion = if (nowDownloaded) LlamaServerDownloader.installedVersion(platform) else null
+            val isNowDownloaded = LlamaServerDownloader.isDownloaded(platform)
+            if (isNowDownloaded != isDownloaded) {
+                isDownloaded = isNowDownloaded
+                installedVersion = if (isNowDownloaded) LlamaServerDownloader.installedVersion(platform) else null
             }
         }
     }
@@ -212,10 +213,10 @@ private fun localLlmBinaryCard() {
                         labelKey = "",
                         approxSizeBytes = 0,
                         downloadUrl = "",
-                        isEmbedding = AppConfig.localLlm.lastSelectedModelIsEmbedding,
+                        isEmbedding = AppConfig.localLlm.isLastSelectedModelEmbedding,
                     )
                 if (LlamaModelDownloader.isDownloaded(entry)) {
-                    runCatching { LlamaServerProcessManager.loadModel(entry) }
+                    suspendRunCatching { LlamaServerProcessManager.loadModel(entry) }
                 }
             }
         }
@@ -245,8 +246,8 @@ private fun localLlmBinaryCard() {
 
                 if (platform != null) {
                     Switch(
-                        checked = isDownloaded || downloading,
-                        enabled = !downloading,
+                        checked = isDownloaded || isDownloading,
+                        enabled = !isDownloading,
                         onCheckedChange = { checked ->
                             if (checked) {
                                 LlamaDownloadManager.startBinaryDownload(platform)
@@ -273,214 +274,213 @@ private fun localLlmBinaryCard() {
                     style = AppTextStyles.caption,
                     color = AppColors.warningColor(),
                 )
-                return@Column
-            }
+            } else {
+                HorizontalDivider()
 
-            HorizontalDivider()
-
-            if (isDownloaded) {
-                val proxyStatus by LlamaServerProcessManager.proxyStatus.collectAsState()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column {
-                        Text(
-                            text = if (proxyStatus.running) {
-                                LocalizationManager.getString(
-                                    "settings.local_llm.server.running",
-                                    proxyStatus.port?.toString() ?: "-",
-                                )
-                            } else {
-                                stringResource("settings.local_llm.server.stopped")
-                            },
-                            style = AppTextStyles.caption,
-                            color = if (proxyStatus.running) {
-                                AppColors.statusIconColor(AppColors.StatusTone.SUCCESS)
-                            } else {
-                                AppTextStyles.secondaryContent
-                            },
-                        )
-                        installedVersion?.let { version ->
+                if (isDownloaded) {
+                    val proxyStatus by LlamaServerProcessManager.proxyStatus.collectAsState()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column {
                             Text(
-                                text = LocalizationManager.getString("settings.local_llm.binary.version", version),
+                                text = if (proxyStatus.isRunning) {
+                                    LocalizationManager.getString(
+                                        "settings.local_llm.server.running",
+                                        proxyStatus.port?.toString() ?: "-",
+                                    )
+                                } else {
+                                    stringResource("settings.local_llm.server.stopped")
+                                },
                                 style = AppTextStyles.caption,
-                                color = AppTextStyles.secondaryContent,
+                                color = if (proxyStatus.isRunning) {
+                                    AppColors.statusIconColor(AppColors.StatusTone.SUCCESS)
+                                } else {
+                                    AppTextStyles.secondaryContent
+                                },
+                            )
+                            installedVersion?.let { version ->
+                                Text(
+                                    text = LocalizationManager.getString("settings.local_llm.binary.version", version),
+                                    style = AppTextStyles.caption,
+                                    color = AppTextStyles.secondaryContent,
+                                )
+                            }
+                        }
+                        // Explicit delete, separate from the Switch above — lets users force a clean
+                        // reinstall without the Switch's combined "disable AND delete" semantics.
+                        OutlinedButton(
+                            enabled = !isDownloading,
+                            onClick = {
+                                scope.launch {
+                                    LlamaServerProcessManager.stopProxy()
+                                    LlamaServerDownloader.delete(platform)
+                                    isDownloaded = false
+                                    installedVersion = null
+                                }
+                            },
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = stringResource("settings.local_llm.delete"),
+                                modifier = Modifier.padding(start = Spacing.extraSmall),
                             )
                         }
                     }
-                    // Explicit delete, separate from the Switch above — lets users force a clean
-                    // reinstall without the Switch's combined "disable AND delete" semantics.
-                    OutlinedButton(
-                        enabled = !downloading,
-                        onClick = {
-                            scope.launch {
-                                LlamaServerProcessManager.stopProxy()
-                                LlamaServerDownloader.delete(platform)
-                                isDownloaded = false
-                                installedVersion = null
-                            }
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(
-                            text = stringResource("settings.local_llm.delete"),
-                            modifier = Modifier.padding(start = Spacing.extraSmall),
-                        )
-                    }
                 }
-            }
 
-            if (isDownloaded) {
-                localLlmCtxSizeField()
-                HorizontalDivider()
-                AppComponents.settingsIntField(
-                    label = stringResource("settings.local_llm.batch_size.label"),
-                    hint = stringResource("settings.local_llm.batch_size.hint"),
-                    value = AppConfig.localLlm.batchSize,
-                    minValue = 1,
-                    labelStyle = AppTextStyles.fieldLabel,
-                    hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
-                    onValueChange = { newValue -> AppConfig.updateField("localLlm.batchSize", newValue) },
-                )
-                AppComponents.settingsIntField(
-                    label = stringResource("settings.local_llm.ubatch_size.label"),
-                    hint = stringResource("settings.local_llm.ubatch_size.hint"),
-                    value = AppConfig.localLlm.ubatchSize,
-                    minValue = 1,
-                    labelStyle = AppTextStyles.fieldLabel,
-                    hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
-                    onValueChange = { newValue -> AppConfig.updateField("localLlm.ubatchSize", newValue) },
-                )
-                localLlmCacheTypeField(
-                    label = stringResource("settings.local_llm.cache_type_k.label"),
-                    hint = stringResource("settings.local_llm.cache_type_k.hint"),
-                    value = AppConfig.localLlm.cacheTypeK,
-                    configField = "localLlm.cacheTypeK",
-                )
-                localLlmCacheTypeField(
-                    label = stringResource("settings.local_llm.cache_type_v.label"),
-                    hint = stringResource("settings.local_llm.cache_type_v.hint"),
-                    value = AppConfig.localLlm.cacheTypeV,
-                    configField = "localLlm.cacheTypeV",
-                )
-                AppComponents.settingsIntField(
-                    label = stringResource("settings.local_llm.n_gpu_layers.label"),
-                    hint = stringResource("settings.local_llm.n_gpu_layers.hint"),
-                    value = AppConfig.localLlm.nGpuLayers,
-                    minValue = 0,
-                    labelStyle = AppTextStyles.fieldLabel,
-                    hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
-                    onValueChange = { newValue -> AppConfig.updateField("localLlm.nGpuLayers", newValue) },
-                )
-                HorizontalDivider()
-                Text(text = stringResource("settings.local_llm.advanced.title"), style = AppTextStyles.fieldLabel)
-                AppComponents.settingsBooleanField(
-                    label = stringResource("settings.local_llm.flash_attn.label"),
-                    hint = stringResource("settings.local_llm.flash_attn.hint"),
-                    value = AppConfig.localLlm.flashAttn,
-                    labelStyle = AppTextStyles.fieldLabel,
-                    hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
-                    onValueChange = { checked -> AppConfig.updateField("localLlm.flashAttn", checked) },
-                )
-                AppComponents.settingsBooleanField(
-                    label = stringResource("settings.local_llm.no_mmap.label"),
-                    hint = stringResource("settings.local_llm.no_mmap.hint"),
-                    value = AppConfig.localLlm.noMmap,
-                    labelStyle = AppTextStyles.fieldLabel,
-                    hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
-                    onValueChange = { checked -> AppConfig.updateField("localLlm.noMmap", checked) },
-                )
-                AppComponents.settingsBooleanField(
-                    label = stringResource("settings.local_llm.mlock.label"),
-                    hint = stringResource("settings.local_llm.mlock.hint"),
-                    value = AppConfig.localLlm.mlock,
-                    labelStyle = AppTextStyles.fieldLabel,
-                    hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
-                    onValueChange = { checked -> AppConfig.updateField("localLlm.mlock", checked) },
-                )
-                AppComponents.settingsIntField(
-                    label = stringResource("settings.local_llm.num_parallel.label"),
-                    hint = stringResource("settings.local_llm.num_parallel.hint"),
-                    value = AppConfig.localLlm.numParallel,
-                    minValue = 1,
-                    labelStyle = AppTextStyles.fieldLabel,
-                    hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
-                    onValueChange = { newValue -> AppConfig.updateField("localLlm.numParallel", newValue) },
-                )
-                AppComponents.settingsBooleanField(
-                    label = stringResource("settings.local_llm.cont_batching.label"),
-                    hint = stringResource("settings.local_llm.cont_batching.hint"),
-                    value = AppConfig.localLlm.contBatching,
-                    labelStyle = AppTextStyles.fieldLabel,
-                    hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
-                    onValueChange = { checked -> AppConfig.updateField("localLlm.contBatching", checked) },
-                )
-                AppComponents.settingsBooleanField(
-                    label = stringResource("settings.local_llm.no_warmup.label"),
-                    hint = stringResource("settings.local_llm.no_warmup.hint"),
-                    value = AppConfig.localLlm.noWarmup,
-                    labelStyle = AppTextStyles.fieldLabel,
-                    hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
-                    onValueChange = { checked -> AppConfig.updateField("localLlm.noWarmup", checked) },
-                )
-                AppComponents.settingsDropdownField(
-                    label = stringResource("settings.local_llm.numa_mode.label"),
-                    hint = stringResource("settings.local_llm.numa_mode.hint"),
-                    value = AppConfig.localLlm.numaMode,
-                    options = NUMA_MODES,
-                    displayName = { it.ifBlank { stringResource("settings.local_llm.numa_mode.disabled") } },
-                    onValueChange = { newValue -> AppConfig.updateField("localLlm.numaMode", newValue) },
-                )
-                AppComponents.settingsIntField(
-                    label = stringResource("settings.local_llm.n_predict.label"),
-                    hint = stringResource("settings.local_llm.n_predict.hint"),
-                    value = AppConfig.localLlm.nPredict,
-                    minValue = -1,
-                    labelStyle = AppTextStyles.fieldLabel,
-                    hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
-                    onValueChange = { newValue -> AppConfig.updateField("localLlm.nPredict", newValue) },
-                )
-                AppComponents.settingsDoubleField(
-                    label = stringResource("settings.local_llm.rope_freq_base.label"),
-                    hint = stringResource("settings.local_llm.rope_freq_base.hint"),
-                    value = AppConfig.localLlm.ropeFreqBase,
-                    labelStyle = AppTextStyles.fieldLabel,
-                    hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
-                    onValueChange = { newValue -> AppConfig.updateField("localLlm.ropeFreqBase", newValue) },
-                )
-                AppComponents.settingsDoubleField(
-                    label = stringResource("settings.local_llm.rope_freq_scale.label"),
-                    hint = stringResource("settings.local_llm.rope_freq_scale.hint"),
-                    value = AppConfig.localLlm.ropeFreqScale,
-                    labelStyle = AppTextStyles.fieldLabel,
-                    hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
-                    onValueChange = { newValue -> AppConfig.updateField("localLlm.ropeFreqScale", newValue) },
-                )
-            }
+                if (isDownloaded) {
+                    localLlmCtxSizeField()
+                    HorizontalDivider()
+                    AppComponents.settingsIntField(
+                        label = stringResource("settings.local_llm.batch_size.label"),
+                        hint = stringResource("settings.local_llm.batch_size.hint"),
+                        value = AppConfig.localLlm.batchSize,
+                        minValue = 1,
+                        labelStyle = AppTextStyles.fieldLabel,
+                        hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
+                        onValueChange = { newValue -> AppConfig.updateField("localLlm.batchSize", newValue) },
+                    )
+                    AppComponents.settingsIntField(
+                        label = stringResource("settings.local_llm.ubatch_size.label"),
+                        hint = stringResource("settings.local_llm.ubatch_size.hint"),
+                        value = AppConfig.localLlm.ubatchSize,
+                        minValue = 1,
+                        labelStyle = AppTextStyles.fieldLabel,
+                        hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
+                        onValueChange = { newValue -> AppConfig.updateField("localLlm.ubatchSize", newValue) },
+                    )
+                    localLlmCacheTypeField(
+                        label = stringResource("settings.local_llm.cache_type_k.label"),
+                        hint = stringResource("settings.local_llm.cache_type_k.hint"),
+                        value = AppConfig.localLlm.cacheTypeK,
+                        configField = "localLlm.cacheTypeK",
+                    )
+                    localLlmCacheTypeField(
+                        label = stringResource("settings.local_llm.cache_type_v.label"),
+                        hint = stringResource("settings.local_llm.cache_type_v.hint"),
+                        value = AppConfig.localLlm.cacheTypeV,
+                        configField = "localLlm.cacheTypeV",
+                    )
+                    AppComponents.settingsIntField(
+                        label = stringResource("settings.local_llm.n_gpu_layers.label"),
+                        hint = stringResource("settings.local_llm.n_gpu_layers.hint"),
+                        value = AppConfig.localLlm.nGpuLayers,
+                        minValue = 0,
+                        labelStyle = AppTextStyles.fieldLabel,
+                        hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
+                        onValueChange = { newValue -> AppConfig.updateField("localLlm.nGpuLayers", newValue) },
+                    )
+                    HorizontalDivider()
+                    Text(text = stringResource("settings.local_llm.advanced.title"), style = AppTextStyles.fieldLabel)
+                    AppComponents.settingsBooleanField(
+                        label = stringResource("settings.local_llm.flash_attn.label"),
+                        hint = stringResource("settings.local_llm.flash_attn.hint"),
+                        value = AppConfig.localLlm.isFlashAttnEnabled,
+                        labelStyle = AppTextStyles.fieldLabel,
+                        hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
+                        onValueChange = { checked -> AppConfig.updateField("localLlm.flashAttn", checked) },
+                    )
+                    AppComponents.settingsBooleanField(
+                        label = stringResource("settings.local_llm.no_mmap.label"),
+                        hint = stringResource("settings.local_llm.no_mmap.hint"),
+                        value = AppConfig.localLlm.isMmapDisabled,
+                        labelStyle = AppTextStyles.fieldLabel,
+                        hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
+                        onValueChange = { checked -> AppConfig.updateField("localLlm.noMmap", checked) },
+                    )
+                    AppComponents.settingsBooleanField(
+                        label = stringResource("settings.local_llm.mlock.label"),
+                        hint = stringResource("settings.local_llm.mlock.hint"),
+                        value = AppConfig.localLlm.isMlockEnabled,
+                        labelStyle = AppTextStyles.fieldLabel,
+                        hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
+                        onValueChange = { checked -> AppConfig.updateField("localLlm.mlock", checked) },
+                    )
+                    AppComponents.settingsIntField(
+                        label = stringResource("settings.local_llm.num_parallel.label"),
+                        hint = stringResource("settings.local_llm.num_parallel.hint"),
+                        value = AppConfig.localLlm.numParallel,
+                        minValue = 1,
+                        labelStyle = AppTextStyles.fieldLabel,
+                        hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
+                        onValueChange = { newValue -> AppConfig.updateField("localLlm.numParallel", newValue) },
+                    )
+                    AppComponents.settingsBooleanField(
+                        label = stringResource("settings.local_llm.cont_batching.label"),
+                        hint = stringResource("settings.local_llm.cont_batching.hint"),
+                        value = AppConfig.localLlm.isContBatchingEnabled,
+                        labelStyle = AppTextStyles.fieldLabel,
+                        hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
+                        onValueChange = { checked -> AppConfig.updateField("localLlm.contBatching", checked) },
+                    )
+                    AppComponents.settingsBooleanField(
+                        label = stringResource("settings.local_llm.no_warmup.label"),
+                        hint = stringResource("settings.local_llm.no_warmup.hint"),
+                        value = AppConfig.localLlm.isWarmupDisabled,
+                        labelStyle = AppTextStyles.fieldLabel,
+                        hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
+                        onValueChange = { checked -> AppConfig.updateField("localLlm.noWarmup", checked) },
+                    )
+                    AppComponents.settingsDropdownField(
+                        label = stringResource("settings.local_llm.numa_mode.label"),
+                        hint = stringResource("settings.local_llm.numa_mode.hint"),
+                        value = AppConfig.localLlm.numaMode,
+                        options = NUMA_MODES,
+                        displayName = { it.ifBlank { stringResource("settings.local_llm.numa_mode.disabled") } },
+                        onValueChange = { newValue -> AppConfig.updateField("localLlm.numaMode", newValue) },
+                    )
+                    AppComponents.settingsIntField(
+                        label = stringResource("settings.local_llm.n_predict.label"),
+                        hint = stringResource("settings.local_llm.n_predict.hint"),
+                        value = AppConfig.localLlm.nPredict,
+                        minValue = -1,
+                        labelStyle = AppTextStyles.fieldLabel,
+                        hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
+                        onValueChange = { newValue -> AppConfig.updateField("localLlm.nPredict", newValue) },
+                    )
+                    AppComponents.settingsDoubleField(
+                        label = stringResource("settings.local_llm.rope_freq_base.label"),
+                        hint = stringResource("settings.local_llm.rope_freq_base.hint"),
+                        value = AppConfig.localLlm.ropeFreqBase,
+                        labelStyle = AppTextStyles.fieldLabel,
+                        hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
+                        onValueChange = { newValue -> AppConfig.updateField("localLlm.ropeFreqBase", newValue) },
+                    )
+                    AppComponents.settingsDoubleField(
+                        label = stringResource("settings.local_llm.rope_freq_scale.label"),
+                        hint = stringResource("settings.local_llm.rope_freq_scale.hint"),
+                        value = AppConfig.localLlm.ropeFreqScale,
+                        labelStyle = AppTextStyles.fieldLabel,
+                        hintStyle = AppTextStyles.caption.copy(color = AppTextStyles.secondaryContent),
+                        onValueChange = { newValue -> AppConfig.updateField("localLlm.ropeFreqScale", newValue) },
+                    )
+                }
 
-            if (downloading) {
-                downloadProgress(
-                    binaryDownloadState?.downloadedBytes ?: 0L,
-                    binaryDownloadState?.totalBytes ?: -1L,
-                    onCancel = { LlamaDownloadManager.cancelBinaryDownload() },
-                )
-            } else if (!isDownloaded) {
-                Text(
-                    text = stringResource("settings.local_llm.binary.not_downloaded"),
-                    style = AppTextStyles.caption,
-                    color = AppTextStyles.secondaryContent,
-                )
-            }
+                if (isDownloading) {
+                    downloadProgress(
+                        binaryDownloadState?.downloadedBytes ?: 0L,
+                        binaryDownloadState?.totalBytes ?: -1L,
+                        onCancel = { LlamaDownloadManager.cancelBinaryDownload() },
+                    )
+                } else if (!isDownloaded) {
+                    Text(
+                        text = stringResource("settings.local_llm.binary.not_downloaded"),
+                        style = AppTextStyles.caption,
+                        color = AppTextStyles.secondaryContent,
+                    )
+                }
 
-            binaryDownloadState?.error?.let { error ->
-                Text(
-                    text = LocalizationManager.getString("settings.local_llm.download_failed", error),
-                    style = AppTextStyles.caption,
-                    color = AppColors.warningColor(),
-                )
+                binaryDownloadState?.error?.let { error ->
+                    Text(
+                        text = LocalizationManager.getString("settings.local_llm.download_failed", error),
+                        style = AppTextStyles.caption,
+                        color = AppColors.warningColor(),
+                    )
+                }
             }
         }
     }
@@ -552,7 +552,7 @@ private fun localLlmModelsCard() {
     // Face's pipeline_tag=="text-generation"/"conversational" repos, hiding non-chat GGUF repos
     // (e.g. embedding/vision/detection models) that otherwise look identical from the file
     // listing alone. Letting the user flip it on covers repos HF tagged wrong or didn't tag.
-    var showAllModels by remember { mutableStateOf(false) }
+    var isShowingAllModels by remember { mutableStateOf(false) }
     var isSearching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var searchResults by remember { mutableStateOf<List<LlamaModelEntry>>(emptyList()) }
@@ -572,11 +572,11 @@ private fun localLlmModelsCard() {
             try {
                 // Blank query = Hugging Face's most-downloaded GGUF repos overall (see
                 // popularModels) — also what's auto-loaded on first composition below.
-                val restrictToChatModels = !showAllModels
+                val shouldRestrictToChatModels = !isShowingAllModels
                 val results = if (query.isBlank()) {
-                    HuggingFaceGgufBrowser.popularModels(restrictToChatModels = restrictToChatModels)
+                    HuggingFaceGgufBrowser.popularModels(restrictToChatModels = shouldRestrictToChatModels)
                 } else {
-                    HuggingFaceGgufBrowser.search(query.trim(), restrictToChatModels = restrictToChatModels)
+                    HuggingFaceGgufBrowser.search(query.trim(), restrictToChatModels = shouldRestrictToChatModels)
                 }
                 searchResults = results
                 hasSearched = true
@@ -598,7 +598,7 @@ private fun localLlmModelsCard() {
     // (see LlamaModelCatalog), so otherwise only the curated embedding entries would show.
     // Re-keyed on showAllModels so flipping the toggle re-runs the current query/popular list
     // immediately, without needing a manual re-search.
-    LaunchedEffect(showAllModels) { runSearch() }
+    LaunchedEffect(isShowingAllModels) { runSearch() }
 
     // Rescans disk for every downloaded model (see listDownloadedEntries) — keeps a model
     // manageable even after it's no longer in the current search/popular results. Keyed by the
@@ -631,13 +631,16 @@ private fun localLlmModelsCard() {
     // ever fires once per composition — repeat model downloads shouldn't re-trigger it, and
     // skipped entirely if an instance already exists (see autoFinishLocalLlmProviderSetup).
     val proxyStatus by LlamaServerProcessManager.proxyStatus.collectAsState()
-    var autoFinishHandled by remember { mutableStateOf(false) }
-    var autoFinishSucceeded by remember { mutableStateOf(false) }
-    LaunchedEffect(proxyStatus.running, downloadedEntries) {
-        if (autoFinishHandled || !proxyStatus.running) return@LaunchedEffect
-        val chatEntry = downloadedEntries.firstOrNull { !it.isEmbedding } ?: return@LaunchedEffect
-        autoFinishHandled = true
-        autoFinishSucceeded = withContext(Dispatchers.IO) { autoFinishLocalLlmProviderSetup(chatEntry) }
+    var isAutoFinishHandled by remember { mutableStateOf(false) }
+    var hasAutoFinishSucceeded by remember { mutableStateOf(false) }
+    LaunchedEffect(proxyStatus.isRunning, downloadedEntries) {
+        if (!isAutoFinishHandled && proxyStatus.isRunning) {
+            val chatEntry = downloadedEntries.firstOrNull { !it.isEmbedding }
+            if (chatEntry != null) {
+                isAutoFinishHandled = true
+                hasAutoFinishSucceeded = withContext(Dispatchers.IO) { autoFinishLocalLlmProviderSetup(chatEntry) }
+            }
+        }
     }
 
     Card(
@@ -673,7 +676,7 @@ private fun localLlmModelsCard() {
                 }
             }
 
-            if (autoFinishSucceeded) {
+            if (hasAutoFinishSucceeded) {
                 Text(
                     text = stringResource("settings.local_llm.auto_finish.success"),
                     style = AppTextStyles.caption,
@@ -722,8 +725,8 @@ private fun localLlmModelsCard() {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Switch(
-                    checked = showAllModels,
-                    onCheckedChange = { showAllModels = it },
+                    checked = isShowingAllModels,
+                    onCheckedChange = { isShowingAllModels = it },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                 )
                 Text(
@@ -731,7 +734,7 @@ private fun localLlmModelsCard() {
                     style = AppTextStyles.caption,
                     color = AppTextStyles.secondaryContent,
                     modifier = Modifier
-                        .clickable { showAllModels = !showAllModels }
+                        .clickable { isShowingAllModels = !isShowingAllModels }
                         .pointerHoverIcon(PointerIcon.Hand),
                 )
             }
@@ -766,8 +769,8 @@ private fun localLlmModelsCard() {
  * e.g. `1_234_567 -> "1.2M"`, `8_400 -> "8.4K"`. Values under 1000 are shown as-is.
  */
 private fun formatMetricCount(count: Long): String = when {
-    count >= 1_000_000 -> "${(count / 100_000 / 10.0).let { "%.1f".format(it) }}M"
-    count >= 1_000 -> "${(count / 100 / 10.0).let { "%.1f".format(it) }}K"
+    count >= 1_000_000 -> "%.1fM".format(LocalizationManager.getCurrentLocale(), count / 100_000 / 10.0)
+    count >= 1_000 -> "%.1fK".format(LocalizationManager.getCurrentLocale(), count / 100 / 10.0)
     else -> count.toString()
 }
 
@@ -790,11 +793,11 @@ private fun formatMetricCount(count: Long): String = when {
 internal fun autoFinishLocalLlmProviderSetup(chatEntry: LlamaModelEntry): Boolean {
     val providerInstanceService = GlobalContext.get().get<ProviderInstanceService>()
 
-    val alreadyExists = providerInstanceService.all.any { instance ->
+    val isDuplicate = providerInstanceService.all.any { instance ->
         instance.providerType == ModelProvider.OPENAI_COMPATIBLE &&
             (instance.settings as? OpenAiCompatibleSettings)?.templateName == OpenAiCompatibleTemplate.ASKIMO_LOCAL_LLM.name
     }
-    if (alreadyExists) return false
+    if (isDuplicate) return false
 
     val template = OpenAiCompatibleTemplate.ASKIMO_LOCAL_LLM
     val settings = OpenAiCompatibleSettings(
@@ -845,7 +848,7 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
     val scope = rememberCoroutineScope()
     val downloadsByFileName by LlamaDownloadManager.modelDownloads.collectAsState()
     val downloadState = downloadsByFileName[entry.fileName]
-    val downloading = downloadState != null && downloadState.error == null
+    val isDownloading = downloadState != null && downloadState.error == null
     var isDownloaded by remember(entry.fileName) { mutableStateOf(LlamaModelDownloader.isDownloaded(entry)) }
     var isDeleting by remember(entry.fileName) { mutableStateOf(false) }
     var deleteError by remember(entry.fileName) { mutableStateOf<String?>(null) }
@@ -854,8 +857,8 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
     // since downloads run app-scoped rather than tied to this row's lifecycle.
     LaunchedEffect(downloadState, entry.fileName) {
         if (downloadState == null) {
-            val nowDownloaded = LlamaModelDownloader.isDownloaded(entry)
-            if (nowDownloaded != isDownloaded) isDownloaded = nowDownloaded
+            val isNowDownloaded = LlamaModelDownloader.isDownloaded(entry)
+            if (isNowDownloaded != isDownloaded) isDownloaded = isNowDownloaded
         }
     }
 
@@ -924,9 +927,9 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
                 // (e.g. "text-generation") is shown instead when Hugging Face reported one.
                 val caption = buildString {
                     if (entry.approxSizeBytes > 0) append("${entry.approxSizeBytes / (1024 * 1024)} MB")
-                    entry.pipelineTag?.let {
+                    entry.pipelineTag?.let { tag ->
                         if (isNotEmpty()) append("  ·  ")
-                        append(it)
+                        append(tag)
                     }
                 }
                 if (caption.isNotEmpty()) {
@@ -943,13 +946,13 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
                 // catalog entries.
                 val hfMeta = buildString {
                     entry.downloads?.let { append("⬇ ${formatMetricCount(it)}") }
-                    entry.likes?.let {
+                    entry.likes?.let { likes ->
                         if (isNotEmpty()) append("  ·  ")
-                        append("♥ ${formatMetricCount(it)}")
+                        append("♥ ${formatMetricCount(likes)}")
                     }
-                    entry.lastModified?.let {
+                    entry.lastModified?.let { timestamp ->
                         if (isNotEmpty()) append("  ·  ")
-                        append(LocalizationManager.getString("settings.local_llm.models.updated_on", formatHfTimestamp(it)))
+                        append(LocalizationManager.getString("settings.local_llm.models.updated_on", formatHfTimestamp(timestamp)))
                     }
                 }
                 if (hfMeta.isNotEmpty()) {
@@ -964,7 +967,7 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
             }
 
             when {
-                downloading -> {}
+                isDownloading -> {}
 
                 // Which model is actually used is picked in Settings > AI Provider's picker;
                 // loading into memory is automatic/lazy on first request (see
@@ -979,6 +982,8 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
                                 LlamaServerProcessManager.deleteModel(entry)
                                 isDownloaded = false
                                 onModelDeleted()
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 deleteError = e.message ?: "Failed to delete model."
                             } finally {
@@ -1004,7 +1009,7 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
             }
         }
 
-        if (downloading) {
+        if (isDownloading) {
             downloadProgress(
                 downloadState.downloadedBytes,
                 downloadState.totalBytes,
@@ -1030,7 +1035,7 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
 
 @Composable
 internal fun downloadProgress(downloadedBytes: Long, totalBytes: Long, onCancel: (() -> Unit)? = null) {
-    val progress = if (totalBytes > 0) (downloadedBytes.toFloat() / totalBytes.toFloat()) else 0f
+    val progress = if (totalBytes > 0) downloadedBytes.toFloat() / totalBytes.toFloat() else 0f
     LinearProgressIndicator(
         progress = { progress },
         modifier = Modifier.fillMaxWidth(),

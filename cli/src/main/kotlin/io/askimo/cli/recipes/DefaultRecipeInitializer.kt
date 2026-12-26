@@ -30,8 +30,7 @@ object DefaultRecipeInitializer {
             if (!recipePath.exists()) {
                 val resourceContent = javaClass.classLoader
                     .getResourceAsStream("templates/$templateName")
-                    ?.readBytes()
-                    ?.toString(Charsets.UTF_8)
+                    ?.run { readBytes().toString(Charsets.UTF_8) }
 
                 if (resourceContent != null) {
                     recipePath.writeText(resourceContent)

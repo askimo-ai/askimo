@@ -92,9 +92,6 @@ import java.awt.Desktop
 import java.io.File
 import javax.swing.JFileChooser
 
-/** A saved workspace and whether its folder still exists. */
-internal data class WorkspaceEntry(val workspace: Workspace, val isDirectory: Boolean)
-
 private const val MAX_RECENT_WORKSPACES = 5
 
 /** Shows a folder chooser starting at [currentPath]; returns the chosen folder or null when cancelled. */
@@ -118,15 +115,15 @@ internal fun agentWorkspaceSwitcher(
     val addWorkspaceDialogTitle = stringResource("agents.view.workspace.switcher.add")
     var workspaces by remember { mutableStateOf<List<WorkspaceEntry>>(emptyList()) }
     var refreshKey by remember { mutableStateOf(0) }
-    var showWorkspaceMenu by remember { mutableStateOf(false) }
-    var showGallery by remember { mutableStateOf(false) }
+    var isWorkspaceMenuVisible by remember { mutableStateOf(false) }
+    var isGalleryVisible by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Workspace?>(null) }
     var renameText by remember { mutableStateOf("") }
     var removeTarget by remember { mutableStateOf<Workspace?>(null) }
     var searchText by remember { mutableStateOf("") }
-    var showPinnedOnly by remember { mutableStateOf(false) }
-    var sortByName by remember { mutableStateOf(false) }
-    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var isShowingPinnedOnly by remember { mutableStateOf(false) }
+    var isSortedByName by remember { mutableStateOf(false) }
+    var isSortMenuExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(refreshKey, currentWorkspace.id) {
         workspaces = withContext(Dispatchers.IO) {
@@ -138,21 +135,21 @@ internal fun agentWorkspaceSwitcher(
 
     fun selectWorkspace(workspace: Workspace) {
         if (workspace.id != currentWorkspace.id) onSelectWorkspace(File(workspace.path))
-        showWorkspaceMenu = false
-        showGallery = false
+        isWorkspaceMenuVisible = false
+        isGalleryVisible = false
     }
 
     fun openGallery() {
-        showWorkspaceMenu = false
+        isWorkspaceMenuVisible = false
         searchText = ""
-        showPinnedOnly = false
-        showGallery = true
+        isShowingPinnedOnly = false
+        isGalleryVisible = true
     }
 
     fun addWorkspace() {
         chooseWorkspaceDirectory(currentWorkspace.path, addWorkspaceDialogTitle)?.let { directory ->
             onSelectWorkspace(directory)
-            showGallery = false
+            isGalleryVisible = false
             refreshKey++
         }
     }
@@ -164,8 +161,8 @@ internal fun agentWorkspaceSwitcher(
             .take(MAX_RECENT_WORKSPACES)
     }
     BoxWithConstraints(modifier = modifier) {
-        val compact = maxWidth < 580.dp
-        val currentWorkspaceWidth = minOf(maxWidth * if (compact) 0.58f else 0.38f, 300.dp)
+        val isCompact = maxWidth < 580.dp
+        val currentWorkspaceWidth = minOf(maxWidth * if (isCompact) 0.58f else 0.38f, 300.dp)
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -177,19 +174,19 @@ internal fun agentWorkspaceSwitcher(
                     workspace = currentWorkspace,
                     isRunning = AgentRunManager.isWorkspaceRunning(currentWorkspace.id),
                     isDirectory = File(currentWorkspace.path).isDirectory,
-                    expanded = showWorkspaceMenu,
-                    onClick = { showWorkspaceMenu = true },
+                    expanded = isWorkspaceMenuVisible,
+                    onClick = { isWorkspaceMenuVisible = true },
                     modifier = Modifier.width(currentWorkspaceWidth),
                 )
                 workspaceMenu(
-                    expanded = showWorkspaceMenu,
+                    expanded = isWorkspaceMenuVisible,
                     recentWorkspaces = recentWorkspaces,
                     totalCount = workspaces.size,
                     width = currentWorkspaceWidth,
-                    onDismiss = { showWorkspaceMenu = false },
+                    onDismiss = { isWorkspaceMenuVisible = false },
                     onSelect = ::selectWorkspace,
                     onRemove = { workspace ->
-                        showWorkspaceMenu = false
+                        isWorkspaceMenuVisible = false
                         removeTarget = workspace
                     },
                     onShowAll = ::openGallery,
@@ -200,14 +197,14 @@ internal fun agentWorkspaceSwitcher(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
             ) {
-                themedTooltip(text = if (compact) addWorkspaceDialogTitle else "") {
+                themedTooltip(text = if (isCompact) addWorkspaceDialogTitle else "") {
                     primaryButton(onClick = ::addWorkspace) {
                         Icon(
                             Icons.Default.Add,
                             contentDescription = addWorkspaceDialogTitle,
                             modifier = Modifier.size(18.dp),
                         )
-                        if (!compact) {
+                        if (!isCompact) {
                             Spacer(Modifier.width(Spacing.extraSmall))
                             Text(
                                 addWorkspaceDialogTitle,
@@ -222,19 +219,19 @@ internal fun agentWorkspaceSwitcher(
         }
     }
 
-    if (showGallery) {
-        val filteredWorkspaces = remember(workspaces, searchText, showPinnedOnly, sortByName) {
+    if (isGalleryVisible) {
+        val filteredWorkspaces = remember(workspaces, searchText, isShowingPinnedOnly, isSortedByName) {
             val filtered = workspaces.filter { entry ->
-                (!showPinnedOnly || entry.workspace.pinned) &&
+                (!isShowingPinnedOnly || entry.workspace.isPinned) &&
                     (
                         searchText.isBlank() ||
                             entry.workspace.name.contains(searchText, ignoreCase = true) ||
                             entry.workspace.path.contains(searchText, ignoreCase = true)
                         )
             }
-            if (sortByName) {
+            if (isSortedByName) {
                 filtered.sortedWith(
-                    compareByDescending<WorkspaceEntry> { it.workspace.pinned }
+                    compareByDescending<WorkspaceEntry> { it.workspace.isPinned }
                         .thenBy { it.workspace.name.lowercase() },
                 )
             } else {
@@ -242,7 +239,7 @@ internal fun agentWorkspaceSwitcher(
             }
         }
         AppComponents.scaffoldDialogLazyColumn(
-            onDismissRequest = { showGallery = false },
+            onDismissRequest = { isGalleryVisible = false },
             modifier = Modifier.allWorkspacesDialogSize(),
             width = ALL_WORKSPACES_DIALOG_MAX_WIDTH,
             properties = DialogProperties(),
@@ -286,17 +283,17 @@ internal fun agentWorkspaceSwitcher(
                     )
                     AppComponents.filterChip(
                         label = stringResource("agents.view.workspace.switcher.filter.all"),
-                        selected = !showPinnedOnly,
-                        onClick = { showPinnedOnly = false },
+                        selected = !isShowingPinnedOnly,
+                        onClick = { isShowingPinnedOnly = false },
                     )
                     AppComponents.filterChip(
                         label = stringResource("agents.view.workspace.switcher.section.pinned"),
-                        selected = showPinnedOnly,
-                        onClick = { showPinnedOnly = true },
+                        selected = isShowingPinnedOnly,
+                        onClick = { isShowingPinnedOnly = true },
                     )
                     Box {
                         TextButton(
-                            onClick = { sortMenuExpanded = true },
+                            onClick = { isSortMenuExpanded = true },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                             contentPadding = PaddingValues(horizontal = Spacing.small, vertical = Spacing.extraSmall),
                         ) {
@@ -306,7 +303,7 @@ internal fun agentWorkspaceSwitcher(
                                 stringResource(
                                     "agents.view.workspace.switcher.sort",
                                     stringResource(
-                                        if (sortByName) {
+                                        if (isSortedByName) {
                                             "agents.view.workspace.switcher.sort.name"
                                         } else {
                                             "agents.view.workspace.switcher.sort.recent"
@@ -316,21 +313,21 @@ internal fun agentWorkspaceSwitcher(
                             )
                         }
                         dropdownMenu(
-                            expanded = sortMenuExpanded,
-                            onDismissRequest = { sortMenuExpanded = false },
+                            expanded = isSortMenuExpanded,
+                            onDismissRequest = { isSortMenuExpanded = false },
                         ) {
                             DropdownMenuItem(
                                 text = { Text(stringResource("agents.view.workspace.switcher.sort.recent")) },
                                 onClick = {
-                                    sortByName = false
-                                    sortMenuExpanded = false
+                                    isSortedByName = false
+                                    isSortMenuExpanded = false
                                 },
                             )
                             DropdownMenuItem(
                                 text = { Text(stringResource("agents.view.workspace.switcher.sort.name")) },
                                 onClick = {
-                                    sortByName = true
-                                    sortMenuExpanded = false
+                                    isSortedByName = true
+                                    isSortMenuExpanded = false
                                 },
                             )
                         }
@@ -359,7 +356,7 @@ internal fun agentWorkspaceSwitcher(
                     onPin = { workspace ->
                         scope.launch {
                             withContext(Dispatchers.IO) {
-                                workspaceRepository.setPinned(workspace.id, !workspace.pinned)
+                                workspaceRepository.setPinned(workspace.id, !workspace.isPinned)
                             }
                             refreshKey++
                         }
@@ -438,6 +435,9 @@ internal fun agentWorkspaceSwitcher(
     }
 }
 
+/** A saved workspace and whether its folder still exists. */
+internal data class WorkspaceEntry(val workspace: Workspace, val isDirectory: Boolean)
+
 @Composable
 private fun currentWorkspaceHeader(
     workspace: Workspace,
@@ -487,7 +487,7 @@ private fun currentWorkspaceHeader(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (workspace.pinned) {
+                if (workspace.isPinned) {
                     Icon(
                         Icons.Default.PushPin,
                         contentDescription = stringResource("agents.view.workspace.switcher.pin"),
@@ -515,6 +515,14 @@ internal fun workspaceMenuRemoveTag(workspace: Workspace) = "agent.workspace.men
  * button, disabled while that workspace's agent is running.
  * [onRemove] should ask for confirmation before removing.
  *
+ * @param expanded whether the menu is shown.
+ * @param recentWorkspaces recent workspaces to list, excluding the current one.
+ * @param totalCount number of workspaces shown in the "All workspaces" item.
+ * @param width width of the menu.
+ * @param onDismiss called when the menu is dismissed.
+ * @param onSelect called with the workspace chosen from the recent list.
+ * @param onRemove called with the workspace whose remove button was clicked.
+ * @param onShowAll called when "All workspaces" is chosen.
  * @param isWorkspaceRunning whether an agent run is in progress in the workspace with the given id.
  */
 @Composable
@@ -592,7 +600,7 @@ internal fun workspaceMenu(
                                         isRunning = isRunning,
                                         onRemove = { onRemove(entry.workspace) },
                                     )
-                                } else if (entry.workspace.pinned) {
+                                } else if (entry.workspace.isPinned) {
                                     Icon(
                                         Icons.Default.PushPin,
                                         contentDescription = null,
@@ -667,6 +675,14 @@ internal fun workspaceListRowTag(workspace: Workspace) = "agent.workspace.list.r
  * and a ⋮ menu to pin, rename, reveal or remove it. The current workspace is highlighted. Neither it nor
  * a workspace whose agent is running can be removed.
  *
+ * @param entries workspaces to list.
+ * @param currentWorkspaceId id of the current workspace, which is highlighted and cannot be removed.
+ * @param onSelect called with the clicked workspace.
+ * @param onPin called with the workspace to pin or unpin.
+ * @param onRename called with the workspace to rename.
+ * @param onReveal called with the workspace to reveal in the file manager.
+ * @param onRemove called with the workspace to remove.
+ * @param modifier modifier applied to the list.
  * @param isWorkspaceRunning whether an agent run is in progress in the workspace with the given id.
  */
 @Composable
@@ -788,7 +804,7 @@ private fun workspaceListRow(
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        if (entry.workspace.pinned) {
+        if (entry.workspace.isPinned) {
             Icon(
                 Icons.Default.PushPin,
                 contentDescription = null,
@@ -858,10 +874,10 @@ private fun workspaceOverflowMenu(
     onRemove: () -> Unit,
     removeDisabledReason: String,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var isExpanded by remember { mutableStateOf(false) }
     Box {
         IconButton(
-            onClick = { expanded = true },
+            onClick = { isExpanded = true },
             modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
         ) {
             Icon(
@@ -870,12 +886,12 @@ private fun workspaceOverflowMenu(
                 modifier = Modifier.size(16.dp),
             )
         }
-        dropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        dropdownMenu(expanded = isExpanded, onDismissRequest = { isExpanded = false }) {
             DropdownMenuItem(
                 text = {
                     Text(
                         stringResource(
-                            if (workspace.pinned) {
+                            if (workspace.isPinned) {
                                 "agents.view.workspace.switcher.unpin"
                             } else {
                                 "agents.view.workspace.switcher.pin"
@@ -885,12 +901,12 @@ private fun workspaceOverflowMenu(
                 },
                 leadingIcon = {
                     Icon(
-                        if (workspace.pinned) Icons.Outlined.PushPin else Icons.Default.PushPin,
+                        if (workspace.isPinned) Icons.Outlined.PushPin else Icons.Default.PushPin,
                         contentDescription = null,
                     )
                 },
                 onClick = {
-                    expanded = false
+                    isExpanded = false
                     onPin()
                 },
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -899,7 +915,7 @@ private fun workspaceOverflowMenu(
                 text = { Text(stringResource("action.rename")) },
                 leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null) },
                 onClick = {
-                    expanded = false
+                    isExpanded = false
                     onRename()
                 },
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -908,7 +924,7 @@ private fun workspaceOverflowMenu(
                 text = { Text(stringResource("action.open")) },
                 leadingIcon = { Icon(Icons.Default.OpenInNew, null) },
                 onClick = {
-                    expanded = false
+                    isExpanded = false
                     onReveal()
                 },
                 enabled = File(workspace.path).isDirectory,
@@ -919,7 +935,7 @@ private fun workspaceOverflowMenu(
                     text = { Text(stringResource("action.remove")) },
                     leadingIcon = { Icon(Icons.Default.Delete, null, tint = AppColors.destructiveIconColor()) },
                     onClick = {
-                        expanded = false
+                        isExpanded = false
                         onRemove()
                     },
                     enabled = canRemove,

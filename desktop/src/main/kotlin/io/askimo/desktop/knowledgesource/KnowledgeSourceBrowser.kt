@@ -21,11 +21,11 @@ class KnowledgeSourceBrowser(
      */
     suspend fun browseForFolder(): KnowledgeSourceItem.Folder? {
         val folderPath = FileDialogUtils.pickFolderPath(title = browseFolderTitle)
-        return folderPath?.let {
+        return folderPath?.let { path ->
             KnowledgeSourceItem.Folder(
                 id = UUID.randomUUID().toString(),
-                path = it,
-                isValid = validateFolder(it),
+                path = path,
+                isValid = validateFolder(path),
             )
         }
     }
@@ -51,7 +51,7 @@ class KnowledgeSourceBrowser(
         typeInfo: KnowledgeSourceItem.TypeInfo,
         onShowUrlDialog: () -> Unit,
     ): List<KnowledgeSourceItem> = when (typeInfo) {
-        KnowledgeSourceItem.TypeInfo.FOLDER -> browseForFolder()?.let { listOf(it) } ?: emptyList()
+        KnowledgeSourceItem.TypeInfo.FOLDER -> browseForFolder()?.let { listOf(it) }.orEmpty()
 
         KnowledgeSourceItem.TypeInfo.FILE -> browseForFiles()
 

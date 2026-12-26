@@ -31,7 +31,7 @@ class ProcessBuilderExt private constructor(command: List<String>, pathResolver:
     init {
         val resolvedCommand = resolveCommand(command)
         processBuilder = ProcessBuilder(resolvedCommand)
-        processBuilder.environment()["PATH"] = pathResolver(processBuilder.environment()["PATH"] ?: "")
+        processBuilder.environment()["PATH"] = pathResolver(processBuilder.environment()["PATH"].orEmpty())
     }
 
     /**
@@ -83,6 +83,17 @@ class ProcessBuilderExt private constructor(command: List<String>, pathResolver:
 
     companion object {
 
+        /** Max time to wait for a shell fallback command (`where`, `which`, PowerShell, etc.). */
+        private const val TIMEOUT_SECONDS = 5L
+
+        private const val ENRICHED_PATH_CACHE_TTL_MILLIS = 5 * 60 * 1000L
+
+        private val MAC_DEVELOPER_DIRS = listOf(
+            "/Library/Developer/CommandLineTools",
+            "/Applications/Xcode.app/Contents/Developer",
+            "/Applications/Xcode-beta.app/Contents/Developer",
+        )
+
         /**
          * Creates a builder whose child `PATH` comes from [cachedEnrichedPath] instead of asking
          * the login shell again. Use it for frequent, short-lived commands (for example `git status`
@@ -122,14 +133,6 @@ class ProcessBuilderExt private constructor(command: List<String>, pathResolver:
             }
             return enrichedPath(currentPath).also { enrichedPathCache = Triple(currentPath, it, now) }
         }
-
-        private const val ENRICHED_PATH_CACHE_TTL_MILLIS = 5 * 60 * 1000L
-
-        private val MAC_DEVELOPER_DIRS = listOf(
-            "/Library/Developer/CommandLineTools",
-            "/Applications/Xcode.app/Contents/Developer",
-            "/Applications/Xcode-beta.app/Contents/Developer",
-        )
 
         /**
          * Resolves [executableName] to an absolute path on the current `PATH`.
@@ -283,8 +286,8 @@ class ProcessBuilderExt private constructor(command: List<String>, pathResolver:
             val outputFuture = CompletableFuture.supplyAsync {
                 process.inputStream.bufferedReader().use { it.readText().trim() }
             }
-            val finished = process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            if (!finished) {
+            val hasFinished = process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            if (!hasFinished) {
                 process.destroyForcibly()
                 return null
             }
@@ -308,9 +311,9 @@ class ProcessBuilderExt private constructor(command: List<String>, pathResolver:
             val nvmBase = File("$home/.nvm/versions/node")
             val nvmBins = if (nvmBase.isDirectory) {
                 nvmBase.listFiles()
-                    ?.sortedDescending() // newest version first
-                    ?.map { "${it.absolutePath}/bin" }
-                    ?: emptyList()
+                    .orEmpty()
+                    .sortedDescending() // newest version first
+                    .map { "${it.absolutePath}/bin" }
             } else {
                 emptyList()
             }
@@ -357,17 +360,18 @@ class ProcessBuilderExt private constructor(command: List<String>, pathResolver:
             val outputFuture = CompletableFuture.supplyAsync {
                 proc.inputStream.bufferedReader().use { it.readText().trim() }
             }
-            val ok = proc.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            if (!ok) {
+            val isOk = proc.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            if (!isOk) {
                 proc.destroyForcibly()
-                return@runCatching null
-            }
-            val path = try {
-                outputFuture.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            } catch (_: Exception) {
                 null
+            } else {
+                val path = try {
+                    outputFuture.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                } catch (_: Exception) {
+                    null
+                }
+                path.takeIf { !it.isNullOrBlank() }
             }
-            path.takeIf { !it.isNullOrBlank() }
         }.getOrNull()
 
         /**
@@ -415,14 +419,12 @@ class ProcessBuilderExt private constructor(command: List<String>, pathResolver:
         private fun resolveWindowsRegistryPath(): String? = windowsRegistryPathCache
 
         private fun windowsRegistryPathDirs(): List<String> = windowsRegistryPathCache
-            ?.split(';')
-            ?.map { it.trim() }
-            ?.filter { it.isNotBlank() }
-            ?: emptyList()
+            ?.run {
+                split(';')
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+            }.orEmpty()
 
         fun isWindows(): Boolean = System.getProperty("os.name", "").lowercase().contains("windows")
-
-        /** Max time to wait for a shell fallback command (`where`, `which`, PowerShell, etc.). */
-        private const val TIMEOUT_SECONDS = 5L
     }
 }

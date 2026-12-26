@@ -33,7 +33,7 @@ class AntigravityAgent : AcpExternalAgent() {
     override val name = "Antigravity CLI"
     override val installUrl = "https://antigravity.google"
 
-    override val supportsNativeSkillDiscovery = true
+    override val isNativeSkillDiscoverySupported = true
 
     override val supportedModes: Set<AgentMode> = AgentMode.entries.toSet()
 
@@ -79,7 +79,7 @@ class AntigravityAgent : AcpExternalAgent() {
      */
     override fun resolveAgentPath(): String? = ProcessBuilderExt.which("agy")
 
-    override val requiresApiKey = true
+    override val isApiKeyRequired = true
 
     override fun isConfigured(): Boolean {
         if (!super.isBinaryAvailable()) return false
@@ -136,7 +136,7 @@ class AntigravityAgent : AcpExternalAgent() {
             val file = settingsFile()
             val existing = if (file.exists() && file.isFile) {
                 val parsed = runCatching { JsonUtils.json.parseToJsonElement(file.readText().trim()) }.getOrNull()
-                (parsed as? JsonObject) ?: JsonObject(emptyMap())
+                parsed as? JsonObject ?: JsonObject(emptyMap())
             } else {
                 JsonObject(emptyMap())
             }
@@ -183,7 +183,7 @@ class AntigravityAgent : AcpExternalAgent() {
             AgentMode.AUTOPILOT to "default",
         ),
         // Conversation ids from the earlier print-mode integration may not load over ACP.
-        newSessionWhenLoadFails = true,
+        shouldCreateSessionWhenLoadFails = true,
     )
 
     override fun configureAcpProcess(builder: ProcessBuilder, workDir: File) {

@@ -75,15 +75,15 @@ fun editResourceCollectionDialog(
     onSave: suspend (collectionId: String, name: String, description: String?, knowledgeSources: List<KnowledgeSourceConfig>) -> Boolean,
 ) {
     var collectionName by remember { mutableStateOf(collection.name) }
-    var collectionDescription by remember { mutableStateOf(collection.description ?: "") }
+    var collectionDescription by remember { mutableStateOf(collection.description.orEmpty()) }
 
     // Parse existing knowledge sources into UI items
     val initialSources = remember {
         parseKnowledgeSourceConfigs(collection.knowledgeSources)
     }
     var knowledgeSources by remember { mutableStateOf(initialSources) }
-    var showAddSourceMenu by remember { mutableStateOf(false) }
-    var showUrlInputDialog by remember { mutableStateOf(false) }
+    var isAddSourceMenuVisible by remember { mutableStateOf(false) }
+    var isUrlInputDialogVisible by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     var nameError by remember { mutableStateOf<String?>(null) }
@@ -105,7 +105,7 @@ fun editResourceCollectionDialog(
     fun handleAddSource(typeInfo: KnowledgeSourceItem.TypeInfo) {
         scope.launch {
             val newSources = sourceBrowser.handleAddSource(typeInfo) {
-                showUrlInputDialog = true
+                isUrlInputDialogVisible = true
             }
             knowledgeSources = knowledgeSources + newSources
         }
@@ -124,14 +124,14 @@ fun editResourceCollectionDialog(
         scope.launch {
             // Await the save and only post the diff (which mutates the index) if it actually
             // persisted — otherwise the index would drift from the (unsaved) collection config.
-            val saved = onSave(
+            val wasSaved = onSave(
                 collection.id,
                 collectionName.trim(),
                 collectionDescription.trim().takeIf { it.isNotEmpty() },
                 knowledgeSourceConfigs,
             )
 
-            if (saved) {
+            if (wasSaved) {
                 applyKnowledgeSourceDiff(
                     containerId = collection.id,
                     containerType = IndexingContainerType.RESOURCE_COLLECTION,
@@ -156,8 +156,8 @@ fun editResourceCollectionDialog(
         stickyHeader = {
             OutlinedTextField(
                 value = collectionName,
-                onValueChange = {
-                    collectionName = it
+                onValueChange = { newName ->
+                    collectionName = newName
                     nameError = null
                 },
                 label = { Text(stringResource("resourcecollection.new.dialog.name.label")) },
@@ -202,7 +202,7 @@ fun editResourceCollectionDialog(
 
                 Box {
                     OutlinedButton(
-                        onClick = { showAddSourceMenu = true },
+                        onClick = { isAddSourceMenuVisible = true },
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -212,15 +212,15 @@ fun editResourceCollectionDialog(
                     }
 
                     AppComponents.dropdownMenu(
-                        expanded = showAddSourceMenu,
-                        onDismissRequest = { showAddSourceMenu = false },
+                        expanded = isAddSourceMenuVisible,
+                        onDismissRequest = { isAddSourceMenuVisible = false },
                     ) {
                         KnowledgeSourceItem.availableTypes.forEachIndexed { index, typeInfo ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        showAddSourceMenu = false
+                                        isAddSourceMenuVisible = false
                                         handleAddSource(typeInfo)
                                     }
                                     .pointerHoverIcon(PointerIcon.Hand)
@@ -266,9 +266,9 @@ fun editResourceCollectionDialog(
     )
 
     // Show URL input dialog when requested
-    if (showUrlInputDialog) {
+    if (isUrlInputDialogVisible) {
         urlInputDialog(
-            onDismiss = { showUrlInputDialog = false },
+            onDismiss = { isUrlInputDialogVisible = false },
             onUrlAdded = { url ->
                 knowledgeSources = knowledgeSources + KnowledgeSourceItem.Url(
                     id = UUID.randomUUID().toString(),

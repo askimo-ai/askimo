@@ -56,7 +56,7 @@ fun moveToProjectMenuItem(
     onSelectProject: (Project) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var showSubmenu by remember { mutableStateOf(false) }
+    var isSubmenuVisible by remember { mutableStateOf(false) }
     var itemWidth by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
     val fontScale = LocalFontScale.current
@@ -65,7 +65,7 @@ fun moveToProjectMenuItem(
         AppComponents.menuItem(
             text = { Text(stringResource("session.move.to.project")) },
             onClick = {
-                showSubmenu = !showSubmenu
+                isSubmenuVisible = !isSubmenuVisible
             },
             leadingIcon = {
                 Icon(
@@ -89,20 +89,20 @@ fun moveToProjectMenuItem(
         )
 
         // Submenu popup
-        if (showSubmenu) {
+        if (isSubmenuVisible) {
             Box(
                 modifier = Modifier.offset(x = itemWidth, y = -Spacing.small),
             ) {
                 AppComponents.dropdownMenu(
-                    expanded = showSubmenu,
-                    onDismissRequest = { showSubmenu = false },
+                    expanded = isSubmenuVisible,
+                    onDismissRequest = { isSubmenuVisible = false },
                 ) {
                     Column {
                         // "New Project" option
                         AppComponents.menuItem(
                             text = { Text(stringResource("session.move.to.project.new")) },
                             onClick = {
-                                showSubmenu = false
+                                isSubmenuVisible = false
                                 onDismiss()
                                 onNewProject()
                             },
@@ -128,7 +128,7 @@ fun moveToProjectMenuItem(
                             AppComponents.menuItem(
                                 text = { Text(project.name) },
                                 onClick = {
-                                    showSubmenu = false
+                                    isSubmenuVisible = false
                                     onDismiss()
                                     onSelectProject(project)
                                 },

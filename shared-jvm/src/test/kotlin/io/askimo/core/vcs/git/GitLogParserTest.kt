@@ -92,9 +92,9 @@ class GitLogParserTest {
         val stoppedByBytes = !byBytes.accept(text, text.size)
         val fits = TruncatingReader(maxBytes = text.size, maxLines = 10)
 
-        assertTrue(stoppedByLines && byLines.truncated)
+        assertTrue(stoppedByLines && byLines.isTruncated)
         assertEquals("line 1\nline 2\nline 3\n", String(byLines.bytes()))
-        assertTrue(stoppedByBytes && byBytes.truncated)
+        assertTrue(stoppedByBytes && byBytes.isTruncated)
         assertEquals("line 1\nline 2\n", String(byBytes.bytes()))
         assertTrue(fits.accept(text, text.size))
         assertEquals(String(text), String(fits.bytes()))

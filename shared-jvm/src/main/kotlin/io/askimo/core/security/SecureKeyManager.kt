@@ -29,7 +29,7 @@ object SecureKeyManager {
     }
 
     data class StorageResult(
-        val success: Boolean,
+        val isSuccess: Boolean,
         val method: StorageMethod,
         val warningMessage: String? = null,
     )
@@ -53,21 +53,19 @@ object SecureKeyManager {
 
         // Fallback to encryption
         val encryptedKey = EncryptionManager.encrypt(secretKey)
-        if (encryptedKey != null) {
-            if (storeEncryptedKey(keyIdentifier, encryptedKey)) {
-                log.warn("⚠️ System keychain not available. API key for $keyIdentifier stored with encryption (less secure than keychain)")
-                return StorageResult(
-                    success = true,
-                    method = ENCRYPTED,
-                    warningMessage = "API key stored with encryption - not as secure as system keychain",
-                )
-            }
+        if (encryptedKey != null && storeEncryptedKey(keyIdentifier, encryptedKey)) {
+            log.warn("⚠️ System keychain not available. API key for $keyIdentifier stored with encryption (less secure than keychain)")
+            return StorageResult(
+                isSuccess = true,
+                method = ENCRYPTED,
+                warningMessage = "API key stored with encryption - not as secure as system keychain",
+            )
         }
 
         // Both methods failed
         log.warn("❌ Both keychain and encryption failed. API key for $keyIdentifier will be stored as plain text")
         return StorageResult(
-            success = false,
+            isSuccess = false,
             method = INSECURE_FALLBACK,
             warningMessage = "API key will be stored as PLAIN TEXT - this is INSECURE",
         )
@@ -94,9 +92,9 @@ object SecureKeyManager {
      * @return true if removed from any secure storage method
      */
     fun removeSecretKey(keyIdentifier: String): Boolean {
-        val keychainRemoved = KeychainManager.removeSecretKey(keyIdentifier)
-        val encryptedRemoved = removeEncryptedKey(keyIdentifier)
-        return keychainRemoved || encryptedRemoved
+        val wasKeychainKeyRemoved = KeychainManager.removeSecretKey(keyIdentifier)
+        val wasEncryptedKeyRemoved = removeEncryptedKey(keyIdentifier)
+        return wasKeychainKeyRemoved || wasEncryptedKeyRemoved
     }
 
     /**
@@ -108,7 +106,7 @@ object SecureKeyManager {
         saveEncryptedStorage(properties)
         true
     } catch (e: Exception) {
-        log.error("Failed to store encrypted key for $keyIdentifier: ${e.message}", e)
+        log.error("Failed to store encrypted key for $keyIdentifier: ${e.message ?: e.javaClass.simpleName}", e)
         false
     }
 
@@ -120,7 +118,7 @@ object SecureKeyManager {
         val encryptedKey = properties.getProperty(provider) ?: return null
         EncryptionManager.decrypt(encryptedKey)
     } catch (e: Exception) {
-        log.error("Failed to retrieve encrypted key for $provider: ${e.message}", e)
+        log.error("Failed to retrieve encrypted key for $provider: ${e.message ?: e.javaClass.simpleName}", e)
         null
     }
 
@@ -129,13 +127,13 @@ object SecureKeyManager {
      */
     private fun removeEncryptedKey(keyIdentifier: String): Boolean = try {
         val properties = loadEncryptedStorage()
-        val removed = properties.remove(keyIdentifier) != null
-        if (removed) {
+        val wasRemoved = properties.remove(keyIdentifier) != null
+        if (wasRemoved) {
             saveEncryptedStorage(properties)
         }
-        removed
+        wasRemoved
     } catch (e: Exception) {
-        log.error("Failed to remove encrypted key for $keyIdentifier: ${e.message}", e)
+        log.error("Failed to remove encrypted key for $keyIdentifier: ${e.message ?: e.javaClass.simpleName}", e)
         false
     }
 
@@ -175,7 +173,7 @@ object SecureKeyManager {
             file.setReadable(true, true)
             file.setWritable(true, true)
         } catch (e: Exception) {
-            log.error("Failed to set restrictive permissions on encrypted storage file: ${e.message}", e)
+            log.error("Failed to set restrictive permissions on encrypted storage file: ${e.message ?: e.javaClass.simpleName}", e)
         }
     }
 

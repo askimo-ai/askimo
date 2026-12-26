@@ -112,14 +112,14 @@ class LineDiffTest {
         val byChars = LineDiff.computeUnified(baseline, current, "a.txt", maxPatchChars = 200)!!
         val byLines = LineDiff.computeUnified(baseline, current, "a.txt", maxPatchLines = 12)!!
 
-        assertFalse(full.truncated)
+        assertFalse(full.isTruncated)
         assertEquals(10, full.added)
         assertEquals(10, full.removed)
-        assertTrue(byChars.truncated)
+        assertTrue(byChars.isTruncated)
         assertTrue(byChars.patch.length <= 200)
         assertTrue(full.patch.startsWith(byChars.patch))
         assertTrue(byChars.patch.endsWith("\n"))
-        assertTrue(byLines.truncated)
+        assertTrue(byLines.isTruncated)
         assertEquals(12, byLines.patch.lines().size - 1)
         assertTrue(full.patch.startsWith(byLines.patch))
         assertEquals(full.changes, byChars.changes)

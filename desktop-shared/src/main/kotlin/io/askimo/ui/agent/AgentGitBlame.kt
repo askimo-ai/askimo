@@ -31,21 +31,18 @@ internal fun rememberGitBlame(
     val headOid = snapshot.repos.entries
         .filter { file.startsWith(it.key) }
         .maxByOrNull { it.key.nameCount }
-        ?.value
-        ?.headOid
+        ?.run { value.headOid }
     var blame by remember(vcs, file) { mutableStateOf<VcsBlame?>(null) }
 
     LaunchedEffect(vcs, file, contents, enabled, headOid) {
-        if (!enabled) {
-            blame = null
-            return@LaunchedEffect
-        }
         blame = null
-        delay(BLAME_DEBOUNCE_MILLIS)
-        val maxBytes = (AppConfig.editor.maxEditableFileSizeKb.toLong() * 1024L)
-            .coerceAtMost(Int.MAX_VALUE.toLong())
-            .toInt()
-        blame = vcs.blame(file, contents, maxBytes)
+        if (enabled) {
+            delay(BLAME_DEBOUNCE_MILLIS)
+            val maxBytes = (AppConfig.editor.maxEditableFileSizeKb.toLong() * 1024L)
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+                .toInt()
+            blame = vcs.blame(file, contents, maxBytes)
+        }
     }
 
     return blame

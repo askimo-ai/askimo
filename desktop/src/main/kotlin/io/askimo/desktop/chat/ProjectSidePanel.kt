@@ -89,7 +89,7 @@ import java.io.File
 /**
  * Tab types for the community project side panel.
  */
-enum class PanelTab(
+private enum class PanelTab(
     val icon: ImageVector,
     val labelKey: String,
 ) {
@@ -108,8 +108,8 @@ fun communityProjectSidePanel(
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by remember { mutableStateOf(PanelTab.RAG_SOURCES) }
-    var showAddMaterialDialog by remember { mutableStateOf(false) }
-    var showReIndexConfirmDialog by remember { mutableStateOf(false) }
+    var isAddMaterialDialogVisible by remember { mutableStateOf(false) }
+    var isReIndexConfirmDialogVisible by remember { mutableStateOf(false) }
     var panelWidth by remember { mutableStateOf(ApplicationPreferences.getProjectSidePanelWidth().dp) }
 
     val targetWidth = if (isExpanded) panelWidth else 56.dp
@@ -147,7 +147,7 @@ fun communityProjectSidePanel(
 
             if (isExpanded) {
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    var showContextMenu by remember { mutableStateOf(false) }
+                    var isContextMenuVisible by remember { mutableStateOf(false) }
 
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.large).padding(top = Spacing.large),
@@ -200,17 +200,17 @@ fun communityProjectSidePanel(
                             if (selectedTab == PanelTab.RAG_SOURCES) {
                                 Box {
                                     IconButton(
-                                        onClick = { showContextMenu = true },
+                                        onClick = { isContextMenuVisible = true },
                                         modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
                                     ) {
                                         Icon(Icons.Default.MoreVert, contentDescription = stringResource("panel.context.menu"), tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
                                     }
-                                    AppComponents.dropdownMenu(expanded = showContextMenu, onDismissRequest = { showContextMenu = false }) {
+                                    AppComponents.dropdownMenu(expanded = isContextMenuVisible, onDismissRequest = { isContextMenuVisible = false }) {
                                         DropdownMenuItem(
                                             text = { Text(stringResource("panel.context.add.material")) },
                                             onClick = {
-                                                showContextMenu = false
-                                                if (project != null) showAddMaterialDialog = true
+                                                isContextMenuVisible = false
+                                                if (project != null) isAddMaterialDialogVisible = true
                                             },
                                             leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
                                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -218,14 +218,14 @@ fun communityProjectSidePanel(
                                         DropdownMenuItem(
                                             text = { Text(stringResource("panel.context.reindex")) },
                                             onClick = {
-                                                showContextMenu = false
-                                                project?.let {
+                                                isContextMenuVisible = false
+                                                project?.let { activeProject ->
                                                     if (ragIndexingStatus == "started" || ragIndexingStatus == "inprogress") {
-                                                        showReIndexConfirmDialog = true
+                                                        isReIndexConfirmDialogVisible = true
                                                     } else {
                                                         EventBus.post(
                                                             ReIndexEvent(
-                                                                containerId = it.id,
+                                                                containerId = activeProject.id,
                                                                 containerType = IndexingContainerType.PROJECT,
                                                                 reason = "Manual re-index from side panel",
                                                             ),
@@ -256,10 +256,8 @@ fun communityProjectSidePanel(
                         when (selectedTab) {
                             PanelTab.RAG_SOURCES -> ragSourcesTabContent(
                                 project = project,
-                                ragIndexingStatus = ragIndexingStatus,
-                                ragIndexingPercentage = ragIndexingPercentage,
                                 indexedPaths = indexedPaths,
-                                onAddMaterial = { if (project != null) showAddMaterialDialog = true },
+                                onAddMaterial = { if (project != null) isAddMaterialDialogVisible = true },
                                 onRemove = { source ->
                                     if (project != null) {
                                         val repo = DatabaseManager.getInstance().getProjectRepository()
@@ -306,10 +304,10 @@ fun communityProjectSidePanel(
         }
     }
 
-    if (showAddMaterialDialog && project != null) {
+    if (isAddMaterialDialogVisible && project != null) {
         val projectRepository = remember { DatabaseManager.getInstance().getProjectRepository() }
         addReferenceMaterialDialog(
-            onDismiss = { showAddMaterialDialog = false },
+            onDismiss = { isAddMaterialDialogVisible = false },
             onAdd = { newSources ->
                 val newConfigs = buildKnowledgeSourceConfigs(newSources)
                 val mergedConfigs = mergeKnowledgeSourceConfigs(existing = project.knowledgeSources, new = newConfigs)
@@ -319,7 +317,7 @@ fun communityProjectSidePanel(
                         containerId = project.id,
                         containerType = IndexingContainerType.PROJECT,
                         knowledgeSources = newConfigs,
-                        watchForChanges = true,
+                        shouldWatchForChanges = true,
                     ),
                 )
                 EventBus.post(
@@ -328,17 +326,17 @@ fun communityProjectSidePanel(
                         reason = "Knowledge sources added via dialog",
                     ),
                 )
-                showAddMaterialDialog = false
+                isAddMaterialDialogVisible = false
             },
         )
     }
 
     // Re-index confirmation dialog (shown when user requests re-index while project is actively indexing)
-    if (showReIndexConfirmDialog && project != null) {
+    if (isReIndexConfirmDialogVisible && project != null) {
         reIndexConfirmDialog(
             projectName = project.name,
             onConfirm = {
-                showReIndexConfirmDialog = false
+                isReIndexConfirmDialogVisible = false
                 EventBus.post(
                     ReIndexEvent(
                         containerId = project.id,
@@ -347,7 +345,7 @@ fun communityProjectSidePanel(
                     ),
                 )
             },
-            onDismiss = { showReIndexConfirmDialog = false },
+            onDismiss = { isReIndexConfirmDialogVisible = false },
         )
     }
 }
@@ -371,8 +369,6 @@ private fun panelTabIcon(tab: PanelTab, isSelected: Boolean, onClick: () -> Unit
 @Composable
 private fun ragSourcesTabContent(
     project: Project?,
-    ragIndexingStatus: String?,
-    ragIndexingPercentage: Int?,
     indexedPaths: Set<String>,
     onAddMaterial: () -> Unit,
     onRemove: (KnowledgeSourceConfig) -> Unit,

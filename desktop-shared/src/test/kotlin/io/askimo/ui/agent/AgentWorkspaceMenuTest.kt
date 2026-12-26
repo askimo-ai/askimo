@@ -120,7 +120,7 @@ class AgentWorkspaceMenuTest {
 
     @Test
     fun `all workspaces dialog lists one workspace per row and is at most 640dp wide in a wide window`() {
-        val missing = Workspace(id = "missing", name = "Missing project", path = "/missing", pinned = true)
+        val missing = Workspace(id = "missing", name = "Missing project", path = "/missing", isPinned = true)
         val selected = mutableListOf<String>()
 
         runComposeUiTest {

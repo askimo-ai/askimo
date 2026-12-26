@@ -42,7 +42,7 @@ class MarkdownJLineRenderer {
         private val sb: AttributedStringBuilder,
     ) : AbstractVisitor() {
         private var indent = 0
-        private var suppressParagraphIndent = false
+        private var shouldSuppressParagraphIndent = false
         private val counters = ArrayDeque<Int>() // stack for ordered list levels
 
         private fun styleBase() = AttributedStyle.DEFAULT
@@ -73,8 +73,8 @@ class MarkdownJLineRenderer {
         }
 
         override fun visit(paragraph: Paragraph) {
-            val inList = paragraph.parent is ListItem
-            if (!inList && !suppressParagraphIndent) {
+            val isInList = paragraph.parent is ListItem
+            if (!isInList && !shouldSuppressParagraphIndent) {
                 indentSpaces()
             }
             visitChildrenInline(paragraph)
@@ -121,10 +121,10 @@ class MarkdownJLineRenderer {
             sb.append(marker).append(' ') // exactly one space after the marker
 
             // Render children WITHOUT extra indent at the start of the first paragraph
-            val prev = suppressParagraphIndent
-            suppressParagraphIndent = true
+            val wasParagraphIndentSuppressed = shouldSuppressParagraphIndent
+            shouldSuppressParagraphIndent = true
             visitChildrenInlineOrBlocks(listItem)
-            suppressParagraphIndent = prev
+            shouldSuppressParagraphIndent = wasParagraphIndentSuppressed
 
             newline()
         }

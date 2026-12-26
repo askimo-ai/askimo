@@ -22,22 +22,6 @@ import io.askimo.core.exception.ProviderNotConfiguredException
 import io.askimo.core.i18n.LocalizationManager
 
 /**
- * Holds the state for the global error dialog triggered by application-wide error events.
- */
-data class ErrorDialogState(
-    val show: Boolean = false,
-    val title: String = "",
-    val message: String = "",
-    val linkText: String? = null,
-    val linkUrl: String? = null,
-    val details: String? = null,
-    /** Label for an optional in-dialog action button (e.g. "Configure Provider"). */
-    val actionLabel: String? = null,
-    /** Callback invoked when the user clicks the action button. The dialog is dismissed before this runs. */
-    val action: (() -> Unit)? = null,
-)
-
-/**
  * Appends the localized "need help? visit our forum" hint to [message] — same wording/link as
  * [io.askimo.core.exception.ExceptionHandler]'s report-bug hint, kept consistent across every
  * error surface in the app (CLI exception rendering and this global error dialog alike).
@@ -75,7 +59,7 @@ fun globalErrorHandler(onStateChange: (ErrorDialogState) -> Unit) {
                             val provider = event.details["provider"] ?: "AI provider"
                             onStateChange(
                                 ErrorDialogState(
-                                    show = true,
+                                    isVisible = true,
                                     title = LocalizationManager.getString("error.indexing.model_not_found.title"),
                                     message = withForumHint(
                                         LocalizationManager.getString(
@@ -92,7 +76,7 @@ fun globalErrorHandler(onStateChange: (ErrorDialogState) -> Unit) {
                             val files = event.details["files"] ?: "unknown"
                             onStateChange(
                                 ErrorDialogState(
-                                    show = true,
+                                    isVisible = true,
                                     title = LocalizationManager.getString("error.indexing.input_too_large.title"),
                                     message = withForumHint(
                                         LocalizationManager.getString(
@@ -108,7 +92,7 @@ fun globalErrorHandler(onStateChange: (ErrorDialogState) -> Unit) {
                         IndexingErrorType.IO_ERROR -> {
                             onStateChange(
                                 ErrorDialogState(
-                                    show = true,
+                                    isVisible = true,
                                     title = LocalizationManager.getString("error.indexing.io_error.title"),
                                     message = withForumHint(
                                         event.details["message"]
@@ -121,7 +105,7 @@ fun globalErrorHandler(onStateChange: (ErrorDialogState) -> Unit) {
                         IndexingErrorType.UNKNOWN_ERROR -> {
                             onStateChange(
                                 ErrorDialogState(
-                                    show = true,
+                                    isVisible = true,
                                     title = LocalizationManager.getString("error.indexing.unknown.title"),
                                     message = withForumHint(
                                         event.details["message"]
@@ -136,7 +120,7 @@ fun globalErrorHandler(onStateChange: (ErrorDialogState) -> Unit) {
                 is ModelNotAvailableEvent -> {
                     onStateChange(
                         ErrorDialogState(
-                            show = true,
+                            isVisible = true,
                             title = if (event.isEmbedding) {
                                 LocalizationManager.getString("error.model.not_available.title.embedding")
                             } else {
@@ -174,7 +158,7 @@ fun globalErrorHandler(onStateChange: (ErrorDialogState) -> Unit) {
                 is LlamaServerStartFailedEvent -> {
                     onStateChange(
                         ErrorDialogState(
-                            show = true,
+                            isVisible = true,
                             title = if (event.isEmbedding) {
                                 LocalizationManager.getString("error.llama_server.start_failed.title.embedding")
                             } else {
@@ -201,7 +185,7 @@ fun globalErrorHandler(onStateChange: (ErrorDialogState) -> Unit) {
 
                     onStateChange(
                         ErrorDialogState(
-                            show = true,
+                            isVisible = true,
                             title = LocalizationManager.getString("error.send_message.title"),
                             message = withForumHint(localizedMsg),
                             actionLabel = if (isProviderConfigError) {
@@ -223,7 +207,7 @@ fun globalErrorHandler(onStateChange: (ErrorDialogState) -> Unit) {
                 is AppErrorEvent -> {
                     onStateChange(
                         ErrorDialogState(
-                            show = true,
+                            isVisible = true,
                             title = event.title,
                             message = withForumHint(event.message),
                             details = event.cause?.message,

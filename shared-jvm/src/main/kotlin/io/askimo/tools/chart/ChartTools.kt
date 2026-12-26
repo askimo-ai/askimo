@@ -156,7 +156,7 @@ quadrantChart — axes use arrow ranges, points use [x,y] coordinates:
         )
     } catch (e: Exception) {
         ToolResponseBuilder.failure(
-            error = "Failed to generate Mermaid diagram: ${e.message}",
+            error = "Failed to generate Mermaid diagram: ${e.message ?: e.javaClass.simpleName}",
             metadata = mapOf(
                 "title" to title,
                 "exception" to (e::class.simpleName ?: "Exception"),

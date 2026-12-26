@@ -196,44 +196,44 @@ class RagIndexer(
     // queue is shared by projects and resource collections so we never run concurrent
     // embedding calls against the same (often rate/cost limited) endpoint.
 
-    private sealed class IndexingTask {
-        abstract val containerId: String
-        abstract val containerType: IndexingContainerType
+    private sealed interface IndexingTask {
+        val containerId: String
+        val containerType: IndexingContainerType
 
         data class Index(
             override val containerId: String,
             override val containerType: IndexingContainerType,
             val event: IndexingRequestedEvent,
-        ) : IndexingTask()
+        ) : IndexingTask
 
         data class ReIndex(
             override val containerId: String,
             override val containerType: IndexingContainerType,
             val event: ReIndexEvent,
-        ) : IndexingTask()
+        ) : IndexingTask
 
         data class Delete(
             override val containerId: String,
             override val containerType: IndexingContainerType,
-        ) : IndexingTask()
+        ) : IndexingTask
 
         data class RemoveSource(
             override val containerId: String,
             override val containerType: IndexingContainerType,
             val event: IndexRemovalEvent,
-        ) : IndexingTask()
+        ) : IndexingTask
 
         data class ToggleWatch(
             override val containerId: String,
             override val containerType: IndexingContainerType,
             val event: KnowledgeSourceWatchToggledEvent,
-        ) : IndexingTask()
+        ) : IndexingTask
 
         data class RescanSource(
             override val containerId: String,
             override val containerType: IndexingContainerType,
             val event: KnowledgeSourceRescanRequestedEvent,
-        ) : IndexingTask()
+        ) : IndexingTask
     }
 
     // Key of the container whose task is currently executing. Written only by the consumer
@@ -281,25 +281,26 @@ class RagIndexer(
                     log.info("Re-index requested for ${event.containerType} ${event.containerId}: ${event.reason}")
                     val taskKey = key(event.containerId, event.containerType)
                     val isActive = activeContainerKey == taskKey
-                    if (isActive) {
-                        // Cancel the running job immediately so the consumer's join() unblocks
-                        // right away instead of waiting for the current indexing to finish first
-                        // (otherwise it finishes normally, then re-index starts — two full cycles).
-                        log.info("Re-index for active container $taskKey — cancelling current indexing immediately")
-                        activeJob?.cancel()
-                    } else if (!pendingReIndexKeys.add(taskKey)) {
+                    if (!isActive && !pendingReIndexKeys.add(taskKey)) {
                         // Already queued for this container — ignore duplicate.
                         log.debug("Re-index for container {} already queued, ignoring duplicate", taskKey)
-                        return@collect
-                    } else if (activeContainerKey != null) {
-                        // A different container is running; this one waits in the queue
-                        updateContainerProgress(
-                            event.containerId,
-                            event.containerType,
-                            IndexProgress(status = IndexStatus.QUEUED, blockedByName = activeBlockingContainerName),
-                        )
+                    } else {
+                        if (isActive) {
+                            // Cancel the running job immediately so the consumer's join() unblocks
+                            // right away instead of waiting for the current indexing to finish first
+                            // (otherwise it finishes normally, then re-index starts — two full cycles).
+                            log.info("Re-index for active container $taskKey — cancelling current indexing immediately")
+                            activeJob?.cancel()
+                        } else if (activeContainerKey != null) {
+                            // A different container is running; this one waits in the queue
+                            updateContainerProgress(
+                                event.containerId,
+                                event.containerType,
+                                IndexProgress(status = IndexStatus.QUEUED, blockedByName = activeBlockingContainerName),
+                            )
+                        }
+                        taskChannel.send(IndexingTask.ReIndex(event.containerId, event.containerType, event))
                     }
-                    taskChannel.send(IndexingTask.ReIndex(event.containerId, event.containerType, event))
                 }
         }
 
@@ -309,7 +310,8 @@ class RagIndexer(
                 .collect { event ->
                     log.info("Indexing requested for ${event.containerType} ${event.containerId}")
                     val taskKey = key(event.containerId, event.containerType)
-                    if (activeContainerKey != null && activeContainerKey != taskKey) {
+                    val currentActiveKey = activeContainerKey
+                    if (currentActiveKey != null && currentActiveKey != taskKey) {
                         updateContainerProgress(
                             event.containerId,
                             event.containerType,
@@ -336,7 +338,7 @@ class RagIndexer(
                 .collect { event ->
                     log.info(
                         "Watch toggle requested for ${event.containerType} ${event.containerId}, " +
-                            "source ${event.knowledgeSource.resourceIdentifier}: ${event.watchForChanges}",
+                            "source ${event.knowledgeSource.resourceIdentifier}: ${event.shouldWatchForChanges}",
                     )
                     taskChannel.send(IndexingTask.ToggleWatch(event.containerId, event.containerType, event))
                 }
@@ -366,7 +368,7 @@ class RagIndexer(
                 ) {
                     log.info(
                         "Preempting active indexing for container $taskKey " +
-                            "(incoming: ${task::class.simpleName})",
+                            "(incoming: ${task.javaClass.simpleName})",
                     )
                     activeJob?.cancel()
                     activeJob?.join()
@@ -409,15 +411,15 @@ class RagIndexer(
      */
     private fun removeCoordinator(containerId: String, containerType: IndexingContainerType, deleteContainerFolder: Boolean) {
         val containerKey = key(containerId, containerType)
-        coordinators.remove(containerKey)?.forEach {
-            it.clearAll()
-            it.close()
+        coordinators.remove(containerKey)?.forEach { coordinator ->
+            coordinator.clearAll()
+            coordinator.close()
         }
 
         // Release the JVector embedding store (holds all vectors in-memory)
-        (embeddingStores.remove(containerKey) as? Closeable)?.let {
+        (embeddingStores.remove(containerKey) as? Closeable)?.let { store ->
             try {
-                it.close()
+                store.close()
             } catch (e: Exception) {
                 log.warn("Failed to close embedding store for container $containerId", e)
             }
@@ -482,6 +484,10 @@ class RagIndexer(
     /**
      * Common indexing logic used by both initial indexing and re-indexing.
      *
+     * @param container The project or resource collection being indexed.
+     * @param knowledgeSources The knowledge sources to index; one coordinator is created per source.
+     * @param embeddingStore Store that receives the embedded segments for [container].
+     * @param embeddingModel Model used to embed the indexed content.
      * @param embeddingModelId The provider-model identity snapshot captured by the caller at
      *   the same time as [embeddingModel]. Passed in rather than re-read from [appContext]
      *   here, since this method can run long after that snapshot was taken (tasks wait in
@@ -489,6 +495,8 @@ class RagIndexer(
      *   one that produced [embeddingModel] if the user switched providers mid-flight — which
      *   would persist vectors tagged with the wrong identity and cause future mismatch checks
      *   to silently serve stale, incompatible vectors.
+     * @param watchForChanges When true, starts watching the sources for changes after a successful
+     *   index (local folder sources still honor their own `watchForChanges` setting).
      * @param appendCoordinators When true, merges new coordinators with existing ones (used
      *   when adding a knowledge source to an already-indexed container). When false
      *   (default), replaces the coordinator list entirely.
@@ -542,7 +550,7 @@ class RagIndexer(
         }
 
         coordinators[containerKey] = if (appendCoordinators) {
-            (coordinators[containerKey] ?: emptyList()) + containerCoordinators
+            coordinators[containerKey].orEmpty() + containerCoordinators
         } else {
             containerCoordinators
         }
@@ -599,6 +607,8 @@ class RagIndexer(
                     )
                     try {
                         coordinator.startIndexing()
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         log.error("Failed to index knowledge source for container $containerId", e)
                         false
@@ -607,20 +617,18 @@ class RagIndexer(
             }
         }
 
-        val success = results.all { it }
+        val isSuccess = results.all { it }
 
-        if (success) {
+        if (isSuccess) {
             if (watchForChanges) {
                 containerCoordinators.forEach { coordinator ->
                     try {
                         val shouldWatch = when (val config = coordinator.knowledgeSourceConfig) {
-                            is LocalFoldersKnowledgeSourceConfig -> config.watchForChanges
+                            is LocalFoldersKnowledgeSourceConfig -> config.shouldWatchForChanges
                             else -> true
                         }
                         if (shouldWatch) {
                             coordinator.startWatching(scope)
-                        } else {
-                            return@forEach
                         }
                     } catch (e: Exception) {
                         log.error("Failed to start watching for container $containerId", e)
@@ -683,7 +691,7 @@ class RagIndexer(
         }
 
         log.info(
-            "Indexing ${if (success) "completed" else "failed"} for container $containerId " +
+            "Indexing ${if (isSuccess) "completed" else "failed"} for container $containerId " +
                 "(${containerCoordinators.size} knowledge source(s))",
         )
     }
@@ -725,12 +733,13 @@ class RagIndexer(
                 )
             }
         } catch (e: CancellationException) {
-            // Job cancelled (e.g. container deleted while re-indexing) — not an error.
-            log.info("Re-index job cancelled for container ${event.containerId}: ${e.message}")
+            // Job cancelled (e.g. container deleted while re-indexing) — not an error, but it
+            // must propagate so the job actually stops.
+            throw e
         } catch (e: EmbeddingModelNotConfiguredException) {
             // No embedding model configured — a normal, recoverable state surfaced via the
             // "configure embedding model" banner, not an unexpected error. Skip quietly.
-            log.debug("Skipping re-index for container ${event.containerId}: ${e.message}")
+            log.debug("Skipping re-index for container ${event.containerId}: ${e.message ?: e.javaClass.simpleName}")
         } catch (e: Exception) {
             log.error("Failed to handle re-index request for container ${event.containerId}", e)
             val errorMessage = e.message.takeIf { !it.isNullOrBlank() } ?: "Unknown error"
@@ -817,7 +826,7 @@ class RagIndexer(
             log.warn(
                 "Cannot reconstruct coordinator to remove knowledge source " +
                     "${knowledgeSource.resourceIdentifier} from container $containerId — no embedding " +
-                    "model available (${e.message}). Persisted index data for this source was left in place.",
+                    "model available (${e.message ?: e.javaClass.simpleName}). Persisted index data for this source was left in place.",
             )
             return
         }
@@ -858,7 +867,7 @@ class RagIndexer(
                 }
 
                 if (coordinatorToToggle != null) {
-                    if (event.watchForChanges) {
+                    if (event.shouldWatchForChanges) {
                         try {
                             coordinatorToToggle.startWatching(scope)
                         } catch (e: Exception) {
@@ -880,7 +889,7 @@ class RagIndexer(
 
                     log.info(
                         "Updated watch state for knowledge source ${knowledgeSource.resourceIdentifier} " +
-                            "in container $containerId (watching=${event.watchForChanges})",
+                            "in container $containerId (watching=${event.shouldWatchForChanges})",
                     )
                 } else {
                     log.warn("No coordinator found for knowledge source ${knowledgeSource.resourceIdentifier} in container $containerId")
@@ -888,6 +897,8 @@ class RagIndexer(
             } else {
                 log.warn("No coordinators found for container $containerId when trying to toggle watch for source ${knowledgeSource.resourceIdentifier}")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             log.error(
                 "The request to toggle change tracking could not be processed ${event.containerId}",
@@ -911,12 +922,12 @@ class RagIndexer(
 
                 if (coordinatorToRescan != null) {
                     try {
-                        val indexing = coordinatorToRescan.startIndexing()
-                        if (indexing) {
+                        val hasStartedIndexing = coordinatorToRescan.startIndexing()
+                        if (hasStartedIndexing) {
                             EventBus.emit(
                                 IndexingCompletedEvent(
                                     containerId = containerId,
-                                    containerName = resolveContainer(containerId, containerType)?.name ?: "",
+                                    containerName = resolveContainer(containerId, containerType)?.name.orEmpty(),
                                     containerType = containerType,
                                     filesIndexed = coordinatorToRescan.progress.value.processedFiles,
                                     skippedFileNames = coordinatorToRescan.progress.value.skippedFileNames,
@@ -934,6 +945,8 @@ class RagIndexer(
                                 ),
                             )
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         log.error(
                             "Failed to rescan knowledge source for container ${event.containerId}",
@@ -967,6 +980,8 @@ class RagIndexer(
                     ),
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             log.error(
                 "The request to rescan knowledge source could not be processed for container ${event.containerId}",
@@ -1014,14 +1029,14 @@ class RagIndexer(
             val storedModelId = RagUtils.getStoredEmbeddingModelId(containerId)
             val storedIndexFormatVersion = RagUtils.getStoredIndexFormatVersion(containerId)
 
-            val dimensionMismatch = storedDimension != null && storedDimension != currentDimension
-            val modelIdMismatch = storedModelId != null && currentModelId != null && storedModelId != currentModelId
+            val isDimensionMismatch = storedDimension != null && storedDimension != currentDimension
+            val isModelIdMismatch = storedModelId != null && currentModelId != null && storedModelId != currentModelId
             // Chunking/analyzer changes (e.g. structure-aware chunking, code-aware Lucene
             // analyzer — see rag.md Cross-Cutting Concern C1) make old vectors/terms no longer
             // comparable to new ones even though the embedding model itself hasn't changed.
-            val indexFormatVersionMismatch = storedIndexFormatVersion < RagUtils.CURRENT_INDEX_FORMAT_VERSION
+            val isIndexFormatVersionMismatch = storedIndexFormatVersion < RagUtils.CURRENT_INDEX_FORMAT_VERSION
 
-            if (storedDimension != null && (dimensionMismatch || modelIdMismatch || indexFormatVersionMismatch)) {
+            if (storedDimension != null && (isDimensionMismatch || isModelIdMismatch || isIndexFormatVersionMismatch)) {
                 log.warn(
                     "Stale index detected for container {} (dimension stored={}, current={}; " +
                         "model stored={}, current={}; index format stored={}, current={}). " +
@@ -1035,14 +1050,14 @@ class RagIndexer(
                     RagUtils.CURRENT_INDEX_FORMAT_VERSION,
                 )
                 // Close existing coordinators and wipe everything (Lucene, JVector, DB)
-                coordinators.remove(containerKey)?.forEach {
-                    it.clearAll()
-                    it.close()
+                coordinators.remove(containerKey)?.forEach { coordinator ->
+                    coordinator.clearAll()
+                    coordinator.close()
                 }
                 // Also close/drop the stale embedding store so it isn't reused below
-                (embeddingStores.remove(containerKey) as? Closeable)?.let {
+                (embeddingStores.remove(containerKey) as? Closeable)?.let { store ->
                     try {
-                        it.close()
+                        store.close()
                     } catch (e: Exception) {
                         log.warn("Failed to close stale embedding store for container $containerId", e)
                     }
@@ -1097,7 +1112,7 @@ class RagIndexer(
                         embeddingStore = embeddingStore,
                         embeddingModel = embeddingModel,
                         embeddingModelId = currentModelId,
-                        watchForChanges = event.watchForChanges,
+                        watchForChanges = event.shouldWatchForChanges,
                         appendCoordinators = true,
                     )
                 } else {
@@ -1108,17 +1123,18 @@ class RagIndexer(
                         embeddingStore = embeddingStore,
                         embeddingModel = embeddingModel,
                         embeddingModelId = currentModelId,
-                        watchForChanges = event.watchForChanges,
+                        watchForChanges = event.shouldWatchForChanges,
                     )
                 }
             }
         } catch (e: CancellationException) {
-            // Job cancelled (e.g. container deleted while indexing) — not an error.
-            log.info("Indexing job cancelled for container ${event.containerId}: ${e.message}")
+            // Job cancelled (e.g. container deleted while indexing) — not an error, but it
+            // must propagate so the job actually stops.
+            throw e
         } catch (e: EmbeddingModelNotConfiguredException) {
             // No embedding model configured — a normal, recoverable state surfaced via the
             // "configure embedding model" banner, not an unexpected error. Skip quietly.
-            log.debug("Skipping indexing for container ${event.containerId}: ${e.message}")
+            log.debug("Skipping indexing for container ${event.containerId}: ${e.message ?: e.javaClass.simpleName}")
         } catch (e: Exception) {
             log.error("Failed to handle indexing request for container ${event.containerId}", e)
 
@@ -1183,15 +1199,19 @@ class RagIndexer(
     private fun checkEmbeddingModelAvailable(embeddingModel: EmbeddingModel) {
         try {
             embeddingModel.embed(TextSegment.from("ping"))
+        } catch (e: ModelNotFoundException) {
+            throw embeddingModelNotFound(e)
         } catch (e: Exception) {
-            if (e is ModelNotFoundException ||
-                e.message?.contains("model not found", ignoreCase = true) == true
-            ) {
-                log.error("Embedding model not found: ${e.message}")
-                throw ModelNotFoundException("Embedding model not found: ${e.message}", e)
-            } else {
-                throw e
+            if (e.message?.contains("model not found", ignoreCase = true) == true) {
+                throw embeddingModelNotFound(e)
             }
+            throw e
         }
+    }
+
+    private fun embeddingModelNotFound(cause: Exception): ModelNotFoundException {
+        val detail = cause.message ?: cause.javaClass.simpleName
+        log.error("Embedding model not found: $detail")
+        return ModelNotFoundException("Embedding model not found: $detail", cause)
     }
 }

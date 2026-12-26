@@ -15,7 +15,7 @@ data class RetryConfig(
     val maxAttempts: Int = 3,
     val initialDelayMs: Long = 1000,
     val delayIncrement: Long = 1000,
-    val retryableExceptions: Set<KClass<out Throwable>> = setOf(),
+    val retryableExceptions: Set<KClass<out Throwable>> = emptySet(),
     val retryCondition: ((Throwable) -> Boolean)? = null,
     val onRetry: ((attempt: Int, maxAttempts: Int, exception: Throwable, delayMs: Long) -> Unit)? = null,
 )
@@ -31,12 +31,12 @@ object RetryUtils {
         config: RetryConfig,
         operation: () -> T,
     ): T {
-        var lastException: Throwable? = null
+        var lastException: Exception? = null
 
         repeat(config.maxAttempts) { attempt ->
             try {
                 return operation()
-            } catch (e: Throwable) {
+            } catch (e: Exception) {
                 lastException = e
 
                 val shouldRetry =
@@ -103,7 +103,7 @@ object RetryPresets {
                             "LangChain4j internal error"
 
                         else ->
-                            "Transient error: ${exception.message}"
+                            "Transient error: ${exception.message ?: exception.javaClass.simpleName}"
                     }
                 log.debug("⚠️ $message (attempt $attempt/$maxAttempts). Retrying in ${delayMs}ms...")
             },
@@ -126,7 +126,10 @@ object RetryPresets {
                 }
             },
             onRetry = { attempt, maxAttempts, exception, delayMs ->
-                log.debug("⚠️ Streaming error: ${exception.message} (attempt $attempt/$maxAttempts). Retrying in ${delayMs}ms...")
+                log.debug(
+                    "⚠️ Streaming error: ${exception.message ?: exception.javaClass.simpleName} " +
+                        "(attempt $attempt/$maxAttempts). Retrying in ${delayMs}ms...",
+                )
             },
         )
 }

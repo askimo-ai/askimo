@@ -48,7 +48,7 @@ fun settingsConfigDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = stringResource("settings.configure.title", viewModel.provider?.name ?: ""),
+                text = stringResource("settings.configure.title", viewModel.provider?.name.orEmpty()),
             )
         },
         text = {
@@ -78,26 +78,26 @@ fun settingsConfigDialog(
                         }
 
                         is SettingField.EnumField -> {
-                            var expanded by remember { mutableStateOf(false) }
+                            var isExpanded by remember { mutableStateOf(false) }
 
                             ExposedDropdownMenuBox(
-                                expanded = expanded,
-                                onExpandedChange = { expanded = it },
+                                expanded = isExpanded,
+                                onExpandedChange = { isExpanded = it },
                             ) {
                                 OutlinedTextField(
                                     value = field.options.find { it.value == field.value }?.label ?: field.value,
                                     onValueChange = {},
                                     readOnly = true,
                                     label = { Text(field.label) },
-                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = isExpanded) },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
                                     colors = AppColors.outlinedTextFieldColors(),
                                 )
                                 ExposedDropdownMenu(
-                                    expanded = expanded,
-                                    onDismissRequest = { expanded = false },
+                                    expanded = isExpanded,
+                                    onDismissRequest = { isExpanded = false },
                                 ) {
                                     field.options.forEach { option ->
                                         DropdownMenuItem(
@@ -115,7 +115,7 @@ fun settingsConfigDialog(
                                             },
                                             onClick = {
                                                 viewModel.updateSettingsField(field.name, option.value)
-                                                expanded = false
+                                                isExpanded = false
                                             },
                                             contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
                                         )

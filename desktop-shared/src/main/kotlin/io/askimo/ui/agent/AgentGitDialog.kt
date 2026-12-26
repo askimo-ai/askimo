@@ -241,7 +241,7 @@ private fun gitChangesPane(
     onOpenLine: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var attachmentLimitReached by remember(changes) { mutableStateOf(false) }
+    var isAttachmentLimitReached by remember(changes) { mutableStateOf(false) }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -256,7 +256,7 @@ private fun gitChangesPane(
             gitChangeCounts(changes.diff.added, changes.diff.removed)
             Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
                 TextButton(
-                    onClick = { attachmentLimitReached = !onAddToAgent() },
+                    onClick = { isAttachmentLimitReached = !onAddToAgent() },
                     enabled = canAddToAgent,
                     modifier = Modifier.pointerHoverIcon(if (canAddToAgent) PointerIcon.Hand else PointerIcon.Default),
                 ) {
@@ -267,7 +267,7 @@ private fun gitChangesPane(
                 }
             }
         }
-        if (attachmentLimitReached || !canAddToAgent) {
+        if (isAttachmentLimitReached || !canAddToAgent) {
             Text(
                 text = stringResource("agents.editor.gitDiff.attachmentLimit"),
                 style = AppTextStyles.caption,

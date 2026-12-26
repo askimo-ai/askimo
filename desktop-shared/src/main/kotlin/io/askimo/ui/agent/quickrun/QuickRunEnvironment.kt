@@ -162,15 +162,15 @@ internal fun applyQuickRunEnvironmentAdditions(
     developerDirectoryCandidates: List<String> = DEFAULT_DEVELOPER_DIRECTORY_CANDIDATES,
 ): Map<String, String> = baseEnvironment.toMutableMap().apply {
     this["TERM"] = "xterm-256color"
-    if (!osName.contains("mac", ignoreCase = true)) return@apply
-
-    val developerDirectory = this["DEVELOPER_DIR"]
-    if (developerDirectory == null || !File(developerDirectory).isDirectory) {
-        val validDirectory = developerDirectoryCandidates.firstOrNull { File(it).isDirectory }
-        if (validDirectory == null) {
-            remove("DEVELOPER_DIR")
-        } else {
-            this["DEVELOPER_DIR"] = validDirectory
+    if (osName.contains("mac", ignoreCase = true)) {
+        val developerDirectory = this["DEVELOPER_DIR"]
+        if (developerDirectory == null || !File(developerDirectory).isDirectory) {
+            val validDirectory = developerDirectoryCandidates.firstOrNull { File(it).isDirectory }
+            if (validDirectory == null) {
+                remove("DEVELOPER_DIR")
+            } else {
+                this["DEVELOPER_DIR"] = validDirectory
+            }
         }
     }
 }
@@ -192,7 +192,7 @@ internal class QuickRunEnvironmentResolver(
     warmUpOnCreate: Boolean = true,
 ) {
     private val shellEnvironment = CompletableDeferred<ShellEnvironmentLoadResult>()
-    private var shellEnvironmentStarted = false
+    private var hasShellEnvironmentStarted = false
 
     init {
         if (warmUpOnCreate && !isWindows()) warmUp()
@@ -202,13 +202,12 @@ internal class QuickRunEnvironmentResolver(
     fun warmUp() {
         if (isWindows()) return
         synchronized(shellEnvironment) {
-            if (shellEnvironmentStarted) return
-            shellEnvironmentStarted = true
+            if (hasShellEnvironmentStarted) return
+            hasShellEnvironmentStarted = true
             scope.launch {
                 val result = try {
                     shellEnvironmentProvider.load()
                 } catch (cancelled: CancellationException) {
-                    shellEnvironment.completeExceptionally(cancelled)
                     throw cancelled
                 } catch (error: Exception) {
                     ShellEnvironmentLoadResult.Failed(
@@ -226,12 +225,12 @@ internal class QuickRunEnvironmentResolver(
         useShellEnvironment: Boolean,
         overrides: List<EnvVar> = emptyList(),
     ): QuickRunResolvedEnvironment = withContext(Dispatchers.IO) {
-        val windows = isWindows()
+        val isWindowsOs = isWindows()
         val app = appEnvironment()
         var base: Map<String, String>
         var fallbackNotice: String? = null
 
-        if (windows) {
+        if (isWindowsOs) {
             val (environment, notice) = enrichAppEnvironment(app, "Windows registry PATH")
             base = environment
             fallbackNotice = notice

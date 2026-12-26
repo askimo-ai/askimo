@@ -41,7 +41,7 @@ object CliInteractiveContext {
         val newSessionId = session?.id
 
         if (oldSessionId != newSessionId) {
-            log.debug("CLI session changed from $oldSessionId to $newSessionId")
+            log.debug("CLI session changed from ${oldSessionId ?: "none"} to ${newSessionId ?: "none"}")
         }
     }
 }

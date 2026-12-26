@@ -86,9 +86,9 @@ internal class EditorNavigationHover {
 
     fun onPointer(event: PointerEvent, positionInWindow: Offset?) {
         pointerInWindow = if (event.type == PointerEventType.Exit) null else positionInWindow
-        val buttonDown = event.buttons.areAnyPressed
-        if (buttonDown && !isButtonDown) dismissed = hint?.symbol
-        isButtonDown = buttonDown
+        val isButtonPressed = event.buttons.areAnyPressed
+        if (isButtonPressed && !isButtonDown) dismissed = hint?.symbol
+        isButtonDown = isButtonPressed
     }
 
     fun onKey(event: KeyEvent) {
@@ -145,11 +145,14 @@ internal fun editorUnderlineSegments(layout: TextLayoutResult, start: Int, end: 
     return (layout.getLineForOffset(from)..layout.getLineForOffset(to - 1)).mapNotNull { line ->
         val segmentStart = maxOf(from, layout.getLineStart(line))
         val segmentEnd = minOf(to, layout.getLineEnd(line))
-        if (segmentStart >= segmentEnd) return@mapNotNull null
-        val first = layout.getBoundingBox(segmentStart)
-        val last = layout.getBoundingBox(segmentEnd - 1)
-        val y = minOf(layout.getLineBaseline(line) + gap, layout.getLineBottom(line) - 1f)
-        EditorUnderlineSegment(minOf(first.left, last.left), maxOf(first.right, last.right), y)
+        if (segmentStart >= segmentEnd) {
+            null
+        } else {
+            val first = layout.getBoundingBox(segmentStart)
+            val last = layout.getBoundingBox(segmentEnd - 1)
+            val y = minOf(layout.getLineBaseline(line) + gap, layout.getLineBottom(line) - 1f)
+            EditorUnderlineSegment(minOf(first.left, last.left), maxOf(first.right, last.right), y)
+        }
     }
 }
 

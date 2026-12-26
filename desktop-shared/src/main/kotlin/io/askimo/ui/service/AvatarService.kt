@@ -43,8 +43,7 @@ class AvatarService {
         val fallbackAiAvatarPainter: BitmapPainter? by lazy {
             AvatarService::class.java
                 .getResourceAsStream("/images/askimo_logo_64.png")
-                ?.readBytes()
-                ?.let { bytes -> BitmapPainter(SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()) }
+                ?.use { stream -> BitmapPainter(SkiaImage.makeFromEncoded(stream.readBytes()).toComposeImageBitmap()) }
         }
     }
 
@@ -190,7 +189,7 @@ class AvatarService {
         val response = http.send(request, HttpResponse.BodyHandlers.ofByteArray())
         if (response.statusCode() in 200..299) response.body() else null
     }.getOrElse { e ->
-        log.warn("Failed to fetch remote avatar from $url: ${e.message}", e)
+        log.warn("Failed to fetch remote avatar from $url: ${e.message ?: e.javaClass.simpleName}", e)
         null
     }
 
@@ -214,8 +213,7 @@ class AvatarService {
      */
     suspend fun pickAndSaveUserAvatar(): Pair<String, ImageBitmap>? {
         val sourcePath = FileDialogUtils.pickImagePath("Select Avatar Image")
-            ?.let { Path(it) }
-            ?.takeIf { it.exists() }
+            ?.let { raw -> Path(raw).takeIf { it.exists() } }
             ?: return null
 
         return try {

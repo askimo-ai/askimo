@@ -62,7 +62,7 @@ fun applyKnowledgeSourceDiff(
                 containerId = containerId,
                 containerType = containerType,
                 knowledgeSources = addedSources.toList(),
-                watchForChanges = watchForChanges,
+                shouldWatchForChanges = watchForChanges,
             ),
         )
     }

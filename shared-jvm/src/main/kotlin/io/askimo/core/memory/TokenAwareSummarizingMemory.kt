@@ -30,6 +30,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import java.util.Collections
 import java.util.IdentityHashMap
+import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -154,6 +155,7 @@ data class UserMemorySummary(
  * @param appContext The application context for accessing model information
  * @param sessionId The session ID this memory belongs to (required for persistence)
  * @param sessionMemoryRepository Repository for persisting memory state (required)
+ * @param userMemoryRepository Optional store that stable user facts extracted during summarization are merged into; null disables it
  * @param tokenEstimator Function to estimate token count for a message (default: words × 1.75)
  * @param asyncSummarization Whether to run summarization asynchronously (default true; set false in tests only)
  * @param summarizationTimeoutSeconds Timeout for summarization operations in seconds (default 300)
@@ -315,7 +317,7 @@ class TokenAwareSummarizingMemory(
      * the same message twice in exported/replayed conversations.
      */
     override fun add(message: ChatMessage) {
-        var prunedToolCallUnits = false
+        var hasPrunedToolCallUnits = false
         synchronized(messages) {
             if (isDuplicateRetryMessage(message)) {
                 log.debug(
@@ -332,11 +334,11 @@ class TokenAwareSummarizingMemory(
             // be wasted work.
             if (message is AiMessage && !message.hasToolExecutionRequests()) {
                 val turnStart = messages.indexOfLast { it is UserMessage }.coerceAtLeast(0)
-                prunedToolCallUnits = pruneCurrentTurnIfFinalized(turnStart) > 0
+                hasPrunedToolCallUnits = pruneCurrentTurnIfFinalized(turnStart) > 0
             }
         }
         messagesSinceLastSummary.incrementAndGet()
-        addMessageToDb(message, forcePersist = prunedToolCallUnits)
+        addMessageToDb(message, forcePersist = hasPrunedToolCallUnits)
     }
 
     /** True if [message] is a turn's terminal [AiMessage] — a real answer, no pending tool calls. */
@@ -522,10 +524,10 @@ class TokenAwareSummarizingMemory(
         // check — keeps the "filtered out N blank messages" log below accurate, instead of
         // undercounting rows that are dropped later by toChatMessage() for other reasons.
         val validMessages = filteredMessages
-            .filter {
-                it.content.isNotBlank() ||
-                    it.toolExecutionRequests.isNotEmpty() ||
-                    (!it.toolCallId.isNullOrBlank() && !it.toolName.isNullOrBlank())
+            .filter { message ->
+                message.content.isNotBlank() ||
+                    message.toolExecutionRequests.isNotEmpty() ||
+                    (!message.toolCallId.isNullOrBlank() && !message.toolName.isNullOrBlank())
             }
             .mapNotNull { it.toChatMessage() }
 
@@ -656,7 +658,7 @@ class TokenAwareSummarizingMemory(
                     pruneFraction = AppConfig.memory.summarizationPruneFraction,
                 )
                 val elapsedSec = (System.currentTimeMillis() - startTime) / 1000.0
-                log.debug("Summarization completed in {}s", String.format("%.1f", elapsedSec))
+                log.debug("Summarization completed in {}s", String.format(Locale.ROOT, "%.1f", elapsedSec))
             } catch (e: Exception) {
                 log.error("Async summarization failed", e)
                 // On any error, fall back to basic summary to ensure memory is managed
@@ -683,7 +685,7 @@ class TokenAwareSummarizingMemory(
                 summarizationInProgress.set(false)
                 val totalTime = (System.currentTimeMillis() - startTime) / 1000.0
                 if (totalTime > summarizationTimeoutSeconds) {
-                    log.warn("Summarization took {}s, exceeding timeout of {}s", String.format("%.1f", totalTime), summarizationTimeoutSeconds)
+                    log.warn("Summarization took {}s, exceeding timeout of {}s", String.format(Locale.ROOT, "%.1f", totalTime), summarizationTimeoutSeconds)
                 }
             }
         }, executorService)
@@ -1021,10 +1023,10 @@ class TokenAwareSummarizingMemory(
         sessionId: String,
         state: MemoryState,
     ): SessionMemory {
-        val summaryJson = state.summary?.let {
+        val summaryJson = state.summary?.let { conversationSummary ->
             json.encodeToString(
                 SessionConversationSummary.serializer(),
-                it,
+                conversationSummary,
             )
         }
 
@@ -1049,10 +1051,10 @@ class TokenAwareSummarizingMemory(
     private fun deserializeMemoryState(
         sessionMemory: SessionMemory,
     ): MemoryState {
-        val summary = sessionMemory.memorySummary?.let {
+        val summary = sessionMemory.memorySummary?.let { summaryJson ->
             json.decodeFromString(
                 SessionConversationSummary.serializer(),
-                it,
+                summaryJson,
             )
         }
 
@@ -1078,7 +1080,7 @@ class TokenAwareSummarizingMemory(
             ratio >= WARNING_FRACTION -> MemoryPressureLevel.WARNING
             else -> MemoryPressureLevel.NORMAL
         }
-        log.debug("Pressure updated: {} ({}/{} {}%)", _pressureLevel.value, tokens, max, String.format("%.1f", ratio * 100))
+        log.debug("Pressure updated: {} ({}/{} {}%)", _pressureLevel.value, tokens, max, String.format(Locale.ROOT, "%.1f", ratio * 100))
         _utilization.value = ratio.toFloat().coerceIn(0f, 1f)
         _usedTokens.value = tokens
         _budgetTokens.value = max

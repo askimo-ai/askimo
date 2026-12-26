@@ -84,7 +84,7 @@ data class VcsBlameLine(
     val author: String,
     val authorTime: Long,
     val summary: String,
-    val uncommitted: Boolean,
+    val isUncommitted: Boolean,
     /** The file's path in [commitId], relative to the repository root. */
     val path: String? = null,
     /** The commit the line came from before [commitId]; null for a root or shallow-boundary commit. */
@@ -148,7 +148,7 @@ sealed interface VcsHistoryEvent {
     data class Commits(val commits: List<VcsCommit>, val cursor: VcsHistoryCursor?) : VcsHistoryEvent
 
     /** The last event of a stream. [cursor] is where Load more or Retry continues; null when [reason] is final. */
-    data class End(val reason: VcsHistoryEnd, val cursor: VcsHistoryCursor?, val shallow: Boolean = false) : VcsHistoryEvent
+    data class End(val reason: VcsHistoryEnd, val cursor: VcsHistoryCursor?, val isShallow: Boolean = false) : VcsHistoryEvent
 }
 
 enum class VcsHistoryEnd {
@@ -168,10 +168,10 @@ enum class VcsHistoryEnd {
 
 /** One commit's change to a file, as a unified patch. */
 sealed interface VcsCommitPatch {
-    /** [added] and [removed] are the full change's totals, set only when the patch was [truncated]. */
+    /** [added] and [removed] are the full change's totals, set only when the patch was [isTruncated]. */
     data class Text(
         val patch: String,
-        val truncated: Boolean = false,
+        val isTruncated: Boolean = false,
         val added: Int? = null,
         val removed: Int? = null,
     ) : VcsCommitPatch

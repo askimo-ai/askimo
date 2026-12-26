@@ -46,8 +46,12 @@ class WorkspaceService(
     fun rename(id: String, newName: String): Boolean = workspaceRepository.rename(id, newName)
 
     /** Pins/unpins a workspace so it always sorts to the top of the picker list. */
-    fun setPinned(id: String, pinned: Boolean) = workspaceRepository.setPinned(id, pinned)
+    fun setPinned(id: String, pinned: Boolean) {
+        workspaceRepository.setPinned(id, pinned)
+    }
 
     /** Removes the workspace reference only — does NOT delete the underlying folder on disk. */
-    fun delete(id: String) = workspaceRepository.delete(id)
+    fun delete(id: String) {
+        workspaceRepository.delete(id)
+    }
 }

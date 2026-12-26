@@ -190,6 +190,7 @@ fun sessionsView(
                 }
 
                 // ── Content ───────────────────────────────────────────────────
+                val pagedSessions = viewModel.pagedSessions
                 when {
                     viewModel.isLoading -> {
                         Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
@@ -201,7 +202,7 @@ fun sessionsView(
                         Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
                                 Text(
-                                    text = stringResource("sessions.error", viewModel.errorMessage ?: ""),
+                                    text = stringResource("sessions.error", viewModel.errorMessage.orEmpty()),
                                     style = AppTextStyles.body,
 
                                     color = MaterialTheme.colorScheme.error,
@@ -216,7 +217,7 @@ fun sessionsView(
                         }
                     }
 
-                    viewModel.pagedSessions?.isEmpty == true -> {
+                    pagedSessions?.isEmpty == true -> {
                         Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
                                 if (viewModel.searchQuery.isNotBlank()) {
@@ -233,9 +234,9 @@ fun sessionsView(
                         }
                     }
 
-                    else -> {
+                    pagedSessions != null -> {
                         sessionTable(
-                            sessions = viewModel.pagedSessions!!.items,
+                            sessions = pagedSessions.items,
                             onResumeSession = onResumeSession,
                             onDeleteSession = { viewModel.deleteSession(it) },
                             onStarSession = { id, starred -> viewModel.updateSessionStarred(id, starred) },
@@ -258,7 +259,6 @@ fun sessionsView(
                 }
 
                 // ── Pagination ────────────────────────────────────────────────
-                val pagedSessions = viewModel.pagedSessions
                 if (pagedSessions != null && pagedSessions.totalPages > 1) {
                     Spacer(modifier = Modifier.height(Spacing.small))
                     tablePagination(
@@ -382,7 +382,7 @@ private fun sessionTable(
                     onDeleteSession = onDeleteSession,
                     onStarSession = onStarSession,
                     allLabels = allLabels,
-                    assignedLabels = labelsBySessionId[session.id] ?: emptyList(),
+                    assignedLabels = labelsBySessionId[session.id].orEmpty(),
                     onToggleLabel = { labelId -> onToggleLabel(session.id, labelId) },
                     onManageLabels = onManageLabels,
                 )
@@ -439,19 +439,19 @@ private fun sessionRow(
     onToggleLabel: (labelId: String) -> Unit,
     onManageLabels: () -> Unit,
 ) {
-    var showMenu by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
+    var isDeleteDialogVisible by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
-    if (showDeleteDialog) {
+    if (isDeleteDialogVisible) {
         deleteSessionDialog(
             sessionTitle = session.title,
             onConfirm = {
-                showDeleteDialog = false
+                isDeleteDialogVisible = false
                 onDeleteSession(session.id)
             },
-            onDismiss = { showDeleteDialog = false },
+            onDismiss = { isDeleteDialogVisible = false },
         )
     }
 
@@ -530,7 +530,7 @@ private fun sessionRow(
         // Actions menu
         Box {
             IconButton(
-                onClick = { showMenu = true },
+                onClick = { isMenuVisible = true },
                 modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand),
             ) {
                 Icon(
@@ -540,11 +540,11 @@ private fun sessionRow(
                     modifier = Modifier.size(18.dp),
                 )
             }
-            dropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            dropdownMenu(expanded = isMenuVisible, onDismissRequest = { isMenuVisible = false }) {
                 DropdownMenuItem(
                     text = { Text(if (session.isStarred) stringResource("action.unpin") else stringResource("action.pin")) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onStarSession(session.id, !session.isStarred)
                     },
                     leadingIcon = {
@@ -561,16 +561,16 @@ private fun sessionRow(
                     assignedLabelIds = assignedLabels.map { it.id }.toSet(),
                     onToggleLabel = onToggleLabel,
                     onManageLabels = {
-                        showMenu = false
+                        isMenuVisible = false
                         onManageLabels()
                     },
-                    onDismiss = { showMenu = false },
+                    onDismiss = { isMenuVisible = false },
                 )
                 DropdownMenuItem(
                     text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
                     onClick = {
-                        showMenu = false
-                        showDeleteDialog = true
+                        isMenuVisible = false
+                        isDeleteDialogVisible = true
                     },
                     leadingIcon = {
                         Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)

@@ -112,13 +112,13 @@ fun webSearchSettingsSection() {
 @Composable
 private fun webSearchConfigCard() {
     var backend by remember { mutableStateOf(AppConfig.rawWebSearch.backend) }
-    var enabled by remember { mutableStateOf(AppConfig.rawWebSearch.enabled) }
+    var isEnabled by remember { mutableStateOf(AppConfig.rawWebSearch.isEnabled) }
     var searxngEndpoint by remember { mutableStateOf(AppConfig.rawWebSearch.searxngEndpoint) }
     // API keys loaded async from keychain — start blank
     var braveApiKey by remember { mutableStateOf("") }
     var tavilyApiKey by remember { mutableStateOf("") }
     var serplyApiKey by remember { mutableStateOf("") }
-    var backendDropdownExpanded by remember { mutableStateOf(false) }
+    var isBackendDropdownExpanded by remember { mutableStateOf(false) }
 
     var testStatus by remember { mutableStateOf<TestStatus?>(null) }
     var isTesting by remember { mutableStateOf(false) }
@@ -182,9 +182,9 @@ private fun webSearchConfigCard() {
                         style = AppTextStyles.caption,
                     )
                     Switch(
-                        checked = enabled,
+                        checked = isEnabled,
                         onCheckedChange = { newValue ->
-                            enabled = newValue
+                            isEnabled = newValue
                             AppConfig.updateField("webSearch.enabled", newValue)
                         },
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -242,7 +242,7 @@ private fun webSearchConfigCard() {
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickableCard { backendDropdownExpanded = true },
+                                .clickableCard { isBackendDropdownExpanded = true },
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surface,
                             ),
@@ -271,8 +271,8 @@ private fun webSearchConfigCard() {
                     }
 
                     AppComponents.dropdownMenu(
-                        expanded = backendDropdownExpanded,
-                        onDismissRequest = { backendDropdownExpanded = false },
+                        expanded = isBackendDropdownExpanded,
+                        onDismissRequest = { isBackendDropdownExpanded = false },
                     ) {
                         val backends = WebSearchBackend.entries
                         backends.forEachIndexed { index, b ->
@@ -292,7 +292,7 @@ private fun webSearchConfigCard() {
                                 onClick = {
                                     backend = b
                                     AppConfig.updateField("webSearch.backend", b)
-                                    backendDropdownExpanded = false
+                                    isBackendDropdownExpanded = false
                                     testStatus = null
                                 },
                                 isSelected = b == backend,
@@ -376,7 +376,7 @@ private fun webSearchConfigCard() {
                             }
                         }
                     },
-                    enabled = enabled && !isTesting,
+                    enabled = isEnabled && !isTesting,
                 ) {
                     Text(
                         if (isTesting) {

@@ -23,11 +23,6 @@ import io.askimo.core.providers.openaicompatible.OpenAiCompatibleTemplate
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppTextStyles
 
-internal data class ProviderBadgeIdentity(
-    val initials: String,
-    val hue: AppColors.CategoricalHue?,
-)
-
 internal fun providerBadgeIdentity(provider: ModelProvider, templateName: String? = null): ProviderBadgeIdentity {
     if (provider == ModelProvider.OPENAI_COMPATIBLE && templateName != null) {
         val template = OpenAiCompatibleTemplate.entries.firstOrNull { it.name == templateName }
@@ -88,5 +83,10 @@ internal fun providerIdentityBadge(identity: ProviderBadgeIdentity, size: Int = 
         )
     }
 }
+
+internal data class ProviderBadgeIdentity(
+    val initials: String,
+    val hue: AppColors.CategoricalHue?,
+)
 
 private val NATIVE_PROVIDER_COUNT = ModelProvider.entries.count { it != ModelProvider.UNKNOWN }

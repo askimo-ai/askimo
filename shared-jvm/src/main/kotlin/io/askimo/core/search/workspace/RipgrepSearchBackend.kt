@@ -45,7 +45,7 @@ internal class RipgrepSearchBackend(
         val process = try {
             ProcessBuilder(command).directory(root.toFile()).start()
         } catch (e: IOException) {
-            throw RipgrepUnavailableException("ripgrep could not be started: ${e.message}", e)
+            throw RipgrepUnavailableException("ripgrep could not be started: ${e.message ?: e.javaClass.simpleName}", e)
         }
         runCatching { process.outputStream.close() }
         val stderr = StderrCollector(process.errorStream)
@@ -82,7 +82,7 @@ internal class RipgrepSearchBackend(
                         null
                     }
                     if (event != null && trySendBlocking(event).isFailure) return
-                    if (parser.capReached) break
+                    if (parser.isCapReached) break
                 }
             }
         } catch (e: IOException) {
@@ -91,7 +91,7 @@ internal class RipgrepSearchBackend(
             throw e
         }
         if (isClosedForSend) return
-        if (parser.capReached) {
+        if (parser.isCapReached) {
             destroy(process)
             trySendBlocking(completed(parser, truncated = true, warnings = emptyList()))
             return
@@ -100,9 +100,9 @@ internal class RipgrepSearchBackend(
         val exitCode = process.waitFor()
         val errorText = stderr.await()
         when {
-            exitCode == 0 || exitCode == 1 -> trySendBlocking(completed(parser, parser.truncated, emptyList()))
+            exitCode == 0 || exitCode == 1 -> trySendBlocking(completed(parser, parser.isTruncated, emptyList()))
 
-            exitCode == 2 && parser.summarySeen -> trySendBlocking(completed(parser, parser.truncated, warningLines(errorText)))
+            exitCode == 2 && parser.hasSeenSummary -> trySendBlocking(completed(parser, parser.isTruncated, warningLines(errorText)))
 
             exitCode == 2 -> {
                 val reason = if (PATTERN_ERROR_MARKERS.any { errorText.contains(it, ignoreCase = true) }) {
@@ -113,7 +113,7 @@ internal class RipgrepSearchBackend(
                 trySendBlocking(WorkspaceSearchEvent.Failed(reason, errorText.trim().ifEmpty { "ripgrep reported an error" }))
             }
 
-            !parser.sawOutput -> close(RipgrepUnavailableException("ripgrep stopped before searching (exit code $exitCode). ${errorText.trim()}".trim()))
+            !parser.hasSeenOutput -> close(RipgrepUnavailableException("ripgrep stopped before searching (exit code $exitCode). ${errorText.trim()}".trim()))
 
             else -> trySendBlocking(
                 WorkspaceSearchEvent.Failed(WorkspaceSearchFailure.ERROR, "ripgrep stopped unexpectedly (exit code $exitCode)"),
@@ -124,7 +124,7 @@ internal class RipgrepSearchBackend(
     private fun completed(parser: RipgrepJsonParser, truncated: Boolean, warnings: List<String>) = WorkspaceSearchEvent.Completed(
         filesScanned = parser.filesScanned,
         matchCount = parser.matchCount,
-        truncated = truncated,
+        isTruncated = truncated,
         warnings = warnings,
     )
 

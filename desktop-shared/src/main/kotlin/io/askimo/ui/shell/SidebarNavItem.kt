@@ -14,15 +14,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
  * The sidebar renders them in list order, giving callers full control over
  * which items appear and in what sequence without touching shared code.
  *
- * @param id         Stable key — used as a [androidx.compose.runtime.remember] key for hover state.
- * @param labelRes   i18n resource key for the item label and collapsed tooltip.
- * @param icon       Material icon vector.
- * @param isSelected Whether this item is currently active/highlighted.
- * @param isVisible  When false the item is omitted entirely from the sidebar.
- * @param onClick    Navigation action invoked when the item is clicked.
- * @param badge      Optional trailing composable rendered inside the item's badge slot
- *                   (expanded sidebar only). Receives [isHovered] so callers can show
- *                   hover-only actions (e.g. a "+" button on the Projects entry).
+ * @property id         Stable key — used as a [androidx.compose.runtime.remember] key for hover state.
+ * @property labelRes   i18n resource key for the item label and collapsed tooltip.
+ * @property icon       Material icon vector.
+ * @property isSelected Whether this item is currently active/highlighted.
+ * @property isVisible  When false the item is omitted entirely from the sidebar.
+ * @property onClick    Navigation action invoked when the item is clicked.
+ * @property badge      Optional trailing composable rendered inside the item's badge slot
+ *                      (expanded sidebar only). Receives [isHovered] so callers can show
+ *                      hover-only actions (e.g. a "+" button on the Projects entry).
  */
 data class SidebarNavItem(
     val id: String,

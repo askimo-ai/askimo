@@ -115,10 +115,18 @@ internal fun panelTabRow(
  * Clicking selects the tab. [onSecondaryClick], [onDoubleClick] and [onLongClick] are optional
  * extras, and [popups] is where their menus and dialogs go: it is anchored to the whole tab.
  *
+ * @param title Tab title; cut off with an ellipsis when too long.
+ * @param selected Whether the tab is selected.
+ * @param onSelect Called when the tab is clicked.
+ * @param onClose Called when the close button is clicked.
  * @param modifier Applied to the box around the tab, so popups line up with the tab and not its title.
  * @param leading Optional content before the title, such as a status dot.
  * @param closeModifier Applied to the close button.
  * @param closeContentDescription Accessibility label for the close button.
+ * @param onSecondaryClick Optional handler for a secondary (right) click on the tab.
+ * @param onDoubleClick Optional handler for a double click on the tab title.
+ * @param onLongClick Optional handler for a long click on the tab title.
+ * @param popups Menus and dialogs opened from the tab, anchored to the whole tab.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -136,7 +144,7 @@ internal fun panelTab(
     onLongClick: (() -> Unit)? = null,
     popups: @Composable () -> Unit = {},
 ) {
-    var truncated by remember(title) { mutableStateOf(false) }
+    var isTruncated by remember(title) { mutableStateOf(false) }
     val titleClick = if (onDoubleClick != null || onLongClick != null) {
         Modifier.combinedClickable(onClick = onSelect, onDoubleClick = onDoubleClick, onLongClick = onLongClick)
     } else {
@@ -167,7 +175,7 @@ internal fun panelTab(
                     Box(modifier = Modifier.weight(1f, fill = false)) {
                         // A blank tooltip renders the content as is, so only a cut-off title gets one.
                         themedTooltip(
-                            text = if (truncated) title else "",
+                            text = if (isTruncated) title else "",
                             placement = TooltipPlacement.TOP,
                         ) {
                             Row(
@@ -180,7 +188,7 @@ internal fun panelTab(
                                     style = AppTextStyles.body,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    onTextLayout = { truncated = it.hasVisualOverflow },
+                                    onTextLayout = { isTruncated = it.hasVisualOverflow },
                                     modifier = Modifier.weight(1f, fill = false).then(titleClick),
                                 )
                             }

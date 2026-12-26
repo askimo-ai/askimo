@@ -196,6 +196,24 @@ private val log = currentFileLogger()
  * @param onCancelEdit Callback to cancel edit mode
  * @param sessionId Optional session ID for file attachments
  * @param placeholder Optional placeholder text
+ * @param enabledServerIds IDs of the MCP servers whose tools are enabled for this chat
+ * @param onEnabledServerIdsChange Callback when the set of enabled MCP servers changes
+ * @param onNavigateToMcpSettings If provided, the tools popup offers a link to the MCP settings
+ * @param selectedDirective ID of the directive applied to this chat, or null
+ * @param onToggleDirective Callback to apply a directive by ID, or clear it with null
+ * @param isProjectSession Whether this chat belongs to a project
+ * @param onWebSearchInRagChange Callback when web search in RAG is toggled (project chats only)
+ * @param activeResourceCollectionIds IDs of the resource collections active for this chat
+ * @param onActiveResourceCollectionsChange If provided, shows the resource collections chip (non-project chats only)
+ * @param onNavigateToResourceCollections Opens the resource collections screen
+ * @param memoryPressureLevel Memory pressure level shown by the memory usage chip
+ * @param memoryUtilization Fraction of the memory budget in use
+ * @param memoryUsedTokens Number of tokens currently used
+ * @param memoryBudgetTokens Token budget of the conversation memory
+ * @param isCompressing Whether memory compression is in progress
+ * @param isContextSizeLearned Whether the model's context size is known
+ * @param onCompressMemory Callback to compress memory, offered under memory pressure
+ * @param onVoiceToggleHandlerReady Receives whether voice input is enabled and a handler that toggles voice recording
  * @param modifier Optional modifier for the component
  */
 @Composable
@@ -248,14 +266,14 @@ fun chatInputField(
     val currentModel: String = appParams.model
 
     // Whether the current model supports extended reasoning.
-    var supportsReasoning by remember(resolvedProvider, currentModel) {
+    var isReasoningSupported by remember(resolvedProvider, currentModel) {
         mutableStateOf(
             resolvedProvider != null && currentModel.isNotBlank() && ModelCapabilitiesCache.supportsThinking(resolvedProvider, currentModel),
         )
     }
 
     // Tool-calling support; disabled only after a probe returns false (unknown stays enabled).
-    var modelSupportsTools by remember(resolvedProvider, currentModel) {
+    var canModelUseTools by remember(resolvedProvider, currentModel) {
         mutableStateOf(
             if (resolvedProvider != null && currentModel.isNotBlank() &&
                 ModelCapabilitiesCache.hasTestedToolSupport(resolvedProvider, currentModel)
@@ -274,7 +292,7 @@ fun chatInputField(
                 event.provider == resolvedProvider &&
                 event.model == currentModel
             ) {
-                supportsReasoning = event.supportsThinking
+                isReasoningSupported = event.isThinkingSupported
             }
         }
     }
@@ -286,13 +304,13 @@ fun chatInputField(
                 event.provider == resolvedProvider &&
                 event.model == currentModel
             ) {
-                modelSupportsTools = event.supportsTools
+                canModelUseTools = event.areToolsSupported
             }
         }
     }
 
     // Whether the current model supports native image generation (in-chat).
-    var supportsNativeImageGeneration by remember(resolvedProvider, currentModel) {
+    var isNativeImageGenerationSupported by remember(resolvedProvider, currentModel) {
         mutableStateOf(
             if (resolvedProvider != null && currentModel.isNotBlank()) {
                 ModelCapabilitiesCache.supportsImage(resolvedProvider, currentModel)
@@ -302,7 +320,7 @@ fun chatInputField(
         )
     }
 
-    val configuredImageModel = appParams.activeInstance?.settings?.imageModel.orEmpty()
+    val configuredImageModel = appParams.activeInstance?.run { settings.imageModel }.orEmpty()
     val hasConfiguredImageModel = configuredImageModel.isNotBlank()
     val providerNotSetLabel = stringResource("provider.not.set")
     val missingImageModelTitle = stringResource("chat.image.model.missing.title")
@@ -314,7 +332,7 @@ fun chatInputField(
                 event.provider == resolvedProvider &&
                 event.model == currentModel
             ) {
-                supportsNativeImageGeneration = event.supportsNativeImage
+                isNativeImageGenerationSupported = event.isNativeImageSupported
             }
         }
     }
@@ -322,7 +340,7 @@ fun chatInputField(
     // Reasoning effort state; synced from cache on provider/model change so `remember`
     // itself never re-runs on dropdown clicks.
     var reasoningEffort by remember { mutableStateOf(ReasoningEffort.DEFAULT) }
-    var showReasoningDropdown by remember { mutableStateOf(false) }
+    var isReasoningDropdownVisible by remember { mutableStateOf(false) }
     val reasoningEffortScope = rememberCoroutineScope()
 
     // Sync from cache whenever the active provider/model changes.
@@ -338,7 +356,7 @@ fun chatInputField(
     // that state also changes on session switches and we only want to broadcast real user edits.
     fun updateReasoningEffort(effort: ReasoningEffort) {
         reasoningEffort = effort
-        if (supportsReasoning && resolvedProvider != null && currentModel.isNotBlank()) {
+        if (isReasoningSupported && resolvedProvider != null && currentModel.isNotBlank()) {
             ModelCapabilitiesCache.setReasoningLevel(resolvedProvider, currentModel, effort)
             reasoningEffortScope.launch {
                 EventBus.emit(
@@ -353,13 +371,13 @@ fun chatInputField(
     }
 
     // Session-scoped web-search-in-RAG toggle. Resets when the session changes.
-    var webSearchInRag by remember(sessionId) { mutableStateOf(false) }
+    var useWebSearchInRag by remember(sessionId) { mutableStateOf(false) }
 
     // Cache the enabled flag off the UI thread — AppConfig.webSearch hits the OS keychain
     // on every call, which would otherwise block the first composition.
-    var webSearchEnabled by remember { mutableStateOf(false) }
+    var isWebSearchEnabled by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        webSearchEnabled = withContext(Dispatchers.IO) { AppConfig.webSearch.enabled }
+        isWebSearchEnabled = withContext(Dispatchers.IO) { AppConfig.webSearch.isEnabled }
     }
 
     // ── Voice input (🎤) ─────────────────────────────────────────────────────
@@ -367,16 +385,16 @@ fun chatInputField(
     // keychain. Hidden entirely when disabled; unlike before, a not-yet-downloaded
     // LOCAL_WHISPER_FFM model no longer hides the mic — attempting to record instead shows
     // voiceModelRequiredDialog (see voiceRecordingController.modelDownloadPromptRequested below).
-    var voiceInputEnabled by remember { mutableStateOf(false) }
+    var isVoiceInputEnabled by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val voice = withContext(Dispatchers.IO) { AppConfig.voice }
-        voiceInputEnabled = voice.enabled
+        isVoiceInputEnabled = voice.isEnabled
     }
 
     // Directives chip popup / dialog state
-    var directivePopupExpanded by remember { mutableStateOf(false) }
-    var showNewDirectiveDialog by remember { mutableStateOf(false) }
-    var showManageDirectivesDialog by remember { mutableStateOf(false) }
+    var isDirectivePopupExpanded by remember { mutableStateOf(false) }
+    var isNewDirectiveDialogVisible by remember { mutableStateOf(false) }
+    var isManageDirectivesDialogVisible by remember { mutableStateOf(false) }
 
     val directiveService = remember {
         KoinJavaComponent.get<ChatDirectiveService>(ChatDirectiveService::class.java)
@@ -397,9 +415,9 @@ fun chatInputField(
     var inlineSuggestion by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(inputText.text, inputText.selection, sessionId) {
         val text = inputText.text
-        val cursorAtEnd = inputText.selection.start == text.length
+        val isCursorAtEnd = inputText.selection.start == text.length
         inlineSuggestion = null // clear stale suggestion immediately; avoid accepting a suffix for old text
-        if (text.isNotBlank() && cursorAtEnd) {
+        if (text.isNotBlank() && isCursorAtEnd) {
             delay(150.milliseconds) // debounce — avoid recompute on every keystroke
             inlineSuggestion = withContext(Dispatchers.IO) {
                 suggestionService.suggest(text, sessionId)
@@ -410,7 +428,7 @@ fun chatInputField(
     // Resource Collections chip state (see ChatActions.setActiveResourceCollections). At most
     // one collection is selectable; it feeds the RAG retriever like a project's knowledge
     // sources (see ChatSessionService.createRetrieverForContainer).
-    var resourceCollectionsPopupExpanded by remember { mutableStateOf(false) }
+    var isResourceCollectionsPopupExpanded by remember { mutableStateOf(false) }
     val resourceCollectionService = remember {
         KoinJavaComponent.get<ResourceCollectionService>(ResourceCollectionService::class.java)
     }
@@ -422,8 +440,8 @@ fun chatInputField(
     }
     // Refresh on each popup open so collections created/edited elsewhere (e.g. the sidebar)
     // show up without a full reload.
-    LaunchedEffect(resourceCollectionsPopupExpanded) {
-        if (resourceCollectionsPopupExpanded) {
+    LaunchedEffect(isResourceCollectionsPopupExpanded) {
+        if (isResourceCollectionsPopupExpanded) {
             availableResourceCollections = withContext(Dispatchers.IO) {
                 resourceCollectionService.getAllCollections()
             }
@@ -439,7 +457,7 @@ fun chatInputField(
         .coerceAtLeast(104.dp)
     // Re-key on fontScale so the height resets when the user changes font size mid-session.
     var textFieldHeight by remember(sessionId, fontScale) { mutableStateOf(defaultTextFieldHeight) }
-    var manuallyResized by remember(sessionId, fontScale) { mutableStateOf(false) }
+    var isManuallyResized by remember(sessionId, fontScale) { mutableStateOf(false) }
 
     // Measured text-block height (TextMeasurer) instead of lineHeight * lineCount, avoiding
     // per-line rounding drift when the font's actual line height differs from our constant.
@@ -448,21 +466,21 @@ fun chatInputField(
     val textMeasurer = rememberTextMeasurer()
     val measurementTextStyle = AppTextStyles.input
     val measuredTextHeight = remember(inputText.text, textFieldWidthPx, measurementTextStyle) {
-        if (inputText.text.isEmpty()) return@remember lineHeight
-
         // Subtract OutlinedTextField's default horizontal content padding (M3 spec) so the
         // measured width matches the actual space available for text.
         val horizontalPaddingPx = with(density) { 32.dp.toPx() }
         val availableWidthPx = (textFieldWidthPx - horizontalPaddingPx).coerceAtLeast(0f).toInt()
-        if (availableWidthPx <= 0) return@remember lineHeight
-
-        val layoutResult = textMeasurer.measure(
-            text = AnnotatedString(inputText.text),
-            style = measurementTextStyle,
-            constraints = Constraints(maxWidth = availableWidthPx),
-            softWrap = true,
-        )
-        with(density) { layoutResult.size.height.toDp() }
+        if (inputText.text.isEmpty() || availableWidthPx <= 0) {
+            lineHeight
+        } else {
+            val layoutResult = textMeasurer.measure(
+                text = AnnotatedString(inputText.text),
+                style = measurementTextStyle,
+                constraints = Constraints(maxWidth = availableWidthPx),
+                softWrap = true,
+            )
+            with(density) { layoutResult.size.height.toDp() }
+        }
     }
 
     // Approximate height per line, adjustable based on text style.
@@ -475,7 +493,7 @@ fun chatInputField(
     LaunchedEffect(inputText.text) {
         if (inputText.text.isEmpty()) {
             textFieldHeight = defaultTextFieldHeight
-            manuallyResized = false
+            isManuallyResized = false
             creationMode = CreationMode.Chat
         }
     }
@@ -523,15 +541,15 @@ fun chatInputField(
             // Hands-free mode: auto-send instead of waiting for the user to press Send.
             // Off by default — see AppConfig.voice.autoSendTranscript.
             scope.launch {
-                val autoSend = withContext(Dispatchers.IO) { AppConfig.voice.autoSendTranscript }
-                if (autoSend && newText.isNotBlank() && !isLoading) {
+                val shouldAutoSend = withContext(Dispatchers.IO) { AppConfig.voice.shouldAutoSendTranscript }
+                if (shouldAutoSend && newText.isNotBlank() && !isLoading) {
                     onSendMessage(creationMode)
                 }
             }
         },
     )
     val toggleVoiceRecording: () -> Unit = {
-        if (voiceInputEnabled) voiceRecordingController.toggle()
+        if (isVoiceInputEnabled) voiceRecordingController.toggle()
     }
 
     // Live captions — writes the growing transcript straight into the input
@@ -557,8 +575,8 @@ fun chatInputField(
     }
 
     // Keep the parent's copy of (enabled, toggle) fresh whenever voiceInputEnabled changes
-    LaunchedEffect(voiceInputEnabled) {
-        onVoiceToggleHandlerReady?.invoke(voiceInputEnabled, toggleVoiceRecording)
+    LaunchedEffect(isVoiceInputEnabled) {
+        onVoiceToggleHandlerReady?.invoke(isVoiceInputEnabled, toggleVoiceRecording)
     }
 
     // ── Rotating placeholder hints ─────────────────────────────────────────────
@@ -626,7 +644,7 @@ fun chatInputField(
                         onAttachmentsChange(attachments + newAttachments)
                     }
                 } catch (e: Exception) {
-                    log.error("Error adding file attachments: ${e.message}", e)
+                    log.error("Error adding file attachments: ${e.message ?: e.javaClass.simpleName}", e)
                 }
             }
         }
@@ -637,8 +655,9 @@ fun chatInputField(
         modifier = modifier
             .fillMaxWidth()
             .onImeAwarePreviewKeyEvent(inputText.composition) { keyEvent ->
-                when (KeyMapManager.handleKeyEvent(keyEvent)) {
-                    KeyMapManager.AppShortcut.ATTACH_FILE -> {
+                val shortcut = KeyMapManager.handleKeyEvent(keyEvent)
+                when {
+                    shortcut == KeyMapManager.AppShortcut.ATTACH_FILE -> {
                         if (!isLoading) {
                             openFileDialog()
                             true
@@ -647,8 +666,8 @@ fun chatInputField(
                         }
                     }
 
-                    KeyMapManager.AppShortcut.TOGGLE_VOICE_RECORDING -> {
-                        if (voiceInputEnabled && !isLoading) {
+                    shortcut == KeyMapManager.AppShortcut.TOGGLE_VOICE_RECORDING -> {
+                        if (isVoiceInputEnabled && !isLoading) {
                             toggleVoiceRecording()
                             true
                         } else {
@@ -736,8 +755,8 @@ fun chatInputField(
             val maxTextFieldHeight = (maxAvailableHeight * 0.5f).coerceAtLeast(defaultTextFieldHeight)
 
             // Auto-calculate height if not manually resized
-            LaunchedEffect(sessionId, calculatedHeight, manuallyResized) {
-                if (!manuallyResized) {
+            LaunchedEffect(sessionId, calculatedHeight, isManuallyResized) {
+                if (!isManuallyResized) {
                     textFieldHeight = calculatedHeight.coerceIn(defaultTextFieldHeight, maxTextFieldHeight)
                 }
             }
@@ -757,7 +776,7 @@ fun chatInputField(
                                 change.consume()
                                 val newHeight = textFieldHeight - dragAmount.toDp()
                                 textFieldHeight = newHeight.coerceIn(defaultTextFieldHeight, maxTextFieldHeight)
-                                manuallyResized = true
+                                isManuallyResized = true
                             }
                         },
                     contentAlignment = Alignment.Center,
@@ -813,30 +832,28 @@ fun chatInputField(
                                 textFieldWidthPx = coordinates.size.width.toFloat()
                             }
                             .onImeAwarePreviewKeyEvent(inputText.composition) { keyEvent ->
-                                // Accept inline suggestion with Tab.
-                                if (keyEvent.key == Key.Tab && keyEvent.type == KeyEventType.KeyDown) {
-                                    val suggestion = inlineSuggestion
-                                    if (suggestion != null) {
+                                val isKeyDown = keyEvent.type == KeyEventType.KeyDown
+                                val suggestion = inlineSuggestion
+                                val shortcut = KeyMapManager.handleKeyEvent(keyEvent)
+                                when {
+                                    // Accept inline suggestion with Tab.
+                                    keyEvent.key == Key.Tab && isKeyDown && suggestion != null -> {
                                         val newText = inputText.text + suggestion
                                         onInputTextChange(
                                             TextFieldValue(text = newText, selection = TextRange(newText.length)),
                                         )
                                         inlineSuggestion = null
-                                        return@onImeAwarePreviewKeyEvent true
+                                        true
                                     }
-                                }
-                                // Dismiss inline suggestion with Escape, without consuming
-                                // the event further (e.g. other Escape handlers elsewhere).
-                                if (keyEvent.key == Key.Escape &&
-                                    keyEvent.type == KeyEventType.KeyDown &&
-                                    inlineSuggestion != null
-                                ) {
-                                    inlineSuggestion = null
-                                    return@onImeAwarePreviewKeyEvent true
-                                }
 
-                                when (KeyMapManager.handleKeyEvent(keyEvent)) {
-                                    KeyMapManager.AppShortcut.NEW_LINE -> {
+                                    // Dismiss inline suggestion with Escape, without consuming
+                                    // the event further (e.g. other Escape handlers elsewhere).
+                                    keyEvent.key == Key.Escape && isKeyDown && suggestion != null -> {
+                                        inlineSuggestion = null
+                                        true
+                                    }
+
+                                    shortcut == KeyMapManager.AppShortcut.NEW_LINE -> {
                                         inlineSuggestion = null
                                         val cursorPosition = inputText.selection.start
                                         val textBeforeCursor = inputText.text.substring(0, cursorPosition)
@@ -852,7 +869,7 @@ fun chatInputField(
                                         true
                                     }
 
-                                    KeyMapManager.AppShortcut.SEND_MESSAGE -> {
+                                    shortcut == KeyMapManager.AppShortcut.SEND_MESSAGE -> {
                                         if (inputText.text.isNotBlank() && !isLoading && !isThinking) {
                                             inlineSuggestion = null
                                             onSendMessage(creationMode)
@@ -940,7 +957,7 @@ fun chatInputField(
                         Spacer(modifier = Modifier.width(Spacing.micro))
 
                         // Image button — only shown for models without native image generation.
-                        if (!supportsNativeImageGeneration) {
+                        if (!isNativeImageGenerationSupported) {
                             themedTooltip(
                                 text = stringResource("chat.create.image.menu"),
                             ) {
@@ -989,7 +1006,6 @@ fun chatInputField(
                         }
 
                         toolsIndicatorButton(
-                            sessionId = sessionId,
                             isLoading = isLoading,
                             enabledServerIds = enabledServerIds,
                             onEnabledServerIdsChange = { updated ->
@@ -997,7 +1013,7 @@ fun chatInputField(
                             },
                             onNavigateToMcpSettings = onNavigateToMcpSettings,
                             iconSize = 28.dp,
-                            modelSupportsTools = modelSupportsTools,
+                            modelSupportsTools = canModelUseTools,
                         )
 
                         // ── Directive chip — inline in controls row ─────────────────
@@ -1007,10 +1023,10 @@ fun chatInputField(
                             selectedDirective = selectedDirective,
                             isLoading = isLoading,
                             onToggleDirective = onToggleDirective,
-                            directivePopupExpanded = directivePopupExpanded,
-                            onDirectivePopupExpandedChange = { directivePopupExpanded = it },
-                            onShowNewDirectiveDialog = { showNewDirectiveDialog = true },
-                            onShowManageDirectivesDialog = { showManageDirectivesDialog = true },
+                            directivePopupExpanded = isDirectivePopupExpanded,
+                            onDirectivePopupExpandedChange = { isDirectivePopupExpanded = it },
+                            onShowNewDirectiveDialog = { isNewDirectiveDialogVisible = true },
+                            onShowManageDirectivesDialog = { isManageDirectivesDialogVisible = true },
                         )
 
                         // ── Resource Collections chip — persistent selection (see
@@ -1031,28 +1047,28 @@ fun chatInputField(
                                     }
                                     onActiveResourceCollectionsChange(updated)
                                 },
-                                popupExpanded = resourceCollectionsPopupExpanded,
-                                onPopupExpandedChange = { resourceCollectionsPopupExpanded = it },
+                                popupExpanded = isResourceCollectionsPopupExpanded,
+                                onPopupExpandedChange = { isResourceCollectionsPopupExpanded = it },
                                 onNavigateToResourceCollections = onNavigateToResourceCollections,
                             )
                         }
 
                         // ── Web search in RAG chip — only in project sessions when web search is configured ──
-                        if (isProjectSession && webSearchEnabled) {
+                        if (isProjectSession && isWebSearchEnabled) {
                             Spacer(modifier = Modifier.width(Spacing.extraSmall))
                             webSearchRagChip(
-                                active = webSearchInRag,
+                                active = useWebSearchInRag,
                                 isLoading = isLoading,
                                 onToggle = {
-                                    webSearchInRag = !webSearchInRag
-                                    onWebSearchInRagChange?.invoke(webSearchInRag)
+                                    useWebSearchInRag = !useWebSearchInRag
+                                    onWebSearchInRagChange?.invoke(useWebSearchInRag)
                                 },
                             )
                         }
 
                         // Image mode chip — shown only when the user has explicitly toggled to
                         // Image mode on a model without native image generation.
-                        if (creationMode is CreationMode.Image && !supportsNativeImageGeneration) {
+                        if (creationMode is CreationMode.Image && !isNativeImageGenerationSupported) {
                             Spacer(modifier = Modifier.width(Spacing.extraSmall))
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
@@ -1098,7 +1114,7 @@ fun chatInputField(
 
                         // Reasoning effort chip — shown only for models that support it;
                         // positioned far right as a model-setting indicator.
-                        if (supportsReasoning) {
+                        if (isReasoningSupported) {
                             Spacer(modifier = Modifier.width(Spacing.small))
                             Box {
                                 themedTooltip(text = stringResource("chat.reasoning.effort.tooltip")) {
@@ -1111,7 +1127,7 @@ fun chatInputField(
                                                 enabled = !isLoading,
                                                 interactionSource = remember { MutableInteractionSource() },
                                                 indication = null,
-                                                onClick = { showReasoningDropdown = true },
+                                                onClick = { isReasoningDropdownVisible = true },
                                             )
                                             .pointerHoverIcon(PointerIcon.Hand),
                                     ) {
@@ -1146,8 +1162,8 @@ fun chatInputField(
                                 }
 
                                 dropdownMenu(
-                                    expanded = showReasoningDropdown,
-                                    onDismissRequest = { showReasoningDropdown = false },
+                                    expanded = isReasoningDropdownVisible,
+                                    onDismissRequest = { isReasoningDropdownVisible = false },
                                 ) {
                                     ReasoningEffort.entries.forEach { effort ->
                                         val label = when (effort) {
@@ -1173,7 +1189,7 @@ fun chatInputField(
                                                 trailingIcon = null,
                                                 onClick = {
                                                     updateReasoningEffort(effort)
-                                                    showReasoningDropdown = false
+                                                    isReasoningDropdownVisible = false
                                                 },
                                                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                                                 colors = AppColors.menuItemColors(),
@@ -1189,7 +1205,7 @@ fun chatInputField(
                         // not a content-attachment action like Attach/Image on the left.
                         // Live captions (when supported — see StreamingSpeechToTextService) are
                         // written directly into the input field itself, not shown separately here.
-                        if (voiceInputEnabled) {
+                        if (isVoiceInputEnabled) {
                             Spacer(modifier = Modifier.width(Spacing.small))
                             voiceRecordingControls(
                                 controller = voiceRecordingController,
@@ -1261,22 +1277,22 @@ fun chatInputField(
 
     // ── Directive dialogs ────────────────────────────────────────────────────
     // Owned here so the chip is their natural trigger point.
-    if (showNewDirectiveDialog) {
+    if (isNewDirectiveDialogVisible) {
         newDirectiveDialog(
-            onDismiss = { showNewDirectiveDialog = false },
+            onDismiss = { isNewDirectiveDialogVisible = false },
             onConfirm = { name, content, applyToCurrent ->
                 val newDirective = directiveService.createDirective(name, content)
                 availableDirectives = directiveService.listAllDirectives()
                 if (applyToCurrent) onToggleDirective(newDirective.id)
-                showNewDirectiveDialog = false
+                isNewDirectiveDialogVisible = false
             },
         )
     }
 
-    if (showManageDirectivesDialog) {
+    if (isManageDirectivesDialogVisible) {
         manageDirectivesDialog(
             directives = availableDirectives,
-            onDismiss = { showManageDirectivesDialog = false },
+            onDismiss = { isManageDirectivesDialogVisible = false },
             onAdd = { name, content, applyToCurrent ->
                 val newDirective = directiveService.createDirective(name, content)
                 availableDirectives = directiveService.listAllDirectives()
@@ -1311,7 +1327,7 @@ fun chatInputField(
     // modelDownloadPromptRequested kdoc). Re-opening this after closing it mid-download (e.g. the
     // user clicks 🎤 again before it finishes) is "free" — WhisperModelDownloadManager's download
     // state is app-scoped, so it just picks the same live progress back up.
-    if (voiceRecordingController.modelDownloadPromptRequested) {
+    if (voiceRecordingController.isModelDownloadPromptRequested) {
         voiceModelRequiredDialog(onDismiss = voiceRecordingController::dismissModelDownloadPrompt)
     }
 }
@@ -1320,12 +1336,15 @@ fun chatInputField(
  * Indicator button showing available MCP servers/tools as a count badge; opens a popup
  * with the server/tool hierarchy.
  *
- * @param sessionId Optional session ID to determine if this is a project chat
  * @param isLoading Whether the chat is currently loading
+ * @param enabledServerIds IDs of the MCP servers whose tools are enabled
+ * @param onEnabledServerIdsChange Callback when the set of enabled MCP servers changes
+ * @param onNavigateToMcpSettings If provided, the popup offers a link to the MCP settings
+ * @param iconSize Height of the button
+ * @param modelSupportsTools Whether the current model supports tool calling; the button is disabled otherwise
  */
 @Composable
 private fun toolsIndicatorButton(
-    sessionId: String?,
     isLoading: Boolean,
     enabledServerIds: Set<String>,
     onEnabledServerIdsChange: (Set<String>) -> Unit,
@@ -1334,7 +1353,7 @@ private fun toolsIndicatorButton(
     modelSupportsTools: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
-    var showToolsPopup by remember { mutableStateOf(false) }
+    var isToolsPopupVisible by remember { mutableStateOf(false) }
     var mcpServers by remember { mutableStateOf<List<McpServerInfo>>(emptyList()) }
     var isLoadingServers by remember { mutableStateOf(false) }
 
@@ -1383,7 +1402,7 @@ private fun toolsIndicatorButton(
             val servers = result?.getOrElse { e ->
                 log.error("Error loading active MCP servers", e)
                 emptyList()
-            } ?: emptyList()
+            }.orEmpty()
             // A failed load still needs a "servers" list to render, but isn't an authoritative
             // empty catalog — don't let a transient failure wipe the enabled-server selection.
             servers to (globalMcpService == null || result?.isSuccess == true)
@@ -1399,15 +1418,15 @@ private fun toolsIndicatorButton(
                 server.copy(
                     tools = server.tools.map { tool ->
                         val key = "${server.id}:${tool.specification.name()}"
-                        when (val pending = pendingToolSelections[key]) {
+                        when (val isPendingSelected = pendingToolSelections[key]) {
                             null -> tool
 
-                            tool.selected -> {
+                            tool.isSelected -> {
                                 pendingToolSelections.remove(key)
                                 tool
                             }
 
-                            else -> tool.copy(selected = pending)
+                            else -> tool.copy(isSelected = isPendingSelected)
                         }
                     },
                 )
@@ -1470,7 +1489,7 @@ private fun toolsIndicatorButton(
                         enabled = !isLoading && modelSupportsTools,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = { showToolsPopup = true },
+                        onClick = { isToolsPopupVisible = true },
                     )
                     .pointerHoverIcon(if (modelSupportsTools) PointerIcon.Hand else PointerIcon.Default),
             ) {
@@ -1505,7 +1524,7 @@ private fun toolsIndicatorButton(
             }
         }
 
-        if (showToolsPopup) {
+        if (isToolsPopupVisible) {
             AppComponents.anchoredPopup(
                 positionProvider = object : PopupPositionProvider {
                     override fun calculatePosition(
@@ -1518,7 +1537,7 @@ private fun toolsIndicatorButton(
                         y = anchorBounds.top - popupContentSize.height - 4,
                     )
                 },
-                onDismissRequest = { showToolsPopup = false },
+                onDismissRequest = { isToolsPopupVisible = false },
                 modifier = Modifier.widthIn(min = 300.dp, max = 420.dp),
             ) {
                 // Header: title on left, settings icon button on right
@@ -1542,7 +1561,7 @@ private fun toolsIndicatorButton(
                         themedTooltip(text = stringResource("chat.tools.popup.manage")) {
                             IconButton(
                                 onClick = {
-                                    showToolsPopup = false
+                                    isToolsPopupVisible = false
                                     onNavigateToMcpSettings()
                                 },
                                 modifier = Modifier
@@ -1613,32 +1632,32 @@ private fun toolsIndicatorButton(
                                         )
                                     },
                                     onToolSelectedChange = @Suppress("UnsafeLaunchInStreamingCallback") { toolName, selected ->
-                                        if (server.isBuiltIn) return@mcpServerItem
+                                        if (!server.isBuiltIn) {
+                                            pendingToolSelections["${server.id}:$toolName"] = selected
 
-                                        pendingToolSelections["${server.id}:$toolName"] = selected
-
-                                        // Keep popup state reactive to instant user toggles.
-                                        mcpServers = mcpServers.map { currentServer ->
-                                            if (currentServer.id == server.id) {
-                                                currentServer.copy(
-                                                    tools = currentServer.tools.map { currentTool ->
-                                                        if (currentTool.specification.name() == toolName) {
-                                                            currentTool.copy(selected = selected)
-                                                        } else {
-                                                            currentTool
-                                                        }
-                                                    },
-                                                )
-                                            } else {
-                                                currentServer
+                                            // Keep popup state reactive to instant user toggles.
+                                            mcpServers = mcpServers.map { currentServer ->
+                                                if (currentServer.id == server.id) {
+                                                    currentServer.copy(
+                                                        tools = currentServer.tools.map { currentTool ->
+                                                            if (currentTool.specification.name() == toolName) {
+                                                                currentTool.copy(isSelected = selected)
+                                                            } else {
+                                                                currentTool
+                                                            }
+                                                        },
+                                                    )
+                                                } else {
+                                                    currentServer
+                                                }
                                             }
-                                        }
 
-                                        // Not a streaming/ordered-event callback despite the "onTool*" name —
-                                        // a one-shot settings toggle, not shared-state append; plain
-                                        // `scope.launch` fire-and-forget is safe here.
-                                        scope.launch(Dispatchers.IO) {
-                                            globalMcpService?.setToolSelected(server.id, toolName, selected)
+                                            // Not a streaming/ordered-event callback despite the "onTool*" name —
+                                            // a one-shot settings toggle, not shared-state append; plain
+                                            // `scope.launch` fire-and-forget is safe here.
+                                            scope.launch(Dispatchers.IO) {
+                                                globalMcpService?.setToolSelected(server.id, toolName, selected)
+                                            }
                                         }
                                     },
                                 )
@@ -1664,7 +1683,7 @@ private fun mcpServerItem(
     onToggle: () -> Unit = {},
     onToolSelectedChange: (toolName: String, selected: Boolean) -> Unit = { _, _ -> },
 ) {
-    var showToolsSubmenu by remember { mutableStateOf(false) }
+    var isToolsSubmenuVisible by remember { mutableStateOf(false) }
 
     val contentAlpha = if (isEnabled) 1f else 0.4f
 
@@ -1701,7 +1720,7 @@ private fun mcpServerItem(
                             onClick = {
                                 // One-click flow: disabled -> enable + open tools, enabled -> open tools only.
                                 if (!isEnabled) onToggle()
-                                showToolsSubmenu = true
+                                isToolsSubmenuVisible = true
                             },
                         )
                         .pointerHoverIcon(
@@ -1761,7 +1780,7 @@ private fun mcpServerItem(
         }
 
         // Submenu popup with tools — top-right of the row to avoid overlapping server rows.
-        if (showToolsSubmenu) {
+        if (isToolsSubmenuVisible) {
             AppComponents.anchoredPopup(
                 positionProvider = object : PopupPositionProvider {
                     override fun calculatePosition(
@@ -1785,7 +1804,7 @@ private fun mcpServerItem(
                         return IntOffset(x = x, y = y)
                     }
                 },
-                onDismissRequest = { showToolsSubmenu = false },
+                onDismissRequest = { isToolsSubmenuVisible = false },
                 modifier = Modifier.widthIn(min = 450.dp, max = 600.dp),
             ) {
                 Column(
@@ -1797,9 +1816,9 @@ private fun mcpServerItem(
                         val toolName = tool.specification.name()
                         val toolDescription =
                             tool.specification.description() ?: stringResource("chat.tools.tool.no.description")
-                        val canToggleTool = !server.isBuiltIn && tool.enabled
-                        val toolSelected = tool.enabled && tool.selected
-                        val toolRequiresApproval = tool.requiresApproval()
+                        val canToggleTool = !server.isBuiltIn && tool.isEnabled
+                        val isToolSelected = tool.isEnabled && tool.isSelected
+                        val isToolApprovalRequired = tool.requiresApproval()
                         val rowBackground = if (index % 2 == 0) {
                             MaterialTheme.colorScheme.surface
                         } else {
@@ -1816,7 +1835,7 @@ private fun mcpServerItem(
                                     ) {
                                         CompositionLocalProvider(LocalRippleConfiguration provides null) {
                                             Checkbox(
-                                                checked = toolSelected,
+                                                checked = isToolSelected,
                                                 enabled = canToggleTool,
                                                 onCheckedChange = { checked ->
                                                     onToolSelectedChange(toolName, checked)
@@ -1841,7 +1860,7 @@ private fun mcpServerItem(
                                                     style = AppTextStyles.body,
                                                 )
                                                 Spacer(modifier = Modifier.weight(1f))
-                                                val approvalTone = if (toolRequiresApproval) {
+                                                val approvalTone = if (isToolApprovalRequired) {
                                                     AppColors.warningColor()
                                                 } else {
                                                     AppColors.statusIconColor(AppColors.StatusTone.SUCCESS)
@@ -1853,7 +1872,7 @@ private fun mcpServerItem(
                                                         .padding(horizontal = Spacing.extraSmall, vertical = Spacing.micro),
                                                 ) {
                                                     Text(
-                                                        text = if (toolRequiresApproval) {
+                                                        text = if (isToolApprovalRequired) {
                                                             stringResource("chat.tools.tool.approval.required")
                                                         } else {
                                                             stringResource("chat.tools.tool.approval.auto")
@@ -1876,7 +1895,7 @@ private fun mcpServerItem(
                                 },
                                 onClick = {
                                     if (canToggleTool) {
-                                        onToolSelectedChange(toolName, !toolSelected)
+                                        onToolSelectedChange(toolName, !isToolSelected)
                                     }
                                 },
                                 enabled = canToggleTool,
@@ -1895,15 +1914,15 @@ private fun fileAttachmentItem(
     attachment: FileAttachmentDTO,
     onRemove: () -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var isExpanded by remember { mutableStateOf(false) }
     var previewContent by remember { mutableStateOf<String?>(null) }
     var isLoadingPreview by remember { mutableStateOf(false) }
 
     // Preview only text files — delegate detection to FileContentExtractor.
     val isTextFile = FileContentExtractor.isTextFile(attachment.fileName)
 
-    LaunchedEffect(expanded) {
-        if (expanded && isTextFile && previewContent == null && !isLoadingPreview) {
+    LaunchedEffect(isExpanded) {
+        if (isExpanded && isTextFile && previewContent == null && !isLoadingPreview) {
             isLoadingPreview = true
             previewContent = withContext(Dispatchers.IO) {
                 try {
@@ -1925,7 +1944,7 @@ private fun fileAttachmentItem(
                         LocalizationManager.getString("chat.attachment.preview.too.large")
                     }
                 } catch (e: Exception) {
-                    LocalizationManager.getString("chat.attachment.preview.cannot.read", e.message ?: "")
+                    LocalizationManager.getString("chat.attachment.preview.cannot.read", e.message.orEmpty())
                 }
             }
             isLoadingPreview = false
@@ -1946,7 +1965,7 @@ private fun fileAttachmentItem(
                             Modifier.clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                onClick = { expanded = !expanded },
+                                onClick = { isExpanded = !isExpanded },
                             ).pointerHoverIcon(PointerIcon.Hand)
                         } else {
                             Modifier
@@ -1984,8 +2003,8 @@ private fun fileAttachmentItem(
                 ) {
                     if (isTextFile) {
                         Icon(
-                            imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                            contentDescription = if (expanded) "Collapse preview" else "Expand preview",
+                            imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            contentDescription = if (isExpanded) "Collapse preview" else "Expand preview",
                             modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -2007,7 +2026,7 @@ private fun fileAttachmentItem(
             }
 
             // Inline preview panel
-            if (expanded && isTextFile) {
+            if (isExpanded && isTextFile) {
                 HorizontalDivider()
                 Box(
                     modifier = Modifier
@@ -2016,6 +2035,7 @@ private fun fileAttachmentItem(
                         .background(AppColors.surfaceColor(AppColors.Elevation.RAISED))
                         .padding(horizontal = Spacing.medium, vertical = Spacing.small),
                 ) {
+                    val content = previewContent
                     when {
                         isLoadingPreview -> {
                             Row(
@@ -2030,14 +2050,14 @@ private fun fileAttachmentItem(
                             }
                         }
 
-                        previewContent != null -> {
+                        content != null -> {
                             val scrollState = rememberScrollState()
                             Box(
                                 modifier = Modifier.verticalScroll(scrollState),
                             ) {
                                 SelectionContainer {
                                     Text(
-                                        text = previewContent!!,
+                                        text = content,
                                         style = AppTextStyles.codeStyle(AppTextStyles.hint),
                                     )
                                 }
@@ -2562,7 +2582,7 @@ private fun resourceCollectionsChip(
                         val isSelected = collection.id in activeCollectionIds
                         val collectionDescription = collection.description?.takeIf { it.isNotBlank() }
                         themedTooltip(
-                            text = collectionDescription ?: "",
+                            text = collectionDescription.orEmpty(),
                             placement = TooltipPlacement.RIGHT,
                         ) {
                             Row(
@@ -2635,7 +2655,7 @@ private fun resourceCollectionsChip(
 /**
  * Toggles live web search inclusion in the RAG pipeline.
  *
- * Shown in project sessions when [AppConfig.webSearch.enabled] is true. When active, the
+ * Shown in project sessions when [AppConfig.webSearch.isEnabled] is true. When active, the
  * [HybridContentRetriever] includes live web results in its RRF fusion.
  */
 @Composable
@@ -2726,8 +2746,8 @@ private fun memoryUsageChip(
     val strokeDp = 2.5.dp
 
     fun formatTokens(n: Int): String = when {
-        n >= 1_000_000 -> "${"%.1f".format(n / 1_000_000f)}M"
-        n >= 1_000 -> "${"%.1f".format(n / 1_000f)}K"
+        n >= 1_000_000 -> "${"%.1f".format(LocalizationManager.getCurrentLocale(), n / 1_000_000f)}M"
+        n >= 1_000 -> "${"%.1f".format(LocalizationManager.getCurrentLocale(), n / 1_000f)}K"
         else -> "$n"
     }
 

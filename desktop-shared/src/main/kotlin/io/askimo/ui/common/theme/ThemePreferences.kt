@@ -179,12 +179,12 @@ object ThemePreferences {
      * visually audit a screen in both themes.
      */
     fun toggleDarkLightMode() {
-        val effectivelyDark = when (_themeMode.value) {
+        val isEffectivelyDark = when (_themeMode.value) {
             ThemeMode.DARK -> true
             ThemeMode.LIGHT -> false
             ThemeMode.SYSTEM -> detectMacOSDarkMode()
         }
-        setThemeMode(if (effectivelyDark) ThemeMode.LIGHT else ThemeMode.DARK)
+        setThemeMode(if (isEffectivelyDark) ThemeMode.LIGHT else ThemeMode.DARK)
     }
 
     fun setFontSettings(settings: FontSettings) {

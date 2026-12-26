@@ -35,6 +35,14 @@ import kotlin.coroutines.CoroutineContext
  * Chats are not loaded here; the caller passes the live sidebar sessions to the view.
  * Call [refresh] each time Discover is shown so the data is current.
  *
+ * @param scope scope that runs the loads and saves the Recent filter.
+ * @param chatSessionRepository source of the chat count.
+ * @param projectRepository source of the project count.
+ * @param planDefRepository source of the plan count and the plans behind recent runs.
+ * @param agentRunHistoryRepository source of the agent run count and recent agent conversations.
+ * @param resourceCollectionRepository source of the resource collection count.
+ * @param planExecutionRepository source of the plan run count, recent plan runs and recently run plans.
+ * @param workspaceRepository source of workspace names and the most recently used workspace.
  * @param countMcpInstances returns the number of configured MCP instances (used to hide the MCP Explore card).
  * @param loadRecentFilter reads the persisted Recent filter name.
  * @param saveRecentFilter persists the Recent filter name.
@@ -116,23 +124,25 @@ class DiscoverViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log.warn("Failed to load Discover data: ${e.message}", e)
-                return@launch
+                log.warn("Failed to load Discover data: ${e.message ?: e.javaClass.simpleName}", e)
+                null
             }
-            totalChats = snapshot.totalChats
-            totalProjects = snapshot.totalProjects
-            totalPlans = snapshot.totalPlans
-            totalAgentRuns = snapshot.totalAgentRuns
-            totalResourceCollections = snapshot.totalResourceCollections
-            totalPlanRuns = snapshot.totalPlanRuns
-            mcpInstanceCount = snapshot.mcpInstanceCount
-            agentConversations = snapshot.agentConversations
-            planRuns = snapshot.planRuns
-            recentPlans = snapshot.recentPlans
-            recentWorkspaces = snapshot.recentWorkspaces
-            lastUsedWorkspacePath = snapshot.lastUsedWorkspacePath
-            recentFilter = snapshot.recentFilter
-            isLoaded = true
+            if (snapshot != null) {
+                totalChats = snapshot.totalChats
+                totalProjects = snapshot.totalProjects
+                totalPlans = snapshot.totalPlans
+                totalAgentRuns = snapshot.totalAgentRuns
+                totalResourceCollections = snapshot.totalResourceCollections
+                totalPlanRuns = snapshot.totalPlanRuns
+                mcpInstanceCount = snapshot.mcpInstanceCount
+                agentConversations = snapshot.agentConversations
+                planRuns = snapshot.planRuns
+                recentPlans = snapshot.recentPlans
+                recentWorkspaces = snapshot.recentWorkspaces
+                lastUsedWorkspacePath = snapshot.lastUsedWorkspacePath
+                recentFilter = snapshot.recentFilter
+                isLoaded = true
+            }
         }
     }
 
@@ -161,8 +171,9 @@ class DiscoverViewModel(
             totalPlanRuns = planExecutionRepository.count(),
             mcpInstanceCount = runCatching(countMcpInstances).getOrDefault(0),
             agentConversations = agentRunHistoryRepository.findRecentConversations(limit).mapNotNull { turn ->
-                val workspace = workspacesById[turn.workspaceId] ?: return@mapNotNull null
-                DiscoverItem.AgentConversation(turn, workspace.name, workspace.path, exists(workspace.path))
+                workspacesById[turn.workspaceId]?.let { workspace ->
+                    DiscoverItem.AgentConversation(turn, workspace.name, workspace.path, exists(workspace.path))
+                }
             },
             // Runs of deleted plans are skipped, so read extra rows to still fill the list.
             planRuns = planExecutionRepository.findRecent(limit * 2)
@@ -170,7 +181,7 @@ class DiscoverViewModel(
                 .take(limit),
             recentPlans = planExecutionRepository.findRecentPlanIds(MENU_LIMIT * 2).mapNotNull(plansById::get).take(MENU_LIMIT),
             recentWorkspaces = workspaces.filter { exists(it.path) }.take(MENU_LIMIT),
-            lastUsedWorkspacePath = workspaceRepository.findMostRecentlyUsed()?.path?.takeIf(::exists),
+            lastUsedWorkspacePath = workspaceRepository.findMostRecentlyUsed()?.run { path.takeIf(::exists) },
             recentFilter = RecentFilter.fromName(loadRecentFilter()),
         )
     }

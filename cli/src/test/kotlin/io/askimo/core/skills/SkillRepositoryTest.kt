@@ -68,7 +68,7 @@ class SkillRepositoryTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private fun skillsDir(): Path = tempDir.resolve("personal/skills").also { it.createDirectories() }
+    private fun skillsDir(): Path = tempDir.resolve("personal/skills").apply { createDirectories() }
 
     private fun write(relativePath: String, content: String = "# Content") {
         val file = skillsDir().resolve(relativePath)

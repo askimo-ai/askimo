@@ -37,7 +37,7 @@ private val terminalUrlRegex = Regex("""\bhttps?://[^\s<>"'`]+""")
 private val terminalPathRegex = Regex(
     """(?<![\w~])(?:[A-Za-z]:)?(?:~[/\\]|\.\.?[/\\]|[/\\])?(?:[\w.@+-]+[/\\])*[\w@+-]+\.[A-Za-z0-9]{1,12}(?::\d+(?::\d+)?)?""",
 )
-private val trailingUrlPunctuation = ".,;:!?'\")]}>"
+private const val TRAILING_URL_PUNCTUATION = ".,;:!?'\")]}>"
 private val lineAndColumnSuffix = Regex(""":\d+(?::\d+)?$""")
 
 internal sealed interface TerminalLinkTarget {
@@ -56,7 +56,7 @@ internal fun findTerminalLinks(line: String, baseDirectories: List<File>): List<
     val urlRanges = mutableListOf<IntRange>()
 
     terminalUrlRegex.findAll(line).forEach { match ->
-        val url = match.value.trimEnd { it in trailingUrlPunctuation }
+        val url = match.value.trimEnd { it in TRAILING_URL_PUNCTUATION }
         if (url.isNotEmpty()) {
             links += TerminalLinkMatch(
                 start = match.range.first,
@@ -67,10 +67,10 @@ internal fun findTerminalLinks(line: String, baseDirectories: List<File>): List<
         urlRanges += match.range
     }
 
-    terminalPathRegex.findAll(line).forEach { match ->
-        if (urlRanges.any { it.first <= match.range.last && match.range.first <= it.last }) return@forEach
+    for (match in terminalPathRegex.findAll(line)) {
+        if (urlRanges.any { it.first <= match.range.last && match.range.first <= it.last }) continue
         val path = match.value.replace(lineAndColumnSuffix, "")
-        val file = resolveTerminalFile(path, baseDirectories) ?: return@forEach
+        val file = resolveTerminalFile(path, baseDirectories) ?: continue
         links += TerminalLinkMatch(
             start = match.range.first,
             end = match.range.last + 1,
@@ -220,7 +220,7 @@ private class TerminalLinkHint {
 
 private fun isModifierClick(): Boolean {
     val event = EventQueue.getCurrentEvent() as? InputEvent ?: return false
-    return (event.modifiersEx and Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx) != 0
+    return event.modifiersEx.and(Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx) != 0
 }
 
 private fun openTarget(target: TerminalLinkTarget) {
@@ -250,9 +250,7 @@ private fun processWorkingDirectory(pid: Long): File? = runCatching {
             process.waitFor()
             output.lineSequence()
                 .firstOrNull { it.startsWith("n") }
-                ?.substring(1)
-                ?.let(::File)
-                ?.canonicalFile
+                ?.let { File(it.substring(1)).canonicalFile }
         }
 
         else -> null

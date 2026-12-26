@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
  * [Result.failure]. The stdlib version catches every [Throwable], which silently swallows
  * coroutine cancellation (e.g. a `rememberCoroutineScope()` tied to a composable that left
  * composition) and turns it into a misleading "failure" instead of letting it propagate.
+ * Only [Exception]s are wrapped; JVM [Error]s such as `OutOfMemoryError` propagate.
  *
  * Use this instead of [kotlin.runCatching] whenever [block] may call `suspend` functions.
  */
@@ -18,6 +19,6 @@ suspend inline fun <T> suspendRunCatching(block: suspend () -> T): Result<T> = t
     Result.success(block())
 } catch (e: CancellationException) {
     throw e
-} catch (e: Throwable) {
+} catch (e: Exception) {
     Result.failure(e)
 }

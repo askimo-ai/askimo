@@ -4,6 +4,7 @@
  */
 package io.askimo.core.config
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.core.JsonToken
 import com.fasterxml.jackson.databind.DeserializationContext
@@ -68,12 +69,12 @@ data class ProjectType(
 
 /** Toggles for which exclude strategies are applied when filtering files for indexing. */
 data class FilterConfig(
-    val gitignore: Boolean = true,
-    val dockerignore: Boolean = false,
-    val projecttype: Boolean = true,
-    val binary: Boolean = true,
-    val filesize: Boolean = true,
-    val custom: Boolean = true,
+    @param:JsonProperty("gitignore") val useGitignoreFilter: Boolean = true,
+    @param:JsonProperty("dockerignore") val useDockerignoreFilter: Boolean = false,
+    @param:JsonProperty("projecttype") val useProjectTypeFilter: Boolean = true,
+    @param:JsonProperty("binary") val useBinaryFilter: Boolean = true,
+    @param:JsonProperty("filesize") val useFileSizeFilter: Boolean = true,
+    @param:JsonProperty("custom") val useCustomFilter: Boolean = true,
 )
 
 /**
@@ -213,8 +214,8 @@ data class IndexingConfig(
 
 /** Developer/debug mode toggle — gates internal diagnostic features. */
 data class DeveloperConfig(
-    val enabled: Boolean = true,
-    val active: Boolean = false,
+    @param:JsonProperty("enabled") val isEnabled: Boolean = true,
+    @param:JsonProperty("active") val isActive: Boolean = false,
 )
 
 /** Supported outbound proxy types. */
@@ -250,7 +251,7 @@ data class ProxyConfig(
             // Remove password if empty
             SecureKeyManager.removeSecretKey(getStorageKey(proxyType))
             SecureKeyManager.StorageResult(
-                success = true,
+                isSuccess = true,
                 method = StorageMethod.KEYCHAIN,
             )
         } else {
@@ -345,13 +346,6 @@ data class MemoryConfig(
     val memoryBudgetFraction: Double = 0.40,
 ) {
     companion object {
-        /** Returns the full preset [MemoryConfig] for the given [mode]. */
-        fun preset(mode: MemoryMode): MemoryConfig = when (mode) {
-            MemoryMode.COMPACT -> COMPACT
-            MemoryMode.BALANCED -> BALANCED
-            MemoryMode.DETAIL -> DETAIL
-        }
-
         /** Aggressive summarization — lower token cost, less detail. */
         val COMPACT = MemoryConfig(
             mode = MemoryMode.COMPACT,
@@ -387,6 +381,13 @@ data class MemoryConfig(
             maxSummaryLength = 4000,
             memoryBudgetFraction = 0.50,
         )
+
+        /** Returns the full preset [MemoryConfig] for the given [mode]. */
+        fun preset(mode: MemoryMode): MemoryConfig = when (mode) {
+            MemoryMode.COMPACT -> COMPACT
+            MemoryMode.BALANCED -> BALANCED
+            MemoryMode.DETAIL -> DETAIL
+        }
     }
 }
 
@@ -408,20 +409,20 @@ data class RagConfig(
     /** How to format source citations in RAG responses (MINIMAL, COMPACT, DETAILED) */
     val citationStyle: MetadataAwareContentInjector.CitationStyle = MetadataAwareContentInjector.CitationStyle.COMPACT,
     /** Tier 1 (Document Summary Index) on by default — cheap, one LLM call per document. */
-    val documentSummaryIndexEnabled: Boolean = true,
+    @param:JsonProperty("document_summary_index_enabled") val isDocumentSummaryIndexEnabled: Boolean = true,
     /** Multiplicative chunk-priority boost for chunks whose document matches a Tier-1 candidate. */
     val documentSummaryBoostFactor: Double = 1.3,
     /** How many candidate documents Tier 1's own retrieval step returns. */
     val documentSummaryTopM: Int = 6,
     /** Also show the top Tier-1 summaries as extra context, not just use them to boost chunks. */
-    val injectDocumentSummaries: Boolean = true,
+    @param:JsonProperty("inject_document_summaries") val shouldInjectDocumentSummaries: Boolean = true,
     /** LLM-summary contextual chunk-prefix toggle (consumes the Tier-1 DocumentSummarizer). Off by
      *  default — adds indexing-time latency/cost; the free heuristic prefix is always on. */
-    val contextualChunkSummaries: Boolean = false,
+    @param:JsonProperty("contextual_chunk_summaries") val useContextualChunkSummaries: Boolean = false,
     /** Ask the RAG intent classifier for PARAPHRASE/DOC_STYLE query rewrites alongside the
      *  RAG/SEARCH/SKIP routing decision, then search with all variants. No extra LLM call —
      *  reuses the existing classification response. */
-    val queryExpansionEnabled: Boolean = true,
+    @param:JsonProperty("query_expansion_enabled") val isQueryExpansionEnabled: Boolean = true,
     /** Max number of extra query variants (beyond the original) used per RAG-routed query. */
     val queryExpansionVariants: Int = 2,
     /** Optional reranking stage applied after RRF fusion. Off by default — [RerankerMode.LLM]
@@ -431,7 +432,7 @@ data class RagConfig(
      *  chunks in the result set. On by default — free in the common case (fast path skips
      *  re-embedding when every candidate is already from a distinct file), only pays an extra
      *  small batch-embedding call on the mixed-file-origin slow path. */
-    val diversitySelectionEnabled: Boolean = true,
+    @param:JsonProperty("diversity_selection_enabled") val isDiversitySelectionEnabled: Boolean = true,
     /** MMR relevance-vs-diversity tradeoff in `[0, 1]`: 1.0 = pure relevance, 0.0 = pure diversity. */
     val mmrLambda: Double = 0.7,
 )
@@ -486,7 +487,7 @@ data class LocalLlmConfig(
      */
     val lastSelectedModelFileName: String? = null,
     /** [io.askimo.core.providers.llama.LlamaModelEntry.isEmbedding] for [lastSelectedModelFileName]. */
-    val lastSelectedModelIsEmbedding: Boolean = false,
+    @param:JsonProperty("last_selected_model_is_embedding") val isLastSelectedModelEmbedding: Boolean = false,
     /**
      * Explicit context-window size (`--ctx-size`) passed to every `llama-server` launch
      */
@@ -535,7 +536,7 @@ data class LocalLlmConfig(
      * forced on regardless of this value whenever [cacheTypeK] or [cacheTypeV] is non-`f16`
      * (hard llama-server requirement — see [io.askimo.core.providers.llama.LlamaServerProcessManager]).
      */
-    val flashAttn: Boolean = true,
+    @param:JsonProperty("flash_attn") val isFlashAttnEnabled: Boolean = true,
     /**
      * Disables memory-mapped model loading (`--no-mmap`) — forces the whole model into RAM up
      * front instead of lazily paging it in from disk. Slower initial load, but avoids mid-generation
@@ -543,14 +544,14 @@ data class LocalLlmConfig(
      * behavior can look like a random hang. Default `false` (use mmap) since it's faster to load
      * and fine on most hardware.
      */
-    val noMmap: Boolean = false,
+    @param:JsonProperty("no_mmap") val isMmapDisabled: Boolean = false,
     /**
      * Locks the model into physical RAM (`--mlock`), preventing the OS from swapping it to disk
-     * under memory pressure. Reduces the same class of "random hang" symptom as [noMmap] from a
+     * under memory pressure. Reduces the same class of "random hang" symptom as [isMmapDisabled] from a
      * different angle (preventing eviction rather than avoiding lazy paging); costs that much
      * RAM permanently for as long as the model is loaded. Default `false`.
      */
-    val mlock: Boolean = false,
+    @param:JsonProperty("mlock") val isMlockEnabled: Boolean = false,
     /**
      * Number of parallel request slots within a single `llama-server` child process
      * (`--parallel` / `-np`). Only relevant if more than one chat session ever hits the *same*
@@ -566,14 +567,14 @@ data class LocalLlmConfig(
      * [numParallel] > 1. Default `true` (llama-server's own default) — negligible cost when
      * [numParallel] is 1.
      */
-    val contBatching: Boolean = true,
+    @param:JsonProperty("cont_batching") val isContBatchingEnabled: Boolean = true,
     /**
      * Skips llama-server's internal warmup inference pass (`--no-warmup`), shaving a few seconds
      * off model load time at the cost of a slightly slower *first* real request (which then pays
      * the warmup cost instead). Default `false` (warm up during load, not during the user's first
      * message).
      */
-    val noWarmup: Boolean = false,
+    @param:JsonProperty("no_warmup") val isWarmupDisabled: Boolean = false,
     /**
      * NUMA optimization strategy (`--numa <mode>`) — one of `""` (not passed / disabled),
      * `distribute`, `isolate`, or `numactl`. Only matters on multi-socket/NUMA workstations;
@@ -650,7 +651,7 @@ data class LocalLlmConfig(
  */
 data class AnalyticsConfig(
     /** True only when the user has explicitly opted in via the consent dialog. Default false. */
-    val optedIn: Boolean = false,
+    @param:JsonProperty("opted_in") val isOptedIn: Boolean = false,
     val endpoint: String = "https://analytics.$DOMAIN/ingest",
 )
 
@@ -681,7 +682,7 @@ private const val WEB_SEARCH_KEY_PLACEHOLDER = "***keychain***"
 data class WebSearchConfig(
     val backend: WebSearchBackend = WebSearchBackend.DUCKDUCKGO,
     val searxngEndpoint: String = "https://searx.be",
-    val enabled: Boolean = true,
+    @param:JsonProperty("enabled") val isEnabled: Boolean = true,
     /** Raw field — may be blank or `***keychain***`. Use [AppConfig.webSearch] resolved accessors. */
     val braveApiKey: String = "",
     /** Raw field — may be blank or `***keychain***`. Use [AppConfig.webSearch] resolved accessors. */
@@ -708,7 +709,7 @@ data class WebSearchConfig(
         /** Stores (or removes, if [key] is empty) the Brave API key in secure storage. */
         fun setSecureBraveKey(key: String): SecureKeyManager.StorageResult = if (key.isEmpty()) {
             SecureKeyManager.removeSecretKey(WEB_SEARCH_KEY_BRAVE)
-            SecureKeyManager.StorageResult(success = true, method = SecureKeyManager.StorageMethod.KEYCHAIN)
+            SecureKeyManager.StorageResult(isSuccess = true, method = SecureKeyManager.StorageMethod.KEYCHAIN)
         } else {
             SecureKeyManager.storeSecuredKey(WEB_SEARCH_KEY_BRAVE, key)
         }
@@ -716,7 +717,7 @@ data class WebSearchConfig(
         /** Stores (or removes, if [key] is empty) the Tavily API key in secure storage. */
         fun setSecureTavilyKey(key: String): SecureKeyManager.StorageResult = if (key.isEmpty()) {
             SecureKeyManager.removeSecretKey(WEB_SEARCH_KEY_TAVILY)
-            SecureKeyManager.StorageResult(success = true, method = SecureKeyManager.StorageMethod.KEYCHAIN)
+            SecureKeyManager.StorageResult(isSuccess = true, method = SecureKeyManager.StorageMethod.KEYCHAIN)
         } else {
             SecureKeyManager.storeSecuredKey(WEB_SEARCH_KEY_TAVILY, key)
         }
@@ -724,7 +725,7 @@ data class WebSearchConfig(
         /** Stores (or removes, if [key] is empty) the Serply API key in secure storage. */
         fun setSecureSerplyKey(key: String): SecureKeyManager.StorageResult = if (key.isEmpty()) {
             SecureKeyManager.removeSecretKey(WEB_SEARCH_KEY_SERPLY)
-            SecureKeyManager.StorageResult(success = true, method = SecureKeyManager.StorageMethod.KEYCHAIN)
+            SecureKeyManager.StorageResult(isSuccess = true, method = SecureKeyManager.StorageMethod.KEYCHAIN)
         } else {
             SecureKeyManager.storeSecuredKey(WEB_SEARCH_KEY_SERPLY, key)
         }
@@ -782,7 +783,7 @@ private const val VOICE_KEY_PLACEHOLDER = "***keychain***"
  * `***keychain***` placeholder, never the raw key value.
  */
 data class VoiceConfig(
-    val enabled: Boolean = true,
+    @param:JsonProperty("enabled") val isEnabled: Boolean = true,
     val sttProvider: VoiceProvider = VoiceProvider.LOCAL_WHISPER_FFM,
     val ttsProvider: VoiceProvider = VoiceProvider.SYSTEM,
     val sttModel: String = "whisper-1",
@@ -827,13 +828,13 @@ data class VoiceConfig(
      * makes the whole record → transcribe → send flow fully hands-free. Off by default so
      * users can proofread/edit the transcript before sending.
      */
-    val autoSendTranscript: Boolean = false,
+    @param:JsonProperty("auto_send_transcript") val shouldAutoSendTranscript: Boolean = false,
     /**
      * When true, a completed AI response is automatically spoken aloud (via [ttsProvider])
      * as soon as it finishes streaming — no need to click the 🔊 play button on each message.
      * Off by default; the per-message 🔊 button remains available either way.
      */
-    val autoPlayResponses: Boolean = false,
+    @param:JsonProperty("auto_play_responses") val shouldAutoPlayResponses: Boolean = false,
     /**
      * When true, a voice-dictation recording automatically stops (and transcribes) once the
      * user has paused speaking for [autoStopSilenceDurationMs], instead of requiring a manual
@@ -841,10 +842,10 @@ data class VoiceConfig(
      * Defaults on: at the default 1.5s pause threshold, false positives from normal mid-sentence
      * pauses are unlikely, and manual click-to-stop remains available at any time as an override.
      */
-    val autoStopOnSilence: Boolean = true,
+    @param:JsonProperty("auto_stop_on_silence") val shouldAutoStopOnSilence: Boolean = true,
     /**
      * How long (ms) the mic must stay below the RMS silence threshold before an in-progress
-     * recording is auto-stopped, when [autoStopOnSilence] is enabled. Only takes effect after
+     * recording is auto-stopped, when [shouldAutoStopOnSilence] is enabled. Only takes effect after
      * at least one burst of actual speech was detected, so a recording that opens into silence
      * (e.g. a slow mic permission prompt) doesn't immediately auto-finalize into an empty/no-op
      * transcription.
@@ -862,7 +863,7 @@ data class VoiceConfig(
      * entirely. No effect on non-streaming providers (OpenAI, local whisper.cpp server), which
      * never produce partial updates regardless of this flag.
      */
-    val liveTranscriptionEnabled: Boolean = true,
+    @param:JsonProperty("live_transcription_enabled") val isLiveTranscriptionEnabled: Boolean = true,
     /**
      * Voice names accepted by OpenAI's `/v1/audio/speech` `voice` parameter — shown as a
      * dropdown (not free text) in Settings > Voice since any other value is rejected by the
@@ -904,7 +905,7 @@ data class VoiceConfig(
      * `ggml-*.bin` model file ([localWhisperModelPath]) — without this check the mic would be
      * enabled out of the box and only fail after recording.
      */
-    fun isSttAvailable(): Boolean = enabled && !isLocalWhisperModelMissing()
+    fun isSttAvailable(): Boolean = isEnabled && !isLocalWhisperModelMissing()
 
     companion object {
         fun isKeyPlaceholder(value: String): Boolean = value == VOICE_KEY_PLACEHOLDER
@@ -912,7 +913,7 @@ data class VoiceConfig(
         fun getSecureOpenAiKey(): String? = SecureKeyManager.retrieveSecretKey(VOICE_OPENAI_KEY)
         fun setSecureOpenAiKey(key: String): SecureKeyManager.StorageResult = if (key.isEmpty()) {
             SecureKeyManager.removeSecretKey(VOICE_OPENAI_KEY)
-            SecureKeyManager.StorageResult(success = true, method = SecureKeyManager.StorageMethod.KEYCHAIN)
+            SecureKeyManager.StorageResult(isSuccess = true, method = SecureKeyManager.StorageMethod.KEYCHAIN)
         } else {
             SecureKeyManager.storeSecuredKey(VOICE_OPENAI_KEY, key)
         }
@@ -928,20 +929,20 @@ data class VoiceConfig(
  * [VoiceConfig] it requires no API keys/setup and has no meaningful side effects when on.
  */
 data class NotificationsConfig(
-    val enabled: Boolean = true,
+    @param:JsonProperty("enabled") val isEnabled: Boolean = true,
     /**
      * When true (default), the OS notification is only shown while the Askimo window does not
      * have OS focus — i.e. the user has switched away to another app. When false, a notification
      * is shown every time a chat response completes, regardless of focus.
      */
-    val onlyWhenUnfocused: Boolean = true,
+    @param:JsonProperty("only_when_unfocused") val shouldNotifyOnlyWhenUnfocused: Boolean = true,
     /**
      * When true, the notification body includes a short plain-text preview of the completed
      * response (see `ChatCompletedEvent.preview`). Off by default for privacy — e.g. so a
      * response isn't shown on a locked/shared screen — leaving only a generic
      * "Response ready"/"Response failed" message.
      */
-    val showDetails: Boolean = false,
+    @param:JsonProperty("show_details") val isDetailsVisible: Boolean = false,
 )
 
 /**
@@ -951,14 +952,14 @@ data class NotificationsConfig(
  * History-based suggestions ([io.askimo.core.chat.service.HistoryBackedSuggestionService])
  * are always on — free, local-only, no AI call — so there's nothing to gate there.
  *
- * [aiExtractionEnabled] gates the opt-in AI enhancement: when true, `PhraseHabitRefreshService`
+ * [isAiExtractionEnabled] gates the opt-in AI enhancement: when true, `PhraseHabitRefreshService`
  * periodically sends a sample of recent messages to the active AI provider — which may be a
  * cloud service — to learn generalized "typing habit" phrases, served by
  * [io.askimo.core.chat.service.PersistedPhraseSuggestionService]. Off by default — the only
  * part of this feature that sends chat content off-device.
  */
 data class SuggestionsConfig(
-    val aiExtractionEnabled: Boolean = false,
+    @param:JsonProperty("ai_extraction_enabled") val isAiExtractionEnabled: Boolean = false,
 )
 
 data class EditorConfig(
@@ -993,13 +994,13 @@ data class EditorConfig(
  * Configuration for the Git status decorations shown in the Agents workspace file tree.
  * Lives under the `git_status:` key in askimo.yml.
  *
- * The feature is an add-on: when [enabled] is false no `git` process is started, no extra
+ * The feature is an add-on: when [isEnabled] is false no `git` process is started, no extra
  * file watches are registered and the tree renders without decorations. Status is computed
  * on demand for visible / open files only, so [maxConcurrentProcesses] and
  * [commandTimeoutMillis] bound the worst-case load on slower machines.
  */
 data class GitStatusConfig(
-    val enabled: Boolean = true,
+    @param:JsonProperty("enabled") val isEnabled: Boolean = true,
     val maxConcurrentProcesses: Int = 2,
     val commandTimeoutMillis: Int = 5_000,
 ) {
@@ -1094,6 +1095,15 @@ data class AppConfigData(
 )
 
 object AppConfig {
+    @Volatile private var cached: AppConfigData? = null
+
+    // Lazy, thread-safe init
+    private val delegate: AppConfigData
+        get() =
+            cached ?: synchronized(this) {
+                cached ?: loadOnce().also { cached = it }
+            }
+
     val embedding: EmbeddingConfig get() = delegate.embedding
     val retry: RetryConfig get() = delegate.retry
     val indexing: IndexingConfig get() = delegate.indexing
@@ -1177,12 +1187,12 @@ object AppConfig {
     val voice: VoiceConfig
         get() {
             val config = delegate.voice
-            val needsOpenAiKey = config.sttProvider == VoiceProvider.OPENAI ||
+            val isOpenAiKeyNeeded = config.sttProvider == VoiceProvider.OPENAI ||
                 config.ttsProvider == VoiceProvider.OPENAI
-            if (!needsOpenAiKey) return config
+            if (!isOpenAiKeyNeeded) return config
 
             val apiKey = if (!VoiceConfig.isActualKey(config.openAiApiKey)) {
-                VoiceConfig.getSecureOpenAiKey() ?: ""
+                VoiceConfig.getSecureOpenAiKey().orEmpty()
             } else {
                 config.openAiApiKey
             }
@@ -1241,8 +1251,6 @@ object AppConfig {
 
             return config
         }
-
-    @Volatile private var cached: AppConfigData? = null
 
     @Volatile private var secureSessionManager: SecureSessionManager = SecureSessionManager()
 
@@ -1441,22 +1449,15 @@ object AppConfig {
         current_locale:
         """.trimIndent()
 
-    // Lazy, thread-safe init
-    private val delegate: AppConfigData
-        get() =
-            cached ?: synchronized(this) {
-                cached ?: loadOnce().also { cached = it }
-            }
-
     private fun loadOnce(): AppConfigData {
         val path = resolveOrCreateConfigPath()
         val result = if (path != null && path.isRegularFile()) {
             val raw = path.readText()
             try {
                 val overrideTree = mapper.readTree(raw)
-                val migratedProviders = migrateLegacyProviders(overrideTree)
-                val migratedLocalLlm = migrateStaleLocalLlmProvenance(overrideTree)
-                val migratedVoice = migrateVoiceAlwaysOnDefaults(overrideTree)
+                val hasMigratedProviders = migrateLegacyProviders(overrideTree)
+                val hasMigratedLocalLlm = migrateStaleLocalLlmProvenance(overrideTree)
+                val hasMigratedVoice = migrateVoiceAlwaysOnDefaults(overrideTree)
 
                 // Merge the current build's compiled-in defaults (base layer, always fresh — see
                 // class doc) with the user's on-disk overrides (override layer, wins per-field) —
@@ -1479,13 +1480,13 @@ object AppConfig {
                     workspaceSearch = normalizeWorkspaceSearchConfig(loaded.workspaceSearch),
                 )
 
-                if (migratedProviders || migratedLocalLlm || migratedVoice) {
+                if (hasMigratedProviders || hasMigratedLocalLlm || hasMigratedVoice) {
                     log.info(
                         "Migrated askimo.yml (legacy provider instances: {}, stale local_llm provenance: {}, " +
                             "voice always-on defaults: {})",
-                        migratedProviders,
-                        migratedLocalLlm,
-                        migratedVoice,
+                        hasMigratedProviders,
+                        hasMigratedLocalLlm,
+                        hasMigratedVoice,
                     )
                     writeSparseConfig(path, normalized)
                 }
@@ -1637,19 +1638,19 @@ object AppConfig {
      */
     private fun migrateVoiceAlwaysOnDefaults(config: JsonNode): Boolean {
         val voice = config.path("voice") as? ObjectNode ?: return false
-        var migrated = false
+        var wasMigrated = false
 
         if (voice.path("enabled").let { it.isBoolean && !it.asBoolean() }) {
             voice.remove("enabled")
-            migrated = true
+            wasMigrated = true
         }
         for (field in listOf("stt_provider", "tts_provider")) {
             if (voice.path(field).asText().equals("NONE", ignoreCase = true)) {
                 voice.remove(field)
-                migrated = true
+                wasMigrated = true
             }
         }
-        return migrated
+        return wasMigrated
     }
 
     /**
@@ -1675,7 +1676,7 @@ object AppConfig {
             val body = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(sanitizedData)
             snapshotPath.writeText(header + body)
         } catch (e: Exception) {
-            log.debug("Failed to write effective config snapshot: ${e.message}")
+            log.debug("Failed to write effective config snapshot: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
@@ -1687,7 +1688,7 @@ object AppConfig {
         val instances = config.path("context").path("provider_instances")
         if (!instances.isArray) return false
 
-        var migrated = false
+        var wasMigrated = false
         for (node in instances) {
             val instance = node as? ObjectNode ?: continue
             val templateName = when (instance.path("provider_type").asText()) {
@@ -1702,9 +1703,9 @@ object AppConfig {
                 settings.put("template_name", templateName)
             }
             instance.put("provider_type", ModelProvider.OPENAI_COMPATIBLE.name)
-            migrated = true
+            wasMigrated = true
         }
-        return migrated
+        return wasMigrated
     }
 
     /**
@@ -1730,14 +1731,14 @@ object AppConfig {
     private fun writeDefaultConfig(target: Path) {
         try {
             target.parent?.createDirectories()
-            val supportsPosix =
+            val isPosixSupported =
                 try {
                     FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
                 } catch (_: Exception) {
                     false
                 }
 
-            if (supportsPosix) {
+            if (isPosixSupported) {
                 val attrs =
                     PosixFilePermissions.asFileAttribute(
                         setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
@@ -1767,11 +1768,12 @@ object AppConfig {
 
             val current = cached ?: loadOnce()
 
-            cached = current.copy(context = sanitized)
+            val updated = current.copy(context = sanitized)
+            cached = updated
 
             val configPath = resolveOrCreateConfigPath()
             if (configPath != null && configPath.exists()) {
-                writeSparseConfig(configPath, cached!!)
+                writeSparseConfig(configPath, updated)
                 log.info("Saved context to $configPath")
             }
         }
@@ -1797,11 +1799,12 @@ object AppConfig {
             if (path == "currentLocale") {
                 val tag = (value as? String)?.takeIf { it.isNotBlank() }
                 val current = cached ?: loadOnce()
-                cached = current.copy(currentLocale = tag)
+                val updated = current.copy(currentLocale = tag)
+                cached = updated
                 val configPath = resolveOrCreateConfigPath()
                 if (configPath != null && configPath.exists()) {
-                    writeSparseConfig(configPath, cached!!)
-                    log.debug("Updated currentLocale=$tag in $configPath")
+                    writeSparseConfig(configPath, updated)
+                    log.debug("Updated currentLocale=${tag ?: "<unset>"} in $configPath")
                 }
                 return
             }
@@ -1818,7 +1821,7 @@ object AppConfig {
 
             // Update in-memory cache
             val current = cached ?: loadOnce()
-            cached = when (section) {
+            val updated = when (section) {
                 "developer" -> current.copy(developer = updateDeveloperField(current.developer, field, value))
 
                 "retry" -> current.copy(retry = updateRetryField(current.retry, field, value))
@@ -1862,10 +1865,11 @@ object AppConfig {
                     return
                 }
             }
+            cached = updated
 
             val configPath = resolveOrCreateConfigPath()
             if (configPath != null && configPath.exists()) {
-                writeSparseConfig(configPath, cached!!)
+                writeSparseConfig(configPath, updated)
                 log.debug("Updated {}={} in {}", path, value, configPath)
             }
         }
@@ -1894,14 +1898,14 @@ object AppConfig {
     private fun normalizeMemoryConfig(memory: MemoryConfig): MemoryConfig {
         if (memory.mode == MemoryMode.BALANCED) return memory
         val balanced = MemoryConfig.BALANCED
-        val looksDefaulted = memory.summarizationThreshold == balanced.summarizationThreshold &&
+        val isLikelyDefaulted = memory.summarizationThreshold == balanced.summarizationThreshold &&
             memory.protectedRecentTurns == balanced.protectedRecentTurns &&
             memory.summarizationPruneFraction == balanced.summarizationPruneFraction &&
             memory.maxKeyFacts == balanced.maxKeyFacts &&
             memory.maxMainTopics == balanced.maxMainTopics &&
             memory.maxSummaryLength == balanced.maxSummaryLength &&
             memory.memoryBudgetFraction == balanced.memoryBudgetFraction
-        return if (looksDefaulted) {
+        return if (isLikelyDefaulted) {
             val resolved = MemoryConfig.preset(memory.mode)
             log.warn("Memory config fields appear unset (defaulted to BALANCED) but mode=${memory.mode}. Auto-resolving to ${memory.mode} preset.")
             resolved
@@ -2010,14 +2014,14 @@ object AppConfig {
     }
 
     private fun updateAnalyticsField(config: AnalyticsConfig, field: String, value: Any): AnalyticsConfig = when (field) {
-        "opted_in" -> config.copy(optedIn = value as Boolean)
+        "opted_in" -> config.copy(isOptedIn = value as Boolean)
         "endpoint" -> config.copy(endpoint = value as String)
         else -> config
     }
 
     private fun updateDeveloperField(config: DeveloperConfig, field: String, value: Any): DeveloperConfig = when (field) {
-        "enabled" -> config.copy(enabled = value as Boolean)
-        "active" -> config.copy(active = value as Boolean)
+        "enabled" -> config.copy(isEnabled = value as Boolean)
+        "active" -> config.copy(isActive = value as Boolean)
         else -> config
     }
 
@@ -2108,7 +2112,7 @@ object AppConfig {
             config.copy(citationStyle = newStyle)
         }
 
-        "queryExpansionEnabled" -> config.copy(queryExpansionEnabled = value as Boolean)
+        "queryExpansionEnabled" -> config.copy(isQueryExpansionEnabled = value as Boolean)
 
         "queryExpansionVariants" -> config.copy(queryExpansionVariants = value as Int)
 
@@ -2120,7 +2124,7 @@ object AppConfig {
             config.copy(reranker = newMode)
         }
 
-        "diversitySelectionEnabled" -> config.copy(diversitySelectionEnabled = value as Boolean)
+        "diversitySelectionEnabled" -> config.copy(isDiversitySelectionEnabled = value as Boolean)
 
         "mmrLambda" -> config.copy(mmrLambda = (value as Number).toDouble())
 
@@ -2132,7 +2136,7 @@ object AppConfig {
         // Handle top-level scalar fields on ModelsConfig (no nested dot)
         if (field == "maxToolCallingRoundTrips") {
             return config.copy(
-                maxToolCallingRoundTrips = (value as? Int) ?: value.toString().toIntOrNull() ?: config.maxToolCallingRoundTrips,
+                maxToolCallingRoundTrips = value as? Int ?: value.toString().toIntOrNull() ?: config.maxToolCallingRoundTrips,
             )
         }
 
@@ -2153,7 +2157,7 @@ object AppConfig {
     private fun updateLocalLlmField(config: LocalLlmConfig, field: String, value: Any): LocalLlmConfig = when (field) {
         "lastSelectedModelFileName" -> config.copy(lastSelectedModelFileName = (value as? String)?.ifBlank { null })
 
-        "lastSelectedModelIsEmbedding" -> config.copy(lastSelectedModelIsEmbedding = value as Boolean)
+        "lastSelectedModelIsEmbedding" -> config.copy(isLastSelectedModelEmbedding = value as Boolean)
 
         "ctxSize" -> config.copy(ctxSize = (value as Int).coerceAtLeast(512))
 
@@ -2167,25 +2171,25 @@ object AppConfig {
 
         "ubatchSize" -> config.copy(ubatchSize = (value as Int).coerceAtLeast(1))
 
-        "flashAttn" -> config.copy(flashAttn = value as Boolean)
+        "flashAttn" -> config.copy(isFlashAttnEnabled = value as Boolean)
 
-        "noMmap" -> config.copy(noMmap = value as Boolean)
+        "noMmap" -> config.copy(isMmapDisabled = value as Boolean)
 
-        "mlock" -> config.copy(mlock = value as Boolean)
+        "mlock" -> config.copy(isMlockEnabled = value as Boolean)
 
         "numParallel" -> config.copy(numParallel = (value as Int).coerceAtLeast(1))
 
-        "contBatching" -> config.copy(contBatching = value as Boolean)
+        "contBatching" -> config.copy(isContBatchingEnabled = value as Boolean)
 
-        "noWarmup" -> config.copy(noWarmup = value as Boolean)
+        "noWarmup" -> config.copy(isWarmupDisabled = value as Boolean)
 
         "numaMode" -> config.copy(numaMode = value as String)
 
         "nPredict" -> config.copy(nPredict = value as Int)
 
-        "ropeFreqBase" -> config.copy(ropeFreqBase = (value as? Double) ?: (value as? Int)?.toDouble() ?: config.ropeFreqBase)
+        "ropeFreqBase" -> config.copy(ropeFreqBase = value as? Double ?: (value as? Int)?.toDouble() ?: config.ropeFreqBase)
 
-        "ropeFreqScale" -> config.copy(ropeFreqScale = (value as? Double) ?: (value as? Int)?.toDouble() ?: config.ropeFreqScale)
+        "ropeFreqScale" -> config.copy(ropeFreqScale = value as? Double ?: (value as? Int)?.toDouble() ?: config.ropeFreqScale)
 
         else -> {
             log.error("Unknown localLlm field: $field", null)
@@ -2216,11 +2220,11 @@ object AppConfig {
                     }
 
                     StorageMethod.ENCRYPTED -> {
-                        log.warn("Proxy password stored with encryption (${result.warningMessage})")
+                        log.warn("Proxy password stored with encryption ({})", result.warningMessage)
                     }
 
                     StorageMethod.INSECURE_FALLBACK -> {
-                        log.warn("⚠️ Proxy password storage: ${result.warningMessage}")
+                        log.warn("⚠️ Proxy password storage: {}", result.warningMessage)
                     }
                 }
 
@@ -2266,7 +2270,7 @@ object AppConfig {
 
         "searxngEndpoint" -> config.copy(searxngEndpoint = value as String)
 
-        "enabled" -> config.copy(enabled = value as Boolean)
+        "enabled" -> config.copy(isEnabled = value as Boolean)
 
         "braveApiKey" -> {
             val key = value as String
@@ -2357,7 +2361,7 @@ object AppConfig {
 
     /** Updates a single [VoiceConfig] field by name; `openAiApiKey` is routed through secure storage. */
     private fun updateVoiceField(config: VoiceConfig, field: String, value: Any): VoiceConfig = when (field) {
-        "enabled" -> config.copy(enabled = value as Boolean)
+        "enabled" -> config.copy(isEnabled = value as Boolean)
 
         "sttProvider" -> config.copy(
             sttProvider = value as? VoiceProvider ?: runCatching { VoiceProvider.valueOf(value.toString()) }.getOrElse { config.sttProvider },
@@ -2374,7 +2378,7 @@ object AppConfig {
         "ttsVoice" -> config.copy(ttsVoice = value as String)
 
         "ttsSpeed" -> {
-            val parsed = (value as? Double) ?: (value as? Number)?.toDouble() ?: value.toString().toDoubleOrNull()
+            val parsed = value as? Double ?: (value as? Number)?.toDouble() ?: value.toString().toDoubleOrNull()
             config.copy(ttsSpeed = parsed?.takeIf { it.isFinite() }?.coerceIn(0.25, 4.0) ?: config.ttsSpeed)
         }
 
@@ -2388,22 +2392,22 @@ object AppConfig {
 
         "localTtsEndpoint" -> config.copy(localTtsEndpoint = value as String)
 
-        "autoSendTranscript" -> config.copy(autoSendTranscript = value as Boolean)
+        "autoSendTranscript" -> config.copy(shouldAutoSendTranscript = value as Boolean)
 
-        "autoPlayResponses" -> config.copy(autoPlayResponses = value as Boolean)
+        "autoPlayResponses" -> config.copy(shouldAutoPlayResponses = value as Boolean)
 
-        "autoStopOnSilence" -> config.copy(autoStopOnSilence = value as Boolean)
+        "autoStopOnSilence" -> config.copy(shouldAutoStopOnSilence = value as Boolean)
 
         "autoStopSilenceDurationMs" -> {
-            val parsed = (value as? Long) ?: (value as? Int)?.toLong() ?: value.toString().toLongOrNull()
+            val parsed = value as? Long ?: (value as? Int)?.toLong() ?: value.toString().toLongOrNull()
             config.copy(autoStopSilenceDurationMs = parsed?.takeIf { it > 0 } ?: config.autoStopSilenceDurationMs)
         }
 
-        "liveTranscriptionEnabled" -> config.copy(liveTranscriptionEnabled = value as Boolean)
+        "liveTranscriptionEnabled" -> config.copy(isLiveTranscriptionEnabled = value as Boolean)
 
         "openAiTtsVoices" -> {
             val voices = when (value) {
-                is List<*> -> value.map { it.toString() }.filter { it.isNotBlank() }
+                is List<*> -> value.mapNotNull { it?.toString() }.filter { it.isNotBlank() }
                 is String -> value.split(",").map { it.trim() }.filter { it.isNotBlank() }
                 else -> config.openAiTtsVoices
             }
@@ -2413,12 +2417,12 @@ object AppConfig {
         }
 
         "ttsCacheMaxMessages" -> {
-            val parsed = (value as? Int) ?: value.toString().toIntOrNull()
+            val parsed = value as? Int ?: value.toString().toIntOrNull()
             config.copy(ttsCacheMaxMessages = parsed?.takeIf { it > 0 } ?: config.ttsCacheMaxMessages)
         }
 
         "ttsCacheMaxBytes" -> {
-            val parsed = (value as? Long) ?: (value as? Int)?.toLong() ?: value.toString().toLongOrNull()
+            val parsed = value as? Long ?: (value as? Int)?.toLong() ?: value.toString().toLongOrNull()
             config.copy(ttsCacheMaxBytes = parsed?.takeIf { it > 0 } ?: config.ttsCacheMaxBytes)
         }
 
@@ -2459,11 +2463,11 @@ object AppConfig {
 
     /** Updates a single [NotificationsConfig] field by name; unknown fields are ignored. */
     private fun updateNotificationsField(config: NotificationsConfig, field: String, value: Any): NotificationsConfig = when (field) {
-        "enabled" -> config.copy(enabled = value as Boolean)
+        "enabled" -> config.copy(isEnabled = value as Boolean)
 
-        "onlyWhenUnfocused" -> config.copy(onlyWhenUnfocused = value as Boolean)
+        "onlyWhenUnfocused" -> config.copy(shouldNotifyOnlyWhenUnfocused = value as Boolean)
 
-        "showDetails" -> config.copy(showDetails = value as Boolean)
+        "showDetails" -> config.copy(isDetailsVisible = value as Boolean)
 
         else -> {
             log.error("Unknown notifications field: $field", null)
@@ -2473,7 +2477,7 @@ object AppConfig {
 
     /** Updates a single [SuggestionsConfig] field by name; unknown fields are ignored. */
     private fun updateSuggestionsField(config: SuggestionsConfig, field: String, value: Any): SuggestionsConfig = when (field) {
-        "aiExtractionEnabled" -> config.copy(aiExtractionEnabled = value as Boolean)
+        "aiExtractionEnabled" -> config.copy(isAiExtractionEnabled = value as Boolean)
 
         else -> {
             log.error("Unknown suggestions field: $field", null)
@@ -2505,7 +2509,7 @@ object AppConfig {
 
     /** Updates a single [GitStatusConfig] field by name; unknown fields are ignored. */
     private fun updateGitStatusField(config: GitStatusConfig, field: String, value: Any): GitStatusConfig = when (field) {
-        "enabled" -> config.copy(enabled = value as Boolean)
+        "enabled" -> config.copy(isEnabled = value as Boolean)
 
         "maxConcurrentProcesses" -> normalizeGitStatusConfig(config.copy(maxConcurrentProcesses = (value as Number).toInt()))
 
@@ -2547,7 +2551,7 @@ object AppConfig {
 
             "debounceMillis" -> config.copy(debounceMillis = (value as Number).toInt())
 
-            "extraExcludeGlobs" -> config.copy(extraExcludeGlobs = (value as List<*>).map { it.toString() })
+            "extraExcludeGlobs" -> config.copy(extraExcludeGlobs = (value as List<*>).mapNotNull { it?.toString() })
 
             "maxConcurrentScans" -> config.copy(maxConcurrentScans = (value as Number).toInt())
 

@@ -33,6 +33,7 @@ import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.awt.Toolkit
@@ -77,6 +78,8 @@ fun fileViewerDialog(
                                 isCopied = true
                                 delay(2000.milliseconds)
                                 isCopied = false
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (_: Exception) {
                                 // Ignore clipboard errors
                             }

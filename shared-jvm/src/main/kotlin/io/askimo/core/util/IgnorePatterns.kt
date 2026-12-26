@@ -116,9 +116,9 @@ internal object IgnorePatterns {
                 when (val c = pattern[i]) {
                     '*' -> {
                         if (i + 1 < pattern.length && pattern[i + 1] == '*') {
-                            val precededBySlash = isNotEmpty() && last() == '/'
-                            val followedBySlash = i + 2 < pattern.length && pattern[i + 2] == '/'
-                            if (precededBySlash && followedBySlash) {
+                            val isPrecededBySlash = isNotEmpty() && last() == '/'
+                            val isFollowedBySlash = i + 2 < pattern.length && pattern[i + 2] == '/'
+                            if (isPrecededBySlash && isFollowedBySlash) {
                                 // "/**/" matches zero or more path segments
                                 append("(?:.*/)?")
                                 i += 2 // Skip the second '*' and the following '/'

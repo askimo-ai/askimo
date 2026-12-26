@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.nio.file.Files
 import java.nio.file.Path
@@ -44,30 +45,30 @@ object ModelCapabilitiesCache {
     private val PROVIDER_DEFAULTS: Map<ModelProvider, ModelCapabilities> = mapOf(
         ModelProvider.ANTHROPIC to ModelCapabilities(
             contextSize = 1_048_576,
-            supportsTools = null, // Not tested yet
-            supportsVision = null,
-            supportsStreaming = true,
+            areToolsSupported = null, // Not tested yet
+            isVisionSupported = null,
+            isStreamingSupported = true,
             reasoningLevel = ReasoningEffort.MEDIUM,
         ),
         ModelProvider.GEMINI to ModelCapabilities(
             contextSize = 1_048_576,
-            supportsTools = null,
-            supportsVision = null,
-            supportsStreaming = true,
+            areToolsSupported = null,
+            isVisionSupported = null,
+            isStreamingSupported = true,
             reasoningLevel = ReasoningEffort.MEDIUM,
         ),
         ModelProvider.OPENAI to ModelCapabilities(
             contextSize = 1_048_576,
-            supportsTools = null,
-            supportsVision = null,
-            supportsStreaming = true,
+            areToolsSupported = null,
+            isVisionSupported = null,
+            isStreamingSupported = true,
             reasoningLevel = ReasoningEffort.MEDIUM,
         ),
         ModelProvider.XAI to ModelCapabilities(
             contextSize = 1_048_576,
-            supportsTools = null,
-            supportsVision = null,
-            supportsStreaming = true,
+            areToolsSupported = null,
+            isVisionSupported = null,
+            isStreamingSupported = true,
             reasoningLevel = ReasoningEffort.MEDIUM,
         ),
     )
@@ -75,9 +76,9 @@ object ModelCapabilitiesCache {
     // Fallback default for unknown providers
     private val FALLBACK_DEFAULT = ModelCapabilities(
         contextSize = 131_072,
-        supportsTools = null,
-        supportsVision = null,
-        supportsStreaming = true,
+        areToolsSupported = null,
+        isVisionSupported = null,
+        isStreamingSupported = true,
         reasoningLevel = ReasoningEffort.MEDIUM,
     )
 
@@ -149,7 +150,7 @@ object ModelCapabilitiesCache {
      * Mark that a model supports tools.
      */
     fun markSupportsTools(modelKey: String, supports: Boolean = true) {
-        update(modelKey) { it.copy(supportsTools = supports) }
+        update(modelKey) { it.copy(areToolsSupported = supports) }
         log.info("Updated tool support for $modelKey: $supports")
     }
 
@@ -157,7 +158,7 @@ object ModelCapabilitiesCache {
      * Mark that a model supports vision.
      */
     fun markSupportsVision(modelKey: String, supports: Boolean = true) {
-        update(modelKey) { it.copy(supportsVision = supports) }
+        update(modelKey) { it.copy(isVisionSupported = supports) }
         log.info("Updated vision support for $modelKey: $supports")
     }
 
@@ -171,7 +172,7 @@ object ModelCapabilitiesCache {
      */
     fun supportsTools(provider: ModelProvider, model: String): Boolean {
         val modelKey = modelKey(provider, model)
-        return get(modelKey).supportsTools ?: false // null means not tested yet, return false
+        return get(modelKey).areToolsSupported == true // null means not tested yet, return false
     }
 
     /**
@@ -183,7 +184,7 @@ object ModelCapabilitiesCache {
      */
     fun hasTestedToolSupport(provider: ModelProvider, model: String): Boolean {
         val modelKey = modelKey(provider, model)
-        return get(modelKey).supportsTools != null
+        return get(modelKey).areToolsSupported != null
     }
 
     /**
@@ -200,7 +201,7 @@ object ModelCapabilitiesCache {
      */
     fun supportsSampling(provider: ModelProvider, model: String): Boolean {
         val modelKey = modelKey(provider, model)
-        return get(modelKey).supportsSampling
+        return get(modelKey).isSamplingSupported
     }
 
     /**
@@ -213,7 +214,7 @@ object ModelCapabilitiesCache {
      */
     fun supportsThinking(provider: ModelProvider, model: String): Boolean {
         val modelKey = modelKey(provider, model)
-        return get(modelKey).supportsThinking ?: false // null means not tested yet, return false
+        return get(modelKey).isThinkingSupported == true // null means not tested yet, return false
     }
 
     /**
@@ -225,7 +226,7 @@ object ModelCapabilitiesCache {
      */
     fun hasTestedThinkingSupport(provider: ModelProvider, model: String): Boolean {
         val modelKey = modelKey(provider, model)
-        return get(modelKey).supportsThinking != null
+        return get(modelKey).isThinkingSupported != null
     }
 
     /**
@@ -244,10 +245,10 @@ object ModelCapabilitiesCache {
             return
         }
         val modelKey = modelKey(provider, model)
-        update(modelKey) { it.copy(supportsTools = supported) }
+        update(modelKey) { it.copy(areToolsSupported = supported) }
         log.debug("Updated tool support for $modelKey: $supported")
         // Broadcast so UI components (e.g. ChatInputField) can reactively update
-        EventBus.post(ToolSupportDetectedEvent(provider = provider, model = model, supportsTools = supported))
+        EventBus.post(ToolSupportDetectedEvent(provider = provider, model = model, areToolsSupported = supported))
     }
 
     /**
@@ -266,7 +267,7 @@ object ModelCapabilitiesCache {
             return
         }
         val modelKey = modelKey(provider, model)
-        update(modelKey) { it.copy(supportsSampling = supported) }
+        update(modelKey) { it.copy(isSamplingSupported = supported) }
         log.debug("Updated sampling support for $modelKey: $supported")
     }
 
@@ -286,10 +287,10 @@ object ModelCapabilitiesCache {
             return
         }
         val modelKey = modelKey(provider, model)
-        update(modelKey) { it.copy(supportsThinking = supported) }
+        update(modelKey) { it.copy(isThinkingSupported = supported) }
         log.debug("Updated thinking support for $modelKey: $supported")
         // Broadcast so UI components (e.g. ChatInputField) can reactively update
-        EventBus.post(ThinkingSupportDetectedEvent(provider = provider, model = model, supportsThinking = supported))
+        EventBus.post(ThinkingSupportDetectedEvent(provider = provider, model = model, isThinkingSupported = supported))
     }
 
     /**
@@ -302,7 +303,7 @@ object ModelCapabilitiesCache {
      */
     fun supportsImage(provider: ModelProvider, model: String): Boolean {
         val modelKey = modelKey(provider, model)
-        return get(modelKey).supportsImage ?: false // null means not tested yet, return false
+        return get(modelKey).isImageSupported == true // null means not tested yet, return false
     }
 
     /**
@@ -314,7 +315,7 @@ object ModelCapabilitiesCache {
      */
     fun hasTestedImageSupport(provider: ModelProvider, model: String): Boolean {
         val modelKey = modelKey(provider, model)
-        return get(modelKey).supportsImage != null
+        return get(modelKey).isImageSupported != null
     }
 
     /**
@@ -333,10 +334,10 @@ object ModelCapabilitiesCache {
             return
         }
         val modelKey = modelKey(provider, model)
-        update(modelKey) { it.copy(supportsImage = supportsNativeImage) }
+        update(modelKey) { it.copy(isImageSupported = supportsNativeImage) }
         log.debug("Updated image support for $modelKey: $supportsNativeImage (native=$supportsNativeImage)")
         // Broadcast so UI components (e.g. ChatInputField) can reactively update
-        EventBus.post(ImageCapabilityDetectedEvent(provider = provider, model = model, supportsNativeImage = supportsNativeImage))
+        EventBus.post(ImageCapabilityDetectedEvent(provider = provider, model = model, isNativeImageSupported = supportsNativeImage))
     }
 
     /**
@@ -485,12 +486,12 @@ object ModelCapabilitiesCache {
 @Serializable
 data class ModelCapabilities(
     val contextSize: Int,
-    val supportsTools: Boolean? = null, // null = not tested yet
-    val supportsVision: Boolean? = null, // null = not tested yet
-    val supportsStreaming: Boolean = true, // Non-nullable - always known
-    val supportsSampling: Boolean = true, // Non-nullable - always known
-    val supportsThinking: Boolean? = null, // null = not tested yet
-    val supportsImage: Boolean? = null, // null = not tested yet; true = native in-chat, false = explicit toggle
+    @SerialName("supportsTools") val areToolsSupported: Boolean? = null, // null = not tested yet
+    @SerialName("supportsVision") val isVisionSupported: Boolean? = null, // null = not tested yet
+    @SerialName("supportsStreaming") val isStreamingSupported: Boolean = true, // Non-nullable - always known
+    @SerialName("supportsSampling") val isSamplingSupported: Boolean = true, // Non-nullable - always known
+    @SerialName("supportsThinking") val isThinkingSupported: Boolean? = null, // null = not tested yet
+    @SerialName("supportsImage") val isImageSupported: Boolean? = null, // null = not tested yet; true = native in-chat, false = explicit toggle
     val reasoningLevel: ReasoningEffort = ReasoningEffort.MEDIUM, // Default reasoning effort
     // For future extensibility
     val customAttributes: Map<String, String> = emptyMap(),
@@ -531,4 +532,4 @@ fun isContextLengthMessage(message: String): Boolean {
  * Extension function to detect if an exception is due to context length issues.
  * Checks for common error messages from various AI providers.
  */
-fun Throwable.isContextLengthError(): Boolean = isContextLengthMessage(this.message ?: "")
+fun Throwable.isContextLengthError(): Boolean = isContextLengthMessage(this.message.orEmpty())

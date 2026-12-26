@@ -185,7 +185,7 @@ class WorkspaceReplacerTest {
             .toList()
             .map { event ->
                 val path = event.file.toAbsolutePath().normalize()
-                WorkspaceSearchFileResult(path.toString(), root.relativize(path).toString(), event.matches, event.fromOpenBuffer)
+                WorkspaceSearchFileResult(path.toString(), root.relativize(path).toString(), event.matches, event.isFromOpenBuffer)
             }
         return results to WorkspaceReplaceSpec(WorkspaceSearchPatterns.compile(request), replacement, request.mode)
     }

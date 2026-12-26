@@ -36,10 +36,10 @@ enum class EventPresentation {
     BOTH,
     ;
 
-    val showsNotification: Boolean
+    val shouldShowNotification: Boolean
         get() = this == NOTIFICATION || this == BOTH
 
-    val showsToast: Boolean
+    val shouldShowToast: Boolean
         get() = this == TOAST || this == BOTH
 }
 

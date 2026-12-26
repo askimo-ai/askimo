@@ -37,7 +37,7 @@ private fun Agent_run_history.toAgentRunRecord(json: Json, log: Logger): AgentRu
     totalTokens = total_tokens?.toInt(),
     durationMs = duration_ms,
     createdAt = created_at,
-    pinned = pinned == 1L,
+    isPinned = pinned == 1L,
 )
 
 private fun encodeLog(entries: List<String>): String = entries.joinToString("\n") { it.replace("\n", "\\n") }

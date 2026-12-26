@@ -34,23 +34,23 @@ data class PlanStepOutput(
  * Owns the structured metadata for a plan run.
  * The actual message history lives in the linked [sessionId] ChatSession.
  *
- * @param id            Unique execution identifier (UUID).
- * @param planId        References the [PlanDef.id] that was executed.
- * @param planName      Snapshot of the plan name at execution time.
- * @param inputs        Variable values the user provided before clicking Run.
- * @param status        Current lifecycle state.
- * @param runCount      How many times this execution has been re-run (starts at 1).
- * @param sessionId     Linked ChatSession id that holds the message history.
- * @param output        The final AI-generated result text; populated on COMPLETED.
- * @param stepOutputs   Ordered list of completed step outputs, including optional
+ * @property id         Unique execution identifier (UUID).
+ * @property planId     References the [PlanDef.id] that was executed.
+ * @property planName   Snapshot of the plan name at execution time.
+ * @property inputs     Variable values the user provided before clicking Run.
+ * @property status     Current lifecycle state.
+ * @property runCount   How many times this execution has been re-run (starts at 1).
+ * @property sessionId  Linked ChatSession id that holds the message history.
+ * @property output     The final AI-generated result text; populated on COMPLETED.
+ * @property stepOutputs Ordered list of completed step outputs, including optional
  *                      token usage and duration per step.
- * @param totalInputTokens  Sum of input tokens across all completed steps; null when unavailable.
- * @param totalOutputTokens Sum of output tokens across all completed steps; null when unavailable.
- * @param totalTokens       Sum of total tokens across all completed steps; null when unavailable.
- * @param totalDurationMs   Sum of wall-clock duration across all steps in milliseconds; null when unavailable.
- * @param errorMessage  Populated when [status] is [PlanExecutionStatus.FAILED].
- * @param createdAt     When the execution record was first created.
- * @param updatedAt     When the execution record was last modified.
+ * @property totalInputTokens Sum of input tokens across all completed steps; null when unavailable.
+ * @property totalOutputTokens Sum of output tokens across all completed steps; null when unavailable.
+ * @property totalTokens    Sum of total tokens across all completed steps; null when unavailable.
+ * @property totalDurationMs Sum of wall-clock duration across all steps in milliseconds; null when unavailable.
+ * @property errorMessage Populated when [status] is [PlanExecutionStatus.FAILED].
+ * @property createdAt  When the execution record was first created.
+ * @property updatedAt  When the execution record was last modified.
  */
 data class PlanExecution(
     val id: String,

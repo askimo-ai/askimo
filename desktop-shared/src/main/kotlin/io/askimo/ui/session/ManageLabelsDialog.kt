@@ -78,8 +78,13 @@ private val TEXT_FIELD_BOX_HEIGHT = 56.dp
  * Label *assignment* to sessions happens elsewhere (the sidebar's per-session "Labels" menu,
  * see [labelsMenuItem]) — this dialog only manages the label catalog itself.
  *
+ * @param labels the existing label definitions to list.
  * @param usageCounts labelId → number of sessions currently carrying that label, used to warn
  *   before a destructive delete (see [labelDeleteConfirmDialog]).
+ * @param onCreate called with the name and color of a new label.
+ * @param onUpdate called with a renamed or recolored label.
+ * @param onDelete called with the id of the label to delete.
+ * @param onDismiss called when the dialog is closed.
  */
 @Composable
 fun manageLabelsDialog(
@@ -130,8 +135,8 @@ fun manageLabelsDialog(
                 ) {
                     OutlinedTextField(
                         value = newLabelName,
-                        onValueChange = {
-                            if (it.length <= LABEL_NAME_MAX_LENGTH) newLabelName = it
+                        onValueChange = { newName ->
+                            if (newName.length <= LABEL_NAME_MAX_LENGTH) newLabelName = newName
                             newLabelError = null
                         },
                         placeholder = { Text(stringResource("label.manage.new.placeholder")) },
@@ -224,18 +229,18 @@ private fun labelChip(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var showEditor by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var isEditorVisible by remember { mutableStateOf(false) }
+    var isDeleteConfirmVisible by remember { mutableStateOf(false) }
 
-    if (showDeleteConfirm) {
+    if (isDeleteConfirmVisible) {
         labelDeleteConfirmDialog(
             labelName = label.name,
             usageCount = usageCount,
             onConfirm = {
-                showDeleteConfirm = false
+                isDeleteConfirmVisible = false
                 onDelete()
             },
-            onDismiss = { showDeleteConfirm = false },
+            onDismiss = { isDeleteConfirmVisible = false },
         )
     }
 
@@ -245,7 +250,7 @@ private fun labelChip(
                 .fillMaxWidth()
                 .border(1.dp, AppColors.codeBlockBorderColor(), RoundedCornerShape(8.dp))
                 .clip(RoundedCornerShape(8.dp))
-                .clickable { showEditor = true }
+                .clickable { isEditorVisible = true }
                 .pointerHoverIcon(PointerIcon.Hand)
                 .padding(horizontal = Spacing.small, vertical = Spacing.small),
             verticalAlignment = Alignment.CenterVertically,
@@ -283,16 +288,16 @@ private fun labelChip(
             )
         }
 
-        if (showEditor) {
+        if (isEditorVisible) {
             labelChipEditorPopover(
                 label = label,
                 otherLabelNames = otherLabelNames,
                 onUpdate = onUpdate,
                 onDeleteRequest = {
-                    showEditor = false
-                    showDeleteConfirm = true
+                    isEditorVisible = false
+                    isDeleteConfirmVisible = true
                 },
-                onDismiss = { showEditor = false },
+                onDismiss = { isEditorVisible = false },
             )
         }
     }
@@ -343,8 +348,8 @@ private fun labelChipEditorPopover(
             )
             OutlinedTextField(
                 value = name,
-                onValueChange = {
-                    if (it.length <= LABEL_NAME_MAX_LENGTH) name = it
+                onValueChange = { newName ->
+                    if (newName.length <= LABEL_NAME_MAX_LENGTH) name = newName
                     nameError = null
                 },
                 singleLine = true,
@@ -411,11 +416,11 @@ private fun colorSwatchRow(selectedColor: String, onSelectColor: (String) -> Uni
                     .size(24.dp)
                     .clip(CircleShape)
                     .background(parseLabelColor(hex))
-                    .let {
+                    .let { baseModifier ->
                         if (isSelected) {
-                            it.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                            baseModifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
                         } else {
-                            it
+                            baseModifier
                         }
                     }
                     .selectable(
@@ -445,13 +450,13 @@ private val HEX_COLOR_REGEX = Regex("^#[0-9A-Fa-f]{6}$")
 private fun hexColorField(selectedColor: String, onSelectColor: (String) -> Unit) {
     var hexText by remember { mutableStateOf(selectedColor) }
     var lastPushed by remember { mutableStateOf(selectedColor) }
-    var hexError by remember { mutableStateOf(false) }
+    var hasHexError by remember { mutableStateOf(false) }
 
     LaunchedEffect(selectedColor) {
         if (!selectedColor.equals(lastPushed, ignoreCase = true)) {
             hexText = selectedColor
             lastPushed = selectedColor
-            hexError = false
+            hasHexError = false
         }
     }
 
@@ -472,17 +477,17 @@ private fun hexColorField(selectedColor: String, onSelectColor: (String) -> Unit
                 hexText = raw
                 val candidate = if (raw.startsWith("#")) raw else "#$raw"
                 if (HEX_COLOR_REGEX.matches(candidate)) {
-                    hexError = false
+                    hasHexError = false
                     lastPushed = candidate
                     onSelectColor(candidate)
                 } else {
-                    hexError = raw.isNotEmpty()
+                    hasHexError = raw.isNotEmpty()
                 }
             },
             placeholder = { Text(stringResource("label.color.hex.placeholder")) },
             singleLine = true,
-            isError = hexError,
-            supportingText = if (hexError) {
+            isError = hasHexError,
+            supportingText = if (hasHexError) {
                 { Text(stringResource("label.color.hex.error"), color = MaterialTheme.colorScheme.error, style = AppTextStyles.hint) }
             } else {
                 null

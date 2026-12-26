@@ -162,14 +162,16 @@ internal fun agentWorkspaceEditor(
         searchRequest = request
     }
     LaunchedEffect(searchCommand?.id) {
-        val command = searchCommand ?: return@LaunchedEffect
-        onSearchCommandHandled(command.id)
-        activePath?.let { requestSearch(it, command.request) }
+        if (searchCommand != null) {
+            onSearchCommandHandled(searchCommand.id)
+            activePath?.let { requestSearch(it, searchCommand.request) }
+        }
     }
     // Code navigation needs the caret, which only the text editor has; elsewhere the command is dropped.
     LaunchedEffect(navigationCommand?.id, activeEditorMode) {
-        val command = navigationCommand ?: return@LaunchedEffect
-        if (activeEditorMode != AgentDocumentEditorMode.EDIT) onNavigationCommandHandled(command.id)
+        if (navigationCommand != null && activeEditorMode != AgentDocumentEditorMode.EDIT) {
+            onNavigationCommandHandled(navigationCommand.id)
+        }
     }
     val currentOnFindAvailabilityChange by rememberUpdatedState(onFindAvailabilityChange)
     DisposableEffect(Unit) {
@@ -179,11 +181,13 @@ internal fun agentWorkspaceEditor(
         if (activeEditorMode != AgentDocumentEditorMode.EDIT) onCursorChange(null)
     }
     // A search result can only be selected in the text editor, so a Markdown preview switches to Edit.
-    val pendingRevealPath = effectiveRevealRequest?.path?.takeIf { it == activePath }
+    val pendingRevealPath = effectiveRevealRequest?.run { path.takeIf { it == activePath } }
     LaunchedEffect(effectiveRevealRequest?.id, pendingRevealPath) {
-        val path = pendingRevealPath ?: return@LaunchedEffect
-        if (activeEditor?.modes?.contains(AgentDocumentEditorMode.EDIT) == true && activeEditorMode != AgentDocumentEditorMode.EDIT) {
-            editorModes = editorModes + (path to AgentDocumentEditorMode.EDIT)
+        if (pendingRevealPath != null &&
+            activeEditor?.run { modes.contains(AgentDocumentEditorMode.EDIT) } == true &&
+            activeEditorMode != AgentDocumentEditorMode.EDIT
+        ) {
+            editorModes = editorModes + (pendingRevealPath to AgentDocumentEditorMode.EDIT)
         }
     }
     var knownTabPaths by remember { mutableStateOf(tabs.paths.toSet()) }
@@ -198,29 +202,30 @@ internal fun agentWorkspaceEditor(
 
     fun selectTab(path: String) {
         scope.launch {
-            if (activePath != null && activePath != path) {
-                val saveResult = AgentWorkspaceDocumentSessions.get(activePath).saveNow()
-                if (saveResult != AgentWorkspaceSaveResult.SAVED) return@launch
+            if (activePath == null ||
+                activePath == path ||
+                AgentWorkspaceDocumentSessions.get(activePath).saveNow() == AgentWorkspaceSaveResult.SAVED
+            ) {
+                onSelectTab(path)
             }
-            onSelectTab(path)
         }
     }
 
     fun saveThenClose(paths: List<String>, onClosed: () -> Unit) {
         scope.launch {
-            for (path in paths.distinct()) {
-                val saveResult = AgentWorkspaceDocumentSessions.get(path).saveNow()
-                if (saveResult != AgentWorkspaceSaveResult.SAVED) {
-                    contextMenuPath = null
-                    onSelectTab(path)
-                    return@launch
+            val unsavedPath = paths.distinct().firstOrNull { path ->
+                AgentWorkspaceDocumentSessions.get(path).saveNow() != AgentWorkspaceSaveResult.SAVED
+            }
+            if (unsavedPath != null) {
+                contextMenuPath = null
+                onSelectTab(unsavedPath)
+            } else {
+                paths.forEach { path ->
+                    AgentWorkspaceDocumentSessions.remove(path)
+                    stateHolder.removeState(path)
                 }
+                onClosed()
             }
-            paths.forEach {
-                AgentWorkspaceDocumentSessions.remove(it)
-                stateHolder.removeState(it)
-            }
-            onClosed()
         }
     }
 
@@ -268,7 +273,7 @@ internal fun agentWorkspaceEditor(
                     val path = activePath
                     val editor = activeEditor
                     val currentMode = activeEditorMode
-                    val nextMode = editor?.modes?.firstOrNull { it != currentMode }
+                    val nextMode = editor?.run { modes.firstOrNull { it != currentMode } }
                     if (path != null && nextMode != null) {
                         editorModes = editorModes + (path to nextMode)
                         true
@@ -652,7 +657,7 @@ internal fun agentWorkspaceEditor(
                                 mode = mode,
                                 isSelected = mode == activeEditorMode,
                                 onClick = {
-                                    activePath.let { path -> editorModes = editorModes + (path to mode) }
+                                    editorModes = editorModes + (activePath to mode)
                                 },
                             )
                         }
@@ -708,13 +713,13 @@ internal fun agentWorkspaceEditor(
                 ?.takeIf { it.result.patch.isNotEmpty() }
             val changesSnapshot = readyDiff?.let { AgentGitChangesSnapshot(it.result, it.baseline, documentSession) }
             val historyRepoRoot = gitHistoryRepo(activeFile, vcs, vcsSnapshot)?.root
-            val gitBlameEnabled = gitBlameEnabledPaths[activePath] == true
+            val isGitBlameEnabled = gitBlameEnabledPaths[activePath] == true
             val gitBlame = rememberGitBlame(
                 vcs = vcs,
                 snapshot = vcsSnapshot,
                 path = activePath,
                 contents = activeDocument.text,
-                enabled = gitBlameEnabled,
+                enabled = isGitBlameEnabled,
             )
             val editor = activeEditor ?: error("No document editor registered for ${activeFile.extension}")
             stateHolder.SaveableStateProvider(activePath) {
@@ -740,12 +745,12 @@ internal fun agentWorkspaceEditor(
                             null
                         },
                         lineChanges = gitDiff.lineChanges,
-                        gitBlameEnabled = gitBlameEnabled,
+                        isGitBlameEnabled = isGitBlameEnabled,
                         gitBlame = gitBlame,
                         onToggleGitBlame = if (vcs === NoOpWorkspaceVcsStatusProvider) {
                             null
                         } else {
-                            { gitBlameEnabledPaths[activePath] = !gitBlameEnabled }
+                            { gitBlameEnabledPaths[activePath] = !isGitBlameEnabled }
                         },
                         onOpenGitCommit = { ref ->
                             gitDialog.open(
@@ -819,11 +824,11 @@ internal fun agentWorkspaceEditor(
                 headOid = dialog.repoRoot?.let { vcsSnapshot.repos[it]?.headOid },
                 canAddToAgent = canAddPatchToAgent(dialog.displayPath),
                 onAddToAgent = { changes ->
-                    val added = onAddPatchToAgent?.invoke(
+                    val wasAdded = onAddPatchToAgent?.invoke(
                         AgentAttachment.patch(dialog.displayPath, changes.diff.patch),
                     ) == true
-                    if (added) gitDialog.close()
-                    added
+                    if (wasAdded) gitDialog.close()
+                    wasAdded
                 },
                 onRequestRevert = { changes ->
                     gitDialog.close()
@@ -855,7 +860,7 @@ internal fun agentWorkspaceEditor(
         }
         pendingRevert?.let { request ->
             val document by request.session.state.collectAsState()
-            val isConflict = document.hasExternalChanges || request.conflicted
+            val isConflict = document.hasExternalChanges || request.isConflicted
             agentGitRevertConfirmationDialog(
                 filePath = request.filePath,
                 isExternalChange = isConflict,
@@ -865,7 +870,7 @@ internal fun agentWorkspaceEditor(
                     } else if (request.session.replaceTextFromHead(request.baseline)) {
                         pendingRevert = null
                     } else {
-                        pendingRevert = request.copy(conflicted = true)
+                        pendingRevert = request.copy(isConflicted = true)
                     }
                 },
                 onDismiss = { pendingRevert = null },
@@ -878,7 +883,7 @@ private data class AgentGitRevertRequest(
     val filePath: String,
     val session: AgentWorkspaceDocumentSession,
     val baseline: String,
-    val conflicted: Boolean = false,
+    val isConflicted: Boolean = false,
 )
 
 private val GIT_COMMIT_ID = Regex("(?:[0-9a-f]{40}|[0-9a-f]{64})")

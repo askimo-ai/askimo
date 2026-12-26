@@ -50,12 +50,10 @@ import java.awt.Color as AwtColor
 
 @Composable
 internal fun quickRunControl(
-    state: QuickRunPanelState?,
+    state: QuickRunPanelState,
     onShowQuickRuns: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (state == null) return
-
     // The header hosts the dialog; drop a pending request when it leaves, so it does not reappear later.
     DisposableEffect(state) {
         onDispose { state.dismissQuickRunDialog() }
@@ -70,7 +68,7 @@ internal fun quickRunControl(
     val background = MaterialTheme.colorScheme.surface.toAwtColor()
     val foreground = MaterialTheme.colorScheme.onSurface.toAwtColor()
     val activeColor = MaterialTheme.colorScheme.primary
-    var menuExpanded by remember { mutableStateOf(false) }
+    var isMenuExpanded by remember { mutableStateOf(false) }
 
     Row(
         modifier = modifier,
@@ -89,8 +87,8 @@ internal fun quickRunControl(
             }
         } else {
             val runLabel = stringResource("quickRun.action.runNamed", runQuickRun.name)
-            var runLabelTruncated by remember(runQuickRun.name) { mutableStateOf(false) }
-            themedTooltip(text = if (runLabelTruncated) runLabel else "") {
+            var isRunLabelTruncated by remember(runQuickRun.name) { mutableStateOf(false) }
+            themedTooltip(text = if (isRunLabelTruncated) runLabel else "") {
                 Button(
                     onClick = {
                         state.start(runQuickRun.id, background, foreground)
@@ -106,14 +104,14 @@ internal fun quickRunControl(
                         style = AppTextStyles.caption,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        onTextLayout = { runLabelTruncated = it.hasVisualOverflow },
+                        onTextLayout = { isRunLabelTruncated = it.hasVisualOverflow },
                         modifier = Modifier.widthIn(max = 160.dp),
                     )
                 }
             }
             Box {
                 IconButton(
-                    onClick = { menuExpanded = true },
+                    onClick = { isMenuExpanded = true },
                     enabled = isReady,
                     modifier = Modifier.size(36.dp).pointerHoverIcon(readyCursor).testTag("quick-run-header-menu"),
                 ) {
@@ -123,13 +121,13 @@ internal fun quickRunControl(
                     )
                 }
                 AppComponents.dropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
+                    expanded = isMenuExpanded,
+                    onDismissRequest = { isMenuExpanded = false },
                 ) {
                     quickRuns.forEach { quickRun ->
-                        val isRunning = sessions.any {
-                            it.quickRun.id == quickRun.id &&
-                                (it.status == QuickRunStatus.Starting || it.status == QuickRunStatus.Running)
+                        val isRunning = sessions.any { session ->
+                            session.quickRun.id == quickRun.id &&
+                                (session.status == QuickRunStatus.Starting || session.status == QuickRunStatus.Running)
                         }
                         AppComponents.menuItem(
                             text = { Text(quickRun.name, style = AppTextStyles.body) },
@@ -146,7 +144,7 @@ internal fun quickRunControl(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(
                                         onClick = {
-                                            menuExpanded = false
+                                            isMenuExpanded = false
                                             state.requestEditQuickRun(quickRun.id)
                                         },
                                         modifier = Modifier
@@ -162,7 +160,7 @@ internal fun quickRunControl(
                                     }
                                     IconButton(
                                         onClick = {
-                                            menuExpanded = false
+                                            isMenuExpanded = false
                                             state.requestDeleteQuickRun(quickRun.id)
                                         },
                                         modifier = Modifier
@@ -180,7 +178,7 @@ internal fun quickRunControl(
                                 }
                             },
                             onClick = {
-                                menuExpanded = false
+                                isMenuExpanded = false
                                 state.start(quickRun.id, background, foreground)
                                 onShowQuickRuns()
                             },
@@ -193,7 +191,7 @@ internal fun quickRunControl(
                         text = { Text(stringResource("quickRun.action.add"), style = AppTextStyles.body) },
                         leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
                         onClick = {
-                            menuExpanded = false
+                            isMenuExpanded = false
                             state.requestAddQuickRun()
                         },
                         colors = AppColors.menuItemColors(),

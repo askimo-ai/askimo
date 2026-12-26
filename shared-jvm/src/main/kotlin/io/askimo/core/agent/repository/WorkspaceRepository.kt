@@ -18,7 +18,7 @@ private fun Workspaces.toWorkspace(): Workspace = Workspace(
     path = path,
     createdAt = created_at,
     lastUsedAt = last_used_at,
-    pinned = pinned == 1L,
+    isPinned = pinned == 1L,
 )
 
 class WorkspaceRepository internal constructor(
@@ -34,7 +34,7 @@ class WorkspaceRepository internal constructor(
     fun findById(id: String): Workspace? = queries.selectWorkspaceById(id).executeAsOneOrNull()?.toWorkspace()
 
     /**
-     * Returns the workspace with the most recent [Workspace.lastUsedAt], ignoring [Workspace.pinned]
+     * Returns the workspace with the most recent [Workspace.lastUsedAt], ignoring [Workspace.isPinned]
      * — used to resume the workspace the user was actually last working in on app start.
      * [findAll]'s pinned-first ordering is for the picker list only; resolving "current workspace"
      * must not jump to a pinned-but-unopened workspace ahead of the one actually last used.
@@ -60,7 +60,7 @@ class WorkspaceRepository internal constructor(
         }
 
         val workspace = Workspace(
-            name = displayName?.trim()?.takeIf { it.isNotBlank() } ?: dir.name.ifBlank { path },
+            name = displayName?.run { trim().takeIf { it.isNotBlank() } } ?: dir.name.ifBlank { path },
             path = path,
             createdAt = now,
             lastUsedAt = now,
@@ -71,7 +71,7 @@ class WorkspaceRepository internal constructor(
             path = workspace.path,
             createdAt = workspace.createdAt,
             lastUsedAt = workspace.lastUsedAt,
-            pinned = if (workspace.pinned) 1L else 0L,
+            pinned = if (workspace.isPinned) 1L else 0L,
         )
         log.debug("Registered new workspace '{}' at '{}'", workspace.name, workspace.path)
         return workspace

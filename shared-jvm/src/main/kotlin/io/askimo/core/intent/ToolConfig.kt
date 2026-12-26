@@ -25,13 +25,16 @@ data class ToolConfig(
      * Whether this tool is included in the tool context forwarded to the AI.
      * Disabled tools are still fetched and shown in the UI, but excluded from model requests.
      */
-    val enabled: Boolean = true,
+    val isEnabled: Boolean = true,
     /**
      * Whether this tool is selected by the user for AI execution when it is enabled.
-     * This is independent from [enabled]: disabled tools are always excluded regardless of this value.
+     * This is independent from [isEnabled]: disabled tools are always excluded regardless of this value.
      */
-    val selected: Boolean = true,
-)
+    val isSelected: Boolean = true,
+) {
+    /** Returns true when [strategy] includes the given [ToolStrategy] bit flag. */
+    fun hasStrategy(flag: Int): Boolean = strategy.and(flag) != 0
+}
 
 /**
  * Per-tool execution approval policy configured by the user.
@@ -65,7 +68,20 @@ fun ToolCategory.defaultApprovalPolicy(): ToolApprovalPolicy = when (this) {
     ToolCategory.EXECUTE,
     -> ToolApprovalPolicy.REQUIRE_APPROVAL
 
-    else -> ToolApprovalPolicy.DEFAULT
+    ToolCategory.DATABASE,
+    ToolCategory.NETWORK,
+    ToolCategory.FILE_READ,
+    ToolCategory.VISUALIZE,
+    ToolCategory.SEARCH,
+    ToolCategory.TRANSFORM,
+    ToolCategory.VERSION_CONTROL,
+    ToolCategory.COMMUNICATION,
+    ToolCategory.MONITORING,
+    ToolCategory.WEATHER,
+    ToolCategory.WEB_SEARCH,
+    ToolCategory.DATETIME,
+    ToolCategory.OTHER,
+    -> ToolApprovalPolicy.DEFAULT
 }
 
 /**

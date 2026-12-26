@@ -60,6 +60,7 @@ import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.common.ui.util.FileDialogUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -78,22 +79,22 @@ fun manageDirectivesDialog(
     onSetDefault: (id: String?) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
-    var showNewDirectiveDialog by remember { mutableStateOf(false) }
+    var isNewDirectiveDialogVisible by remember { mutableStateOf(false) }
     var editingDirective by remember { mutableStateOf<ChatDirective?>(null) }
     var expandedDirectives by remember { mutableStateOf<Set<String>>(emptySet()) }
     var importResult by remember { mutableStateOf<DirectiveImportResult?>(null) }
-    var importError by remember { mutableStateOf(false) }
+    var hasImportError by remember { mutableStateOf(false) }
 
     val exportFilename = stringResource("directive.export.filename")
     val importErrorText = stringResource("directive.import.error")
     val importDialogTitle = stringResource("directive.import")
 
-    if (showNewDirectiveDialog) {
+    if (isNewDirectiveDialogVisible) {
         newDirectiveDialog(
-            onDismiss = { showNewDirectiveDialog = false },
+            onDismiss = { isNewDirectiveDialogVisible = false },
             onConfirm = { name, content, applyToCurrent ->
                 onAdd(name, content, applyToCurrent)
-                showNewDirectiveDialog = false
+                isNewDirectiveDialogVisible = false
             },
         )
     }
@@ -286,12 +287,12 @@ fun manageDirectivesDialog(
 
             // Import result / error banner
             val result = importResult
-            if (result != null || importError) {
+            if (result != null || hasImportError) {
                 item {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(
-                            containerColor = if (importError) {
+                            containerColor = if (hasImportError) {
                                 MaterialTheme.colorScheme.errorContainer
                             } else {
                                 MaterialTheme.colorScheme.secondaryContainer
@@ -299,18 +300,18 @@ fun manageDirectivesDialog(
                         ),
                     ) {
                         Text(
-                            text = if (importError) {
+                            text = if (hasImportError || result == null) {
                                 importErrorText
                             } else {
                                 stringResource(
                                     "directive.import.result",
-                                    result!!.imported,
+                                    result.imported,
                                     result.renamed,
                                     result.skipped,
                                 )
                             },
                             style = AppTextStyles.caption,
-                            color = if (importError) MaterialTheme.colorScheme.onErrorContainer else Color.Unspecified,
+                            color = if (hasImportError) MaterialTheme.colorScheme.onErrorContainer else Color.Unspecified,
                             modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
                         )
                     }
@@ -322,7 +323,7 @@ fun manageDirectivesDialog(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.small),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                primaryButton(onClick = { showNewDirectiveDialog = true }) {
+                primaryButton(onClick = { isNewDirectiveDialogVisible = true }) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Text(stringResource("directive.new.title"))
                 }
@@ -331,20 +332,24 @@ fun manageDirectivesDialog(
                     secondaryButton(
                         onClick = {
                             importResult = null
-                            importError = false
+                            hasImportError = false
                             scope.launch {
                                 val path = FileDialogUtils.pickFilePath(
                                     title = importDialogTitle,
                                     extensions = listOf("json"),
-                                ) ?: return@launch
-                                try {
-                                    val json = withContext(Dispatchers.IO) {
-                                        File(path).readText()
+                                )
+                                if (path != null) {
+                                    try {
+                                        val json = withContext(Dispatchers.IO) {
+                                            File(path).readText()
+                                        }
+                                        val result = withContext(Dispatchers.IO) { onImport(json) }
+                                        importResult = result
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        hasImportError = true
                                     }
-                                    val result = withContext(Dispatchers.IO) { onImport(json) }
-                                    importResult = result
-                                } catch (_: Exception) {
-                                    importError = true
                                 }
                             }
                         },
@@ -361,9 +366,11 @@ fun manageDirectivesDialog(
                                 val targetFile = FileDialogUtils.pickSavePath(
                                     suggestedName = exportFilename,
                                     extension = "json",
-                                ) ?: return@launch
-                                withContext(Dispatchers.IO) {
-                                    targetFile.writeText(onExport())
+                                )
+                                if (targetFile != null) {
+                                    withContext(Dispatchers.IO) {
+                                        targetFile.writeText(onExport())
+                                    }
                                 }
                             }
                         },

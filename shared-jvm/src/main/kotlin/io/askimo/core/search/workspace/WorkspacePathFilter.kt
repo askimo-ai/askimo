@@ -25,7 +25,7 @@ internal class WorkspaceGlobs(
     includeGlobs: List<String>,
     excludeGlobs: List<String>,
 ) {
-    private class Rule(val pattern: IgnorePattern, val include: Boolean)
+    private class Rule(val pattern: IgnorePattern, val isInclusion: Boolean)
 
     private val rules: List<Rule>
 
@@ -37,9 +37,9 @@ internal class WorkspaceGlobs(
         val excludes = normalize(excludeGlobs).map { "!" + it.removePrefix("!") }
         rules = (includes + excludes + GIT_EXCLUDE).flatMap(::expandBraces).map { glob ->
             val pattern = IgnorePatterns.parse(glob, root, literalNamesAtAnyDepth = true, matchDescendants = false)
-            Rule(pattern, include = !pattern.isNegation)
+            Rule(pattern, isInclusion = !pattern.isNegation)
         }
-        hasIncludes = rules.any { it.include }
+        hasIncludes = rules.any { it.isInclusion }
     }
 
     /** [relativePath] is `/`-separated and relative to the workspace root. */
@@ -47,7 +47,7 @@ internal class WorkspaceGlobs(
         for (index in rules.indices.reversed()) {
             val rule = rules[index]
             if (rule.pattern.isDirectoryOnly && !isDirectory) continue
-            if (rule.pattern.regex.matches(relativePath)) return if (rule.include) GlobDecision.INCLUDE else GlobDecision.EXCLUDE
+            if (rule.pattern.regex.matches(relativePath)) return if (rule.isInclusion) GlobDecision.INCLUDE else GlobDecision.EXCLUDE
         }
         return GlobDecision.NONE
     }
@@ -158,12 +158,15 @@ internal object WorkspaceIgnoreRules {
     fun load(dir: Path): IgnoreLayer? {
         val rules = FILE_NAMES.flatMap { name ->
             val file = dir.resolve(name)
-            if (!Files.isRegularFile(file)) return@flatMap emptyList()
-            try {
-                IgnorePatterns.parseFile(file, dir, literalNamesAtAnyDepth = true)
-            } catch (e: IOException) {
-                log.debug("Skipping unreadable ignore file {}: {}", file, e.message)
+            if (!Files.isRegularFile(file)) {
                 emptyList()
+            } else {
+                try {
+                    IgnorePatterns.parseFile(file, dir, literalNamesAtAnyDepth = true)
+                } catch (e: IOException) {
+                    log.debug("Skipping unreadable ignore file {}: {}", file, e.message)
+                    emptyList()
+                }
             }
         }
         return if (rules.isEmpty()) null else IgnoreLayer(dir, rules)
@@ -171,16 +174,16 @@ internal object WorkspaceIgnoreRules {
 
     /** Applies [layers] (outermost first); the last matching rule wins and `!` re-includes. */
     fun isIgnored(layers: List<IgnoreLayer>, path: Path, isDirectory: Boolean): Boolean {
-        var ignored = false
+        var isPathIgnored = false
         for (layer in layers) {
             if (!path.startsWith(layer.dir) || path == layer.dir) continue
             val relative = layer.dir.relativize(path).invariantSeparatorsPathString
             for (rule in layer.rules) {
                 if (rule.isDirectoryOnly && !isDirectory) continue
-                if (rule.regex.matches(relative)) ignored = !rule.isNegation
+                if (rule.regex.matches(relative)) isPathIgnored = !rule.isNegation
             }
         }
-        return ignored
+        return isPathIgnored
     }
 }
 
@@ -193,7 +196,7 @@ internal class WorkspacePathFilter(
     val root: Path,
     val start: Path,
     val globs: WorkspaceGlobs,
-    private val applyBuiltInIgnoredDirectories: Boolean,
+    private val shouldApplyBuiltInIgnoredDirectories: Boolean,
 ) {
     private val layerCache = HashMap<Path, IgnoreLayer?>()
 
@@ -206,7 +209,7 @@ internal class WorkspacePathFilter(
             GlobDecision.EXCLUDE -> return true
             GlobDecision.NONE -> if (!isDirectory && globs.hasIncludes) return true
         }
-        if (isDirectory && applyBuiltInIgnoredDirectories) {
+        if (isDirectory && shouldApplyBuiltInIgnoredDirectories) {
             val name = path.fileName?.toString()
             if (name != null && WorkspaceIgnoredDirectories.contains(name)) return true
         }

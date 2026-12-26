@@ -55,10 +55,11 @@ fun toastHost(modifier: Modifier = Modifier) {
 
     LaunchedEffect(Unit) {
         merge(EventBus.userEvents, EventBus.internalEvents, EventBus.errorEvents).collect { event ->
-            if (!event.presentation.showsToast) return@collect
-            val content = event.toastContent ?: return@collect
-            queue.enqueue(content.copy(severity = event.severity))
-            snapshot = queue.snapshot()
+            val content = if (event.presentation.shouldShowToast) event.toastContent else null
+            if (content != null) {
+                queue.enqueue(content.copy(severity = event.severity))
+                snapshot = queue.snapshot()
+            }
         }
     }
 

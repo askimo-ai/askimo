@@ -22,7 +22,7 @@ enum class ToolCategory {
 
     companion object {
         /** Maps an Agent Client Protocol `ToolKind`. */
-        fun fromAcpKind(kind: String?): ToolCategory = when (kind?.trim()?.lowercase()) {
+        fun fromAcpKind(kind: String?): ToolCategory = when (kind?.run { trim().lowercase() }) {
             "read", "search", "think" -> READ
             "edit", "delete", "move" -> EDIT
             "execute" -> EXECUTE
@@ -44,11 +44,13 @@ enum class ToolCategory {
 /**
  * A provider-neutral description of a tool call that needs a permission decision.
  *
- * @param toolName Label shown on the approval card.
- * @param ruleName Stable name used for "approve for this session" rules of non-command tools.
- * @param command  The shell command line, for [ToolCategory.EXECUTE].
- * @param paths    Files the call touches, for [ToolCategory.EDIT]. Relative paths are resolved
- *                 against the workspace.
+ * @property toolName Label shown on the approval card.
+ * @property category Kind of tool call, which determines how the gate decides and remembers it.
+ * @property detail   Optional extra context (e.g. arguments) shown on the approval card.
+ * @property ruleName Stable name used for "approve for this session" rules of non-command tools.
+ * @property command  The shell command line, for [ToolCategory.EXECUTE].
+ * @property paths    Files the call touches, for [ToolCategory.EDIT]. Relative paths are resolved
+ *                    against the workspace.
  */
 data class AgentToolRequest(
     val toolName: String,
@@ -99,7 +101,9 @@ class AgentPermissionGate(workspaceRoot: File? = null) {
         return true
     }
 
-    fun clear() = sessionRules.clear()
+    fun clear() {
+        sessionRules.clear()
+    }
 
     /**
      * Rule keys covering [request], or `null` when it must never be remembered:
@@ -183,7 +187,7 @@ class AgentPermissionGate(workspaceRoot: File? = null) {
             try {
                 callback(approval)
             } catch (e: Exception) {
-                onStatus("Could not display the permission request; denying it: ${e.message}")
+                onStatus("Could not display the permission request; denying it: ${e.message ?: e.javaClass.simpleName}")
                 approval.resolve(ACTION_DENY)
             }
         }

@@ -383,7 +383,7 @@ private fun accentColorSection() {
     val savedAccentHex by ThemePreferences.accentColorHex.collectAsState()
     val selectedPaletteStyle by ThemePreferences.themePaletteStyle.collectAsState()
     val currentThemeMode by ThemePreferences.themeMode.collectAsState()
-    var accentInput by remember(savedAccentHex) { mutableStateOf(savedAccentHex ?: "") }
+    var accentInput by remember(savedAccentHex) { mutableStateOf(savedAccentHex.orEmpty()) }
     val parsedAccent = remember(accentInput) { parseAccentColor(accentInput) }
     val normalizedInput = remember(accentInput) { parseAccentColor(accentInput)?.let(::toAccentHex) }
     val pickerTitle = stringResource("settings.appearance.accent.pick.title")
@@ -628,11 +628,11 @@ private suspend fun pickAccentColor(initial: Color?, title: String): Color? = su
             title,
             initialAwt,
         )
-        val result = picked?.let {
+        val result = picked?.let { color ->
             Color(
-                red = it.red / 255f,
-                green = it.green / 255f,
-                blue = it.blue / 255f,
+                red = color.red / 255f,
+                green = color.green / 255f,
+                blue = color.blue / 255f,
             )
         }
         if (continuation.isActive) {
@@ -861,7 +861,7 @@ private fun backgroundImageOption(
                     if (f.exists()) f.readBytes() else null
                 }
 
-                else -> null
+                is BackgroundImage.None -> null
             }
             if (bytes != null) BitmapPainter(SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()) else null
         } catch (_: Exception) {
@@ -964,13 +964,19 @@ private fun backgroundImageCustomOption(
     val browseLabel = stringResource("settings.background.image.browse")
 
     val painter = remember(current) {
-        if (current == null) return@remember null
-        try {
-            val f = File(current.filePath)
-            if (!f.exists()) return@remember null
-            BitmapPainter(SkiaImage.makeFromEncoded(f.readBytes()).toComposeImageBitmap())
-        } catch (_: Exception) {
+        if (current == null) {
             null
+        } else {
+            try {
+                val f = File(current.filePath)
+                if (f.exists()) {
+                    BitmapPainter(SkiaImage.makeFromEncoded(f.readBytes()).toComposeImageBitmap())
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
         }
     }
 
@@ -1107,8 +1113,8 @@ private fun uiScaleSection() {
     val scaleOptions = listOf(ScaleOption(systemDefaultLabel, null)) + numericScaleOptions
 
     var currentScale by remember { mutableStateOf(AccountPreferences.device().getUiScale()) }
-    var dropdownExpanded by remember { mutableStateOf(false) }
-    var showRestartNotice by remember { mutableStateOf(false) }
+    var isDropdownExpanded by remember { mutableStateOf(false) }
+    var isRestartNoticeVisible by remember { mutableStateOf(false) }
 
     val selectedOption =
         scaleOptions.firstOrNull { it.value == currentScale } ?: run {
@@ -1139,7 +1145,7 @@ private fun uiScaleSection() {
 
                 Box(modifier = Modifier.widthIn(min = dropdownCompactMinWidth, max = dropdownCompactMaxWidth)) {
                     Card(
-                        modifier = Modifier.fillMaxWidth().clickableCard { dropdownExpanded = true },
+                        modifier = Modifier.fillMaxWidth().clickableCard { isDropdownExpanded = true },
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     ) {
                         Row(
@@ -1163,8 +1169,8 @@ private fun uiScaleSection() {
                     }
 
                     AppComponents.dropdownMenu(
-                        expanded = dropdownExpanded,
-                        onDismissRequest = { dropdownExpanded = false },
+                        expanded = isDropdownExpanded,
+                        onDismissRequest = { isDropdownExpanded = false },
                     ) {
                         scaleOptions.forEachIndexed { index, option ->
                             AppComponents.themedDropdownMenuItem(
@@ -1172,8 +1178,8 @@ private fun uiScaleSection() {
                                 onClick = {
                                     currentScale = option.value
                                     AccountPreferences.device().setUiScale(option.value)
-                                    dropdownExpanded = false
-                                    showRestartNotice = true
+                                    isDropdownExpanded = false
+                                    isRestartNoticeVisible = true
                                 },
                                 isSelected = option == selectedOption,
                                 showDivider = index < scaleOptions.lastIndex,
@@ -1183,7 +1189,7 @@ private fun uiScaleSection() {
                 }
             }
 
-            if (showRestartNotice) {
+            if (isRestartNoticeVisible) {
                 Text(
                     text = stringResource("settings.ui.scale.restart.notice"),
                     style = AppTextStyles.errorText,
@@ -1226,7 +1232,7 @@ private fun uiScaleSection() {
 @Composable
 private fun hardwareAccelerationSection() {
     var isEnabled by remember { mutableStateOf(AccountPreferences.device().getHardwareAccelerationEnabled()) }
-    var showRestartNotice by remember { mutableStateOf(false) }
+    var isRestartNoticeVisible by remember { mutableStateOf(false) }
 
     Text(
         text = stringResource("settings.hardware.acceleration.title"),
@@ -1257,12 +1263,12 @@ private fun hardwareAccelerationSection() {
                     onCheckedChange = { checked ->
                         isEnabled = checked
                         AccountPreferences.device().setHardwareAccelerationEnabled(checked)
-                        showRestartNotice = true
+                        isRestartNoticeVisible = true
                     },
                 )
             }
 
-            if (showRestartNotice) {
+            if (isRestartNoticeVisible) {
                 Text(
                     text = stringResource("settings.hardware.acceleration.restart.notice"),
                     style = AppTextStyles.errorText,
@@ -1275,7 +1281,7 @@ private fun hardwareAccelerationSection() {
 @Composable
 private fun languageSelectionCard() {
     val currentLocale by ThemePreferences.locale.collectAsState()
-    var languageDropdownExpanded by remember { mutableStateOf(false) }
+    var isLanguageDropdownExpanded by remember { mutableStateOf(false) }
     val availableLanguages = remember { LocalizationManager.availableLocales }
 
     Card(
@@ -1302,7 +1308,7 @@ private fun languageSelectionCard() {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickableCard { languageDropdownExpanded = true },
+                            .clickableCard { isLanguageDropdownExpanded = true },
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surface,
                         ),
@@ -1330,8 +1336,8 @@ private fun languageSelectionCard() {
                     }
 
                     AppComponents.dropdownMenu(
-                        expanded = languageDropdownExpanded,
-                        onDismissRequest = { languageDropdownExpanded = false },
+                        expanded = isLanguageDropdownExpanded,
+                        onDismissRequest = { isLanguageDropdownExpanded = false },
                     ) {
                         val languages = availableLanguages.entries.toList()
                         languages.forEachIndexed { index, (locale, name) ->
@@ -1339,7 +1345,7 @@ private fun languageSelectionCard() {
                                 text = { Text(text = name, style = AppTextStyles.body) },
                                 onClick = {
                                     ThemePreferences.setLocale(locale)
-                                    languageDropdownExpanded = false
+                                    isLanguageDropdownExpanded = false
                                 },
                                 isSelected = locale == currentLocale,
                                 showDivider = index < languages.lastIndex,
@@ -1380,7 +1386,7 @@ private fun languageSelectionCard() {
 
 @Composable
 private fun preferredAIResponseLanguageField(availableLanguages: Map<Locale, String>) {
-    var aiLanguageDropdownExpanded by remember { mutableStateOf(false) }
+    var isAiLanguageDropdownExpanded by remember { mutableStateOf(false) }
     val currentAILocale = AppConfig.chat.defaultResponseAILocale
 
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
@@ -1418,7 +1424,7 @@ private fun preferredAIResponseLanguageField(availableLanguages: Map<Locale, Str
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickableCard { aiLanguageDropdownExpanded = true },
+                            .clickableCard { isAiLanguageDropdownExpanded = true },
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     ) {
                         Row(
@@ -1442,14 +1448,14 @@ private fun preferredAIResponseLanguageField(availableLanguages: Map<Locale, Str
                     }
                 }
                 AppComponents.dropdownMenu(
-                    expanded = aiLanguageDropdownExpanded,
-                    onDismissRequest = { aiLanguageDropdownExpanded = false },
+                    expanded = isAiLanguageDropdownExpanded,
+                    onDismissRequest = { isAiLanguageDropdownExpanded = false },
                 ) {
                     AppComponents.themedDropdownMenuItem(
                         text = { Text(stringResource("settings.ai.response.language.auto"), style = AppTextStyles.body) },
                         onClick = {
                             AppConfig.updateField("chat.defaultResponseAILocale", "")
-                            aiLanguageDropdownExpanded = false
+                            isAiLanguageDropdownExpanded = false
                         },
                         isSelected = currentAILocale == null,
                         showDivider = true,
@@ -1460,7 +1466,7 @@ private fun preferredAIResponseLanguageField(availableLanguages: Map<Locale, Str
                             text = { Text(name, style = AppTextStyles.body) },
                             onClick = {
                                 AppConfig.updateField("chat.defaultResponseAILocale", locale.toString())
-                                aiLanguageDropdownExpanded = false
+                                isAiLanguageDropdownExpanded = false
                             },
                             isSelected = locale.toString() == currentAILocale,
                             showDivider = index < langs.lastIndex,
@@ -1480,8 +1486,8 @@ private fun preferredAIResponseLanguageField(availableLanguages: Map<Locale, Str
 private fun fontSettingsCard() {
     val currentFontSettings by ThemePreferences.fontSettings.collectAsState()
     val availableFonts = remember { ThemePreferences.getAvailableSystemFonts() }
-    var fontSizeDropdownExpanded by remember { mutableStateOf(false) }
-    var lineSpacingDropdownExpanded by remember { mutableStateOf(false) }
+    var isFontSizeDropdownExpanded by remember { mutableStateOf(false) }
+    var isLineSpacingDropdownExpanded by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1519,7 +1525,7 @@ private fun fontSettingsCard() {
                 )
                 Box(modifier = Modifier.widthIn(min = dropdownCompactMinWidth, max = dropdownCompactMaxWidth)) {
                     Card(
-                        modifier = Modifier.fillMaxWidth().clickableCard { fontSizeDropdownExpanded = true },
+                        modifier = Modifier.fillMaxWidth().clickableCard { isFontSizeDropdownExpanded = true },
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     ) {
                         Row(
@@ -1537,13 +1543,13 @@ private fun fontSettingsCard() {
                             Icon(Icons.Default.Edit, contentDescription = "Change size", tint = MaterialTheme.colorScheme.onSurface)
                         }
                     }
-                    AppComponents.dropdownMenu(expanded = fontSizeDropdownExpanded, onDismissRequest = { fontSizeDropdownExpanded = false }) {
+                    AppComponents.dropdownMenu(expanded = isFontSizeDropdownExpanded, onDismissRequest = { isFontSizeDropdownExpanded = false }) {
                         FontSize.entries.forEachIndexed { index, fontSize ->
                             AppComponents.themedDropdownMenuItem(
                                 text = { Text(fontSize.displayName, style = AppTextStyles.body) },
                                 onClick = {
                                     ThemePreferences.setFontSettings(currentFontSettings.copy(fontSize = fontSize))
-                                    fontSizeDropdownExpanded = false
+                                    isFontSizeDropdownExpanded = false
                                 },
                                 isSelected = fontSize == currentFontSettings.fontSize,
                                 showDivider = index < FontSize.entries.lastIndex,
@@ -1565,7 +1571,7 @@ private fun fontSettingsCard() {
                 )
                 Box(modifier = Modifier.widthIn(min = dropdownCompactMinWidth, max = dropdownCompactMaxWidth)) {
                     Card(
-                        modifier = Modifier.fillMaxWidth().clickableCard { lineSpacingDropdownExpanded = true },
+                        modifier = Modifier.fillMaxWidth().clickableCard { isLineSpacingDropdownExpanded = true },
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     ) {
                         Row(
@@ -1583,13 +1589,13 @@ private fun fontSettingsCard() {
                             Icon(Icons.Default.Edit, contentDescription = "Change line spacing", tint = MaterialTheme.colorScheme.onSurface)
                         }
                     }
-                    AppComponents.dropdownMenu(expanded = lineSpacingDropdownExpanded, onDismissRequest = { lineSpacingDropdownExpanded = false }) {
+                    AppComponents.dropdownMenu(expanded = isLineSpacingDropdownExpanded, onDismissRequest = { isLineSpacingDropdownExpanded = false }) {
                         LineSpacing.entries.forEachIndexed { index, spacing ->
                             AppComponents.themedDropdownMenuItem(
                                 text = { Text(spacing.displayName, style = AppTextStyles.body) },
                                 onClick = {
                                     ThemePreferences.setFontSettings(currentFontSettings.copy(lineSpacing = spacing))
-                                    lineSpacingDropdownExpanded = false
+                                    isLineSpacingDropdownExpanded = false
                                 },
                                 isSelected = spacing == currentFontSettings.lineSpacing,
                                 showDivider = index < LineSpacing.entries.lastIndex,
@@ -1611,7 +1617,7 @@ private fun fontFamilySelector(
     onSelected: (String) -> Unit,
     labelColor: Color = AppTextStyles.primaryContent,
 ) {
-    var dropdownExpanded by remember { mutableStateOf(false) }
+    var isDropdownExpanded by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1624,7 +1630,7 @@ private fun fontFamilySelector(
         )
         Box(modifier = Modifier.widthIn(min = dropdownRegularMinWidth, max = dropdownRegularMaxWidth)) {
             Card(
-                modifier = Modifier.fillMaxWidth().clickableCard { dropdownExpanded = true },
+                modifier = Modifier.fillMaxWidth().clickableCard { isDropdownExpanded = true },
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             ) {
                 Row(
@@ -1642,7 +1648,7 @@ private fun fontFamilySelector(
                     Icon(Icons.Default.Edit, contentDescription = "Change font", tint = MaterialTheme.colorScheme.onSurface)
                 }
             }
-            AppComponents.dropdownMenu(expanded = dropdownExpanded, onDismissRequest = { dropdownExpanded = false }) {
+            AppComponents.dropdownMenu(expanded = isDropdownExpanded, onDismissRequest = { isDropdownExpanded = false }) {
                 availableFonts.forEachIndexed { index, fontFamily ->
                     AppComponents.themedDropdownMenuItem(
                         text = {
@@ -1653,7 +1659,7 @@ private fun fontFamilySelector(
                         },
                         onClick = {
                             onSelected(fontFamily)
-                            dropdownExpanded = false
+                            isDropdownExpanded = false
                         },
                         isSelected = fontFamily == selectedFontFamily,
                         showDivider = index < availableFonts.lastIndex,

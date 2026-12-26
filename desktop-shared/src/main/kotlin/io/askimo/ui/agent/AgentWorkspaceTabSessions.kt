@@ -42,8 +42,8 @@ internal object EditorTabsSection : WorkspaceStateSection<AgentWorkspaceTabs> {
                 ?: throw IllegalArgumentException("Saved editor tab field '$name' must be an array.")
             return array.map { value ->
                 val primitive = value as? JsonPrimitive
-                if (primitive == null || !primitive.isString) {
-                    throw IllegalArgumentException("Saved editor tab field '$name' must contain only strings.")
+                require(primitive != null && primitive.isString) {
+                    "Saved editor tab field '$name' must contain only strings."
                 }
                 primitive.content
             }
@@ -53,9 +53,7 @@ internal object EditorTabsSection : WorkspaceStateSection<AgentWorkspaceTabs> {
             JsonNull -> null
 
             is JsonPrimitive -> {
-                if (!value.isString) {
-                    throw IllegalArgumentException("Saved editor tab field 'activePath' must be a string or null.")
-                }
+                require(value.isString) { "Saved editor tab field 'activePath' must be a string or null." }
                 value.content
             }
 

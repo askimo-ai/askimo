@@ -13,20 +13,22 @@ import kotlin.time.Instant
 /**
  * Emitted when the user clicks the Run button on a code block in the chat.
  *
- * @param code          The source code / script to run.
- * @param language      The fence language tag (e.g. "bash", "sh").
- * @param couldExecute  When true the terminal will submit the command immediately.
- *                      When false (default) the command is only pasted into the
- *                      terminal input so the user can review it before pressing Enter.
+ * @property code          The source code / script to run.
+ * @property language      The fence language tag (e.g. "bash", "sh").
+ * @property canExecute  When true the terminal will submit the command immediately.
+ *                         When false (default) the command is only pasted into the
+ *                         terminal input so the user can review it before pressing Enter.
+ * @property timestamp     When the event occurred.
+ * @property source        Event source/category for filtering.
  */
 data class RunCodeEvent(
     val code: String,
     val language: String,
-    val couldExecute: Boolean = false,
+    val canExecute: Boolean = false,
     override val timestamp: Instant = Clock.System.now(),
     override val source: EventSource = EventSource.SYSTEM,
 ) : Event {
     override val type = EventType.INTERNAL
 
-    override fun getDetails() = "Run $language code (autoExecute=$couldExecute)"
+    override fun getDetails() = "Run $language code (autoExecute=$canExecute)"
 }

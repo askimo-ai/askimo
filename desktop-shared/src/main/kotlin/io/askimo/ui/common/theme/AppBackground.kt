@@ -44,7 +44,10 @@ val LocalBackgroundActive = compositionLocalOf { false }
  *
  * Background images are intentionally independent of the active [ThemeMode].
  *
+ * @param backgroundImage The image to show behind the app, or [BackgroundImage.None] for none.
  * @param useDarkMode Whether the active colour scheme is dark, so the right overlay is chosen.
+ * @param modifier Modifier applied to the root container.
+ * @param content The app content drawn above the background.
  */
 
 @Composable

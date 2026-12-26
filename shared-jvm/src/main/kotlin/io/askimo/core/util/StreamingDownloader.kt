@@ -11,6 +11,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.io.InputStream
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -78,15 +79,17 @@ object StreamingDownloader {
             .GET()
             .build()
 
+        var wasConnected = false
         val response = try {
-            sendCancellable(client, request)
+            sendCancellable(client, request).also { wasConnected = true }
         } catch (e: CancellationException) {
-            runCatching { Files.deleteIfExists(destPath) }
             throw e
         } catch (e: Exception) {
-            // Clean up any leftover partial file from a prior attempt reusing this destPath.
-            runCatching { Files.deleteIfExists(destPath) }
             throw DownloadException(connectErrorMessage(e.message ?: e.toString()), e)
+        } finally {
+            // On any connect failure (cancellation included), clean up any leftover partial file
+            // from a prior attempt reusing this destPath.
+            if (!wasConnected) runCatching { Files.deleteIfExists(destPath) }
         }
 
         if (response.statusCode() !in 200..299) {
@@ -111,25 +114,7 @@ object StreamingDownloader {
         // variant is an internal API, so it's not used.)
         val lastActivityAt = AtomicLong(System.currentTimeMillis())
         val job = currentCoroutineContext()[Job]
-        val watchdog = Thread({
-            try {
-                while (!Thread.currentThread().isInterrupted) {
-                    Thread.sleep(WATCHDOG_POLL_INTERVAL_MS)
-                    val timedOut = System.currentTimeMillis() - lastActivityAt.get() > readTimeoutMs
-                    val cancelled = job?.isActive == false
-                    if (timedOut || cancelled) {
-                        input.close()
-                        break
-                    }
-                }
-            } catch (_: InterruptedException) {
-                // Normal shutdown: watchdog.interrupt() below wakes this thread once the
-                // download finishes on its own. Without this catch it'd surface as a harmless
-                // but noisy uncaught-exception stack trace.
-                Thread.currentThread().interrupt()
-            }
-        }, "streaming-download-watchdog").apply { isDaemon = true }
-        watchdog.start()
+        val watchdog = startWatchdog(input, readTimeoutMs, lastActivityAt, job)
 
         try {
             input.use { stream ->
@@ -157,7 +142,7 @@ object StreamingDownloader {
             if (job?.isActive == false) {
                 throw CancellationException("Download from $url was cancelled", e)
             }
-            throw DownloadException("Download from $url stalled, failed, or was cancelled: ${e.message}", e)
+            throw DownloadException("Download from $url stalled, failed, or was cancelled: ${e.message ?: e.javaClass.simpleName}", e)
         } finally {
             watchdog.interrupt()
         }
@@ -170,6 +155,34 @@ object StreamingDownloader {
 
         log.info("Downloaded {} bytes from {} to {}", downloadedBytes, url, destPath)
         downloadedBytes
+    }
+
+    /**
+     * Starts [download]'s body-read watchdog (see its call site for why it exists): a daemon
+     * thread that closes [input] once it has been idle for longer than [readTimeoutMs] or [job]
+     * is no longer active. Deliberately a plain (non-suspend) function: the polling runs on its
+     * own [Thread], so a blocking [Thread.sleep] is correct here, not `delay`.
+     */
+    private fun startWatchdog(input: InputStream, readTimeoutMs: Long, lastActivityAt: AtomicLong, job: Job?): Thread = Thread({
+        try {
+            while (!Thread.currentThread().isInterrupted) {
+                Thread.sleep(WATCHDOG_POLL_INTERVAL_MS)
+                val hasTimedOut = System.currentTimeMillis() - lastActivityAt.get() > readTimeoutMs
+                val wasCancelled = job?.isActive == false
+                if (hasTimedOut || wasCancelled) {
+                    input.close()
+                    break
+                }
+            }
+        } catch (_: InterruptedException) {
+            // Normal shutdown: download() interrupts this thread once the transfer finishes on
+            // its own. Without this catch it'd surface as a harmless but noisy uncaught-exception
+            // stack trace.
+            Thread.currentThread().interrupt()
+        }
+    }, "streaming-download-watchdog").apply {
+        isDaemon = true
+        start()
     }
 
     /**
@@ -197,9 +210,7 @@ object StreamingDownloader {
             @Suppress("BlockingMethodInNonBlockingContext")
             if (!cont.isActive) {
                 result?.body()?.close()
-                return@whenComplete
-            }
-            if (error != null) {
+            } else if (error != null) {
                 cont.resumeWithException(error)
             } else {
                 // Uses the resource-aware resume overload: if cancellation wins the narrower race

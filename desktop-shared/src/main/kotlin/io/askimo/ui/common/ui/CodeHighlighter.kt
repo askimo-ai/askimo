@@ -118,19 +118,19 @@ object CodeHighlighter {
         val blockStart = comments?.blockStart
         val blockEnd = comments?.blockEnd
         val lineComment = comments?.line
-        var inMultiLineComment = false
+        var isInMultiLineComment = false
 
-        lines.forEachIndexed { index, line ->
+        for ((index, line) in lines.withIndex()) {
             if (index > 0) append("\n")
 
             // Check for multi-line comment start/end
-            if (blockStart != null && line.trim().startsWith(blockStart)) inMultiLineComment = true
-            if (inMultiLineComment) {
+            if (blockStart != null && line.trim().startsWith(blockStart)) isInMultiLineComment = true
+            if (isInMultiLineComment) {
                 withStyle(SpanStyle(color = theme.comment, fontFamily = codeFontFamily)) {
                     append(line)
                 }
-                if (blockEnd != null && line.trim().endsWith(blockEnd)) inMultiLineComment = false
-                return@forEachIndexed
+                if (blockEnd != null && line.trim().endsWith(blockEnd)) isInMultiLineComment = false
+                continue
             }
 
             // Single-line comment
@@ -375,7 +375,7 @@ object CodeHighlighter {
         tokens.add(lineStart + contentEnd, lineStart + line.length, tokens.comment)
         val content = line.substring(0, contentEnd)
         val keyMatch = yamlKeyPattern.find(content)
-        keyMatch?.groups?.get(2)?.range?.let { tokens.add(lineStart, it, tokens.key) }
+        keyMatch?.groups?.get(2)?.let { tokens.add(lineStart, it.range, tokens.key) }
         val valueStart = keyMatch?.let { it.range.last + 1 }
             ?: yamlListMarkerPattern.find(content)?.let { it.range.last + 1 }
             ?: indent
@@ -444,17 +444,17 @@ object CodeHighlighter {
     private fun highlightProperties(code: String, theme: Theme, codeFontFamily: FontFamily): AnnotatedString = buildAnnotatedString {
         val tokens = SyntaxTokens(theme, codeFontFamily)
         var lineStart = 0
-        var continuesValue = false
+        var isContinuingValue = false
         code.split("\n").forEach { rawLine ->
             val line = rawLine.removeSuffix("\r")
             val indent = line.indentWidth()
-            val isComment = !continuesValue && indent < line.length && line[indent] in "#!"
+            val isComment = !isContinuingValue && indent < line.length && line[indent] in "#!"
             when {
                 isComment -> tokens.add(lineStart + indent, lineStart + line.length, tokens.comment)
-                continuesValue -> addPropertiesValue(tokens, line, lineStart, indent)
+                isContinuingValue -> addPropertiesValue(tokens, line, lineStart, indent)
                 else -> highlightPropertiesEntry(tokens, line, lineStart, indent)
             }
-            continuesValue = !isComment && line.takeLastWhile { it == '\\' }.length % 2 == 1
+            isContinuingValue = !isComment && line.takeLastWhile { it == '\\' }.length % 2 == 1
             lineStart += rawLine.length + 1
         }
         appendStyledRanges(code, tokens.ranges, codeFontFamily)

@@ -18,6 +18,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.util.Locale
 
 /**
  * Weather tools powered by the free Open-Meteo API (https://open-meteo.com).
@@ -82,7 +83,7 @@ Summarise the weather directly to the user in plain text. Include:
         }.getOrElse { e ->
             log.error("HTTP request failed for getCurrentWeather: {}", e.message)
             return ToolResponseBuilder.failure(
-                error = "Network error fetching weather for \"${geo.displayName}\": ${e.message}",
+                error = "Network error fetching weather for \"${geo.displayName}\": ${e.message ?: e.javaClass.simpleName}",
                 metadata = mapOf("location" to location),
             )
         }
@@ -100,14 +101,14 @@ Summarise the weather directly to the user in plain text. Include:
                 metadata = mapOf("location" to location),
             )
 
-        val temp = current["temperature_2m"]?.jsonPrimitive?.doubleOrNull ?: 0.0
-        val feelsLike = current["apparent_temperature"]?.jsonPrimitive?.doubleOrNull ?: temp
-        val humidity = current["relative_humidity_2m"]?.jsonPrimitive?.intOrNull ?: 0
-        val windSpeed = current["wind_speed_10m"]?.jsonPrimitive?.doubleOrNull ?: 0.0
-        val windDir = current["wind_direction_10m"]?.jsonPrimitive?.intOrNull ?: 0
-        val weatherCode = current["weather_code"]?.jsonPrimitive?.intOrNull ?: 0
-        val precipitation = current["precipitation"]?.jsonPrimitive?.doubleOrNull ?: 0.0
-        val tempF = String.format("%.1f", temp * 9.0 / 5.0 + 32)
+        val temp = current["temperature_2m"]?.run { jsonPrimitive.doubleOrNull } ?: 0.0
+        val feelsLike = current["apparent_temperature"]?.run { jsonPrimitive.doubleOrNull } ?: temp
+        val humidity = current["relative_humidity_2m"]?.run { jsonPrimitive.intOrNull } ?: 0
+        val windSpeed = current["wind_speed_10m"]?.run { jsonPrimitive.doubleOrNull } ?: 0.0
+        val windDir = current["wind_direction_10m"]?.run { jsonPrimitive.intOrNull } ?: 0
+        val weatherCode = current["weather_code"]?.run { jsonPrimitive.intOrNull } ?: 0
+        val precipitation = current["precipitation"]?.run { jsonPrimitive.doubleOrNull } ?: 0.0
+        val tempF = String.format(Locale.ROOT, "%.1f", temp * 9.0 / 5.0 + 32)
 
         ToolResponseBuilder.successWithData(
             output = buildString {
@@ -137,15 +138,16 @@ Summarise the weather directly to the user in plain text. Include:
     } catch (e: Exception) {
         log.error("Cannot get weather for location {}", location, e)
         ToolResponseBuilder.failure(
-            error = "Weather lookup failed: ${e.message}",
+            error = "Weather lookup failed: ${e.message ?: e.javaClass.simpleName}",
             metadata = mapOf("location" to location, "exception" to (e::class.simpleName ?: "Exception")),
         )
     }
 
     /**
-     * Get a 3-day weather forecast for a city or location.
+     * Get a weather forecast of 1 to 16 days for a city or location.
      *
      * @param location City name or location string, e.g. "Tokyo" or "Paris, France"
+     * @param days Number of days to forecast; clamped to 1..16, defaults to 7.
      * @return JSON with daily high/low temperatures, weather conditions, and precipitation chances
      */
     @Tool(
@@ -192,7 +194,7 @@ Present the forecast as a day-by-day summary with date, high/low temp, condition
         }.getOrElse { e ->
             log.error("HTTP request failed for getWeatherForecast: {}", e.message)
             return ToolResponseBuilder.failure(
-                error = "Network error fetching forecast for \"${geo.displayName}\": ${e.message}",
+                error = "Network error fetching forecast for \"${geo.displayName}\": ${e.message ?: e.javaClass.simpleName}",
                 metadata = mapOf("location" to location, "days" to safeDays),
             )
         }
@@ -214,9 +216,10 @@ Present the forecast as a day-by-day summary with date, high/low temp, condition
         }
 
         val summaryLines = forecast.joinToString("\n") { day ->
+            val rainNote = if ((day["precipitation_prob"] as? Int ?: 0) > 20) ", rain ${day["precipitation_prob"]}%" else ""
+            val precipitationNote = if ((day["precipitation_mm"] as? Double ?: 0.0) > 0.0) " (${day["precipitation_mm"]}mm)" else ""
             "- ${day["date"]}: weather_code=${day["weather_code"]}, High ${day["max_temp_c"]}°C / Low ${day["min_temp_c"]}°C" +
-                (if ((day["precipitation_prob"] as? Int ?: 0) > 20) ", rain ${day["precipitation_prob"]}%" else "") +
-                (if ((day["precipitation_mm"] as? Double ?: 0.0) > 0.0) " (${day["precipitation_mm"]}mm)" else "")
+                rainNote + precipitationNote
         }
 
         ToolResponseBuilder.successWithData(
@@ -236,7 +239,7 @@ Present the forecast as a day-by-day summary with date, high/low temp, condition
         )
     } catch (e: Exception) {
         ToolResponseBuilder.failure(
-            error = "Weather forecast failed: ${e.message}",
+            error = "Weather forecast failed: ${e.message ?: e.javaClass.simpleName}",
             metadata = mapOf("location" to location, "exception" to (e::class.simpleName ?: "Exception")),
         )
     }
@@ -263,10 +266,10 @@ Present the forecast as a day-by-day summary with date, high/low temp, condition
         return try {
             val root = jsonParser.parseToJsonElement(body).jsonObject
             val result = root["results"]?.jsonArray?.firstOrNull()?.jsonObject ?: return null
-            val name = result["name"]?.jsonPrimitive?.contentOrNull ?: location
-            val country = result["country"]?.jsonPrimitive?.contentOrNull ?: ""
-            val latitude = result["latitude"]?.jsonPrimitive?.doubleOrNull ?: return null
-            val longitude = result["longitude"]?.jsonPrimitive?.doubleOrNull ?: return null
+            val name = result["name"]?.run { jsonPrimitive.contentOrNull } ?: location
+            val country = result["country"]?.run { jsonPrimitive.contentOrNull }.orEmpty()
+            val latitude = result["latitude"]?.run { jsonPrimitive.doubleOrNull } ?: return null
+            val longitude = result["longitude"]?.run { jsonPrimitive.doubleOrNull } ?: return null
             GeoLocation(
                 displayName = if (country.isNotBlank()) "$name, $country" else name,
                 country = country,
@@ -284,11 +287,11 @@ Present the forecast as a day-by-day summary with date, high/low temp, condition
             val root = jsonParser.parseToJsonElement(body).jsonObject
             val daily = root["daily"]?.jsonObject ?: return emptyList()
 
-            fun strings(key: String): List<String> = daily[key]?.jsonArray?.map { (it as? JsonPrimitive)?.contentOrNull ?: "" } ?: emptyList()
+            fun strings(key: String): List<String> = daily[key]?.run { jsonArray.map { (it as? JsonPrimitive)?.contentOrNull.orEmpty() } }.orEmpty()
 
-            fun doubles(key: String): List<Double> = daily[key]?.jsonArray?.map { (it as? JsonPrimitive)?.doubleOrNull ?: 0.0 } ?: emptyList()
+            fun doubles(key: String): List<Double> = daily[key]?.run { jsonArray.map { (it as? JsonPrimitive)?.doubleOrNull ?: 0.0 } }.orEmpty()
 
-            fun ints(key: String): List<Int> = daily[key]?.jsonArray?.map { (it as? JsonPrimitive)?.intOrNull ?: 0 } ?: emptyList()
+            fun ints(key: String): List<Int> = daily[key]?.run { jsonArray.map { (it as? JsonPrimitive)?.intOrNull ?: 0 } }.orEmpty()
 
             val dates = strings("time")
             val codes = ints("weather_code")
@@ -303,14 +306,14 @@ Present the forecast as a day-by-day summary with date, high/low temp, condition
             dates.indices.map { i ->
                 val code = codes.getOrElse(i) { 0 }
                 mapOf<String, Any>(
-                    "date" to (dates.getOrElse(i) { "" }),
+                    "date" to dates.getOrElse(i) { "" },
                     "condition" to weatherCodeToDescription(code),
                     "weather_code" to code,
-                    "max_temp_c" to (maxTemps.getOrElse(i) { 0.0 }),
-                    "min_temp_c" to (minTemps.getOrElse(i) { 0.0 }),
-                    "precipitation_mm" to (precip.getOrElse(i) { 0.0 }),
-                    "precipitation_prob" to (precipProb.getOrElse(i) { 0 }),
-                    "wind_speed_max_kmh" to (wind.getOrElse(i) { 0.0 }),
+                    "max_temp_c" to maxTemps.getOrElse(i) { 0.0 },
+                    "min_temp_c" to minTemps.getOrElse(i) { 0.0 },
+                    "precipitation_mm" to precip.getOrElse(i) { 0.0 },
+                    "precipitation_prob" to precipProb.getOrElse(i) { 0 },
+                    "wind_speed_max_kmh" to wind.getOrElse(i) { 0.0 },
                 )
             }
         } catch (e: Exception) {

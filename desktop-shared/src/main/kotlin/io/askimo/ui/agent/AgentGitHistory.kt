@@ -118,7 +118,7 @@ internal class GitHistoryState(
     /** Where Load more or Retry continues; null when no older commit exists. */
     var cursor by mutableStateOf<VcsHistoryCursor?>(null)
         private set
-    var shallow by mutableStateOf(false)
+    var isShallow by mutableStateOf(false)
         private set
     var selected by mutableStateOf<VcsCommit?>(null)
         private set
@@ -132,7 +132,7 @@ internal class GitHistoryState(
         private set
 
     /** True when the details of [opening] could not be loaded. */
-    var openFailed by mutableStateOf(false)
+    var hasOpenFailed by mutableStateOf(false)
         private set
 
     /** The selected commit's id, including one still [opening]. The list highlights it when it arrives. */
@@ -155,9 +155,9 @@ internal class GitHistoryState(
     fun onHeadChanged(headOid: String?) {
         val previous = head
         head = headOid
-        val moved = headOid != null && headOid != previous &&
+        val wasMoved = headOid != null && headOid != previous &&
             (previous != null || status == GitHistoryStatus.NOT_TRACKED || status == GitHistoryStatus.UNAVAILABLE)
-        if (status == GitHistoryStatus.IDLE || moved) refresh()
+        if (status == GitHistoryStatus.IDLE || wasMoved) refresh()
     }
 
     fun refresh() = load(from = null)
@@ -182,11 +182,11 @@ internal class GitHistoryState(
         if (from == null) {
             commits = emptyList()
             cursor = null
-            shallow = false
+            isShallow = false
         }
         status = GitHistoryStatus.SEARCHING
         listJob = scope.launch {
-            var ended = false
+            var hasEnded = false
             vcs.fileHistory(file, from, pageSize).takeWhile { current == generation }.collect { event ->
                 when (event) {
                     is VcsHistoryEvent.Commits -> {
@@ -196,14 +196,14 @@ internal class GitHistoryState(
                     }
 
                     is VcsHistoryEvent.End -> {
-                        ended = true
+                        hasEnded = true
                         cursor = event.cursor
-                        shallow = shallow || event.shallow
+                        isShallow = isShallow || event.isShallow
                         status = event.reason.toStatus(hasCommits = commits.isNotEmpty())
                     }
                 }
             }
-            if (!ended && current == generation) {
+            if (!hasEnded && current == generation) {
                 status = if (cursor != null) GitHistoryStatus.PAUSED else GitHistoryStatus.COMPLETE
             }
         }
@@ -211,11 +211,11 @@ internal class GitHistoryState(
 
     fun select(commit: VcsCommit) {
         commitJob?.cancel()
-        val keepPatch = selectedId == commit.id && (patch is VcsCommitPatch.Text || patchJob?.isActive == true)
+        val shouldKeepPatch = selectedId == commit.id && (patch is VcsCommitPatch.Text || patchJob?.isActive == true)
         opening = null
-        openFailed = false
+        hasOpenFailed = false
         selected = commit
-        if (!keepPatch) loadPatch(PatchRequest.of(commit))
+        if (!shouldKeepPatch) loadPatch(PatchRequest.of(commit))
     }
 
     /**
@@ -226,13 +226,13 @@ internal class GitHistoryState(
         commitJob?.cancel()
         selected = null
         opening = ref
-        openFailed = false
+        hasOpenFailed = false
         loadPatch(PatchRequest(ref.commitId, ref.previousCommitId, listOfNotNull(ref.previousPath, ref.path).distinct()))
         commitJob = scope.launch {
             val commit = vcs.commit(ref.repoRoot, ref.commitId, ref.path)
             if (opening == ref) {
                 if (commit == null) {
-                    openFailed = true
+                    hasOpenFailed = true
                 } else {
                     // `commit` does not know the previous path; the blame line does.
                     selected = commit.copy(previousPath = ref.previousPath?.takeIf { it != ref.path })
@@ -262,8 +262,8 @@ internal class GitHistoryState(
     private fun loadPatch(request: PatchRequest) {
         patchJob?.cancel()
         lastPatchRequest = request
-        patches[request.commitId]?.let {
-            patch = it
+        patches[request.commitId]?.let { cachedPatch ->
+            patch = cachedPatch
             return
         }
         patch = null
@@ -457,8 +457,8 @@ private fun gitCommitList(state: GitHistoryState, modifier: Modifier) {
 private suspend fun LazyListState.reveal(index: Int) {
     if (index < 0) return
     val visible = layoutInfo.visibleItemsInfo
-    val fullyVisible = visible.any { it.index == index && it.offset >= 0 && it.offset + it.size <= layoutInfo.viewportEndOffset }
-    if (!fullyVisible) scrollToItem(index)
+    val isFullyVisible = visible.any { it.index == index && it.offset >= 0 && it.offset + it.size <= layoutInfo.viewportEndOffset }
+    if (!isFullyVisible) scrollToItem(index)
 }
 
 @Composable
@@ -492,9 +492,9 @@ private fun gitCommitRow(commit: VcsCommit, selected: Boolean, onClick: () -> Un
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        commit.previousPath?.let {
+        commit.previousPath?.let { previousPath ->
             Text(
-                text = stringResource("agents.editor.gitHistory.renamedFrom", it),
+                text = stringResource("agents.editor.gitHistory.renamedFrom", previousPath),
                 style = AppTextStyles.caption,
                 color = AppColors.tertiaryIconColor(),
                 maxLines = 1,
@@ -522,7 +522,8 @@ private fun gitHistoryStatusRow(state: GitHistoryState) {
         GitHistoryStatus.UNAVAILABLE ->
             stringResource("agents.editor.gitHistory.unavailable") to (stringResource("agents.editor.gitHistory.retry") to state::loadMore)
 
-        else -> (if (state.shallow) stringResource("agents.editor.gitHistory.shallow") else null) to null
+        GitHistoryStatus.IDLE, GitHistoryStatus.COMPLETE, GitHistoryStatus.NOT_TRACKED ->
+            (if (state.isShallow) stringResource("agents.editor.gitHistory.shallow") else null) to null
     }
     if (text == null) return
     Row(
@@ -573,7 +574,7 @@ private fun gitCommitDetails(
         when {
             commit != null -> gitCommitDetails(state, commit, onOpenCommitInTerminal)
 
-            state.opening != null && state.openFailed -> gitHistoryMessage(
+            state.opening != null && state.hasOpenFailed -> gitHistoryMessage(
                 text = stringResource("agents.editor.gitHistory.unavailable"),
                 action = stringResource("agents.editor.gitHistory.retry") to state::retryOpen,
             )
@@ -602,7 +603,7 @@ private fun ColumnScope.gitCommitDetails(state: GitHistoryState, commit: VcsComm
                 else -> gitDiffView(
                     filePath = commit.path,
                     patch = patch.patch,
-                    truncation = if (patch.truncated) {
+                    truncation = if (patch.isTruncated) {
                         GitDiffTruncation(patch.patch.count { it == '\n' }, patch.added ?: 0, patch.removed ?: 0)
                     } else {
                         null
@@ -628,7 +629,7 @@ private fun ColumnScope.gitCommitDetails(state: GitHistoryState, commit: VcsComm
 @Composable
 private fun gitCommitHeader(commit: VcsCommit, onOpenInTerminal: () -> Unit) {
     val clipboard = LocalClipboardManager.current
-    var showBody by remember(commit.id) { mutableStateOf(false) }
+    var isBodyVisible by remember(commit.id) { mutableStateOf(false) }
     val meta = AppTextStyles.caption
     val metaColor = MaterialTheme.colorScheme.onSurfaceVariant
     SelectionContainer {
@@ -659,15 +660,15 @@ private fun gitCommitHeader(commit: VcsCommit, onOpenInTerminal: () -> Unit) {
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (commit.body.isNotBlank()) {
-            TextButton(onClick = { showBody = !showBody }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                Text(stringResource(if (showBody) "agents.editor.gitHistory.hideMessage" else "agents.editor.gitHistory.showMessage"))
+            TextButton(onClick = { isBodyVisible = !isBodyVisible }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
+                Text(stringResource(if (isBodyVisible) "agents.editor.gitHistory.hideMessage" else "agents.editor.gitHistory.showMessage"))
             }
         }
         TextButton(onClick = onOpenInTerminal, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
             Text(stringResource("agents.editor.gitHistory.openInTerminal"))
         }
     }
-    if (showBody) {
+    if (isBodyVisible) {
         SelectionContainer(
             modifier = Modifier.fillMaxWidth().heightIn(max = HISTORY_BODY_MAX_HEIGHT).verticalScroll(rememberScrollState()),
         ) {

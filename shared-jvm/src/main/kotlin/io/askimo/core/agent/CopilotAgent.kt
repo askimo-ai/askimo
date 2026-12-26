@@ -33,7 +33,7 @@ class CopilotAgent : AcpExternalAgent() {
 
     override val configurationCommand = "copilot login"
 
-    override val supportsNativeSkillDiscovery = true
+    override val isNativeSkillDiscoverySupported = true
 
     override val supportedModes: Set<AgentMode> = AgentMode.entries.toSet()
 
@@ -67,65 +67,72 @@ class CopilotAgent : AcpExternalAgent() {
 
     override fun acpProfile(options: AgentRunOptions, workDir: File): AcpAgentProfile = ACP_PROFILE
 
-    override fun beforeRun(userInput: String, workDir: File) = validateSlashInput(userInput, workDir)
+    override fun beforeRun(userInput: String, workDir: File) {
+        validateSlashInput(userInput, workDir)
+    }
 
-    override fun onAvailableCommands(workDir: File, commands: List<CopilotAvailableCommand>) = updateCachedCommands(workDir, commands)
+    override fun onAvailableCommands(workDir: File, commands: List<CopilotAvailableCommand>) {
+        updateCachedCommands(workDir, commands)
+    }
 
     override fun discoverSlashEntries(workDir: File, askimoSkills: List<SkillDefinition>): Result<List<AgentSlashEntry>> = runCatching {
-        synchronized(discoveryLock) {
-            val key = workDir.absoluteFile.normalize().path
-            val signature = askimoSkills.joinToString("|") {
-                "${it.relativePath}:${it.name}:${it.description}:${it.absolutePath}:${it.content.hashCode()}"
-            }
-            val cached = slashEntriesByWorkDir[key]
-            cached
-                ?.takeIf { it.expiresAtMillis > System.currentTimeMillis() && it.skillsSignature == signature }
-                ?.let { return@runCatching it.entries }
-            if (cached != null && cached.skillsSignature != signature) {
-                slashEntriesByWorkDir.remove(key, cached)
-            }
-
-            val agentPath = resolveAgentPath() ?: error("$name binary not found on PATH")
-            if (!workDir.exists() && !workDir.mkdirs()) error("Could not create Copilot working directory: $workDir")
-            require(workDir.isDirectory) { "Copilot working directory is not a directory: $workDir" }
-            check(currentProcess?.isAlive != true) { "Cannot refresh Copilot skills while an agent run is active" }
-
-            val process = startProcess(agentPath, AgentRunOptions(), workDir)
-            currentProcess = process
-            val stderrThread = drainStderr(process, "$id-discovery-stderr")
-            val client = AcpClient(
-                reader = process.inputStream.bufferedReader(),
-                writer = process.outputStream.bufferedWriter(),
-                cwd = workDir.absolutePath,
-                profile = ACP_PROFILE,
-                onToken = {},
-                onToolCall = { _, _ -> },
-                onStatus = {},
-                onThinking = {},
-                onApprovalRequest = null,
-                onSessionId = {},
-                onUsage = {},
-                onError = { message -> log.warn("{} discovery: {}", id, message) },
-            )
-            currentClient = client
-            try {
-                val entries = CopilotSlashCommandPolicy.withAskimoSkills(client.discover(), askimoSkills)
-                slashEntriesByWorkDir[key] = CachedSlashEntries(
-                    expiresAtMillis = System.currentTimeMillis() + SLASH_ENTRIES_CACHE_MS,
-                    skillsSignature = signature,
-                    entries = entries,
-                )
-                entries
-            } finally {
-                currentClient = null
-                currentProcess = null
-                if (process.isAlive) terminateProcess(process)
-                stderrThread.join(2_000)
-                cancelRequested.set(false)
-            }
-        }
+        synchronized(discoveryLock) { discoverSlashEntriesLocked(workDir, askimoSkills) }
     }.onFailure { error ->
         log.warn("{} slash-entry discovery failed: {}", name, error.message, error)
+    }
+
+    /** Body of [discoverSlashEntries]; callers must hold `discoveryLock`. */
+    private fun discoverSlashEntriesLocked(workDir: File, askimoSkills: List<SkillDefinition>): List<AgentSlashEntry> {
+        val key = workDir.absoluteFile.normalize().path
+        val signature = askimoSkills.joinToString("|") {
+            "${it.relativePath}:${it.name}:${it.description}:${it.absolutePath}:${it.content.hashCode()}"
+        }
+        val cached = slashEntriesByWorkDir[key]
+        cached
+            ?.takeIf { it.expiresAtMillis > System.currentTimeMillis() && it.skillsSignature == signature }
+            ?.let { return it.entries }
+        if (cached != null && cached.skillsSignature != signature) {
+            slashEntriesByWorkDir.remove(key, cached)
+        }
+
+        val agentPath = resolveAgentPath() ?: error("$name binary not found on PATH")
+        if (!workDir.exists() && !workDir.mkdirs()) error("Could not create Copilot working directory: $workDir")
+        require(workDir.isDirectory) { "Copilot working directory is not a directory: $workDir" }
+        check(currentProcess?.isAlive != true) { "Cannot refresh Copilot skills while an agent run is active" }
+
+        val process = startProcess(agentPath, AgentRunOptions(), workDir)
+        currentProcess = process
+        val stderrThread = drainStderr(process, "$id-discovery-stderr")
+        val client = AcpClient(
+            reader = process.inputStream.bufferedReader(),
+            writer = process.outputStream.bufferedWriter(),
+            cwd = workDir.absolutePath,
+            profile = ACP_PROFILE,
+            onToken = {},
+            onToolCall = { _, _ -> },
+            onStatus = {},
+            onThinking = {},
+            onApprovalRequest = null,
+            onSessionId = {},
+            onUsage = {},
+            onError = { message -> log.warn("{} discovery: {}", id, message) },
+        )
+        currentClient = client
+        return try {
+            val entries = CopilotSlashCommandPolicy.withAskimoSkills(client.discover(), askimoSkills)
+            slashEntriesByWorkDir[key] = CachedSlashEntries(
+                expiresAtMillis = System.currentTimeMillis() + SLASH_ENTRIES_CACHE_MS,
+                skillsSignature = signature,
+                entries = entries,
+            )
+            entries
+        } finally {
+            currentClient = null
+            currentProcess = null
+            if (process.isAlive) terminateProcess(process)
+            stderrThread.join(2_000)
+            cancelRequested.set(false)
+        }
     }
 
     private fun validateSlashInput(userInput: String, workDir: File) {
@@ -183,7 +190,7 @@ class CopilotAgent : AcpExternalAgent() {
                 AgentMode.AGENT to "agent",
                 AgentMode.AUTOPILOT to "autopilot",
             ),
-            requiresManualPermissions = true,
+            areManualPermissionsRequired = true,
         )
     }
 }

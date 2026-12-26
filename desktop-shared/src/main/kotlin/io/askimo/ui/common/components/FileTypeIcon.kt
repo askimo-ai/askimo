@@ -31,12 +31,6 @@ import androidx.compose.ui.unit.dp
 import io.askimo.core.language.CodeLanguage
 import io.askimo.ui.common.theme.AppColors
 
-internal data class FileTypeIconSpec(
-    val label: String,
-    val tone: AppColors.FileTypeTone,
-    val icon: ImageVector? = null,
-)
-
 internal fun fileTypeIconSpec(fileName: String): FileTypeIconSpec? {
     val normalizedFileName = fileName.substringAfterLast('/').substringAfterLast('\\').lowercase()
     val extension = normalizedFileName.substringAfterLast('.', "")
@@ -222,3 +216,9 @@ internal fun fileTypeIcon(
         )
     }
 }
+
+internal data class FileTypeIconSpec(
+    val label: String,
+    val tone: AppColors.FileTypeTone,
+    val icon: ImageVector? = null,
+)

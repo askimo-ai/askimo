@@ -19,7 +19,7 @@ import java.time.Duration
  */
 class HttpMcpConnector(
     private val config: HttpMcpTransportConfig,
-) : McpConnector() {
+) : McpConnector {
 
     private val log = logger<HttpMcpConnector>()
 

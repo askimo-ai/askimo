@@ -92,7 +92,7 @@ object PlanExportService {
                         is PlanStepEvent.WaitingForInput ->
                             append("> Question: ${event.question}\n\n")
 
-                        else -> Unit
+                        is PlanStepEvent.Started -> Unit
                     }
                 }
             }

@@ -31,7 +31,7 @@ internal object StandardDocumentEditor : AgentDocumentEditor {
             canAddFileToAgent = context.canAddFileToAgent,
             onOpenTerminal = context.onOpenTerminal,
             lineChanges = context.lineChanges,
-            gitBlameEnabled = context.gitBlameEnabled,
+            gitBlameEnabled = context.isGitBlameEnabled,
             gitBlame = context.gitBlame,
             onToggleGitBlame = context.onToggleGitBlame,
             onOpenGitCommit = context.onOpenGitCommit,

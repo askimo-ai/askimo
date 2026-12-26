@@ -114,7 +114,7 @@ private fun skillRunHistoryPanelRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                 ) {
-                    if (record.pinned) {
+                    if (record.isPinned) {
                         Icon(
                             Icons.Default.PushPin,
                             contentDescription = stringResource("agents.view.history.pinned"),
@@ -155,7 +155,7 @@ private fun skillRunHistoryPanelRow(
                 }
             }
             if (isHovered) {
-                historyRowActions(pinned = record.pinned, onTogglePin = onTogglePin, onDelete = onDelete)
+                historyRowActions(pinned = record.isPinned, onTogglePin = onTogglePin, onDelete = onDelete)
             }
         }
     }
@@ -224,8 +224,8 @@ internal fun agentRunHistoryList(
             Text(stringResource("agents.view.history.empty"), style = AppTextStyles.caption, color = AppColors.tertiaryIconColor())
         }
     } else {
-        var showAll by remember { mutableStateOf(false) }
-        val visibleHistory = if (showAll) runHistory else runHistory.take(COLLAPSED_HISTORY_LIMIT)
+        var isShowingAll by remember { mutableStateOf(false) }
+        val visibleHistory = if (isShowingAll) runHistory else runHistory.take(COLLAPSED_HISTORY_LIMIT)
 
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
             visibleHistory.forEach { record ->
@@ -237,9 +237,9 @@ internal fun agentRunHistoryList(
                     onTogglePin = { onTogglePinRecord(record) },
                 )
             }
-            if (!showAll && runHistory.size > COLLAPSED_HISTORY_LIMIT) {
+            if (!isShowingAll && runHistory.size > COLLAPSED_HISTORY_LIMIT) {
                 TextButton(
-                    onClick = { showAll = true },
+                    onClick = { isShowingAll = true },
                     modifier = Modifier
                         .fillMaxWidth()
                         .pointerHoverIcon(PointerIcon.Hand),

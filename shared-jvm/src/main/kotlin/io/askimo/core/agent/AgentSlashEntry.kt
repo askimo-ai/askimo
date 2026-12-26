@@ -18,14 +18,14 @@ enum class AgentSlashSource {
  * An agent skill or command that can be shown in the slash picker.
  *
  * [name] omits the leading `/`; [location] is an optional local path supplied by the agent.
- * The UI treats [invocable] as advisory only; agents must validate invocations themselves.
+ * The UI treats [isInvocable] as advisory only; agents must validate invocations themselves.
  */
 data class AgentSlashEntry(
     val name: String,
     val description: String = "",
     val inputHint: String = "",
     val source: AgentSlashSource,
-    val invocable: Boolean,
+    val isInvocable: Boolean,
     val location: String? = null,
 )
 
@@ -41,5 +41,5 @@ internal fun AgentCommand.toSlashEntry(): AgentSlashEntry = AgentSlashEntry(
     description = description,
     inputHint = usage,
     source = AgentSlashSource.COMMAND,
-    invocable = true,
+    isInvocable = true,
 )

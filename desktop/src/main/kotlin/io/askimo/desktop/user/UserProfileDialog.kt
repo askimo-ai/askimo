@@ -54,7 +54,7 @@ import org.jetbrains.skia.Image as SkiaImage
 /**
  * User interest categories that users can select
  */
-enum class UserInterestCategory(val key: String, val displayKey: String) {
+private enum class UserInterestCategory(val key: String, val displayKey: String) {
     TECHNOLOGY("technology", "user.interest.technology"),
     SCIENCE("science", "user.interest.science"),
     TRAVEL("travel", "user.interest.travel"),
@@ -82,11 +82,11 @@ fun userProfileDialog(
     onDismiss: () -> Unit,
     onSave: (UserProfile) -> Unit,
 ) {
-    var name by remember { mutableStateOf(profile.name ?: "") }
-    var email by remember { mutableStateOf(profile.email ?: "") }
-    var occupation by remember { mutableStateOf(profile.occupation ?: "") }
-    var location by remember { mutableStateOf(profile.location ?: "") }
-    var bio by remember { mutableStateOf(profile.bio ?: "") }
+    var name by remember { mutableStateOf(profile.name.orEmpty()) }
+    var email by remember { mutableStateOf(profile.email.orEmpty()) }
+    var occupation by remember { mutableStateOf(profile.occupation.orEmpty()) }
+    var location by remember { mutableStateOf(profile.location.orEmpty()) }
+    var bio by remember { mutableStateOf(profile.bio.orEmpty()) }
 
     // Parse existing interests into predefined and custom
     val existingInterests = profile.interests
@@ -179,17 +179,21 @@ fun userProfileDialog(
                         .border(3.dp, MaterialTheme.colorScheme.primary, CircleShape)
                         .clickable {
                             scope.launch {
-                                val (path, bitmap) = avatarService.pickAndSaveUserAvatar() ?: return@launch
-                                avatarPath = path
-                                avatarImage = bitmap
+                                val pickedAvatar = avatarService.pickAndSaveUserAvatar()
+                                if (pickedAvatar != null) {
+                                    val (path, bitmap) = pickedAvatar
+                                    avatarPath = path
+                                    avatarImage = bitmap
+                                }
                             }
                         }
                         .pointerHoverIcon(PointerIcon.Hand),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (avatarImage != null) {
+                    val currentAvatarImage = avatarImage
+                    if (currentAvatarImage != null) {
                         Image(
-                            bitmap = avatarImage!!,
+                            bitmap = currentAvatarImage,
                             contentDescription = stringResource("user.profile.avatar"),
                             modifier = Modifier.size(96.dp),
                             contentScale = ContentScale.Crop,

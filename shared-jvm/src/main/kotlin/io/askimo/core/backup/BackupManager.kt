@@ -93,11 +93,11 @@ object BackupManager {
         Files.walk(askimoDir)
             .filter { !it.startsWith(backupDir) && !it.startsWith(logsDir) && it != askimoDir }
             .sorted(Comparator.reverseOrder())
-            .forEach {
+            .forEach { path ->
                 try {
-                    Files.deleteIfExists(it)
+                    Files.deleteIfExists(path)
                 } catch (e: Exception) {
-                    log.warn("Failed to delete $it: ${e.message}")
+                    log.warn("Failed to delete $path: ${e.message ?: e.javaClass.simpleName}")
                 }
             }
 
@@ -162,7 +162,7 @@ object BackupManager {
                 Files.deleteIfExists(backup.path)
                 log.info("Deleted old auto-backup: ${backup.path.fileName}")
             } catch (e: Exception) {
-                log.warn("Failed to delete backup ${backup.path.fileName}: ${e.message}")
+                log.warn("Failed to delete backup ${backup.path.fileName}: ${e.message ?: e.javaClass.simpleName}")
             }
         }
 
@@ -191,7 +191,7 @@ object BackupManager {
                         zos.closeEntry()
                         filesBackedUp++
                     } catch (e: Exception) {
-                        log.warn("Failed to backup file $file: ${e.message}")
+                        log.warn("Failed to backup file $file: ${e.message ?: e.javaClass.simpleName}")
                     }
                 }
         }

@@ -115,7 +115,7 @@ internal fun agentFilePickerDialog(
     var files by remember(workDir) { mutableStateOf<List<File>>(emptyList()) }
     var isLoading by remember(workDir) { mutableStateOf(true) }
     var isRanking by remember(workDir) { mutableStateOf(false) }
-    var scanFailed by remember(workDir) { mutableStateOf(false) }
+    var hasScanFailed by remember(workDir) { mutableStateOf(false) }
     var selectedIndex by remember(workDir) { mutableIntStateOf(0) }
     var results by remember(workDir) { mutableStateOf<List<QuickOpenFileResult>>(emptyList()) }
     val focusRequester = remember { FocusRequester() }
@@ -123,11 +123,11 @@ internal fun agentFilePickerDialog(
 
     LaunchedEffect(workDir) {
         isLoading = true
-        scanFailed = false
+        hasScanFailed = false
         try {
             files = withContext(Dispatchers.IO) { indexWorkspaceFiles(workDir) }
         } catch (_: IOException) {
-            scanFailed = true
+            hasScanFailed = true
         } finally {
             isLoading = false
         }
@@ -177,29 +177,32 @@ internal fun agentFilePickerDialog(
                     .fillMaxWidth()
                     .focusRequesterAutoFocus(focusRequester)
                     .onKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                        when (event.key) {
-                            Key.DirectionDown -> {
-                                if (results.isNotEmpty()) selectedIndex = (selectedIndex + 1).coerceAtMost(results.lastIndex)
-                                true
-                            }
+                        if (event.type != KeyEventType.KeyDown) {
+                            false
+                        } else {
+                            when (event.key) {
+                                Key.DirectionDown -> {
+                                    if (results.isNotEmpty()) selectedIndex = (selectedIndex + 1).coerceAtMost(results.lastIndex)
+                                    true
+                                }
 
-                            Key.DirectionUp -> {
-                                if (results.isNotEmpty()) selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
-                                true
-                            }
+                                Key.DirectionUp -> {
+                                    if (results.isNotEmpty()) selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
+                                    true
+                                }
 
-                            Key.Enter -> {
-                                pickSelected()
-                                true
-                            }
+                                Key.Enter -> {
+                                    pickSelected()
+                                    true
+                                }
 
-                            Key.Escape -> {
-                                onDismiss()
-                                true
-                            }
+                                Key.Escape -> {
+                                    onDismiss()
+                                    true
+                                }
 
-                            else -> false
+                                else -> false
+                            }
                         }
                     },
             )
@@ -208,7 +211,7 @@ internal fun agentFilePickerDialog(
             when {
                 isLoading || isRanking -> quickOpenMessage(scanningMessage)
 
-                scanFailed -> quickOpenMessage(scanErrorMessage)
+                hasScanFailed -> quickOpenMessage(scanErrorMessage)
 
                 results.isEmpty() -> quickOpenMessage(noResultsMessage)
 
@@ -318,10 +321,10 @@ internal fun rankWorkspaceFiles(
             when {
                 nameScore != null -> nameScore + 1_000
                 pathScore != null -> pathScore
-                else -> return@mapNotNull null
+                else -> null
             }
         }
-        QuickOpenFileResult(normalizedFile, relativePath, score)
+        score?.let { QuickOpenFileResult(normalizedFile, relativePath, it) }
     }.sortedWith(
         compareByDescending<QuickOpenFileResult> { it.score }
             .thenBy { recentOrder[it.file.path] ?: Int.MAX_VALUE }

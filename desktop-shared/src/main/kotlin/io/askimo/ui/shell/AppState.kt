@@ -51,28 +51,28 @@ private val SCREENSHOT_MODE_WIDTH = 1920.dp
 private val SCREENSHOT_MODE_HEIGHT = 1080.dp
 
 class AppShellNavigationState {
-    var chatSidebarExpanded by mutableStateOf(true)
+    var isChatSidebarExpanded by mutableStateOf(true)
         private set
-    var agentSidebarExpanded by mutableStateOf(false)
+    var isAgentSidebarExpanded by mutableStateOf(false)
         private set
     var agentNewConversationRequestKey by mutableIntStateOf(0)
         private set
     private var lastHandledAgentConversationRequestKey = 0
 
-    fun isSidebarExpanded(isAgentView: Boolean): Boolean = if (isAgentView) agentSidebarExpanded else chatSidebarExpanded
+    fun isSidebarExpanded(isAgentView: Boolean): Boolean = if (isAgentView) isAgentSidebarExpanded else isChatSidebarExpanded
 
     fun toggleSidebar(isAgentView: Boolean): Boolean {
         if (isAgentView) {
-            agentSidebarExpanded = !agentSidebarExpanded
-            return agentSidebarExpanded
+            isAgentSidebarExpanded = !isAgentSidebarExpanded
+            return isAgentSidebarExpanded
         }
-        chatSidebarExpanded = !chatSidebarExpanded
-        return chatSidebarExpanded
+        isChatSidebarExpanded = !isChatSidebarExpanded
+        return isChatSidebarExpanded
     }
 
     /** Entering Agents always starts with the sidebar collapsed to give the workspace room. */
     fun collapseAgentSidebar() {
-        agentSidebarExpanded = false
+        isAgentSidebarExpanded = false
     }
 
     fun requestNewAgentConversation() {
@@ -111,7 +111,7 @@ class AppShellNavigationState {
             id = ++lastAgentOpenRequestId,
             workspacePath = workspacePath,
             conversationId = conversationId,
-            newConversation = newConversation,
+            isNewConversation = newConversation,
         )
     }
 
@@ -173,12 +173,13 @@ fun rememberThemeState(): ThemeState {
     // Re-check immediately on entering SYSTEM mode, then keep polling at a
     // fixed interval for as long as SYSTEM mode stays active.
     LaunchedEffect(themeMode) {
-        if (themeMode != ThemeMode.SYSTEM) return@LaunchedEffect
-        isSystemInDarkMode = detectMacOSDarkMode()
-        while (true) {
-            delay(SYSTEM_THEME_POLL_INTERVAL)
-            val detected = detectMacOSDarkMode()
-            if (detected != isSystemInDarkMode) isSystemInDarkMode = detected
+        if (themeMode == ThemeMode.SYSTEM) {
+            isSystemInDarkMode = detectMacOSDarkMode()
+            while (true) {
+                delay(SYSTEM_THEME_POLL_INTERVAL)
+                val isDarkModeDetected = detectMacOSDarkMode()
+                if (isDarkModeDetected != isSystemInDarkMode) isSystemInDarkMode = isDarkModeDetected
+            }
         }
     }
     val useDarkMode = when (themeMode) {
@@ -279,38 +280,43 @@ fun rememberPersistedWindowState(): WindowState {
     )
 
     LaunchedEffect(windowState.size, windowState.position, windowState.placement) {
-        // Never persist window geometry captured while in screenshot mode —
-        // it's a temporary fixed-size session, not a real user preference.
-        if (isScreenshotMode) return@LaunchedEffect
-        // Only persist width/height/position while Floating. While the window
-        // is Maximized, windowState.size reports the full maximized dimensions
-        // (which can reflect a different/larger monitor than the one the user
-        // normally works in) — persisting those as the "restored" geometry is
-        // what causes the restored window to exceed the screen and push the
-        // title bar off-screen. The `isMaximized` flag itself is still saved
-        // on every change so the app reopens maximized/floating correctly.
-        if (windowState.placement == WindowPlacement.Floating) {
-            val (w, h, x, y) = clampWindowGeometryToScreen(
-                width = windowState.size.width.value.toInt(),
-                height = windowState.size.height.value.toInt(),
-                x = windowState.position.x.value.toInt(),
-                y = windowState.position.y.value.toInt(),
-            )
-            ThemePreferences.saveWindowState(
-                width = w,
-                height = h,
-                x = x,
-                y = y,
-                isMaximized = false,
-            )
-        } else {
-            ThemePreferences.saveWindowState(
-                width = savedWidth,
-                height = savedHeight,
-                x = savedX,
-                y = savedY,
-                isMaximized = windowState.placement == WindowPlacement.Maximized,
-            )
+        when {
+            // Never persist window geometry captured while in screenshot mode —
+            // it's a temporary fixed-size session, not a real user preference.
+            isScreenshotMode -> Unit
+
+            // Only persist width/height/position while Floating. While the window
+            // is Maximized, windowState.size reports the full maximized dimensions
+            // (which can reflect a different/larger monitor than the one the user
+            // normally works in) — persisting those as the "restored" geometry is
+            // what causes the restored window to exceed the screen and push the
+            // title bar off-screen. The `isMaximized` flag itself is still saved
+            // on every change so the app reopens maximized/floating correctly.
+            windowState.placement == WindowPlacement.Floating -> {
+                val (w, h, x, y) = clampWindowGeometryToScreen(
+                    width = windowState.size.width.value.toInt(),
+                    height = windowState.size.height.value.toInt(),
+                    x = windowState.position.x.value.toInt(),
+                    y = windowState.position.y.value.toInt(),
+                )
+                ThemePreferences.saveWindowState(
+                    width = w,
+                    height = h,
+                    x = x,
+                    y = y,
+                    isMaximized = false,
+                )
+            }
+
+            else -> {
+                ThemePreferences.saveWindowState(
+                    width = savedWidth,
+                    height = savedHeight,
+                    x = savedX,
+                    y = savedY,
+                    isMaximized = windowState.placement == WindowPlacement.Maximized,
+                )
+            }
         }
     }
 

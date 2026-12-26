@@ -312,10 +312,10 @@ class AppConfigTest {
         val config = DeveloperConfig()
 
         var updated = updateDeveloperFieldHelper(config, "enabled", true)
-        assertTrue(updated.enabled)
+        assertTrue(updated.isEnabled)
 
         updated = updateDeveloperFieldHelper(config, "active", true)
-        assertTrue(updated.active)
+        assertTrue(updated.isActive)
     }
 
     private fun updateRagFieldHelper(config: RagConfig, field: String, value: Any): RagConfig {

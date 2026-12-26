@@ -44,14 +44,6 @@ import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 
 /**
- * Sealed class to represent different types of message groups
- */
-sealed class MessageGroup {
-    data class ActiveMessage(val message: ChatMessageDTO) : MessageGroup()
-    data class OutdatedBranch(val messages: List<ChatMessageDTO>) : MessageGroup()
-}
-
-/**
  * Group messages into active and outdated branches for display
  */
 fun groupMessagesWithOutdatedBranches(messages: List<ChatMessageDTO>): List<MessageGroup> {
@@ -78,6 +70,14 @@ fun groupMessagesWithOutdatedBranches(messages: List<ChatMessageDTO>): List<Mess
     }
 
     return groups
+}
+
+/**
+ * Sealed interface to represent different types of message groups
+ */
+sealed interface MessageGroup {
+    data class ActiveMessage(val message: ChatMessageDTO) : MessageGroup
+    data class OutdatedBranch(val messages: List<ChatMessageDTO>) : MessageGroup
 }
 
 /**

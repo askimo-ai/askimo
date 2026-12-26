@@ -109,23 +109,23 @@ internal fun providerModelPanel(
     val pendingModels = state.pendingModels
     val suggestedModels = remember(pendingModels) { filterChatModels(pendingModels) }
     val isChatFiltered = suggestedModels.size < pendingModels.size
-    var showAllModels by remember(state.pendingInstanceId) { mutableStateOf(false) }
-    val displayModels = if (showAllModels || !isChatFiltered) pendingModels else suggestedModels
+    var isShowingAllModels by remember(state.pendingInstanceId) { mutableStateOf(false) }
+    val displayModels = if (isShowingAllModels || !isChatFiltered) pendingModels else suggestedModels
 
     val filteredModels = remember(displayModels, searchQuery) {
         if (searchQuery.isBlank()) {
             displayModels
         } else {
-            displayModels.filter {
-                it.displayName.contains(searchQuery, ignoreCase = true) ||
-                    it.modelId.contains(searchQuery, ignoreCase = true)
+            displayModels.filter { model ->
+                model.displayName.contains(searchQuery, ignoreCase = true) ||
+                    model.modelId.contains(searchQuery, ignoreCase = true)
             }
         }
     }
 
     val pendingDefaultModel = remember(state.pendingInstanceId, state.availableInstances) {
         state.availableInstances.firstOrNull { it.id == state.pendingInstanceId }
-            ?.settings?.defaultModel ?: ""
+            ?.run { settings.defaultModel }.orEmpty()
     }
 
     dropdownMenu(
@@ -313,8 +313,8 @@ internal fun providerModelPanel(
                                     currentModel = currentModel,
                                     totalModelCount = pendingModels.size,
                                     isChatFiltered = isChatFiltered,
-                                    showAllModels = showAllModels,
-                                    onShowAll = { showAllModels = true },
+                                    showAllModels = isShowingAllModels,
+                                    onShowAll = { isShowingAllModels = true },
                                     onSearchChange = { searchQuery = it },
                                     onModelSelected = { onDismiss() },
                                 )
@@ -440,21 +440,21 @@ private fun modelListColumn(
                     if (pinnedModel != null) {
                         modelListState.scrollToItem(0)
                     } else if (isActiveInstance && currentModel.isNotBlank() && filteredModels.isNotEmpty()) {
-                        val showHeaders = groupedModels.size > 1
+                        val isHeadersVisible = groupedModels.size > 1
                         var flatIndex = 0
-                        var found = false
+                        var wasFound = false
                         for ((_, providerModels) in groupedModels) {
-                            if (showHeaders) flatIndex++
+                            if (isHeadersVisible) flatIndex++
                             for (dto in providerModels) {
                                 if (dto.modelId == currentModel) {
-                                    found = true
+                                    wasFound = true
                                     break
                                 }
                                 flatIndex++
                             }
-                            if (found) break
+                            if (wasFound) break
                         }
-                        if (found) modelListState.scrollToItem(flatIndex)
+                        if (wasFound) modelListState.scrollToItem(flatIndex)
                     }
                 }
 
@@ -470,7 +470,7 @@ private fun modelListColumn(
                         }
                     } else {
                         LazyColumn(state = modelListState, modifier = Modifier.fillMaxWidth()) {
-                            val showHeaders = groupedModels.size > 1
+                            val isHeadersVisible = groupedModels.size > 1
 
                             // ── Pinned default model ──────────────────────────────────────
                             if (pinnedModel != null) {
@@ -511,7 +511,7 @@ private fun modelListColumn(
 
                             // ── Grouped remaining models ──────────────────────────────────
                             groupedModels.forEach { (provider, providerModels) ->
-                                if (showHeaders && providerModels.isNotEmpty()) {
+                                if (isHeadersVisible && providerModels.isNotEmpty()) {
                                     item(key = "mhdr_${provider.name}") {
                                         Box(
                                             modifier = Modifier
@@ -665,10 +665,10 @@ private fun instanceEditForm(
                         AppComponents.formField(
                             label = field.label,
                             description = field.description,
-                            required = field.required,
+                            required = field.isRequired,
                         ) {
                             AppComponents.appSecretTextField(
-                                value = state.editFieldValues[field.name] ?: "",
+                                value = state.editFieldValues[field.name].orEmpty(),
                                 onValueChange = { state.updateEditField(field.name, it) },
                                 modifier = Modifier.fillMaxWidth(),
                                 placeholder = {
@@ -685,10 +685,10 @@ private fun instanceEditForm(
                         AppComponents.formField(
                             label = field.label,
                             description = field.description,
-                            required = field.required,
+                            required = field.isRequired,
                         ) {
                             OutlinedTextField(
-                                value = state.editFieldValues[field.name] ?: "",
+                                value = state.editFieldValues[field.name].orEmpty(),
                                 onValueChange = { state.updateEditField(field.name, it) },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
@@ -716,7 +716,7 @@ private fun instanceEditForm(
                         AppComponents.formField(
                             label = field.label,
                             description = field.description,
-                            required = field.required,
+                            required = field.isRequired,
                             hint = selectHint,
                         ) {
                             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
@@ -757,7 +757,7 @@ private fun instanceEditForm(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = state.editConnectionError ?: "",
+                            text = state.editConnectionError.orEmpty(),
                             style = AppTextStyles.caption,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )
@@ -824,7 +824,7 @@ internal fun instanceRow(
     val model = instance.settings.defaultModel.ifBlank { "—" }
     val baseUrl = (instance.settings as? HasBaseUrl)?.baseUrl
     val apiKey = (instance.settings as? HasApiKey)?.apiKey
-    val apiKeyConfigured = apiKey != null &&
+    val isApiKeyConfigured = apiKey != null &&
         (apiKey == "***keychain***" || apiKey.startsWith("encrypted:") || apiKey.isNotBlank())
 
     // Plain multi-line string — themedTooltip is width-constrained and flicker-free inside
@@ -834,7 +834,7 @@ internal fun instanceRow(
         append("\nType: $providerDisplayName")
         append("\nModel: $model")
         if (baseUrl != null) append("\nBase URL: $baseUrl")
-        if (apiKey != null) append("\nAPI Key: ${if (apiKeyConfigured) "✓ Configured" else "Not set"}")
+        if (apiKey != null) append("\nAPI Key: ${if (isApiKeyConfigured) "✓ Configured" else "Not set"}")
     }
 
     themedTooltip(

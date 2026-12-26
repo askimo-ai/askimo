@@ -126,14 +126,14 @@ private fun terminalPanelContent(
         val request = openDirectoryRequest
         if (request != null && request.id != state.lastHandledDirectoryRequestId) {
             state.lastHandledDirectoryRequestId = request.id
-            state.selectTool(TerminalPanelTool.Terminal)
+            state.selectTool(TerminalPanelTool.TERMINAL)
             openDirectoryTab(state, request, terminalBackground, terminalForeground)
         }
     }
 
     LaunchedEffect(pendingCommand?.id) {
         if (pendingCommand != null) {
-            state.selectTool(TerminalPanelTool.Terminal)
+            state.selectTool(TerminalPanelTool.TERMINAL)
             injectPendingCommand(state, pendingCommand, terminalBackground, terminalForeground, onPendingCommandConsumed)
         }
     }
@@ -205,15 +205,18 @@ private fun terminalPanelContent(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            bottomPanelToolRail(
-                quickRunPanelState = quickRunPanelState,
-                selectedTool = state.selectedTool,
-                onSelectTool = state::selectTool,
-            )
+            if (quickRunPanelState != null) {
+                bottomPanelToolRail(
+                    quickRunPanelState = quickRunPanelState,
+                    selectedTool = state.selectedTool,
+                    onSelectTool = state::selectTool,
+                )
+            }
 
-            if (quickRunPanelState != null && state.selectedTool == TerminalPanelTool.QuickRuns) {
+            val selectedQuickRunPanelState = quickRunPanelState?.takeIf { state.selectedTool == TerminalPanelTool.QUICK_RUNS }
+            if (selectedQuickRunPanelState != null) {
                 quickRunsView(
-                    state = quickRunPanelState,
+                    state = selectedQuickRunPanelState,
                     backgroundColor = terminalBackground,
                     foregroundColor = terminalForeground,
                     onClose = onClose,
@@ -325,7 +328,7 @@ private suspend fun injectPendingCommand(
     delay(2000.milliseconds)
     val connector = widget.ttyConnector ?: return
     connector.write(command.code)
-    if (command.couldExecute) connector.write("\n")
+    if (command.canExecute) connector.write("\n")
     onConsumed(command.id)
 }
 
@@ -541,13 +544,14 @@ internal fun getShellCommand(): String {
 /**
  * A command waiting to be injected into the active terminal tab.
  *
- * @param code          The script/command text to send.
- * @param couldExecute  When true the terminal submits immediately (appends \n).
- *                      When false the command is only pasted so the user can review it.
+ * @property code          The script/command text to send.
+ * @property canExecute  When true the terminal submits immediately (appends \n).
+ *                         When false the command is only pasted so the user can review it.
+ * @property id            Unique id of this request, so sending the same command again is handled again.
  */
 data class PendingTerminalCommand(
     val code: String,
-    val couldExecute: Boolean = false,
+    val canExecute: Boolean = false,
     val id: String = UUID.randomUUID().toString(),
 )
 

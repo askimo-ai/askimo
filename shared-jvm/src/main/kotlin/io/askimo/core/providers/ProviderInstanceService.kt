@@ -113,8 +113,8 @@ class ProviderInstanceService(private val appContext: AppContext) {
                 emitEvent(
                     ModelChangedEvent(
                         provider = next?.providerType ?: instance.providerType,
-                        newModel = next?.settings?.defaultModel ?: "",
-                        instanceId = next?.id ?: "",
+                        newModel = next?.run { settings.defaultModel }.orEmpty(),
+                        instanceId = next?.id.orEmpty(),
                     ),
                 )
             }

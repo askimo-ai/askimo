@@ -63,7 +63,7 @@ import io.askimo.ui.shell.logViewerDialog
  */
 @Composable
 fun advancedSettingsSection() {
-    var showLogViewerDialog by remember { mutableStateOf(false) }
+    var isLogViewerDialogVisible by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -95,7 +95,7 @@ fun advancedSettingsSection() {
 
                 // Log Viewer Section
                 logViewerCard(
-                    onViewLogs = { showLogViewerDialog = true },
+                    onViewLogs = { isLogViewerDialogVisible = true },
                 )
 
                 // RAG Configuration Section
@@ -128,9 +128,9 @@ fun advancedSettingsSection() {
     }
 
     // Log Viewer Dialog
-    if (showLogViewerDialog) {
+    if (isLogViewerDialogVisible) {
         logViewerDialog(
-            onDismiss = { showLogViewerDialog = false },
+            onDismiss = { isLogViewerDialogVisible = false },
         )
     }
 }
@@ -138,7 +138,7 @@ fun advancedSettingsSection() {
 @Composable
 private fun ragConfigurationSection() {
     var citationStyle by remember { mutableStateOf(AppConfig.rag.citationStyle) }
-    var citationStyleDropdownExpanded by remember { mutableStateOf(false) }
+    var isCitationStyleDropdownExpanded by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -239,7 +239,7 @@ private fun ragConfigurationSection() {
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickableCard { citationStyleDropdownExpanded = true },
+                                .clickableCard { isCitationStyleDropdownExpanded = true },
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surface,
                             ),
@@ -268,8 +268,8 @@ private fun ragConfigurationSection() {
                     }
 
                     AppComponents.dropdownMenu(
-                        expanded = citationStyleDropdownExpanded,
-                        onDismissRequest = { citationStyleDropdownExpanded = false },
+                        expanded = isCitationStyleDropdownExpanded,
+                        onDismissRequest = { isCitationStyleDropdownExpanded = false },
                     ) {
                         val styles = MetadataAwareContentInjector.CitationStyle.entries
                         styles.forEachIndexed { index, style ->
@@ -289,7 +289,7 @@ private fun ragConfigurationSection() {
                                 onClick = {
                                     citationStyle = style
                                     AppConfig.updateField("rag.citationStyle", style)
-                                    citationStyleDropdownExpanded = false
+                                    isCitationStyleDropdownExpanded = false
                                 },
                                 isSelected = style == citationStyle,
                                 showDivider = index < styles.lastIndex,

@@ -262,6 +262,16 @@ tasks.register("collectThirdPartyNotices") {
     }
 }
 
+// Detekt analysis tasks run for each module: main code with type resolution (JVM / KMP),
+// test code without it, so rules that need type resolution only apply to main code.
+val detektAnalysisTaskNames = listOf(
+    "detektMain",
+    "detektMainJvm",
+    "detektTestSourceSet",
+    "detektCommonTestSourceSet",
+    "detektJvmTestSourceSet",
+)
+
 subprojects {
     plugins.apply("com.diffplug.spotless")
 
@@ -284,11 +294,22 @@ subprojects {
                 html.required.set(true)
                 sarif.required.set(true)
             }
+            // Never analyse generated code (e.g. SQLDelight under build/generated).
+            val generatedRoot = layout.buildDirectory.get().asFile
+            exclude { it.file.startsWith(generatedRoot) }
             // Always re-analyse — never serve a cached report
             outputs.upToDateWhen { false }
             // Always succeed so SARIF is written even when findings exist.
             // The root-level `detekt` task reads SARIF and decides pass/fail.
             ignoreFailures = true
+        }
+
+        // `:module:detekt` analyses main code with type resolution (every rule runs) and
+        // test code without it (type-resolution rules are skipped for tests). The plugin's
+        // own whole-module task is disabled; Gradle still runs the tasks it depends on.
+        tasks.named("detekt") {
+            enabled = false
+            dependsOn(detektAnalysisTaskNames.filter { it in tasks.names })
         }
 
         configure<com.diffplug.gradle.spotless.SpotlessExtension> {
@@ -484,22 +505,121 @@ tasks.register("detekt") {
     doLast {
         val reportDir = layout.buildDirectory.dir("reports/detekt").get().asFile.also { it.mkdirs() }
 
-        // Rules that must always fail the build when found — regardless of the severity
-        // Detekt itself reports (custom rules are always reported as "warning", and 2.x
-        // no longer lets detekt.yml override per-rule severity).
+        // Rules whose findings fail the build; every other finding is reported as a warning.
+        // Detekt's SARIF results carry no per-finding level, so the severity is decided here.
+        // Add a rule only once it has zero findings across all modules.
+        // Rules marked (type resolution) only run on main code (see detektAnalysisTaskNames).
         val hardStopRules = setOf(
+            // askimo (custom rules in :detekt-rules)
             "UnsafeLaunchInStreamingCallback",
             "RememberCoroutineScopeInConditionalComposable",
             "HardcodedTypography",
+            // coroutines
+            "GlobalCoroutineUsage",
+            "RedundantSuspendModifier", // (type resolution)
+            "SleepInsteadOfDelay", // (type resolution)
+            "SuspendFunSwallowedCancellation", // (type resolution)
+            "SuspendFunWithFlowReturnType", // (type resolution)
+            "SuspendFunWithCoroutineScopeReceiver", // (type resolution)
+            // empty-blocks
+            "EmptyCatchBlock",
+            "EmptyClassBlock",
+            "EmptyDefaultConstructor",
+            "EmptyDoWhileBlock",
+            "EmptyElseBlock",
+            "EmptyFinallyBlock",
+            "EmptyForBlock",
+            "EmptyFunctionBlock",
+            "EmptyIfBlock",
+            "EmptyInitBlock",
+            "EmptyKotlinFile",
+            "EmptySecondaryConstructor",
+            "EmptyTryBlock",
+            "EmptyWhenBlock",
+            "EmptyWhileBlock",
+            // potential-bugs
+            "EqualsAlwaysReturnsTrueOrFalse",
+            "EqualsWithHashCodeExist",
+            "ExplicitGarbageCollectionCall",
+            "InvalidRange",
+            "IteratorHasNextCallsNextMethod",
+            "IteratorNotThrowingNoSuchElementException",
+            "MissingPackageDeclaration",
+            "UnconditionalJumpStatementInLoop",
+            "UselessPostfixExpression",
+            "WrongEqualsTypeParameter",
+            "AvoidReferentialEquality", // (type resolution)
+            "CastToNullableType", // (type resolution)
+            "DontDowncastCollectionTypes", // (type resolution)
+            "DoubleMutabilityForCollection", // (type resolution)
+            "ElseCaseInsteadOfExhaustiveWhen", // (type resolution)
+            "ExitOutsideMain", // (type resolution)
+            "HasPlatformType", // (type resolution)
+            "IgnoredReturnValue", // (type resolution)
+            "ImplicitDefaultLocale", // (type resolution)
+            "MapGetWithNotNullAssertionOperator", // (type resolution)
+            "NullCheckOnMutableProperty", // (type resolution)
+            "UnnecessaryNotNullCheck", // (type resolution)
+            "UnnecessaryNotNullOperator", // (type resolution)
+            "UnnecessarySafeCall", // (type resolution)
+            "UnreachableCatchBlock", // (type resolution)
+            "UnreachableCode", // (type resolution)
+            "UnsafeCallOnNullableType", // (type resolution)
+            "UnsafeCast", // (type resolution)
+            "UnusedUnaryOperator", // (type resolution)
+            // exceptions
+            "ExceptionRaisedInUnexpectedLocation",
+            "NotImplementedDeclaration",
+            "PrintStackTrace",
+            "RethrowCaughtException",
+            "SwallowedException",
+            "ThrowingExceptionFromFinally",
+            "ThrowingExceptionsWithoutMessageOrCause",
+            "ThrowingNewInstanceOfSameException",
+            "TooGenericExceptionCaught",
+            "TooGenericExceptionThrown",
+            "ObjectExtendsThrowable", // (type resolution)
+            "ReturnFromFinally", // (type resolution)
+            // complexity
+            "LabeledExpression",
+            "LoopWithTooManyJumpStatements",
+            "ReplaceSafeCallChainWithRun", // (type resolution)
+            // potential bugs
+            "NullableToStringCall", // (type resolution)
+            "PropertyUsedBeforeDeclaration", // (type resolution)
+            // comments, naming, style
+            "AbstractClassCanBeConcreteClass", // (type resolution)
+            "AbstractClassCanBeInterface", // (type resolution)
+            "AlsoCouldBeApply",
+            "BooleanPropertyNaming", // (type resolution)
+            "CanBeNonNullable", // (type resolution)
+            "DeprecatedBlockTag",
+            "MultilineLambdaItParameter", // (type resolution)
+            "NoNameShadowing", // (type resolution)
+            "OutdatedDocumentation",
+            "InvalidPackageDeclaration",
+            "PackageNaming",
+            "ForbiddenComment",
+            "ForbiddenImport",
+            "UnderscoresInNumericLiterals",
+            "UnnecessaryParentheses",
+            "UnusedParameter",
+            "UnusedPrivateClass",
+            "UnusedPrivateFunction",
+            "UnusedPrivateProperty",
+            "UnusedVariable",
+            "UseOrEmpty", // (type resolution)
         )
 
-        // ── 1. Collect findings from every subproject SARIF report ─────────
+        // ── 1. Collect findings from every analysis task that ran ─────────
+        // Skipped / NO-SOURCE tasks are ignored so a stale report is never read.
         val findings = subprojects.flatMap { sub ->
-            val sarif = sub.layout.buildDirectory.file("reports/detekt/detekt.sarif").get().asFile
-            parseDetektSarif(sarif)
-        }
-        val errors   = findings.filter { it["severity"] == "error" || it["rule"] in hardStopRules }
-        val warnings = findings.filter { it["severity"] != "error" && it["rule"] !in hardStopRules }
+            sub.tasks.withType<dev.detekt.gradle.Detekt>()
+                .filter { it.name in detektAnalysisTaskNames && it.state.didWork }
+                .flatMap { parseDetektSarif(it.reports.sarif.outputLocation.get().asFile) }
+        }.map { if (it["rule"] in hardStopRules) it + ("severity" to "error") else it }
+        val errors   = findings.filter { it["severity"] == "error" }
+        val warnings = findings.filter { it["severity"] != "error" }
 
         // ── 2. Generate merged HTML report ─────────────────────────────────
         val htmlFile = reportDir.resolve("detekt.html")

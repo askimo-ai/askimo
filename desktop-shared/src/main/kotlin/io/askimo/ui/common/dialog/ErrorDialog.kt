@@ -59,8 +59,8 @@ fun errorDialog(
     action: (() -> Unit)? = null,
 ) {
     val linkColor = MaterialTheme.colorScheme.onSurface
-    var showDetails by remember { mutableStateOf(false) }
-    var messageExpanded by remember { mutableStateOf(false) }
+    var isDetailsVisible by remember { mutableStateOf(false) }
+    var isMessageExpanded by remember { mutableStateOf(false) }
 
     // Collapse long messages at 4 lines; user can expand to see the full text
     val messageCollapsedMaxLines = 4
@@ -114,12 +114,12 @@ fun errorDialog(
                         Text(
                             text = annotatedString,
                             style = AppTextStyles.body,
-                            maxLines = if (messageExpanded || !isMessageLong) Int.MAX_VALUE else messageCollapsedMaxLines,
+                            maxLines = if (isMessageExpanded || !isMessageLong) Int.MAX_VALUE else messageCollapsedMaxLines,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(
-                                    if (messageExpanded) {
+                                    if (isMessageExpanded) {
                                         Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())
                                     } else {
                                         Modifier
@@ -131,12 +131,12 @@ fun errorDialog(
                         Text(
                             text = linkifyUrls(message, linkColor),
                             style = AppTextStyles.body,
-                            maxLines = if (messageExpanded || !isMessageLong) Int.MAX_VALUE else messageCollapsedMaxLines,
+                            maxLines = if (isMessageExpanded || !isMessageLong) Int.MAX_VALUE else messageCollapsedMaxLines,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(
-                                    if (messageExpanded) {
+                                    if (isMessageExpanded) {
                                         Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())
                                     } else {
                                         Modifier
@@ -150,11 +150,11 @@ fun errorDialog(
                     if (isMessageLong) {
                         DisableSelection {
                             Text(
-                                text = if (messageExpanded) stringResource("action.show.less") else stringResource("action.show.more"),
+                                text = if (isMessageExpanded) stringResource("action.show.less") else stringResource("action.show.more"),
                                 style = AppTextStyles.fieldLabel,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier
-                                    .clickable { messageExpanded = !messageExpanded }
+                                    .clickable { isMessageExpanded = !isMessageExpanded }
                                     .pointerHoverIcon(PointerIcon.Hand)
                                     .padding(top = Spacing.extraSmall),
                             )
@@ -168,22 +168,22 @@ fun errorDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { showDetails = !showDetails }
+                                    .clickable { isDetailsVisible = !isDetailsVisible }
                                     .pointerHoverIcon(PointerIcon.Hand)
                                     .padding(top = Spacing.extraSmall),
                             ) {
                                 Icon(
-                                    imageVector = if (showDetails) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    imageVector = if (isDetailsVisible) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                                     contentDescription = null,
                                     tint = AppTextStyles.secondaryContent,
                                 )
                                 Text(
-                                    text = if (showDetails) "Hide details" else "Show details",
+                                    text = if (isDetailsVisible) "Hide details" else "Show details",
                                     style = AppTextStyles.fieldLabel,
                                 )
                             }
                         }
-                        if (showDetails) {
+                        if (isDetailsVisible) {
                             Text(
                                 text = details,
                                 style = AppTextStyles.codeSecondary,

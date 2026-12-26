@@ -4,6 +4,7 @@
  */
 package io.askimo.core.providers.llama
 
+import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.logger
 import io.askimo.core.util.AskimoHome
 import io.askimo.core.util.StreamingDownloader
@@ -68,8 +69,7 @@ object LlamaModelDownloader {
     /** Loads [fileName]'s metadata sidecar if present/parsable, else `null` — see [metadataPath]'s doc. */
     private fun loadMetadata(fileName: String): LlamaModelEntry? = runCatching {
         val path = metadataPath(fileName)
-        if (!Files.exists(path)) return@runCatching null
-        metadataJson.decodeFromString<LlamaModelEntry>(path.readText())
+        if (Files.exists(path)) metadataJson.decodeFromString<LlamaModelEntry>(path.readText()) else null
     }.getOrNull()
 
     private fun deleteMetadata(fileName: String) {
@@ -171,7 +171,7 @@ object LlamaModelDownloader {
         val neededBytes = entry.approxSizeBytes + DISK_SPACE_SAFETY_MARGIN_BYTES
         if (freeBytes >= neededBytes) return null
 
-        fun gb(bytes: Long) = "%.1f".format(bytes / (1024.0 * 1024.0 * 1024.0))
+        fun gb(bytes: Long) = "%.1f".format(LocalizationManager.getCurrentLocale(), bytes / (1024.0 * 1024.0 * 1024.0))
         return "Not enough free disk space to download \"${entry.fileName}\" " +
             "(${gb(freeBytes)} GB free, ~${gb(neededBytes)} GB needed). Free up space and try again."
     }
@@ -188,10 +188,16 @@ object LlamaModelDownloader {
     suspend fun download(
         entry: LlamaModelEntry,
         onProgress: (bytesDownloaded: Long, totalBytes: Long) -> Unit = { _, _ -> },
-    ): Path = withContext(Dispatchers.IO) {
+    ): Path = withContext(Dispatchers.IO) { downloadIfMissing(entry, onProgress) }
+
+    /** Does the work of [download]; must run on [Dispatchers.IO]. */
+    private suspend fun downloadIfMissing(
+        entry: LlamaModelEntry,
+        onProgress: (bytesDownloaded: Long, totalBytes: Long) -> Unit,
+    ): Path {
         val finalPath = modelPath(entry)
         if (Files.exists(finalPath) && Files.size(finalPath) > 0) {
-            return@withContext finalPath
+            return finalPath
         }
 
         insufficientDiskSpaceError(entry)?.let { error -> throw DownloadException(error) }
@@ -244,7 +250,7 @@ object LlamaModelDownloader {
 
         saveMetadata(entry)
         log.info("Downloaded llama model {} ({} bytes) to {}", entry.fileName, downloadedBytes, finalPath)
-        finalPath
+        return finalPath
     }
 
     /** Deletes a previously downloaded model file (and its metadata sidecar) to free disk space. */

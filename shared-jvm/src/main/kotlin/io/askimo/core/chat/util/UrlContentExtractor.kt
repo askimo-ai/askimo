@@ -39,6 +39,14 @@ object UrlContentExtractor {
 
     private val log = currentFileLogger()
 
+    /**
+     * Regex pattern for detecting URLs in text.
+     */
+    private val URL_REGEX = Regex(
+        """https?://[^\s<>"{}|\\^`\[\]]+""",
+        RegexOption.IGNORE_CASE,
+    )
+
     // Lazy initialization to avoid GraalVM native image initialization issues
     private val parser: AutoDetectParser by lazy {
         try {
@@ -262,12 +270,4 @@ object UrlContentExtractor {
     } catch (_: Exception) {
         "Invalid URL format"
     }
-
-    /**
-     * Regex pattern for detecting URLs in text.
-     */
-    private val URL_REGEX = Regex(
-        """https?://[^\s<>"{}|\\^`\[\]]+""",
-        RegexOption.IGNORE_CASE,
-    )
 }

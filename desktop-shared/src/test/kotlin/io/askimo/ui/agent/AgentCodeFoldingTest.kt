@@ -223,7 +223,7 @@ class AgentCodeFoldingTest {
         val replacement = foldedReplacement("fun main() {\n  val value = 1\n}\nnext()\n", CodeLanguage.KOTLIN)
 
         assertEquals(
-            EditorFoldEditImpact(revertEdit = true, regionIdsToExpand = setOf(replacement.regionId)),
+            EditorFoldEditImpact(isRevertEdit = true, regionIdsToExpand = setOf(replacement.regionId)),
             foldEditImpact(
                 listOf(replacement),
                 originalSelection = TextRange(replacement.end),
@@ -238,7 +238,7 @@ class AgentCodeFoldingTest {
         val replacement = foldedReplacement(source, CodeLanguage.KOTLIN)
 
         assertEquals(
-            EditorFoldEditImpact(revertEdit = false, regionIdsToExpand = emptySet()),
+            EditorFoldEditImpact(isRevertEdit = false, regionIdsToExpand = emptySet()),
             foldEditImpact(
                 listOf(replacement),
                 originalSelection = TextRange(0, source.length),
@@ -253,15 +253,15 @@ class AgentCodeFoldingTest {
         val indent = foldedReplacement("def greet():\n    print('hi')\nafter()", CodeLanguage.PYTHON)
 
         assertEquals(
-            EditorFoldEditImpact(revertEdit = false, regionIdsToExpand = setOf(bracket.regionId)),
+            EditorFoldEditImpact(isRevertEdit = false, regionIdsToExpand = setOf(bracket.regionId)),
             foldEditImpact(listOf(bracket), TextRange(bracket.start), listOf(TextRange(bracket.start))),
         )
         assertEquals(
-            EditorFoldEditImpact(revertEdit = false, regionIdsToExpand = setOf(bracket.regionId)),
+            EditorFoldEditImpact(isRevertEdit = false, regionIdsToExpand = setOf(bracket.regionId)),
             foldEditImpact(listOf(bracket), TextRange(bracket.end), listOf(TextRange(bracket.end))),
         )
         assertEquals(
-            EditorFoldEditImpact(revertEdit = false, regionIdsToExpand = emptySet()),
+            EditorFoldEditImpact(isRevertEdit = false, regionIdsToExpand = emptySet()),
             foldEditImpact(listOf(indent), TextRange(indent.end), listOf(TextRange(indent.end))),
         )
     }

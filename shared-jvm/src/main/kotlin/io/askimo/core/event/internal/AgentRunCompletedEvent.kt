@@ -16,7 +16,9 @@ import kotlin.time.Instant
  * regardless of when they attached, preventing stale callback issues when ViewModels survive
  * navigation and observers change.
  *
- * @param workspaceId The workspace where the run completed
+ * @property workspaceId The workspace where the run completed
+ * @property timestamp When the event occurred.
+ * @property source Event source/category for filtering.
  */
 data class AgentRunCompletedEvent(
     val workspaceId: String,

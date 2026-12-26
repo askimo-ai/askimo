@@ -101,8 +101,8 @@ internal class QuickRunSession(
     fun start() {
         scope.launch {
             operationMutex.withLock {
-                if ((status == QuickRunStatus.Starting && hasStarted) || status == QuickRunStatus.Running) return@withLock
-                startLocked()
+                val isAlreadyRunning = (status == QuickRunStatus.Starting && hasStarted) || status == QuickRunStatus.Running
+                if (!isAlreadyRunning) startLocked()
             }
         }
     }
@@ -196,8 +196,8 @@ internal class QuickRunSession(
             status = QuickRunStatus.Running
             watchExit(generation, startedProcess)
         } catch (cancelled: CancellationException) {
-            createdWidget?.let(::closeWidget)
-            startedProcess?.let { stopProcessTree(it, startedConnector) }
+            // The only suspension point (environment resolution) precedes process/widget creation,
+            // so there is nothing to clean up here.
             throw cancelled
         } catch (error: Exception) {
             createdWidget?.let(::closeWidget)
@@ -216,11 +216,11 @@ internal class QuickRunSession(
 
         val generation = runGeneration
         stoppingGeneration = generation
-        val stopped = stopProcessTree(currentProcess, connector, descendants)
+        val wasStopped = stopProcessTree(currentProcess, connector, descendants)
         if (runGeneration == generation) {
             runGeneration++
             stoppingGeneration = null
-            status = if (stopped) {
+            status = if (wasStopped) {
                 QuickRunStatus.Stopped
             } else {
                 QuickRunStatus.Failed("Could not stop the Quick Run process tree.")
@@ -241,21 +241,28 @@ internal class QuickRunSession(
         root: PtyProcess,
         ttyConnector: PtyTtyConnector?,
         descendants: List<ProcessHandle> = processDescendants(root),
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): Boolean = withContext(Dispatchers.IO) { escalateProcessTreeStop(root, ttyConnector, descendants) }
+
+    /** Ctrl+C, then terminate, then force-kill, stopping as soon as the process tree has exited. */
+    private suspend fun escalateProcessTreeStop(
+        root: PtyProcess,
+        ttyConnector: PtyTtyConnector?,
+        descendants: List<ProcessHandle>,
+    ): Boolean {
         try {
             ttyConnector?.write(byteArrayOf(INTERRUPT_BYTE))
         } catch (error: Exception) {
             log.debug("Could not send Ctrl+C to Quick Run {}: {}", quickRun.id, error)
         }
-        if (waitForProcessTreeExit(root, descendants, CTRL_C_GRACE_SECONDS)) return@withContext true
+        if (waitForProcessTreeExit(root, descendants, CTRL_C_GRACE_SECONDS)) return true
 
         descendants.filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroy)
         if (root.isAlive) root.destroy()
-        if (waitForProcessTreeExit(root, descendants, TERMINATE_GRACE_SECONDS)) return@withContext true
+        if (waitForProcessTreeExit(root, descendants, TERMINATE_GRACE_SECONDS)) return true
 
         descendants.filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroyForcibly)
         if (root.isAlive) root.destroyForcibly()
-        waitForProcessTreeExit(root, descendants, FORCE_KILL_WAIT_SECONDS)
+        return waitForProcessTreeExit(root, descendants, FORCE_KILL_WAIT_SECONDS)
     }
 
     private suspend fun waitForProcessTreeExit(
@@ -277,7 +284,7 @@ internal class QuickRunSession(
     }
 
     private fun processDescendants(process: PtyProcess): List<ProcessHandle> = try {
-        ProcessHandle.of(process.pid()).orElse(null)?.descendants()?.use { it.toList() } ?: emptyList()
+        ProcessHandle.of(process.pid()).orElse(null)?.descendants()?.use { it.toList() }.orEmpty()
     } catch (_: UnsupportedOperationException) {
         emptyList()
     }

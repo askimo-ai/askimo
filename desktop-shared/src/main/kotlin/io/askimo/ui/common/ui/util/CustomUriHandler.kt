@@ -50,7 +50,7 @@ class CustomUriHandler(
                     }
 
                     // Try to open with system default application
-                    var openedSuccessfully = false
+                    var wasOpenedSuccessfully = false
                     if (Desktop.isDesktopSupported()) {
                         val desktop = Desktop.getDesktop()
 
@@ -58,7 +58,7 @@ class CustomUriHandler(
                             try {
                                 desktop.open(file)
                                 log.debug("Opened file: ${file.absolutePath}")
-                                openedSuccessfully = true
+                                wasOpenedSuccessfully = true
                             } catch (e: Exception) {
                                 log.warn("Failed to open file with system default: ${file.absolutePath}", e)
                                 // Fall through to show internal viewer
@@ -67,7 +67,7 @@ class CustomUriHandler(
                     }
 
                     // Fall back to internal viewer if system open failed
-                    if (!openedSuccessfully) {
+                    if (!wasOpenedSuccessfully) {
                         try {
                             // Check file size (limit to 10MB for internal viewer)
                             val maxSize = 10 * 1024 * 1024 // 10MB
@@ -90,7 +90,7 @@ class CustomUriHandler(
                             log.error("Failed to read file: ${file.absolutePath}", e)
                             onShowError?.invoke(
                                 "Cannot Read File",
-                                "Unable to read the file:\n\n${file.absolutePath}\n\nError: ${e.message}",
+                                "Unable to read the file:\n\n${file.absolutePath}\n\nError: ${e.message ?: e.javaClass.simpleName}",
                             )
                         }
                     }
@@ -115,7 +115,7 @@ class CustomUriHandler(
             log.error("Failed to open URI: $uri", e)
             onShowError?.invoke(
                 "Error Opening Link",
-                "Failed to open:\n\n$uri\n\nError: ${e.message}",
+                "Failed to open:\n\n$uri\n\nError: ${e.message ?: e.javaClass.simpleName}",
             )
         }
     }

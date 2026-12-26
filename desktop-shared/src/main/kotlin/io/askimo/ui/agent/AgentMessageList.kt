@@ -64,7 +64,7 @@ fun agentMessageList(
             val resolvedGroups: List<TurnTimelineGroup> = if (message.isUser) {
                 emptyList()
             } else {
-                message.id?.let { completedGroupsByMessageId[it] } ?: emptyList()
+                message.id?.let { completedGroupsByMessageId[it] }.orEmpty()
             }
             val hasToolCalls = resolvedGroups.any { it is TurnTimelineGroup.ToolGroup }
             val fallbackThinkingContent = if (!hasToolCalls) {

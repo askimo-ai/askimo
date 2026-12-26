@@ -19,6 +19,7 @@ import kotlin.time.Instant
  * surfaced to the user (e.g. shown in the notification popup) rather than silently
  * swallowed. The original exception is preserved via [cause] for debugging.
  *
+ * @property timestamp When the event occurred.
  * @property cause The original exception that triggered this error event.
  * @property title Optional short unlocalized title shown as the card header in the
  *   notification popup (e.g. "MCP Tool Error"). Falls back to the generic i18n key

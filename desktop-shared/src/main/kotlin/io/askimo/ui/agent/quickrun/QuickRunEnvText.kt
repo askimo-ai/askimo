@@ -28,19 +28,19 @@ internal fun parseQuickRunEnv(text: String): List<EnvVar> {
     val result = mutableListOf<EnvVar>()
     val name = StringBuilder()
     val value = StringBuilder()
-    var inValue = false
+    var isInValue = false
 
     fun finishEntry() {
-        if (inValue || name.isNotBlank()) result += EnvVar(name.toString().trim(), value.toString())
+        if (isInValue || name.isNotBlank()) result += EnvVar(name.toString().trim(), value.toString())
         name.clear()
         value.clear()
-        inValue = false
+        isInValue = false
     }
 
     var index = 0
     while (index < text.length) {
         val char = text[index]
-        val current = if (inValue) value else name
+        val current = if (isInValue) value else name
         when {
             char == ENV_ESCAPE && index + 1 < text.length && text[index + 1] in ENV_ESCAPABLE -> {
                 current.append(text[index + 1])
@@ -49,7 +49,7 @@ internal fun parseQuickRunEnv(text: String): List<EnvVar> {
 
             char == ENV_SEPARATOR || char == '\n' || char == '\r' -> finishEntry()
 
-            char == ENV_ASSIGNMENT && !inValue -> inValue = true
+            char == ENV_ASSIGNMENT && !isInValue -> isInValue = true
 
             else -> current.append(char)
         }

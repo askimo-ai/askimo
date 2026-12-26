@@ -8,6 +8,7 @@ import io.askimo.core.logging.logger
 import io.askimo.core.util.encodeUrlPathSegments
 import io.askimo.core.util.httpGet
 import io.askimo.core.util.httpHeadContentLength
+import io.askimo.core.util.suspendRunCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -69,6 +70,8 @@ object HuggingFaceGgufBrowser {
      * repos overall), returning up to [limit] repos' worth of `.gguf` file entries
      * (capped at [MAX_FILES_PER_REPO] files per repo).
      *
+     * @param query Free-text search query; blank returns the most-downloaded GGUF repos overall.
+     * @param limit Maximum number of repos to fetch from Hugging Face.
      * @param restrictToChatModels When `true` (the default), only repos whose `pipeline_tag` is
      * one of [CHAT_PIPELINE_TAGS] are returned — filters out non-chat GGUF repos (vision/grounding/
      * detection/embedding models, etc.) that otherwise look identical to a chat model from the
@@ -100,7 +103,7 @@ object HuggingFaceGgufBrowser {
         val (status, body) = try {
             httpGet(url, connectTimeoutMs = 8_000, readTimeoutMs = 15_000)
         } catch (e: Exception) {
-            throw SearchException("Could not reach Hugging Face: ${e.message}", e)
+            throw SearchException("Could not reach Hugging Face: ${e.message ?: e.javaClass.simpleName}", e)
         }
         if (status !in 200..299) {
             throw SearchException("Hugging Face search failed (HTTP $status).")
@@ -121,18 +124,24 @@ object HuggingFaceGgufBrowser {
     private fun parseEntries(
         repos: List<JsonElement>,
         isAllowedTag: (String?) -> Boolean,
-    ): List<LlamaModelEntry> = repos.flatMap { repo ->
-        val repoId = repo.jsonObject["id"]?.jsonPrimitive?.contentOrNull ?: return@flatMap emptyList()
-        val pipelineTag = repo.jsonObject["pipeline_tag"]?.jsonPrimitive?.contentOrNull
-        if (!isAllowedTag(pipelineTag)) return@flatMap emptyList()
+    ): List<LlamaModelEntry> = repos.flatMap { repo -> parseRepoEntries(repo, isAllowedTag) }
+
+    /** The [LlamaModelEntry] values for one raw repo, or none if it has no id or a disallowed tag. */
+    private fun parseRepoEntries(
+        repo: JsonElement,
+        isAllowedTag: (String?) -> Boolean,
+    ): List<LlamaModelEntry> {
+        val repoId = repo.jsonObject["id"]?.run { jsonPrimitive.contentOrNull } ?: return emptyList()
+        val pipelineTag = repo.jsonObject["pipeline_tag"]?.run { jsonPrimitive.contentOrNull }
+        if (!isAllowedTag(pipelineTag)) return emptyList()
         val downloads = repo.jsonObject["downloads"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
         val likes = repo.jsonObject["likes"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
-        val lastModified = repo.jsonObject["lastModified"]?.jsonPrimitive?.contentOrNull
-        val createdAt = repo.jsonObject["createdAt"]?.jsonPrimitive?.contentOrNull
+        val lastModified = repo.jsonObject["lastModified"]?.run { jsonPrimitive.contentOrNull }
+        val createdAt = repo.jsonObject["createdAt"]?.run { jsonPrimitive.contentOrNull }
         val siblings = repo.jsonObject["siblings"]?.jsonArray.orEmpty()
         val ggufFiles = siblings
             .asSequence()
-            .mapNotNull { it.jsonObject["rfilename"]?.jsonPrimitive?.contentOrNull }
+            .mapNotNull { it.jsonObject["rfilename"]?.run { jsonPrimitive.contentOrNull } }
             .filter { it.endsWith(".gguf", ignoreCase = true) }
             // Vision-projector shards — not standalone chat/embedding models, can't be
             // loaded directly with `--model`.
@@ -147,7 +156,7 @@ object HuggingFaceGgufBrowser {
             .take(MAX_FILES_PER_REPO)
             .toList()
 
-        ggufFiles.map { rfilename ->
+        return ggufFiles.map { rfilename ->
             val leafName = rfilename.substringAfterLast('/')
             // Namespace the on-disk file name by repo to avoid collisions between repos that
             // happen to use the same generic quant file name (e.g. "model-Q4_K_M.gguf").
@@ -317,7 +326,7 @@ object HuggingFaceGgufBrowser {
     suspend fun starterPicks(families: List<String> = STARTER_FAMILIES): List<LlamaModelEntry> = coroutineScope {
         val sizeRange = starterSizeRange()
         val paramRange = starterParamRange(sizeRange)
-        families.map { family -> async { runCatching { bestEntryForFamily(family, sizeRange, paramRange) }.getOrNull() } }
+        families.map { family -> async { suspendRunCatching { bestEntryForFamily(family, sizeRange, paramRange) }.getOrNull() } }
             .awaitAll()
             .filterNotNull()
     }
@@ -336,37 +345,39 @@ object HuggingFaceGgufBrowser {
         val matches = withContext(Dispatchers.IO) {
             parseEntries(fetchRepos(family, STARTER_RAW_LIMIT)) { tag -> tag !in STARTER_DENYLISTED_TAGS }
         }
-        if (matches.isEmpty()) return@coroutineScope null
+        if (matches.isEmpty()) {
+            null
+        } else {
+            val ranked = matches.sortedWith(
+                compareBy(
+                    { entry ->
+                        val repoId = entry.sourceRepoId?.lowercase().orEmpty()
+                        if (STARTER_TRUSTED_PUBLISHERS.any { repoId.startsWith(it) }) 0 else 1
+                    },
+                    { entry ->
+                        val params = PARAM_COUNT_PATTERN.find(entry.label ?: entry.fileName)?.run { groupValues[1].toDoubleOrNull() }
+                        if (params != null && params in paramRange) 0 else 1
+                    },
+                ),
+            )
 
-        val ranked = matches.sortedWith(
-            compareBy(
-                { entry ->
-                    val repoId = entry.sourceRepoId?.lowercase() ?: ""
-                    if (STARTER_TRUSTED_PUBLISHERS.any { repoId.startsWith(it) }) 0 else 1
-                },
-                { entry ->
-                    val params = PARAM_COUNT_PATTERN.find(entry.label ?: entry.fileName)?.groupValues?.get(1)?.toDoubleOrNull()
-                    if (params != null && params in paramRange) 0 else 1
-                },
-            ),
-        )
+            val sized = ranked.take(STARTER_SIZE_CHECK_CANDIDATES).map { entry ->
+                async(Dispatchers.IO) { entry to httpHeadContentLength(entry.downloadUrl) }
+            }.awaitAll()
 
-        val sized = ranked.take(STARTER_SIZE_CHECK_CANDIDATES).map { entry ->
-            async(Dispatchers.IO) { entry to httpHeadContentLength(entry.downloadUrl) }
-        }.awaitAll()
-
-        // Only entries with a *resolved* (non-null) size are trustworthy — null covers both
-        // network failures and non-2xx responses (notably gated repos like official
-        // `google/gemma-*`, which 401 behind an HF login + license click-through that an
-        // unattended quick-setup flow can't satisfy; see httpHeadContentLength's doc). Preferring
-        // any resolved size over an unresolved one avoids recommending a repo the user can't
-        // actually download.
-        val resolved = sized.filter { (_, size) -> size != null }
-        val rangeMid = (sizeRange.first + sizeRange.last) / 2
-        val best = resolved.firstOrNull { (_, size) -> size!! in sizeRange }
-            ?: resolved.minByOrNull { (_, size) -> kotlin.math.abs(size!! - rangeMid) }
-            ?: (ranked.first() to null)
-        val (entry, size) = best
-        if (size != null) entry.copy(approxSizeBytes = size) else entry
+            // Only entries with a *resolved* (non-null) size are trustworthy — null covers both
+            // network failures and non-2xx responses (notably gated repos like official
+            // `google/gemma-*`, which 401 behind an HF login + license click-through that an
+            // unattended quick-setup flow can't satisfy; see httpHeadContentLength's doc). Preferring
+            // any resolved size over an unresolved one avoids recommending a repo the user can't
+            // actually download.
+            val resolved = sized.mapNotNull { (entry, size) -> size?.let { entry to it } }
+            val rangeMid = (sizeRange.first + sizeRange.last) / 2
+            val best = resolved.firstOrNull { (_, size) -> size in sizeRange }
+                ?: resolved.minByOrNull { (_, size) -> kotlin.math.abs(size - rangeMid) }
+                ?: (ranked.first() to null)
+            val (entry, size) = best
+            if (size != null) entry.copy(approxSizeBytes = size) else entry
+        }
     }
 }

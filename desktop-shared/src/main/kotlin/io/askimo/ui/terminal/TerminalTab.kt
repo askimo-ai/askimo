@@ -15,9 +15,6 @@ import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.ui.panelTab
 
-/** A popup that a terminal tab shows above itself. */
-internal enum class TerminalTabPopup { Menu, Rename }
-
 /**
  * One terminal tab, built on the shared [panelTab] so it looks like every other panel tab. Click
  * selects it. Right-click or long-press opens its menu, and double-click or Rename Session in that
@@ -41,13 +38,13 @@ internal fun terminalTab(
         onSelect = onSelect,
         onClose = onClose,
         modifier = modifier,
-        onSecondaryClick = { onPopupChange(TerminalTabPopup.Menu) },
-        onDoubleClick = { onPopupChange(TerminalTabPopup.Rename) },
-        onLongClick = { onPopupChange(TerminalTabPopup.Menu) },
+        onSecondaryClick = { onPopupChange(TerminalTabPopup.MENU) },
+        onDoubleClick = { onPopupChange(TerminalTabPopup.RENAME) },
+        onLongClick = { onPopupChange(TerminalTabPopup.MENU) },
     ) {
         when (popup) {
-            TerminalTabPopup.Menu -> terminalTabMenu(
-                onRename = { onPopupChange(TerminalTabPopup.Rename) },
+            TerminalTabPopup.MENU -> terminalTabMenu(
+                onRename = { onPopupChange(TerminalTabPopup.RENAME) },
                 onClose = {
                     onPopupChange(null)
                     onClose()
@@ -55,7 +52,7 @@ internal fun terminalTab(
                 onDismiss = { onPopupChange(null) },
             )
 
-            TerminalTabPopup.Rename -> terminalTabRenamePopup(
+            TerminalTabPopup.RENAME -> terminalTabRenamePopup(
                 currentTitle = title,
                 onRename = { newTitle ->
                     onRename(newTitle)
@@ -68,6 +65,9 @@ internal fun terminalTab(
         }
     }
 }
+
+/** A popup that a terminal tab shows above itself. */
+internal enum class TerminalTabPopup { MENU, RENAME }
 
 @Composable
 private fun terminalTabMenu(

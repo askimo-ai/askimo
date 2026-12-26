@@ -288,7 +288,11 @@ private fun planHistoryItem(
         execution.totalInputTokens?.let { parts += "In: ${LocalizationManager.formatNumber(it)}" }
         execution.totalOutputTokens?.let { parts += "Out: ${LocalizationManager.formatNumber(it)}" }
         execution.totalDurationMs?.let { ms ->
-            parts += if (ms >= 1_000) "Time: ${"%.1f".format(ms / 1000.0)}s" else "Time: ${ms}ms"
+            parts += if (ms >= 1_000) {
+                "Time: ${"%.1f".format(LocalizationManager.getCurrentLocale(), ms / 1000.0)}s"
+            } else {
+                "Time: ${ms}ms"
+            }
         }
         if (parts.isNotEmpty()) {
             append("\n")
@@ -320,7 +324,7 @@ private fun planHistoryItem(
                         PlanExecutionStatus.COMPLETED -> Color(0xFF4CAF50)
                         PlanExecutionStatus.FAILED -> MaterialTheme.colorScheme.error
                         PlanExecutionStatus.RUNNING -> MaterialTheme.colorScheme.outline
-                        else -> AppColors.tertiaryIconColor()
+                        PlanExecutionStatus.IDLE, PlanExecutionStatus.CANCELLED -> AppColors.tertiaryIconColor()
                     }
                     Box(
                         modifier = Modifier

@@ -281,7 +281,9 @@ class AgentCodeEditorNavigationTest {
             val segments = editorUnderlineSegments(wrapped, 0, word.length, gap = 2f)
             assertTrue(wrapped.lineCount > 1)
             assertEquals(wrapped.lineCount, segments.size)
-            segments.forEachIndexed { line, it -> assertTrue(it.y > wrapped.getLineTop(line) && it.y < wrapped.getLineBottom(line)) }
+            segments.forEachIndexed { line, lineSegment ->
+                assertTrue(lineSegment.y > wrapped.getLineTop(line) && lineSegment.y < wrapped.getLineBottom(line))
+            }
         }
     }
 

@@ -56,6 +56,18 @@ abstract class BaseLocalIndexingCoordinator<T : KnowledgeSourceConfig>(
         updateProgress { copy(status = IndexStatus.QUEUED) }
     }
 
+    /**
+     * Call from the `finally` of an indexing run. Cancellation propagates past the catch blocks
+     * without setting a terminal status, which would otherwise leave this source stuck in
+     * INDEXING (RagIndexer skips sources that still report INDEXING).
+     */
+    protected fun markCancelledIfStillIndexing() {
+        if (progress.value.status == IndexStatus.INDEXING) {
+            log.info("Indexing cancelled for project $containerName")
+            updateProgress { copy(status = IndexStatus.FAILED, error = "Indexing cancelled") }
+        }
+    }
+
     protected val processedFilesCounter = AtomicInteger(0)
     protected val totalFilesCounter = AtomicInteger(0)
 

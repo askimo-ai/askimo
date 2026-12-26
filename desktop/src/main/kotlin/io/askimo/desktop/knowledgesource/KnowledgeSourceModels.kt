@@ -4,11 +4,6 @@
  */
 package io.askimo.desktop.knowledgesource
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.ui.graphics.vector.ImageVector
 import io.askimo.core.chat.domain.KnowledgeSourceConfig
 import io.askimo.core.chat.domain.LocalFilesKnowledgeSourceConfig
 import io.askimo.core.chat.domain.LocalFoldersKnowledgeSourceConfig
@@ -16,70 +11,6 @@ import io.askimo.core.chat.domain.UrlKnowledgeSourceConfig
 import java.io.File
 import java.net.URI
 import java.util.UUID
-
-/**
- * UI representation of a knowledge source item.
- *
- * Shared between the Project and Resource Collection features so that neither
- * package depends on the other for knowledge-source handling.
- */
-sealed class KnowledgeSourceItem {
-    abstract val id: String
-    abstract val displayName: String
-    abstract val isValid: Boolean
-
-    /**
-     * Get the type information for this knowledge source
-     */
-    abstract val typeInfo: TypeInfo
-
-    data class Folder(
-        override val id: String,
-        val path: String,
-        override val isValid: Boolean,
-        val watchForChanges: Boolean = true,
-    ) : KnowledgeSourceItem() {
-        override val displayName = path
-        override val typeInfo = TypeInfo.FOLDER
-    }
-
-    data class File(
-        override val id: String,
-        val path: String,
-        override val isValid: Boolean,
-    ) : KnowledgeSourceItem() {
-        override val displayName = path
-        override val typeInfo = TypeInfo.FILE
-    }
-
-    data class Url(
-        override val id: String,
-        val url: String,
-        override val isValid: Boolean,
-    ) : KnowledgeSourceItem() {
-        override val displayName = url
-        override val typeInfo = TypeInfo.URL
-    }
-
-    /**
-     * Type information for knowledge sources (icon and label key)
-     */
-    enum class TypeInfo(
-        val icon: ImageVector,
-        val typeLabelKey: String,
-    ) {
-        FOLDER(Icons.Default.Folder, "knowledge.source.type.folder"),
-        FILE(Icons.AutoMirrored.Filled.InsertDriveFile, "knowledge.source.type.file"),
-        URL(Icons.Default.Language, "knowledge.source.type.url"),
-    }
-
-    companion object {
-        /**
-         * All available knowledge source types for UI selection
-         */
-        val availableTypes: List<TypeInfo> = TypeInfo.entries
-    }
-}
 
 /**
  * Parse KnowledgeSourceConfig into UI items
@@ -91,7 +22,7 @@ fun parseKnowledgeSourceConfigs(configs: List<KnowledgeSourceConfig>): List<Know
                 id = UUID.randomUUID().toString(),
                 path = config.resourceIdentifier,
                 isValid = validateFolder(config.resourceIdentifier),
-                watchForChanges = config.watchForChanges,
+                shouldWatchForChanges = config.shouldWatchForChanges,
             )
         }
 
@@ -119,7 +50,7 @@ fun parseKnowledgeSourceConfigs(configs: List<KnowledgeSourceConfig>): List<Know
 fun buildKnowledgeSourceConfigs(sources: List<KnowledgeSourceItem>): List<KnowledgeSourceConfig> = sources.map { source ->
     when (source) {
         is KnowledgeSourceItem.Folder -> {
-            LocalFoldersKnowledgeSourceConfig(resourceIdentifier = source.path, watchForChanges = source.watchForChanges)
+            LocalFoldersKnowledgeSourceConfig(resourceIdentifier = source.path, shouldWatchForChanges = source.shouldWatchForChanges)
         }
 
         is KnowledgeSourceItem.File -> {

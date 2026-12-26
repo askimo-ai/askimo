@@ -118,7 +118,7 @@ class ToolRegistry private constructor(
                     val paramName = kParam.name
                         ?: error("Parameter name is null for parameter at index $i in ${m.name}")
                     val raw = args[paramName]
-                    log.debug("Resolving parameter '$paramName' with value: $raw")
+                    log.debug("Resolving parameter '$paramName' with value: ${raw ?: "<none>"}")
                     callArgs[i] = coerce(raw, m.parameters[i].type)
                 }
                 m.invoke(target, *callArgs)
@@ -137,8 +137,8 @@ class ToolRegistry private constructor(
         ): ToolRegistry {
             val map = mutableMapOf<String, Pair<Any, Method>>()
             providers.forEach { p ->
-                p.javaClass.declaredMethods.forEach { m ->
-                    val ann = m.getAnnotation(Tool::class.java) ?: return@forEach
+                for (m in p.javaClass.declaredMethods) {
+                    val ann = m.getAnnotation(Tool::class.java) ?: continue
                     // Use explicit name if provided; otherwise fall back to method name
                     val toolName = ann.name.ifBlank { m.name }
                     if (allow == null || toolName in allow) map[toolName] = p to m

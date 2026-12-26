@@ -112,28 +112,28 @@ fun planDetailView(
     val plan = viewModel.selectedPlan ?: return
     val scrollState = rememberScrollState()
 
-    var historyPanelExpanded by remember {
+    var isHistoryPanelExpanded by remember {
         mutableStateOf(ApplicationPreferences.getPlanHistorySidePanelExpanded())
     }
-    LaunchedEffect(historyPanelExpanded) {
-        ApplicationPreferences.setPlanHistorySidePanelExpanded(historyPanelExpanded)
+    LaunchedEffect(isHistoryPanelExpanded) {
+        ApplicationPreferences.setPlanHistorySidePanelExpanded(isHistoryPanelExpanded)
     }
 
     // Track whether the user has manually scrolled up; if so, stop auto-scrolling.
-    var userScrolledUp by remember { mutableStateOf(false) }
+    var hasUserScrolledUp by remember { mutableStateOf(false) }
 
     // When the user manually scrolls, detect direction.
     LaunchedEffect(scrollState.value) {
         if (scrollState.isScrollInProgress) {
             val distanceFromBottom = scrollState.maxValue - scrollState.value
-            userScrolledUp = distanceFromBottom > 100
+            hasUserScrolledUp = distanceFromBottom > 100
         }
     }
 
     // Whenever content grows (maxValue increases) and the user hasn't scrolled up,
     // pin to the bottom. This fires on every new step output or result update.
     LaunchedEffect(scrollState.maxValue) {
-        if (!userScrolledUp) {
+        if (!hasUserScrolledUp) {
             scrollState.animateScrollTo(scrollState.maxValue)
         }
     }
@@ -141,7 +141,7 @@ fun planDetailView(
     // When a new run starts (isRunning flips to true), reset scroll position to bottom.
     LaunchedEffect(viewModel.isRunning) {
         if (viewModel.isRunning) {
-            userScrolledUp = false
+            hasUserScrolledUp = false
             scrollState.animateScrollTo(scrollState.maxValue)
         }
     }
@@ -215,7 +215,7 @@ fun planDetailView(
                             }
                         }
 
-                        if (onEditPlan != null && !plan.builtIn && plan.scope != PlanScope.TEAM) {
+                        if (onEditPlan != null && !plan.isBuiltIn && plan.scope != PlanScope.TEAM) {
                             themedTooltip(text = stringResource("plans.editor.menu.edit")) {
                                 IconButton(
                                     onClick = onEditPlan,
@@ -230,7 +230,7 @@ fun planDetailView(
                             }
                         }
 
-                        if (onDuplicatePlan != null && (plan.builtIn || plan.scope == PlanScope.TEAM)) {
+                        if (onDuplicatePlan != null && (plan.isBuiltIn || plan.scope == PlanScope.TEAM)) {
                             themedTooltip(text = stringResource("plans.duplicate")) {
                                 IconButton(
                                     onClick = onDuplicatePlan,
@@ -264,7 +264,7 @@ fun planDetailView(
                             .fillMaxWidth()
                             .padding(start = Spacing.extraLarge, end = Spacing.scrollbarGutter, top = Spacing.large, bottom = Spacing.extraLarge),
                     ) {
-                        var stepsExpanded by remember { mutableStateOf(false) }
+                        var areStepsExpanded by remember { mutableStateOf(false) }
                         val stepsTooltip = remember(plan.steps) {
                             plan.steps.entries.mapIndexed { i, (stepId, _) ->
                                 "${i + 1}. $stepId"
@@ -278,16 +278,16 @@ fun planDetailView(
                         ) {
                             Column {
                                 themedTooltip(
-                                    text = if (stepsExpanded) "" else stepsTooltip,
+                                    text = if (areStepsExpanded) "" else stepsTooltip,
                                 ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .pointerHoverIcon(PointerIcon.Hand)
                                             .toggleable(
-                                                value = stepsExpanded,
+                                                value = areStepsExpanded,
                                                 role = Role.Button,
-                                                onValueChange = { stepsExpanded = it },
+                                                onValueChange = { areStepsExpanded = it },
                                             )
                                             .padding(horizontal = Spacing.large, vertical = Spacing.medium),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -299,14 +299,14 @@ fun planDetailView(
                                             style = AppTextStyles.fieldLabel,
                                         )
                                         Icon(
-                                            imageVector = if (stepsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            imageVector = if (areStepsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp),
                                         )
                                     }
                                 }
-                                if (stepsExpanded) {
+                                if (areStepsExpanded) {
                                     HorizontalDivider(color = AppColors.codeBlockBorderColor())
                                     Column(
                                         modifier = Modifier.padding(Spacing.large),
@@ -333,9 +333,10 @@ fun planDetailView(
                                                         text = stepId,
                                                         style = AppTextStyles.fieldLabel,
                                                     )
-                                                    if (!step.system.isNullOrBlank()) {
+                                                    val stepSystem = step.system
+                                                    if (!stepSystem.isNullOrBlank()) {
                                                         Text(
-                                                            text = step.system!!,
+                                                            text = stepSystem,
                                                             style = AppTextStyles.code.copy(color = AppTextStyles.secondaryContent),
                                                             modifier = Modifier.padding(top = Spacing.micro),
                                                         )
@@ -578,8 +579,8 @@ fun planDetailView(
                 }
             },
             pinnedExecutionId = viewModel.pinnedResult?.executionId,
-            isExpanded = historyPanelExpanded,
-            onExpandedChange = { historyPanelExpanded = it },
+            isExpanded = isHistoryPanelExpanded,
+            onExpandedChange = { isHistoryPanelExpanded = it },
             modifier = Modifier.fillMaxHeight(),
         )
     }
@@ -628,7 +629,7 @@ private fun agenticStepCard(
         is PlanStepEvent.Started -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
         is PlanStepEvent.Failed -> MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
         is PlanStepEvent.Completed -> Color(0xFF4CAF50).copy(alpha = 0.3f)
-        else -> AppColors.codeBlockBorderColor()
+        is PlanStepEvent.WaitingForInput -> AppColors.codeBlockBorderColor()
     }
 
     Surface(
@@ -660,10 +661,10 @@ private fun agenticStepRow(
 ) {
     val clipboardManager = LocalClipboardManager.current
     val coroutineScope = rememberCoroutineScope()
-    var showCopyFeedback by remember { mutableStateOf(false) }
+    var isCopyFeedbackVisible by remember { mutableStateOf(false) }
     var isHovered by remember { mutableStateOf(false) }
 
-    var outputExpanded by remember { mutableStateOf(true) }
+    var isOutputExpanded by remember { mutableStateOf(true) }
 
     var dotCount by remember { mutableIntStateOf(1) }
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
@@ -679,7 +680,7 @@ private fun agenticStepRow(
     }
 
     val copyableOutput: String? = if (event is PlanStepEvent.Completed) {
-        event.output?.toString()?.trim()?.takeIf { it.isNotBlank() }
+        event.output?.run { toString().trim().takeIf { it.isNotBlank() } }
     } else {
         null
     }
@@ -788,18 +789,18 @@ private fun agenticStepRow(
                                 }
                             }
 
-                            else -> Unit
+                            is PlanStepEvent.Started, is PlanStepEvent.WaitingForInput -> Unit
                         }
                     }
 
                     if (!suppressOutput && event is PlanStepEvent.Completed && !copyableOutput.isNullOrBlank()) {
                         IconButton(
-                            onClick = { outputExpanded = !outputExpanded },
+                            onClick = { isOutputExpanded = !isOutputExpanded },
                             modifier = Modifier.size(20.dp).pointerHoverIcon(PointerIcon.Hand),
                         ) {
                             Icon(
-                                imageVector = if (outputExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = if (outputExpanded) "Collapse" else "Expand",
+                                imageVector = if (isOutputExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (isOutputExpanded) "Collapse" else "Expand",
                                 tint = AppColors.secondaryIconColor(),
                                 modifier = Modifier.size(14.dp),
                             )
@@ -809,7 +810,7 @@ private fun agenticStepRow(
 
                 when (event) {
                     is PlanStepEvent.Completed -> {
-                        if (!suppressOutput && !copyableOutput.isNullOrBlank() && outputExpanded) {
+                        if (!suppressOutput && !copyableOutput.isNullOrBlank() && isOutputExpanded) {
                             markdownText(
                                 markdown = copyableOutput,
                                 modifier = Modifier.padding(top = Spacing.micro).fillMaxWidth(),
@@ -854,7 +855,7 @@ private fun agenticStepRow(
             }
         }
 
-        if (!suppressOutput && copyableOutput != null && outputExpanded) {
+        if (!suppressOutput && copyableOutput != null && isOutputExpanded) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(start = Spacing.extraLarge, top = Spacing.extraSmall),
                 verticalAlignment = Alignment.CenterVertically,
@@ -864,10 +865,10 @@ private fun agenticStepRow(
                     IconButton(
                         onClick = {
                             clipboardManager.setText(AnnotatedString(copyableOutput))
-                            showCopyFeedback = true
+                            isCopyFeedbackVisible = true
                             coroutineScope.launch {
                                 delay(2000.milliseconds)
-                                showCopyFeedback = false
+                                isCopyFeedbackVisible = false
                             }
                         },
                         modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
@@ -880,7 +881,7 @@ private fun agenticStepRow(
                         )
                     }
                 }
-                if (showCopyFeedback) {
+                if (isCopyFeedbackVisible) {
                     Spacer(modifier = Modifier.width(Spacing.extraSmall))
                     Text(
                         text = stringResource("mermaid.feedback.copied"),
@@ -942,7 +943,7 @@ private fun planTotalSummaryLabel(viewModel: PlansViewModel): String? {
         if (durationMs != null && durationMs > 0) {
             val durationLabel = when {
                 durationMs < 1_000 -> "${durationMs}ms"
-                else -> "${"%.1f".format(durationMs / 1000.0)}s"
+                else -> "${"%.1f".format(LocalizationManager.getCurrentLocale(), durationMs / 1000.0)}s"
             }
             append(" · $durationLabel")
         }
@@ -1093,8 +1094,8 @@ private fun resultPanel(
         tonalElevation = 2.dp,
     ) {
         Column(modifier = Modifier.padding(Spacing.large)) {
-            var exportMenuExpanded by remember { mutableStateOf(false) }
-            var showCopyFeedback by remember { mutableStateOf(false) }
+            var isExportMenuExpanded by remember { mutableStateOf(false) }
+            var isCopyFeedbackVisible by remember { mutableStateOf(false) }
             val clipboardManager = LocalClipboardManager.current
 
             Row(
@@ -1155,19 +1156,19 @@ private fun resultPanel(
                         IconButton(
                             onClick = {
                                 clipboardManager.setText(AnnotatedString(output))
-                                showCopyFeedback = true
+                                isCopyFeedbackVisible = true
                                 coroutineScope.launch {
                                     delay(2000.milliseconds)
-                                    showCopyFeedback = false
+                                    isCopyFeedbackVisible = false
                                 }
                             },
                             modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
                         ) {
                             Icon(
-                                imageVector = if (showCopyFeedback) Icons.Default.CheckCircle else Icons.Default.ContentCopy,
+                                imageVector = if (isCopyFeedbackVisible) Icons.Default.CheckCircle else Icons.Default.ContentCopy,
                                 contentDescription = stringResource("message.copy.description"),
                                 modifier = Modifier.size(14.dp),
-                                tint = if (showCopyFeedback) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (isCopyFeedbackVisible) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -1175,7 +1176,7 @@ private fun resultPanel(
                     if (showExport) {
                         Box {
                             TextButton(
-                                onClick = { exportMenuExpanded = true },
+                                onClick = { isExportMenuExpanded = true },
                                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                                 colors = ButtonDefaults.textButtonColors(
                                     contentColor = MaterialTheme.colorScheme.onSurface,
@@ -1186,8 +1187,8 @@ private fun resultPanel(
                                 Text(text = stringResource("plans.export"), style = AppTextStyles.fieldLabel)
                             }
                             AppComponents.dropdownMenu(
-                                expanded = exportMenuExpanded,
-                                onDismissRequest = { exportMenuExpanded = false },
+                                expanded = isExportMenuExpanded,
+                                onDismissRequest = { isExportMenuExpanded = false },
                             ) {
                                 ExportMode.entries.forEachIndexed { index, mode ->
                                     if (index > 0) HorizontalDivider()
@@ -1195,7 +1196,7 @@ private fun resultPanel(
                                         DropdownMenuItem(
                                             text = { Text(stringResource(planExportLabelKeys.getValue(mode).getValue(format))) },
                                             onClick = {
-                                                exportMenuExpanded = false
+                                                isExportMenuExpanded = false
                                                 coroutineScope.launch { triggerExport(viewModel, planName, mode, format) }
                                             },
                                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1282,7 +1283,7 @@ private fun planInputField(
                 ) {
                     Column {
                         Text(
-                            text = input.label + if (input.required) " *" else "",
+                            text = input.label + if (input.isRequired) " *" else "",
                             style = AppTextStyles.body,
                         )
                         if (input.hint.isNotBlank()) {
@@ -1303,7 +1304,7 @@ private fun planInputField(
                 OutlinedTextField(
                     value = value,
                     onValueChange = onValueChange,
-                    label = { Text(input.label + if (input.required) " *" else "") },
+                    label = { Text(input.label + if (input.isRequired) " *" else "") },
                     placeholder = if (input.hint.isNotBlank()) {
                         { Text(input.hint) }
                     } else {
@@ -1322,7 +1323,7 @@ private fun planInputField(
                 OutlinedTextField(
                     value = value,
                     onValueChange = onValueChange,
-                    label = { Text(input.label + if (input.required) " *" else "") },
+                    label = { Text(input.label + if (input.isRequired) " *" else "") },
                     placeholder = if (input.hint.isNotBlank()) {
                         { Text(input.hint) }
                     } else {
@@ -1341,7 +1342,7 @@ private fun planInputField(
                 OutlinedTextField(
                     value = value,
                     onValueChange = onValueChange,
-                    label = { Text(input.label + if (input.required) " *" else "") },
+                    label = { Text(input.label + if (input.isRequired) " *" else "") },
                     placeholder = if (input.hint.isNotBlank()) {
                         { Text(input.hint) }
                     } else {

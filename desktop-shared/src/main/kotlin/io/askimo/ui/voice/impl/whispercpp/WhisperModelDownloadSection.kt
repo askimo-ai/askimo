@@ -73,7 +73,7 @@ fun whisperModelDownloadSection(
     var selectedTier by remember {
         mutableStateOf(downloadState?.takeIf { it.isActive }?.tier ?: currentTier ?: WhisperModelCatalog.BALANCED)
     }
-    val downloading = downloadState?.tier == selectedTier && downloadState?.isActive == true
+    val isDownloading = downloadState?.tier == selectedTier && downloadState?.isActive == true
     val downloadError = downloadState?.takeIf { it.tier == selectedTier }?.error
     val downloadedBytes = downloadState?.takeIf { it.tier == selectedTier }?.downloadedBytes ?: 0L
     val totalBytes = downloadState?.takeIf { it.tier == selectedTier }?.totalBytes ?: -1L
@@ -116,7 +116,7 @@ fun whisperModelDownloadSection(
                     modifier = Modifier
                         .weight(1f)
                         .clickableCard {
-                            if (!downloading) {
+                            if (!isDownloading) {
                                 selectedTier = tier
                                 WhisperModelDownloadManager.clearError()
                             }
@@ -141,8 +141,8 @@ fun whisperModelDownloadSection(
         }
 
         when {
-            downloading -> {
-                val progress = if (totalBytes > 0) (downloadedBytes.toFloat() / totalBytes.toFloat()) else 0f
+            isDownloading -> {
+                val progress = if (totalBytes > 0) downloadedBytes.toFloat() / totalBytes.toFloat() else 0f
                 LinearProgressIndicator(
                     progress = { progress },
                     modifier = Modifier.fillMaxWidth(),

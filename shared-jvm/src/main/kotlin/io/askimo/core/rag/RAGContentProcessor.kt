@@ -23,12 +23,13 @@ import java.io.File
  * - [RAGIntent.SEARCH] → ripgrep over [knowledgeSourcePaths] for pattern/structural queries
  * - [RAGIntent.SKIP]   → empty list, no retrieval
  *
- * @property delegate              The wrapped semantic retriever (HybridContentRetriever).
- * @property knowledgeSourcePaths  Root paths of the project's knowledge sources, used for grep search.
+ * @param delegate              The wrapped semantic retriever (HybridContentRetriever).
+ * @param classifierChatClient  Chat client used by the [RAGIntentClassifier] to classify each query.
+ * @param knowledgeSourcePaths  Root paths of the project's knowledge sources, used for grep search.
  */
 class RAGContentProcessor(
     private val delegate: ContentRetriever,
-    private val classifierChatClient: ChatClient,
+    classifierChatClient: ChatClient,
     private val knowledgeSourcePaths: List<String> = emptyList(),
 ) : ContentRetriever {
 
@@ -43,7 +44,7 @@ class RAGContentProcessor(
     override fun retrieve(query: Query): List<Content> {
         val userMessage = query.text()
         val metadata = query.metadata()
-        val rawChatMemory = metadata?.chatMemory() ?: emptyList()
+        val rawChatMemory = metadata?.chatMemory().orEmpty()
         val conversationHistory = rawChatMemory.filterNot { it is SystemMessage }
 
         log.debug(
@@ -84,7 +85,7 @@ class RAGContentProcessor(
      * or [delegate] isn't a [HybridContentRetriever] (e.g. a stub in tests).
      */
     private fun retrieveForRag(query: Query, classification: RagClassification): List<Content> {
-        if (!AppConfig.rag.queryExpansionEnabled) return delegate.retrieve(query)
+        if (!AppConfig.rag.isQueryExpansionEnabled) return delegate.retrieve(query)
 
         val variants = listOfNotNull(classification.paraphrase, classification.docStyle)
             .take(AppConfig.rag.queryExpansionVariants)
@@ -150,7 +151,7 @@ class RAGContentProcessor(
             process.waitFor()
             output.takeIf { it.isNotBlank() }
         } catch (e: Exception) {
-            log.debug("SEARCH: external tool '$tool' failed: ${e.message}")
+            log.debug("SEARCH: external tool '$tool' failed: ${e.message ?: e.javaClass.simpleName}")
             null
         }
     }
@@ -172,33 +173,31 @@ class RAGContentProcessor(
         val matchLines = mutableListOf<String>()
         var totalChars = 0
 
-        outer@ for (rootPath in paths) {
+        fun isLimitReached(): Boolean = matchLines.size >= 200 || totalChars >= GREP_OUTPUT_LIMIT
+
+        for (rootPath in paths) {
             val root = File(rootPath)
             if (!root.exists()) continue
             val files = if (root.isDirectory) root.walkTopDown().filter { it.isFile } else sequenceOf(root)
 
-            for (file in files) {
-                // Skip binaries and large files (> 1 MB)
-                if (file.length() > 1_048_576L) continue
-                if (isBinaryFile(file)) continue
-
+            // Skip binaries and large files (> 1 MB)
+            for (file in files.filter { it.length() <= 1_048_576L && !isBinaryFile(it) }) {
                 try {
                     file.bufferedReader().useLines { lines ->
-                        lines.forEachIndexed { lineIdx, line ->
+                        for ((lineIdx, line) in lines.withIndex()) {
                             if (line.lowercase().contains(termLower)) {
                                 val entry = "${file.absolutePath}:${lineIdx + 1}: $line"
                                 matchLines.add(entry)
                                 totalChars += entry.length + 1
-                                if (matchLines.size >= 200 || totalChars >= GREP_OUTPUT_LIMIT) {
-                                    return@useLines
-                                }
+                                if (isLimitReached()) break
                             }
                         }
                     }
                 } catch (_: Exception) { /* skip unreadable files */ }
 
-                if (matchLines.size >= 200 || totalChars >= GREP_OUTPUT_LIMIT) break@outer
+                if (isLimitReached()) break
             }
+            if (isLimitReached()) break
         }
 
         return matchLines.joinToString("\n")
@@ -220,11 +219,11 @@ class RAGContentProcessor(
      */
     private fun extractSearchTerm(message: String): String {
         // 1. Quoted string: "groupId" or 'groupId'
-        val quoted = Regex("""["']([^"']{2,60})["']""").find(message)?.groupValues?.get(1)
+        val quoted = Regex("""["']([^"']{2,60})["']""").find(message)?.run { groupValues[1] }
         if (!quoted.isNullOrBlank()) return quoted
 
         // 2. @Annotation or annotation-like token
-        val annotation = Regex("""@(\w{2,40})""").find(message)?.groupValues?.get(1)
+        val annotation = Regex("""@(\w{2,40})""").find(message)?.run { groupValues[1] }
         if (!annotation.isNullOrBlank()) return annotation
 
         // 3. CamelCase / PascalCase identifier (e.g. KafkaConsumer, groupId)
@@ -235,7 +234,6 @@ class RAGContentProcessor(
         // 4. Longest plain word ≥ 4 chars
         return message.split(Regex("\\W+"))
             .filter { it.length >= 4 }
-            .maxByOrNull { it.length }
-            ?: ""
+            .maxByOrNull { it.length }.orEmpty()
     }
 }

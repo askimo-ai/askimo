@@ -140,12 +140,10 @@ private data class AgentBreadcrumbPopup(
 @Composable
 internal fun agentWorkspaceBreadcrumb(
     workspaceRoot: File,
-    activePath: String?,
+    activePath: String,
     onOpenFile: (File) -> Unit,
     onRevealFile: () -> Unit,
 ) {
-    if (activePath == null) return
-
     val segments = remember(workspaceRoot, activePath) {
         agentWorkspaceBreadcrumbSegments(workspaceRoot, activePath)
     }

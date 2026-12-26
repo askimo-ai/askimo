@@ -313,7 +313,7 @@ fun navigationSidebar(
     // Rendered here (not inside expandedNavigationSidebar) so it's available regardless of
     // sidebar expand/collapse state, including when opened from SessionsView's table via
     // sessionsViewModel.openManageLabelsDialog with the sidebar collapsed.
-    if (sessionsViewModel.showManageLabelsDialog) {
+    if (sessionsViewModel.isManageLabelsDialogVisible) {
         manageLabelsDialog(
             labels = sessionsViewModel.allLabels,
             usageCounts = sessionsViewModel.labelUsageCounts,
@@ -359,7 +359,7 @@ private fun expandedNavigationSidebar(
     userProfileContent: @Composable () -> Unit,
 ) {
     val fontScale = LocalFontScale.current
-    var showSessionsSearchField by remember { mutableStateOf(false) }
+    var isSessionsSearchFieldVisible by remember { mutableStateOf(false) }
 
     val inProgressSessionIds = remember { mutableStateSetOf<String>() }
     LaunchedEffect(Unit) {
@@ -521,8 +521,8 @@ private fun expandedNavigationSidebar(
                                                     .size((22 * fontScale).dp)
                                                     .clip(CircleShape)
                                                     .clickable {
-                                                        showSessionsSearchField = !showSessionsSearchField
-                                                        if (!showSessionsSearchField) {
+                                                        isSessionsSearchFieldVisible = !isSessionsSearchFieldVisible
+                                                        if (!isSessionsSearchFieldVisible) {
                                                             sessionsViewModel.sidebarSearchQuery = ""
                                                         }
                                                     }
@@ -542,7 +542,7 @@ private fun expandedNavigationSidebar(
                                             onSelectSort = sessionsViewModel::selectSortOption,
                                             groupOption = sessionsViewModel.groupOption,
                                             onSelectGroup = sessionsViewModel::selectGroupOption,
-                                            selectionMode = sessionsViewModel.selectionMode,
+                                            selectionMode = sessionsViewModel.isSelectionMode,
                                             onToggleSelectionMode = sessionsViewModel::toggleSelectionMode,
                                             allLabels = sessionsViewModel.allLabels,
                                             selectedLabelFilterIds = sessionsViewModel.selectedLabelFilterIds,
@@ -558,18 +558,18 @@ private fun expandedNavigationSidebar(
                         )
 
                         if (isSessionsExpanded) {
-                            if (showSessionsSearchField) {
+                            if (isSessionsSearchFieldVisible) {
                                 sessionsSearchField(
                                     query = sessionsViewModel.sidebarSearchQuery,
                                     onQueryChange = { sessionsViewModel.sidebarSearchQuery = it },
                                     onClear = {
                                         sessionsViewModel.sidebarSearchQuery = ""
-                                        showSessionsSearchField = false
+                                        isSessionsSearchFieldVisible = false
                                     },
                                 )
                             }
 
-                            if (sessionsViewModel.selectionMode) {
+                            if (sessionsViewModel.isSelectionMode) {
                                 sessionsBulkActionBar(
                                     sessionsViewModel = sessionsViewModel,
                                     availableProjects = projectsState.projects,
@@ -831,6 +831,9 @@ private fun sidebarItem(
  *   header's collapse button. When `false`, it shrinks to a thin strip on the left (mirrors the
  *   collapsed rail) — used on the collapsed header's hover-to-expand icon — so the two toggle
  *   buttons read as mirror images of each other rather than two unrelated icons.
+ * @param tint Color of the frame, divider and shaded sidebar portion.
+ * @param modifier Modifier applied to the icon canvas.
+ * @param contentDescription Accessibility description of the icon.
  */
 @Composable
 private fun sidebarPanelToggleIcon(
@@ -841,7 +844,7 @@ private fun sidebarPanelToggleIcon(
 ) {
     Canvas(
         modifier = modifier.semantics {
-            this.contentDescription = contentDescription ?: ""
+            this.contentDescription = contentDescription.orEmpty()
             role = Role.Image
         },
     ) {
@@ -855,7 +858,8 @@ private fun sidebarPanelToggleIcon(
         // isExpanded swaps which side (left) gets the big vs. small share.
         val bigShare = 0.62f
         val smallShare = 0.38f
-        val dividerX = frameTopLeft.x + frameSize.width * (if (isExpanded) bigShare else smallShare)
+        val leftShare = if (isExpanded) bigShare else smallShare
+        val dividerX = frameTopLeft.x + frameSize.width * leftShare
 
         val framePath = Path().apply {
             addRoundRect(
@@ -1054,7 +1058,7 @@ private fun pinnedProjectItem(
     onEdit: () -> Unit = {},
     onDelete: () -> Unit = {},
 ) {
-    var showMenu by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val fontScale = LocalFontScale.current
@@ -1070,8 +1074,8 @@ private fun pinnedProjectItem(
                 label = {
                     navigationItemLabelWithMenu(
                         text = project.name,
-                        onMenuClick = { showMenu = true },
-                        isHovered = isHovered || showMenu,
+                        onMenuClick = { isMenuVisible = true },
+                        isHovered = isHovered || isMenuVisible,
                         isSelected = isSelected,
                     )
                 },
@@ -1084,12 +1088,12 @@ private fun pinnedProjectItem(
         }
 
         Box(modifier = Modifier.align(Alignment.CenterEnd).padding(end = Spacing.small)) {
-            dropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            dropdownMenu(expanded = isMenuVisible, onDismissRequest = { isMenuVisible = false }) {
                 DropdownMenuItem(
                     text = { Text(stringResource("action.unpin")) },
                     leadingIcon = { Icon(Icons.Default.Star, contentDescription = null, tint = AppTextStyles.secondaryContent) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onUnpin()
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1098,7 +1102,7 @@ private fun pinnedProjectItem(
                     text = { Text(stringResource("action.open")) },
                     leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onSelectProject(project.id)
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1107,7 +1111,7 @@ private fun pinnedProjectItem(
                     text = { Text(stringResource("action.edit")) },
                     leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onEdit()
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1117,7 +1121,7 @@ private fun pinnedProjectItem(
                     text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
                     leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onDelete()
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1143,19 +1147,19 @@ private fun pinnedSessionItem(
     onToggleLabel: (labelId: String) -> Unit = {},
     onManageLabels: () -> Unit = {},
 ) {
-    var showMenu by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
+    var isDeleteDialogVisible by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
-    if (showDeleteDialog) {
+    if (isDeleteDialogVisible) {
         deleteSessionDialog(
             sessionTitle = session.title,
             onConfirm = {
-                showDeleteDialog = false
+                isDeleteDialogVisible = false
                 onDelete()
             },
-            onDismiss = { showDeleteDialog = false },
+            onDismiss = { isDeleteDialogVisible = false },
         )
     }
 
@@ -1168,23 +1172,23 @@ private fun pinnedSessionItem(
             session = session,
             isSelected = isSelected,
             isChatInProgress = isChatInProgress,
-            isHovered = isHovered || showMenu,
+            isHovered = isHovered || isMenuVisible,
             onResumeSession = onResumeSession,
-            onMenuClick = { showMenu = true },
+            onMenuClick = { isMenuVisible = true },
             bookmarkCount = bookmarkCount,
             labels = labels,
         )
 
         Box(modifier = Modifier.align(Alignment.CenterEnd).padding(end = Spacing.small)) {
             dropdownMenu(
-                expanded = showMenu,
-                onDismissRequest = { showMenu = false },
+                expanded = isMenuVisible,
+                onDismissRequest = { isMenuVisible = false },
             ) {
                 DropdownMenuItem(
                     text = { Text(stringResource("action.unpin")) },
                     leadingIcon = { Icon(Icons.Default.Star, contentDescription = null, tint = AppTextStyles.secondaryContent) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onUnpin()
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1193,7 +1197,7 @@ private fun pinnedSessionItem(
                     text = { Text(stringResource("action.rename")) },
                     leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onRename()
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1202,7 +1206,7 @@ private fun pinnedSessionItem(
                     text = { Text(stringResource("action.export")) },
                     leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onExport()
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1212,18 +1216,18 @@ private fun pinnedSessionItem(
                     assignedLabelIds = labels.map { it.id }.toSet(),
                     onToggleLabel = onToggleLabel,
                     onManageLabels = {
-                        showMenu = false
+                        isMenuVisible = false
                         onManageLabels()
                     },
-                    onDismiss = { showMenu = false },
+                    onDismiss = { isMenuVisible = false },
                 )
                 HorizontalDivider()
                 DropdownMenuItem(
                     text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
                     leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                     onClick = {
-                        showMenu = false
-                        showDeleteDialog = true
+                        isMenuVisible = false
+                        isDeleteDialogVisible = true
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                 )
@@ -1306,7 +1310,7 @@ private fun sessionsList(
                         onMoveSessionToNewProject = onMoveSessionToNewProject,
                         showMoveToProject = showMoveToProject,
                         bookmarkCount = sessionsViewModel.bookmarkCountsBySession[session.id] ?: 0,
-                        selectionMode = sessionsViewModel.selectionMode,
+                        selectionMode = sessionsViewModel.isSelectionMode,
                         isSessionSelected = session.id in sessionsViewModel.selectedSessionIds,
                         onToggleSessionSelected = sessionsViewModel::toggleSessionSelected,
                         labels = sessionsViewModel.labelsBySessionId[session.id].orEmpty(),
@@ -1393,10 +1397,10 @@ private fun sessionsOrganizeMenu(
     onToggleLabelFilter: (labelId: String) -> Unit = {},
     onClearLabelFilter: () -> Unit = {},
 ) {
-    var showMenu by remember { mutableStateOf(false) }
-    var showSortSubmenu by remember { mutableStateOf(false) }
-    var showGroupSubmenu by remember { mutableStateOf(false) }
-    var showLabelFilterSubmenu by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
+    var isSortSubmenuVisible by remember { mutableStateOf(false) }
+    var isGroupSubmenuVisible by remember { mutableStateOf(false) }
+    var isLabelFilterSubmenuVisible by remember { mutableStateOf(false) }
     var sortItemWidth by remember { mutableStateOf(0.dp) }
     var groupItemWidth by remember { mutableStateOf(0.dp) }
     var labelFilterItemWidth by remember { mutableStateOf(0.dp) }
@@ -1404,10 +1408,10 @@ private fun sessionsOrganizeMenu(
     val fontScale = LocalFontScale.current
 
     fun closeAll() {
-        showMenu = false
-        showSortSubmenu = false
-        showLabelFilterSubmenu = false
-        showGroupSubmenu = false
+        isMenuVisible = false
+        isSortSubmenuVisible = false
+        isLabelFilterSubmenuVisible = false
+        isGroupSubmenuVisible = false
     }
 
     @Composable
@@ -1431,7 +1435,7 @@ private fun sessionsOrganizeMenu(
                 modifier = Modifier
                     .size((22 * fontScale).dp)
                     .clip(CircleShape)
-                    .clickable { showMenu = true }
+                    .clickable { isMenuVisible = true }
                     .pointerHoverIcon(PointerIcon.Hand),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1457,7 +1461,7 @@ private fun sessionsOrganizeMenu(
             }
         }
 
-        dropdownMenu(expanded = showMenu, onDismissRequest = { closeAll() }) {
+        dropdownMenu(expanded = isMenuVisible, onDismissRequest = { closeAll() }) {
             Column {
                 AppComponents.menuItem(
                     text = { Text(stringResource("sidebar.sessions.select")) },
@@ -1481,8 +1485,8 @@ private fun sessionsOrganizeMenu(
                     AppComponents.menuItem(
                         text = { Text(stringResource("sidebar.sessions.sortBy")) },
                         onClick = {
-                            showSortSubmenu = !showSortSubmenu
-                            showGroupSubmenu = false
+                            isSortSubmenuVisible = !isSortSubmenuVisible
+                            isGroupSubmenuVisible = false
                         },
                         leadingIcon = {
                             Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null)
@@ -1499,9 +1503,9 @@ private fun sessionsOrganizeMenu(
                         },
                     )
 
-                    if (showSortSubmenu) {
+                    if (isSortSubmenuVisible) {
                         Box(modifier = Modifier.offset(x = sortItemWidth, y = -Spacing.small)) {
-                            dropdownMenu(expanded = showSortSubmenu, onDismissRequest = { showSortSubmenu = false }) {
+                            dropdownMenu(expanded = isSortSubmenuVisible, onDismissRequest = { isSortSubmenuVisible = false }) {
                                 SessionSortOption.entries.forEach { option ->
                                     AppComponents.menuItem(
                                         text = { Text(sortLabelFor(option)) },
@@ -1527,8 +1531,8 @@ private fun sessionsOrganizeMenu(
                     AppComponents.menuItem(
                         text = { Text(stringResource("sidebar.sessions.groupBy")) },
                         onClick = {
-                            showGroupSubmenu = !showGroupSubmenu
-                            showSortSubmenu = false
+                            isGroupSubmenuVisible = !isGroupSubmenuVisible
+                            isSortSubmenuVisible = false
                         },
                         leadingIcon = {
                             Icon(Icons.Default.Category, contentDescription = null)
@@ -1545,9 +1549,9 @@ private fun sessionsOrganizeMenu(
                         },
                     )
 
-                    if (showGroupSubmenu) {
+                    if (isGroupSubmenuVisible) {
                         Box(modifier = Modifier.offset(x = groupItemWidth, y = -Spacing.small)) {
-                            dropdownMenu(expanded = showGroupSubmenu, onDismissRequest = { showGroupSubmenu = false }) {
+                            dropdownMenu(expanded = isGroupSubmenuVisible, onDismissRequest = { isGroupSubmenuVisible = false }) {
                                 SessionGroupOption.entries.forEach { option ->
                                     AppComponents.menuItem(
                                         text = { Text(groupLabelFor(option)) },
@@ -1573,9 +1577,9 @@ private fun sessionsOrganizeMenu(
                     AppComponents.menuItem(
                         text = { Text(stringResource("sidebar.sessions.filterByLabel")) },
                         onClick = {
-                            showLabelFilterSubmenu = !showLabelFilterSubmenu
-                            showSortSubmenu = false
-                            showGroupSubmenu = false
+                            isLabelFilterSubmenuVisible = !isLabelFilterSubmenuVisible
+                            isSortSubmenuVisible = false
+                            isGroupSubmenuVisible = false
                         },
                         leadingIcon = {
                             Icon(Icons.AutoMirrored.Filled.Label, contentDescription = null)
@@ -1599,11 +1603,11 @@ private fun sessionsOrganizeMenu(
                         },
                     )
 
-                    if (showLabelFilterSubmenu) {
+                    if (isLabelFilterSubmenuVisible) {
                         Box(modifier = Modifier.offset(x = labelFilterItemWidth, y = -Spacing.small)) {
                             dropdownMenu(
-                                expanded = showLabelFilterSubmenu,
-                                onDismissRequest = { showLabelFilterSubmenu = false },
+                                expanded = isLabelFilterSubmenuVisible,
+                                onDismissRequest = { isLabelFilterSubmenuVisible = false },
                             ) {
                                 Column {
                                     AppComponents.menuItem(
@@ -1691,19 +1695,19 @@ private fun sessionsBulkActionBar(
     onMoveSessionToNewProject: (sessionId: String) -> Unit,
     showMoveToProject: Boolean = true,
 ) {
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    var isDeleteDialogVisible by remember { mutableStateOf(false) }
     val fontScale = LocalFontScale.current
     val selectedCount = sessionsViewModel.selectedSessionIds.size
     val visibleIds = sessionsViewModel.sidebarVisibleSessions.filter { !it.isStarred }.map { it.id }
 
-    if (showDeleteDialog) {
+    if (isDeleteDialogVisible) {
         bulkDeleteSessionsDialog(
             count = selectedCount,
             onConfirm = {
-                showDeleteDialog = false
+                isDeleteDialogVisible = false
                 sessionsViewModel.bulkDeleteSelected()
             },
-            onDismiss = { showDeleteDialog = false },
+            onDismiss = { isDeleteDialogVisible = false },
         )
     }
 
@@ -1722,8 +1726,8 @@ private fun sessionsBulkActionBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
         ) {
-            val allVisibleSelected = visibleIds.isNotEmpty() && visibleIds.all { it in sessionsViewModel.selectedSessionIds }
-            val selectAllLabel = if (allVisibleSelected) {
+            val areAllVisibleSelected = visibleIds.isNotEmpty() && visibleIds.all { it in sessionsViewModel.selectedSessionIds }
+            val selectAllLabel = if (areAllVisibleSelected) {
                 stringResource("sidebar.sessions.deselectAll")
             } else {
                 stringResource("sidebar.sessions.selectAll")
@@ -1731,7 +1735,7 @@ private fun sessionsBulkActionBar(
             themedTooltip(text = selectAllLabel) {
                 IconButton(
                     onClick = {
-                        if (allVisibleSelected) {
+                        if (areAllVisibleSelected) {
                             sessionsViewModel.clearSelection()
                         } else {
                             sessionsViewModel.selectAllVisible(visibleIds)
@@ -1740,37 +1744,37 @@ private fun sessionsBulkActionBar(
                     modifier = Modifier.size((24 * fontScale).dp).pointerHoverIcon(PointerIcon.Hand),
                 ) {
                     Icon(
-                        if (allVisibleSelected) Icons.Default.Deselect else Icons.Default.DoneAll,
+                        if (areAllVisibleSelected) Icons.Default.Deselect else Icons.Default.DoneAll,
                         contentDescription = selectAllLabel,
                     )
                 }
             }
 
             Box {
-                var showMoveMenu by remember { mutableStateOf(false) }
+                var isMoveMenuVisible by remember { mutableStateOf(false) }
                 if (showMoveToProject) {
                     themedTooltip(text = stringResource("session.move.to.project")) {
                         IconButton(
-                            onClick = { showMoveMenu = true },
+                            onClick = { isMoveMenuVisible = true },
                             enabled = selectedCount > 0,
                             modifier = Modifier.size((24 * fontScale).dp).pointerHoverIcon(PointerIcon.Hand),
                         ) {
                             Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = stringResource("session.move.to.project"))
                         }
                     }
-                    dropdownMenu(expanded = showMoveMenu, onDismissRequest = { showMoveMenu = false }) {
+                    dropdownMenu(expanded = isMoveMenuVisible, onDismissRequest = { isMoveMenuVisible = false }) {
                         moveToProjectMenuItem(
                             projects = availableProjects,
                             onNewProject = {
-                                showMoveMenu = false
+                                isMoveMenuVisible = false
                                 val firstSelected = sessionsViewModel.selectedSessionIds.firstOrNull()
                                 if (firstSelected != null) onMoveSessionToNewProject(firstSelected)
                             },
                             onSelectProject = { project ->
-                                showMoveMenu = false
+                                isMoveMenuVisible = false
                                 sessionsViewModel.bulkMoveSelectedToProject(project.id)
                             },
-                            onDismiss = { showMoveMenu = false },
+                            onDismiss = { isMoveMenuVisible = false },
                         )
                     }
                 }
@@ -1778,7 +1782,7 @@ private fun sessionsBulkActionBar(
 
             themedTooltip(text = stringResource("action.delete")) {
                 IconButton(
-                    onClick = { showDeleteDialog = true },
+                    onClick = { isDeleteDialogVisible = true },
                     enabled = selectedCount > 0,
                     modifier = Modifier.size((24 * fontScale).dp).pointerHoverIcon(PointerIcon.Hand),
                 ) {
@@ -1826,20 +1830,20 @@ private fun sessionItemWithMenu(
     onToggleLabel: (labelId: String) -> Unit = {},
     onManageLabels: () -> Unit = {},
 ) {
-    var showMenu by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
+    var isDeleteDialogVisible by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val sessionRepository = remember { DatabaseManager.getInstance().getChatSessionRepository() }
 
-    if (showDeleteDialog) {
+    if (isDeleteDialogVisible) {
         deleteSessionDialog(
             sessionTitle = session.title,
             onConfirm = {
-                showDeleteDialog = false
+                isDeleteDialogVisible = false
                 onDeleteSession(session.id)
             },
-            onDismiss = { showDeleteDialog = false },
+            onDismiss = { isDeleteDialogVisible = false },
         )
     }
 
@@ -1852,9 +1856,9 @@ private fun sessionItemWithMenu(
             session = session,
             isSelected = isSelected,
             isChatInProgress = isChatInProgress,
-            isHovered = isHovered || showMenu,
+            isHovered = isHovered || isMenuVisible,
             onResumeSession = onResumeSession,
-            onMenuClick = { showMenu = true },
+            onMenuClick = { isMenuVisible = true },
             bookmarkCount = bookmarkCount,
             selectionMode = selectionMode,
             isSessionSelected = isSessionSelected,
@@ -1865,8 +1869,8 @@ private fun sessionItemWithMenu(
         if (!selectionMode) {
             Box(modifier = Modifier.align(Alignment.CenterEnd).padding(end = Spacing.small)) {
                 dropdownMenu(
-                    expanded = showMenu,
-                    onDismissRequest = { showMenu = false },
+                    expanded = isMenuVisible,
+                    onDismissRequest = { isMenuVisible = false },
                 ) {
                     sidebarMenu(
                         isStarred = session.isStarred,
@@ -1875,11 +1879,11 @@ private fun sessionItemWithMenu(
                         onRename = { onRenameSession(session.id, session.title) },
                         onStar = { onStarSession(session.id, !session.isStarred) },
                         onDelete = {
-                            showMenu = false
-                            showDeleteDialog = true
+                            isMenuVisible = false
+                            isDeleteDialogVisible = true
                         },
                         onMoveToNewProject = {
-                            showMenu = false
+                            isMenuVisible = false
                             onMoveSessionToNewProject(session.id)
                         },
                         onMoveToExistingProject = { selectedProject ->
@@ -1888,12 +1892,12 @@ private fun sessionItemWithMenu(
                             EventBus.post(SessionsRefreshEvent(reason = "Session ${session.id} moved to project ${selectedProject.id}"))
                         },
                         onShowSessionSummary = { onShowSessionSummary(session.id) },
-                        onDismiss = { showMenu = false },
+                        onDismiss = { isMenuVisible = false },
                         allLabels = allLabels,
                         assignedLabelIds = labels.map { it.id }.toSet(),
                         onToggleLabel = onToggleLabel,
                         onManageLabels = {
-                            showMenu = false
+                            isMenuVisible = false
                             onManageLabels()
                         },
                         showMoveToProject = showMoveToProject,
@@ -2057,10 +2061,12 @@ fun sidebarUserAvatar(
             contentScale = ContentScale.Crop,
         )
     } else {
-        val initials = profile?.name?.split(" ")
-            ?.mapNotNull { it.firstOrNull()?.uppercase() }
-            ?.take(2)
-            ?.joinToString("") ?: "?"
+        val initials = profile?.name?.run {
+            split(" ")
+                .mapNotNull { it.firstOrNull()?.uppercase() }
+                .take(2)
+                .joinToString("")
+        } ?: "?"
         Text(
             text = initials,
             style = textStyle,
@@ -2078,41 +2084,44 @@ fun sidebarUserAvatar(
  */
 @Composable
 fun rememberAvatarImage(profile: UserProfile?, serverBaseUrl: String? = null): ImageBitmap? {
-    val avatarPath = profile?.preferences?.get("serverAvatarUrl")
-        ?: profile?.preferences?.get("avatarPath")
+    val avatarPath = profile?.run { preferences["serverAvatarUrl"] }
+        ?: profile?.run { preferences["avatarPath"] }
 
     return remember(avatarPath, serverBaseUrl) {
-        if (avatarPath == null) return@remember null
-        try {
-            when {
-                (avatarPath.startsWith("/") && serverBaseUrl != null) ||
-                    avatarPath.startsWith("http://") || avatarPath.startsWith("https://") -> {
-                    val url = if (avatarPath.startsWith("/")) "$serverBaseUrl$avatarPath" else avatarPath
-                    val cleanUrl = url.substringBefore("?")
-                    val http = HttpClient.newBuilder()
-                        .connectTimeout(Duration.ofSeconds(10))
-                        .version(HttpClient.Version.HTTP_1_1)
-                        .build()
-                    val request = HttpRequest.newBuilder()
-                        .uri(URI.create(cleanUrl))
-                        .timeout(Duration.ofSeconds(15))
-                        .GET()
-                        .build()
-                    val response = http.send(request, BodyHandlers.ofByteArray())
-                    if (response.statusCode() in 200..299) {
-                        SkiaImage.makeFromEncoded(response.body()).toComposeImageBitmap()
-                    } else {
-                        null
+        if (avatarPath == null) {
+            null
+        } else {
+            try {
+                when {
+                    (avatarPath.startsWith("/") && serverBaseUrl != null) ||
+                        avatarPath.startsWith("http://") || avatarPath.startsWith("https://") -> {
+                        val url = if (avatarPath.startsWith("/")) "${serverBaseUrl.orEmpty()}$avatarPath" else avatarPath
+                        val cleanUrl = url.substringBefore("?")
+                        val http = HttpClient.newBuilder()
+                            .connectTimeout(Duration.ofSeconds(10))
+                            .version(HttpClient.Version.HTTP_1_1)
+                            .build()
+                        val request = HttpRequest.newBuilder()
+                            .uri(URI.create(cleanUrl))
+                            .timeout(Duration.ofSeconds(15))
+                            .GET()
+                            .build()
+                        val response = http.send(request, BodyHandlers.ofByteArray())
+                        if (response.statusCode() in 200..299) {
+                            SkiaImage.makeFromEncoded(response.body()).toComposeImageBitmap()
+                        } else {
+                            null
+                        }
+                    }
+
+                    else -> {
+                        val file = File(avatarPath)
+                        if (file.exists()) SkiaImage.makeFromEncoded(file.readBytes()).toComposeImageBitmap() else null
                     }
                 }
-
-                else -> {
-                    val file = File(avatarPath)
-                    if (file.exists()) SkiaImage.makeFromEncoded(file.readBytes()).toComposeImageBitmap() else null
-                }
+            } catch (_: Exception) {
+                null
             }
-        } catch (_: Exception) {
-            null
         }
     }
 }

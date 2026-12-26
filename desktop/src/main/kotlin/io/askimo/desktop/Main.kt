@@ -212,6 +212,7 @@ import io.askimo.ui.terminal.TerminalDirectoryRequest
 import io.askimo.ui.terminal.rememberTerminalPanelState
 import io.askimo.ui.terminal.terminalPanel
 import io.askimo.ui.util.Platform
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
@@ -316,7 +317,7 @@ fun main(args: Array<String>) {
         val koin = get()
         val profileId = koin.get<DatabaseManager>().getUserProfileRepository().getProfile().id
         koin.get<PhraseHabitRefreshService>().start(profileId)
-    }.onFailure { e -> log.warn("Failed to start PhraseHabitRefreshService: ${e.message}") }
+    }.onFailure { e -> log.warn("Failed to start PhraseHabitRefreshService: ${e.message ?: e.javaClass.simpleName}") }
 
     installDevThemeToggleShortcut()
 
@@ -353,6 +354,8 @@ fun main(args: Array<String>) {
             exitScope.launch(Dispatchers.IO) {
                 try {
                     LlamaServerProcessManager.stopProxy()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     log.warn("stopProxy() failed while quitting; exiting anyway", e)
                 } finally {
@@ -413,14 +416,14 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
     // Tracks whether the root Row OR any descendant (e.g. ChatView's own focusable Row,
     // the chat input field, etc.) currently holds Compose focus. Used to gate the
     // isWindowFocused reclaim below — see its comment for why this matters.
-    var appHasFocus by remember { mutableStateOf(false) }
+    var hasAppFocus by remember { mutableStateOf(false) }
     // Initial focus is handled by .focusRequesterAutoFocus(rootFocusRequester) on the Row below
     // (fires once that Row is actually placed, regardless of the isReady gate above it) — this
     // effect only needs to handle re-claiming focus after the OS window regains focus.
     LaunchedEffect(isWindowFocused) {
         // Re-claim focus whenever the OS window regains focus (e.g. after alt-tabbing back),
         // but ONLY if nothing in the app currently holds focus.
-        if (isWindowFocused && !appHasFocus) {
+        if (isWindowFocused && !hasAppFocus) {
             runCatching { rootFocusRequester.requestFocus() }
         }
     }
@@ -429,25 +432,24 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
     val appMode = if (currentView == View.AGENTS) AppMode.AGENT else AppMode.CHAT
     var previousView by remember { mutableStateOf(View.CHAT) }
     val appShellNavigationState = rememberAppShellNavigationState()
-    val effectiveSidebarExpanded = appShellNavigationState.isSidebarExpanded(currentView == View.AGENTS)
+    val isEffectiveSidebarExpanded = appShellNavigationState.isSidebarExpanded(currentView == View.AGENTS)
     var settingsSection by remember { mutableStateOf(SettingsSection.APPEARANCE) }
-    var isProjectsExpanded by remember { mutableStateOf(true) }
     var isSessionsExpanded by remember { mutableStateOf(true) }
-    var showPlansInSidebar by remember { mutableStateOf(ApplicationPreferences.getShowPlansInSidebar()) }
-    var showSkillsInSidebar by remember { mutableStateOf(ApplicationPreferences.getShowSkillsInSidebar()) }
-    var showProjectsInSidebar by remember { mutableStateOf(ApplicationPreferences.getShowProjectsInSidebar()) }
-    var showResourceCollectionsInSidebar by remember { mutableStateOf(ApplicationPreferences.getShowResourceCollectionsInSidebar()) }
-    var showTokenUsageCard by remember { mutableStateOf(ApplicationPreferences.getShowTokenUsageCard()) }
+    var shouldShowPlansInSidebar by remember { mutableStateOf(ApplicationPreferences.getShowPlansInSidebar()) }
+    var shouldShowSkillsInSidebar by remember { mutableStateOf(ApplicationPreferences.getShowSkillsInSidebar()) }
+    var shouldShowProjectsInSidebar by remember { mutableStateOf(ApplicationPreferences.getShowProjectsInSidebar()) }
+    var shouldShowResourceCollectionsInSidebar by remember { mutableStateOf(ApplicationPreferences.getShowResourceCollectionsInSidebar()) }
+    var isTokenUsageCardVisible by remember { mutableStateOf(ApplicationPreferences.getShowTokenUsageCard()) }
     var selectedProjectId by remember { mutableStateOf<String?>(null) }
     var selectedCollectionId by remember { mutableStateOf<String?>(null) }
     var sidebarWidthFraction by remember { mutableStateOf(ThemePreferences.getMainSidebarWidthFraction()) }
     var isFullScreen by remember { mutableStateOf(windowState?.placement == WindowPlacement.Fullscreen) }
-    var showInvalidateCacheDialog by remember { mutableStateOf(false) }
-    var showCacheDeletedDialog by remember { mutableStateOf(false) }
-    var showClearPreferencesDialog by remember { mutableStateOf(false) }
-    var showPreferencesClearedDialog by remember { mutableStateOf(false) }
-    var showAboutDialog by remember { mutableStateOf(false) }
-    var showSystemDiagnosticsDialog by remember { mutableStateOf(false) }
+    var isInvalidateCacheDialogVisible by remember { mutableStateOf(false) }
+    var isCacheDeletedDialogVisible by remember { mutableStateOf(false) }
+    var isClearPreferencesDialogVisible by remember { mutableStateOf(false) }
+    var isPreferencesClearedDialogVisible by remember { mutableStateOf(false) }
+    var isAboutDialogVisible by remember { mutableStateOf(false) }
+    var isSystemDiagnosticsDialogVisible by remember { mutableStateOf(false) }
     val terminalPanelState = rememberTerminalPanelState(workspaceViewActive = currentView == View.AGENTS)
     // App-level so Quick Runs keep running while the user is outside the Agent view.
     val quickRunPanelState = rememberQuickRunPanelState()
@@ -457,36 +459,36 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
     LaunchedEffect(currentView) {
         if (currentView != View.AGENTS) terminalDirectoryRequest = null
     }
-    var showStarPromptDialog by remember { mutableStateOf(false) }
-    var starPromptOpenedFromMenu by remember { mutableStateOf(false) }
-    var showSharePromptDialog by remember { mutableStateOf(false) }
-    var showHappinessGateDialog by remember { mutableStateOf(false) }
-    var showFeedbackPromptDialog by remember { mutableStateOf(false) }
+    var isStarPromptDialogVisible by remember { mutableStateOf(false) }
+    var wasStarPromptOpenedFromMenu by remember { mutableStateOf(false) }
+    var isSharePromptDialogVisible by remember { mutableStateOf(false) }
+    var isHappinessGateDialogVisible by remember { mutableStateOf(false) }
+    var isFeedbackPromptDialogVisible by remember { mutableStateOf(false) }
     var feedbackSentiment by remember { mutableStateOf("neutral") }
-    var feedbackOpenedFromMenu by remember { mutableStateOf(false) }
-    var showNewProjectDialog by remember { mutableStateOf(false) }
-    var showEditProjectDialog by remember { mutableStateOf(false) }
-    var showGlobalSearchDialog by remember { mutableStateOf(false) }
-    var showQuickSwitcherDialog by remember { mutableStateOf(false) }
-    var showKeyboardShortcutsDialog by remember { mutableStateOf(false) }
+    var wasFeedbackOpenedFromMenu by remember { mutableStateOf(false) }
+    var isNewProjectDialogVisible by remember { mutableStateOf(false) }
+    var isEditProjectDialogVisible by remember { mutableStateOf(false) }
+    var isGlobalSearchDialogVisible by remember { mutableStateOf(false) }
+    var isQuickSwitcherDialogVisible by remember { mutableStateOf(false) }
+    var isKeyboardShortcutsDialogVisible by remember { mutableStateOf(false) }
     var editingProjectId by remember { mutableStateOf<String?>(null) }
     var errorDialogState by remember { mutableStateOf(ErrorDialogState()) }
-    var showFileViewerDialog by remember { mutableStateOf(false) }
+    var isFileViewerDialogVisible by remember { mutableStateOf(false) }
     var fileViewerPath by remember { mutableStateOf("") }
     var fileViewerContent by remember { mutableStateOf("") }
     var fileViewerTitle by remember { mutableStateOf("File Viewer") }
-    var showImportBackupConfirm by remember { mutableStateOf(false) }
+    var isImportBackupConfirmVisible by remember { mutableStateOf(false) }
     var pendingImportBackupPath by remember { mutableStateOf<Path?>(null) }
 
     // VRR / G-Sync hint (Windows only, shown once for users with high-refresh displays)
-    var showVrrHintDialog by remember { mutableStateOf(false) }
+    var isVrrHintDialogVisible by remember { mutableStateOf(false) }
 
     // User Profile
     var userProfile by remember { mutableStateOf<UserProfile?>(null) }
-    var showUserProfileDialog by remember { mutableStateOf(false) }
+    var isUserProfileDialogVisible by remember { mutableStateOf(false) }
 
     // Onboarding
-    var showOnboardingWizard by remember { mutableStateOf(false) }
+    var isOnboardingWizardVisible by remember { mutableStateOf(false) }
 
     // Store chat state per session for restoration when switching
     val sessionChatStates = remember { mutableStateMapOf<String, ChatViewState>() }
@@ -502,7 +504,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
             withContext(Dispatchers.IO) {
                 DatabaseManager.getInstance().getChatDirectiveRepository().seedDefaultDirectives()
             }
-            showOnboardingWizard = true
+            isOnboardingWizardVisible = true
         }
 
         // Set user profile directive in AppContext for AI personalization
@@ -519,7 +521,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
             terminalDirectoryRequest = null
             pendingTerminalCommand = PendingTerminalCommand(
                 code = event.code,
-                couldExecute = event.couldExecute,
+                canExecute = event.canExecute,
             )
         }
     }
@@ -547,20 +549,24 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     suggestedName = defaultFileName.substringBeforeLast('.'),
                     extension = "zip",
                     title = LocalizationManager.getString("backup.export.title"),
-                ) ?: return@launch
-
-                val savedFile = withContext(Dispatchers.IO) {
-                    BackupManager.exportBackup(Paths.get(backupFile.absolutePath))
-                }
-
-                errorDialogState = ErrorDialogState(
-                    show = true,
-                    title = LocalizationManager.getString("backup.export.success.title"),
-                    message = LocalizationManager.getString("backup.export.success.message", savedFile.toString()),
                 )
+
+                if (backupFile != null) {
+                    val savedFile = withContext(Dispatchers.IO) {
+                        BackupManager.exportBackup(Paths.get(backupFile.absolutePath))
+                    }
+
+                    errorDialogState = ErrorDialogState(
+                        isVisible = true,
+                        title = LocalizationManager.getString("backup.export.success.title"),
+                        message = LocalizationManager.getString("backup.export.success.message", savedFile.toString()),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorDialogState = ErrorDialogState(
-                    show = true,
+                    isVisible = true,
                     title = LocalizationManager.getString("backup.export.error.title"),
                     message = LocalizationManager.getString("backup.export.error.message", e.message ?: "Unknown error"),
                 )
@@ -575,13 +581,17 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                 val selectedPath = FileDialogUtils.pickFilePath(
                     title = LocalizationManager.getString("backup.import.title"),
                     extensions = listOf("zip"),
-                ) ?: return@launch
+                )
 
-                pendingImportBackupPath = Paths.get(selectedPath)
-                showImportBackupConfirm = true
+                if (selectedPath != null) {
+                    pendingImportBackupPath = Paths.get(selectedPath)
+                    isImportBackupConfirmVisible = true
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorDialogState = ErrorDialogState(
-                    show = true,
+                    isVisible = true,
                     title = LocalizationManager.getString("backup.import.error.title"),
                     message = LocalizationManager.getString("backup.import.error.message", e.message ?: "Unknown error"),
                 )
@@ -646,18 +656,18 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
             .filterIsInstance<ChatCompletedEvent>()
             .collect { event ->
                 val notifications = AppConfig.notifications
-                if (!notifications.enabled) return@collect
-
-                if (notifications.onlyWhenUnfocused && isWindowFocused) return@collect
-
-                val title = "Askimo"
-                val preview = event.preview
-                val message = when {
-                    event.failed -> "Response failed"
-                    notifications.showDetails && !preview.isNullOrBlank() -> preview
-                    else -> "Response ready"
+                val shouldNotify = notifications.isEnabled &&
+                    !(notifications.shouldNotifyOnlyWhenUnfocused && isWindowFocused)
+                if (shouldNotify) {
+                    val title = "Askimo"
+                    val preview = event.preview
+                    val message = when {
+                        event.hasFailed -> "Response failed"
+                        notifications.isDetailsVisible && !preview.isNullOrBlank() -> preview
+                        else -> "Response ready"
+                    }
+                    AppNotifier.notify(title, message)
                 }
-                AppNotifier.notify(title, message)
             }
     }
 
@@ -687,15 +697,15 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
         }
     }
 
-    var showProviderSetupDialog by remember { mutableStateOf(false) }
-    var showLocalLlmQuickSetupDialog by remember { mutableStateOf(false) }
+    var isProviderSetupDialogVisible by remember { mutableStateOf(false) }
+    var isLocalLlmQuickSetupDialogVisible by remember { mutableStateOf(false) }
     var localAiCapabilityFailureMessage by remember { mutableStateOf<String?>(null) }
-    var showSessionMemoryDialog by remember { mutableStateOf(false) }
+    var isSessionMemoryDialogVisible by remember { mutableStateOf(false) }
     var sessionMemorySessionId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         if (appContext.getActiveProvider() == ModelProvider.UNKNOWN) {
-            showProviderSetupDialog = true
+            isProviderSetupDialogVisible = true
         }
     }
 
@@ -716,7 +726,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                 }.getOrDefault(60)
             }
             if (refreshRate > 60) {
-                showVrrHintDialog = true
+                isVrrHintDialogVisible = true
             }
         }
     }
@@ -753,9 +763,9 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
         }
 
         if (AccountPreferences.device().shouldShowStarPrompt(sentMessageCount)) {
-            showHappinessGateDialog = true
+            isHappinessGateDialogVisible = true
         } else if (AccountPreferences.device().shouldShowSharePrompt(sentMessageCount)) {
-            showSharePromptDialog = true
+            isSharePromptDialogVisible = true
             Analytics.track(AnalyticsEvent.SHARE_PROMPT_SHOWN)
         }
     }
@@ -787,7 +797,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
         windowState?.let { state ->
             snapshotFlow { state.placement }
                 .collect { placement ->
-                    isFullScreen = (placement == WindowPlacement.Fullscreen)
+                    isFullScreen = placement == WindowPlacement.Fullscreen
                 }
         }
     }
@@ -808,12 +818,11 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
     }
 
     val onShowAboutMenuAction = {
-        showAboutDialog = true
+        isAboutDialogVisible = true
     }
     val onNewStandardChat = {
         sessionManager.activeSessionId
-            ?.let { sessionManager.getOrCreateChatViewModel(it) }
-            ?.clearChat()
+            ?.let { sessionManager.getOrCreateChatViewModel(it).clearChat() }
         currentView = View.CHAT
     }
     val onNewChatMenuAction = {
@@ -824,10 +833,10 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
         }
     }
     val onNewProjectMenuAction = {
-        showNewProjectDialog = true
+        isNewProjectDialogVisible = true
     }
     val onSearchInSessionsMenuAction = {
-        showGlobalSearchDialog = true
+        isGlobalSearchDialogVisible = true
     }
     val onFindMenuAction: () -> Unit = {
         if (currentView == View.AGENTS) appShellNavigationState.requestAgentCommand(AgentShellCommand.FIND)
@@ -874,7 +883,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
         appShellNavigationState.toggleSidebar(currentView == View.AGENTS)
     }
     val onInvalidateCachesMenuAction = {
-        showInvalidateCacheDialog = true
+        isInvalidateCacheDialogVisible = true
     }
     val onExportBackupMenuAction = {
         exportBackup()
@@ -883,7 +892,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
         importBackup()
     }
     val onShowGettingStartedMenuAction = {
-        showOnboardingWizard = true
+        isOnboardingWizardVisible = true
     }
     val onOpenTerminalMenuAction = {
         if (terminalPanelState.isOpen) {
@@ -896,56 +905,49 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
     }
     val latestOnOpenTerminalMenuAction by rememberUpdatedState(onOpenTerminalMenuAction)
     val onClearPreferencesMenuAction = {
-        showClearPreferencesDialog = true
+        isClearPreferencesDialogVisible = true
     }
     val onTogglePlansMenuAction = {
-        showPlansInSidebar = !showPlansInSidebar
-        ApplicationPreferences.setShowPlansInSidebar(showPlansInSidebar)
-        NativeMenuBar.updatePlansMenuLabel(showPlansInSidebar)
+        shouldShowPlansInSidebar = !shouldShowPlansInSidebar
+        ApplicationPreferences.setShowPlansInSidebar(shouldShowPlansInSidebar)
+        NativeMenuBar.updatePlansMenuLabel(shouldShowPlansInSidebar)
     }
     val onToggleSkillsMenuAction = {
-        showSkillsInSidebar = !showSkillsInSidebar
-        ApplicationPreferences.setShowSkillsInSidebar(showSkillsInSidebar)
-        NativeMenuBar.updateSkillsMenuLabel(showSkillsInSidebar)
+        shouldShowSkillsInSidebar = !shouldShowSkillsInSidebar
+        ApplicationPreferences.setShowSkillsInSidebar(shouldShowSkillsInSidebar)
+        NativeMenuBar.updateSkillsMenuLabel(shouldShowSkillsInSidebar)
     }
     val onToggleProjectsMenuAction = {
-        showProjectsInSidebar = !showProjectsInSidebar
-        ApplicationPreferences.setShowProjectsInSidebar(showProjectsInSidebar)
-        NativeMenuBar.updateProjectsMenuLabel(showProjectsInSidebar)
+        shouldShowProjectsInSidebar = !shouldShowProjectsInSidebar
+        ApplicationPreferences.setShowProjectsInSidebar(shouldShowProjectsInSidebar)
+        NativeMenuBar.updateProjectsMenuLabel(shouldShowProjectsInSidebar)
     }
     val onToggleResourceCollectionsMenuAction = {
-        showResourceCollectionsInSidebar = !showResourceCollectionsInSidebar
-        ApplicationPreferences.setShowResourceCollectionsInSidebar(showResourceCollectionsInSidebar)
-        NativeMenuBar.updateResourceCollectionsMenuLabel(showResourceCollectionsInSidebar)
+        shouldShowResourceCollectionsInSidebar = !shouldShowResourceCollectionsInSidebar
+        ApplicationPreferences.setShowResourceCollectionsInSidebar(shouldShowResourceCollectionsInSidebar)
+        NativeMenuBar.updateResourceCollectionsMenuLabel(shouldShowResourceCollectionsInSidebar)
     }
     val onShowSystemDiagnosticsMenuAction = {
-        showSystemDiagnosticsDialog = true
+        isSystemDiagnosticsDialogVisible = true
     }
     val onNavigateToBookmarksMenuAction = {
         currentView = View.BOOKMARKS
     }
-    val onNavigateToChatMenuAction: () -> Unit = {
-        currentView = View.CHAT
-    }
-    val onNavigateToAgentsMenuAction: () -> Unit = {
-        appShellNavigationState.collapseAgentSidebar()
-        currentView = View.AGENTS
-    }
     val onSupportAskimoMenuAction = {
-        starPromptOpenedFromMenu = true
-        showStarPromptDialog = true
+        wasStarPromptOpenedFromMenu = true
+        isStarPromptDialogVisible = true
     }
     val onShareFeedbackMenuAction = {
         feedbackSentiment = "direct"
-        feedbackOpenedFromMenu = true
-        showFeedbackPromptDialog = true
+        wasFeedbackOpenedFromMenu = true
+        isFeedbackPromptDialogVisible = true
     }
     val onShowKeyboardShortcutsMenuAction = {
-        showKeyboardShortcutsDialog = true
+        isKeyboardShortcutsDialogVisible = true
     }
 
-    LaunchedEffect(effectiveSidebarExpanded) {
-        NativeMenuBar.updateSidebarMenuLabel(effectiveSidebarExpanded)
+    LaunchedEffect(isEffectiveSidebarExpanded) {
+        NativeMenuBar.updateSidebarMenuLabel(isEffectiveSidebarExpanded)
     }
 
     LaunchedEffect(isEditorFindEnabled) {
@@ -978,18 +980,16 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                 onToggleAgents = onToggleSkillsMenuAction,
                 onToggleProjects = onToggleProjectsMenuAction,
                 onToggleResourceCollections = onToggleResourceCollectionsMenuAction,
-                isPlansVisible = showPlansInSidebar,
-                isAgentsVisible = showSkillsInSidebar,
-                isProjectsVisible = showProjectsInSidebar,
-                isResourceCollectionsVisible = showResourceCollectionsInSidebar,
+                isPlansVisible = shouldShowPlansInSidebar,
+                isAgentsVisible = shouldShowSkillsInSidebar,
+                isProjectsVisible = shouldShowProjectsInSidebar,
+                isResourceCollectionsVisible = shouldShowResourceCollectionsInSidebar,
                 isFullScreen = isFullScreen,
                 onShowSystemDiagnostics = onShowSystemDiagnosticsMenuAction,
                 onNavigateToBookmarks = onNavigateToBookmarksMenuAction,
                 onSupportAskimo = onSupportAskimoMenuAction,
                 onShareFeedback = onShareFeedbackMenuAction,
                 onShowKeyboardShortcuts = onShowKeyboardShortcutsMenuAction,
-                onNavigateToChat = onNavigateToChatMenuAction,
-                onNavigateToAgents = onNavigateToAgentsMenuAction,
                 mode = appMode,
                 onFind = onFindMenuAction,
                 onReplace = onReplaceMenuAction,
@@ -999,7 +999,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                 onGoToDefinition = onGoToDefinitionMenuAction,
                 onFindUsages = onFindUsagesMenuAction,
             )
-            NativeMenuBar.updateSidebarMenuLabel(effectiveSidebarExpanded)
+            NativeMenuBar.updateSidebarMenuLabel(isEffectiveSidebarExpanded)
         }
     }
 
@@ -1034,10 +1034,10 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     fileViewerTitle = title
                     fileViewerPath = filePath
                     fileViewerContent = content
-                    showFileViewerDialog = true
+                    isFileViewerDialogVisible = true
                 },
                 onShowError = { title, message ->
-                    errorDialogState = ErrorDialogState(show = true, title = title, message = message)
+                    errorDialogState = ErrorDialogState(isVisible = true, title = title, message = message)
                 },
             ),
         ) {
@@ -1086,20 +1086,18 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                     onToggleAgents = onToggleSkillsMenuAction,
                                     onToggleProjects = onToggleProjectsMenuAction,
                                     onToggleResourceCollections = onToggleResourceCollectionsMenuAction,
-                                    isPlansVisible = showPlansInSidebar,
-                                    isAgentsVisible = showSkillsInSidebar,
-                                    isProjectsVisible = showProjectsInSidebar,
-                                    isResourceCollectionsVisible = showResourceCollectionsInSidebar,
+                                    isPlansVisible = shouldShowPlansInSidebar,
+                                    isAgentsVisible = shouldShowSkillsInSidebar,
+                                    isProjectsVisible = shouldShowProjectsInSidebar,
+                                    isResourceCollectionsVisible = shouldShowResourceCollectionsInSidebar,
                                     isFullScreen = isFullScreen,
                                     onShowSystemDiagnostics = onShowSystemDiagnosticsMenuAction,
                                     onNavigateToBookmarks = onNavigateToBookmarksMenuAction,
                                     onSupportAskimo = onSupportAskimoMenuAction,
                                     onShareFeedback = onShareFeedbackMenuAction,
                                     onShowKeyboardShortcuts = onShowKeyboardShortcutsMenuAction,
-                                    isSidebarExpanded = effectiveSidebarExpanded,
+                                    isSidebarExpanded = isEffectiveSidebarExpanded,
                                     onExit = onQuit,
-                                    onNavigateToChat = onNavigateToChatMenuAction,
-                                    onNavigateToAgents = onNavigateToAgentsMenuAction,
                                     mode = appMode,
                                     onFind = onFindMenuAction,
                                     onReplace = onReplaceMenuAction,
@@ -1117,7 +1115,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                     .fillMaxWidth()
                                     .weight(1f)
                                     .focusRequesterAutoFocus(rootFocusRequester)
-                                    .onFocusChanged { appHasFocus = it.hasFocus }
+                                    .onFocusChanged { hasAppFocus = it.hasFocus }
                                     .focusable()
                                     .onPreviewKeyEvent { keyEvent ->
                                         val shortcut = KeyMapManager.handleKeyEvent(keyEvent, appMode)
@@ -1161,7 +1159,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                             }
 
                                             AppShortcut.QUICK_OPEN_SESSION -> {
-                                                showQuickSwitcherDialog = true
+                                                isQuickSwitcherDialogVisible = true
                                                 true
                                             }
 
@@ -1205,7 +1203,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                             }
 
                                             AppShortcut.NAVIGATE_TO_AGENTS -> {
-                                                if (FeatureFlags.agentsEnabled) {
+                                                if (FeatureFlags.areAgentsEnabled) {
                                                     appShellNavigationState.collapseAgentSidebar()
                                                     currentView = View.AGENTS
                                                     true
@@ -1225,7 +1223,41 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                 true
                                             }
 
-                                            else -> false
+                                            AppShortcut.REPLACE_IN_EDITOR,
+                                            AppShortcut.GO_TO_DEFINITION,
+                                            AppShortcut.FIND_USAGES,
+                                            AppShortcut.NAVIGATE_TO_BOOKMARKS,
+                                            AppShortcut.NEW_TERMINAL,
+                                            AppShortcut.EXPORT_BACKUP,
+                                            AppShortcut.IMPORT_BACKUP,
+                                            AppShortcut.CLOSE_SEARCH,
+                                            AppShortcut.NEXT_SEARCH_RESULT,
+                                            AppShortcut.PREVIOUS_SEARCH_RESULT,
+                                            AppShortcut.ATTACH_FILE,
+                                            AppShortcut.TOGGLE_VOICE_RECORDING,
+                                            AppShortcut.SEND_MESSAGE,
+                                            AppShortcut.NEW_LINE,
+                                            AppShortcut.TOGGLE_LAST_RESPONSE_PLAYBACK,
+                                            AppShortcut.FOCUS_MESSAGE_LIST,
+                                            AppShortcut.NEXT_AGENT_TAB,
+                                            AppShortcut.PREVIOUS_AGENT_TAB,
+                                            AppShortcut.CLOSE_AGENT_TAB,
+                                            AppShortcut.REOPEN_CLOSED_AGENT_TAB,
+                                            AppShortcut.TOGGLE_MARKDOWN_PREVIEW,
+                                            AppShortcut.SELECT_AGENT_TAB_1,
+                                            AppShortcut.SELECT_AGENT_TAB_2,
+                                            AppShortcut.SELECT_AGENT_TAB_3,
+                                            AppShortcut.SELECT_AGENT_TAB_4,
+                                            AppShortcut.SELECT_AGENT_TAB_5,
+                                            AppShortcut.SELECT_AGENT_TAB_6,
+                                            AppShortcut.SELECT_AGENT_TAB_7,
+                                            AppShortcut.SELECT_AGENT_TAB_8,
+                                            AppShortcut.SELECT_AGENT_TAB_9,
+                                            AppShortcut.OPEN_AGENT_FILE,
+                                            AppShortcut.REVEAL_OPEN_AGENT_FILE,
+                                            AppShortcut.ADD_SELECTION_TO_AGENT,
+                                            null,
+                                            -> false
                                         }
                                     },
                             ) {
@@ -1263,28 +1295,27 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                     val calculatedWidth = navigationSidebarWidth(maxWidth, sidebarWidthFraction)
 
                                                     navigationSidebar(
-                                                        isExpanded = effectiveSidebarExpanded,
+                                                        isExpanded = isEffectiveSidebarExpanded,
                                                         width = calculatedWidth,
                                                         widthAnimationKey = currentView == View.AGENTS,
                                                         currentView = currentView,
-                                                        isProjectsExpanded = isProjectsExpanded,
                                                         isSessionsExpanded = isSessionsExpanded,
                                                         projectsViewModel = projectsViewModel,
                                                         sessionsViewModel = sessionsViewModel,
                                                         currentSessionId = if (currentView == View.CHAT) activeSessionId else null,
                                                         currentProjectId = if (currentView == View.PROJECT_DETAIL) selectedProjectId else null,
                                                         userProfile = userProfile,
-                                                        showPlansInSidebar = showPlansInSidebar,
-                                                        showSkillsInSidebar = showSkillsInSidebar,
-                                                        showProjectsInSidebar = showProjectsInSidebar,
-                                                        showResourceCollectionsInSidebar = showResourceCollectionsInSidebar,
+                                                        showPlansInSidebar = shouldShowPlansInSidebar,
+                                                        showSkillsInSidebar = shouldShowSkillsInSidebar,
+                                                        showProjectsInSidebar = shouldShowProjectsInSidebar,
+                                                        showResourceCollectionsInSidebar = shouldShowResourceCollectionsInSidebar,
                                                         onToggleExpand = {
                                                             appShellNavigationState.toggleSidebar(currentView == View.AGENTS)
                                                         },
                                                         onNewChat = onNewStandardChat,
                                                         onToggleProjects = { currentView = View.PROJECTS },
                                                         onNewProject = {
-                                                            showNewProjectDialog = true
+                                                            isNewProjectDialogVisible = true
                                                         },
                                                         onSelectProject = { projectId ->
                                                             selectedProjectId = projectId
@@ -1310,14 +1341,14 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                         },
                                                         onShowSessionSummary = { sessionId ->
                                                             sessionMemorySessionId = sessionId
-                                                            showSessionMemoryDialog = true
+                                                            isSessionMemoryDialogVisible = true
                                                         },
                                                         onMoveSessionToNewProject = {
-                                                            showNewProjectDialog = true
+                                                            isNewProjectDialogVisible = true
                                                         },
                                                         onEditProject = { projectId ->
                                                             editingProjectId = projectId
-                                                            showEditProjectDialog = true
+                                                            isEditProjectDialogVisible = true
                                                         },
                                                         onDeleteProject = { projectId ->
                                                             projectsViewModel.deleteProject(projectId)
@@ -1326,14 +1357,14 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                             }
                                                         },
                                                         onEditUserProfile = {
-                                                            showUserProfileDialog = true
+                                                            isUserProfileDialogVisible = true
                                                         },
                                                         onNavigateToSettings = {
                                                             previousView = currentView
                                                             currentView = View.SETTINGS
                                                         },
                                                         onNavigateToAbout = {
-                                                            showAboutDialog = true
+                                                            isAboutDialogVisible = true
                                                         },
                                                         onNavigateToPlans = {
                                                             currentView = View.PLANS
@@ -1343,9 +1374,6 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                             appShellNavigationState.collapseAgentSidebar()
                                                             currentView = View.AGENTS
                                                         },
-                                                        onNavigateToDiscover = {
-                                                            currentView = View.DISCOVER
-                                                        },
                                                         onNavigateToResourceCollections = {
                                                             currentView = View.RESOURCE_COLLECTIONS
                                                         },
@@ -1353,7 +1381,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                 } // End BoxWithConstraints
 
                                                 // Draggable divider
-                                                if (effectiveSidebarExpanded) {
+                                                if (isEffectiveSidebarExpanded) {
                                                     Box(
                                                         modifier = Modifier
                                                             .width(8.dp)
@@ -1420,10 +1448,10 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                         },
                                                         onEditProject = { projectId ->
                                                             editingProjectId = projectId
-                                                            showEditProjectDialog = true
+                                                            isEditProjectDialogVisible = true
                                                         },
                                                         onNewProject = {
-                                                            showNewProjectDialog = true
+                                                            isNewProjectDialogVisible = true
                                                         },
                                                         onNavigateToProjects = {
                                                             currentView = View.PROJECTS
@@ -1493,7 +1521,6 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                             currentView = View.PLAN_EDITOR
                                                         },
                                                         activeSessionId = activeSessionId,
-                                                        sessionChatState = sessionChatStates[activeSessionId],
                                                         onChatStateChange = { inputText, attachments, editingMessage ->
                                                             activeSessionId?.let { sessionId ->
                                                                 sessionChatStates[sessionId] = ChatViewState(
@@ -1504,17 +1531,17 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                             }
                                                         },
                                                         selectedProjectId = selectedProjectId,
-                                                        userAvatarPath = userProfile?.preferences?.get("avatarPath"),
+                                                        userAvatarPath = userProfile?.run { preferences["avatarPath"] },
                                                         userProfile = userProfile,
                                                         discoverViewModel = discoverViewModel,
                                                         bookmarksViewModel = bookmarksViewModel,
-                                                        showTokenUsageCard = showTokenUsageCard,
+                                                        showTokenUsageCard = isTokenUsageCardVisible,
                                                         onToggleTokenUsageCard = { enabled ->
-                                                            showTokenUsageCard = enabled
+                                                            isTokenUsageCardVisible = enabled
                                                             ApplicationPreferences.setShowTokenUsageCard(enabled)
                                                         },
                                                         onOpenSystemDiagnostics = {
-                                                            showSystemDiagnosticsDialog = true
+                                                            isSystemDiagnosticsDialogVisible = true
                                                         },
                                                         onNavigateToMcpSettings = {
                                                             settingsSection = SettingsSection.MCP_SERVERS
@@ -1591,19 +1618,19 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     } // End appBackground
 
                     // Invalidate cache confirmation dialog
-                    if (showInvalidateCacheDialog) {
+                    if (isInvalidateCacheDialogVisible) {
                         alertDialog(
-                            onDismissRequest = { showInvalidateCacheDialog = false },
+                            onDismissRequest = { isInvalidateCacheDialogVisible = false },
                             title = { Text(stringResource("menu.invalidate.caches.title")) },
                             text = { Text(stringResource("menu.invalidate.caches.message")) },
                             confirmButton = {
                                 dangerButton(
                                     onClick = {
-                                        showInvalidateCacheDialog = false
+                                        isInvalidateCacheDialogVisible = false
                                         // Post the invalidate cache event
                                         EventBus.post(InvalidateCacheEvent())
                                         // Show success dialog
-                                        showCacheDeletedDialog = true
+                                        isCacheDeletedDialogVisible = true
                                     },
                                 ) {
                                     Text(stringResource("action.yes"))
@@ -1611,7 +1638,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                             },
                             dismissButton = {
                                 secondaryButton(
-                                    onClick = { showInvalidateCacheDialog = false },
+                                    onClick = { isInvalidateCacheDialogVisible = false },
                                 ) {
                                     Text(stringResource("action.cancel"))
                                 }
@@ -1620,14 +1647,14 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     }
 
                     // Cache deleted success dialog
-                    if (showCacheDeletedDialog) {
+                    if (isCacheDeletedDialogVisible) {
                         alertDialog(
-                            onDismissRequest = { showCacheDeletedDialog = false },
+                            onDismissRequest = { isCacheDeletedDialogVisible = false },
                             title = { Text(stringResource("menu.invalidate.caches.success.title")) },
                             text = { Text(stringResource("menu.invalidate.caches.success.message")) },
                             confirmButton = {
                                 primaryButton(
-                                    onClick = { showCacheDeletedDialog = false },
+                                    onClick = { isCacheDeletedDialogVisible = false },
                                 ) {
                                     Text(stringResource("action.ok"))
                                 }
@@ -1636,17 +1663,17 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     }
 
                     // Clear preferences confirmation dialog
-                    if (showClearPreferencesDialog) {
+                    if (isClearPreferencesDialogVisible) {
                         alertDialog(
-                            onDismissRequest = { showClearPreferencesDialog = false },
+                            onDismissRequest = { isClearPreferencesDialogVisible = false },
                             title = { Text(stringResource("menu.clear.preferences.title")) },
                             text = { Text(stringResource("menu.clear.preferences.message")) },
                             confirmButton = {
                                 dangerButton(
                                     onClick = {
-                                        showClearPreferencesDialog = false
+                                        isClearPreferencesDialogVisible = false
                                         ApplicationPreferences.clearAll()
-                                        showPreferencesClearedDialog = true
+                                        isPreferencesClearedDialogVisible = true
                                     },
                                 ) {
                                     Text(stringResource("action.yes"))
@@ -1654,7 +1681,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                             },
                             dismissButton = {
                                 secondaryButton(
-                                    onClick = { showClearPreferencesDialog = false },
+                                    onClick = { isClearPreferencesDialogVisible = false },
                                 ) {
                                     Text(stringResource("action.cancel"))
                                 }
@@ -1663,14 +1690,14 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     }
 
                     // Preferences cleared success dialog
-                    if (showPreferencesClearedDialog) {
+                    if (isPreferencesClearedDialogVisible) {
                         alertDialog(
-                            onDismissRequest = { showPreferencesClearedDialog = false },
+                            onDismissRequest = { isPreferencesClearedDialogVisible = false },
                             title = { Text(stringResource("menu.clear.preferences.success.title")) },
                             text = { Text(stringResource("menu.clear.preferences.success.message")) },
                             confirmButton = {
                                 primaryButton(
-                                    onClick = { showPreferencesClearedDialog = false },
+                                    onClick = { isPreferencesClearedDialogVisible = false },
                                 ) {
                                     Text(stringResource("action.ok"))
                                 }
@@ -1679,10 +1706,10 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     }
 
                     // Import backup confirmation dialog
-                    if (showImportBackupConfirm) {
+                    if (isImportBackupConfirmVisible) {
                         alertDialog(
                             onDismissRequest = {
-                                showImportBackupConfirm = false
+                                isImportBackupConfirmVisible = false
                                 pendingImportBackupPath = null
                             },
                             title = { Text(stringResource("backup.import.confirm.title")) },
@@ -1690,7 +1717,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                             confirmButton = {
                                 primaryButton(
                                     onClick = {
-                                        showImportBackupConfirm = false
+                                        isImportBackupConfirmVisible = false
                                         pendingImportBackupPath?.let { path ->
                                             scope.launch {
                                                 try {
@@ -1699,13 +1726,15 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                     }
 
                                                     errorDialogState = ErrorDialogState(
-                                                        show = true,
+                                                        isVisible = true,
                                                         title = LocalizationManager.getString("backup.import.success.title"),
                                                         message = LocalizationManager.getString("backup.import.success.message"),
                                                     )
+                                                } catch (e: CancellationException) {
+                                                    throw e
                                                 } catch (e: Exception) {
                                                     errorDialogState = ErrorDialogState(
-                                                        show = true,
+                                                        isVisible = true,
                                                         title = LocalizationManager.getString("backup.import.error.title"),
                                                         message = LocalizationManager.getString("backup.import.error.message", e.message ?: "Unknown error"),
                                                     )
@@ -1723,7 +1752,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                             dismissButton = {
                                 secondaryButton(
                                     onClick = {
-                                        showImportBackupConfirm = false
+                                        isImportBackupConfirmVisible = false
                                         pendingImportBackupPath = null
                                     },
                                 ) {
@@ -1734,10 +1763,10 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     }
 
                     // Provider setup required dialog
-                    if (showProviderSetupDialog) {
+                    if (isProviderSetupDialogVisible) {
                         AppComponents.scaffoldDialog(
                             onDismissRequest = {
-                                showProviderSetupDialog = false
+                                isProviderSetupDialogVisible = false
                                 localAiCapabilityFailureMessage = null
                             },
                             width = 520.dp,
@@ -1770,7 +1799,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                     title = stringResource("provider.setup.required.button"),
                                     subtitle = stringResource("provider.setup.required.button.subtitle"),
                                     onClick = {
-                                        showProviderSetupDialog = false
+                                        isProviderSetupDialogVisible = false
                                         settingsViewModel.onChangeProvider()
                                     },
                                     modifier = Modifier.weight(1f),
@@ -1780,11 +1809,11 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                     title = stringResource("provider.setup.required.use_local_ai"),
                                     subtitle = stringResource("provider.setup.required.use_local_ai.subtitle"),
                                     onClick = {
-                                        val platformSupported = LlamaServerCatalog.detectCurrentPlatform() != null
-                                        if (platformSupported) {
-                                            showProviderSetupDialog = false
+                                        val isPlatformSupported = LlamaServerCatalog.detectCurrentPlatform() != null
+                                        if (isPlatformSupported) {
+                                            isProviderSetupDialogVisible = false
                                             localAiCapabilityFailureMessage = null
-                                            showLocalLlmQuickSetupDialog = true
+                                            isLocalLlmQuickSetupDialogVisible = true
                                         } else {
                                             // Only an unsupported OS/arch blocks this path; RAM is
                                             // advisory-only, shown per-model in the picker instead.
@@ -1803,7 +1832,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                                 linkButton(
                                     onClick = {
-                                        showProviderSetupDialog = false
+                                        isProviderSetupDialogVisible = false
                                         localAiCapabilityFailureMessage = null
                                     },
                                 ) {
@@ -1813,11 +1842,11 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                         }
                     }
 
-                    if (showLocalLlmQuickSetupDialog) {
+                    if (isLocalLlmQuickSetupDialogVisible) {
                         localLlmQuickSetupDialog(
-                            onDismiss = { showLocalLlmQuickSetupDialog = false },
+                            onDismiss = { isLocalLlmQuickSetupDialogVisible = false },
                             onOpenFullSettings = {
-                                showLocalLlmQuickSetupDialog = false
+                                isLocalLlmQuickSetupDialogVisible = false
                                 settingsSection = SettingsSection.LOCAL_LLM
                                 previousView = currentView
                                 currentView = View.SETTINGS
@@ -1831,14 +1860,14 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     }
 
                     // About Dialog
-                    if (showAboutDialog) {
-                        aboutDialog(onDismiss = { showAboutDialog = false })
+                    if (isAboutDialogVisible) {
+                        aboutDialog(onDismiss = { isAboutDialogVisible = false })
                     }
 
                     // System Diagnostics Dialog
-                    if (showSystemDiagnosticsDialog) {
+                    if (isSystemDiagnosticsDialogVisible) {
                         systemResourcesDialog(
-                            onDismiss = { showSystemDiagnosticsDialog = false },
+                            onDismiss = { isSystemDiagnosticsDialogVisible = false },
                             onExportTelemetry = {
                                 scope.launch {
                                     val timestamp = withContext(Dispatchers.IO) {
@@ -1848,18 +1877,20 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                         suggestedName = "telemetry_$timestamp",
                                         extension = "zip",
                                         title = LocalizationManager.getString("telemetry.export.dialog.title"),
-                                    ) ?: return@launch
+                                    )
 
-                                    val result = TelemetryExportService.export(appContext.telemetry, targetFile)
-                                    if (result.isFailure) {
-                                        errorDialogState = ErrorDialogState(
-                                            show = true,
-                                            title = LocalizationManager.getString("telemetry.export.error.title"),
-                                            message = LocalizationManager.getString(
-                                                "telemetry.export.error.message",
-                                                result.exceptionOrNull()?.message ?: "Unknown error",
-                                            ),
-                                        )
+                                    if (targetFile != null) {
+                                        val result = TelemetryExportService.export(appContext.telemetry, targetFile)
+                                        if (result.isFailure) {
+                                            errorDialogState = ErrorDialogState(
+                                                isVisible = true,
+                                                title = LocalizationManager.getString("telemetry.export.error.title"),
+                                                message = LocalizationManager.getString(
+                                                    "telemetry.export.error.message",
+                                                    result.exceptionOrNull()?.message ?: "Unknown error",
+                                                ),
+                                            )
+                                        }
                                     }
                                 }
                             },
@@ -1868,18 +1899,18 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     }
 
                     // Keyboard Shortcuts Dialog
-                    if (showKeyboardShortcutsDialog) {
+                    if (isKeyboardShortcutsDialogVisible) {
                         keyboardShortcutsDialog(
-                            onDismiss = { showKeyboardShortcutsDialog = false },
+                            onDismiss = { isKeyboardShortcutsDialogVisible = false },
                         )
                     }
 
                     // User Profile Dialog
-                    if (showUserProfileDialog) {
+                    if (isUserProfileDialogVisible) {
                         userProfile?.let { currentProfile ->
                             userProfileDialog(
                                 profile = currentProfile,
-                                onDismiss = { showUserProfileDialog = false },
+                                onDismiss = { isUserProfileDialogVisible = false },
                                 onSave = { updatedProfile ->
                                     scope.launch {
                                         val profileRepo = DatabaseManager.getInstance().getUserProfileRepository()
@@ -1894,7 +1925,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                         }
                                         AppContext.getInstance().setUserProfileDirective(personalizationContext)
 
-                                        showUserProfileDialog = false
+                                        isUserProfileDialogVisible = false
                                     }
                                 },
                             )
@@ -1902,14 +1933,14 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     }
 
                     // Onboarding Wizard Dialog
-                    if (showOnboardingWizard) {
+                    if (isOnboardingWizardVisible) {
                         onboardingWizardDialog(
-                            initialName = userProfile?.name ?: "",
-                            initialOccupation = userProfile?.occupation ?: "",
+                            initialName = userProfile?.name.orEmpty(),
+                            initialOccupation = userProfile?.occupation.orEmpty(),
                             onPersonaSelected = { plans, skills, projects ->
-                                showPlansInSidebar = plans
-                                showSkillsInSidebar = skills
-                                showProjectsInSidebar = projects
+                                shouldShowPlansInSidebar = plans
+                                shouldShowSkillsInSidebar = skills
+                                shouldShowProjectsInSidebar = projects
                                 NativeMenuBar.updatePlansMenuLabel(plans)
                                 NativeMenuBar.updateSkillsMenuLabel(skills)
                                 NativeMenuBar.updateProjectsMenuLabel(projects)
@@ -1934,13 +1965,13 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                         AppContext.getInstance().setUserProfileDirective(ctx)
                                     }
                                     ApplicationPreferences.markOnboardingCompleted()
-                                    showOnboardingWizard = false
+                                    isOnboardingWizardVisible = false
                                 }
                             },
                         )
                     }
 
-                    if (updateViewModel.showUpdateDialog || updateViewModel.errorMessage != null) {
+                    if (updateViewModel.isUpdateDialogVisible || updateViewModel.errorMessage != null) {
                         updateCheckDialog(
                             viewModel = updateViewModel,
                             onDismiss = {
@@ -1949,7 +1980,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                         )
                     }
 
-                    if (sessionsViewModel.showExportDialog) {
+                    if (sessionsViewModel.isExportDialogVisible) {
                         exportSessionDialog(
                             sessionTitle = sessionsViewModel.exportSessionTitle,
                             selectedFormat = sessionsViewModel.exportFormat,
@@ -1989,7 +2020,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     }
 
                     // File Overwrite Confirmation Dialog
-                    if (sessionsViewModel.showOverwriteConfirmation) {
+                    if (sessionsViewModel.isOverwriteConfirmationVisible) {
                         AppComponents.alertDialog(
                             onDismissRequest = { sessionsViewModel.cancelOverwrite() },
                             modifier = Modifier.width(450.dp),
@@ -2034,7 +2065,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     }
 
                     // Rename Session Dialog
-                    if (sessionsViewModel.showRenameDialog) {
+                    if (sessionsViewModel.isRenameDialogVisible) {
                         renameSessionDialog(
                             currentTitle = sessionsViewModel.renameCurrentTitle,
                             onDismiss = { sessionsViewModel.dismissRenameDialog() },
@@ -2047,7 +2078,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     }
 
                     // Session Memory Dialog (Developer Mode)
-                    if (showSessionMemoryDialog) {
+                    if (isSessionMemoryDialogVisible) {
                         sessionMemoryDialog(
                             sessionId = sessionMemorySessionId,
                             onLoadMemory = { sid ->
@@ -2056,22 +2087,22 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                 }
                             },
                             onDismiss = {
-                                showSessionMemoryDialog = false
+                                isSessionMemoryDialogVisible = false
                                 sessionMemorySessionId = null
                             },
                         )
                     }
 
                     // Star Prompt Dialog (One-time after usage)
-                    if (showStarPromptDialog) {
+                    if (isStarPromptDialogVisible) {
                         starPromptDialog(
                             onDismiss = {
-                                starPromptOpenedFromMenu = false
-                                showStarPromptDialog = false
+                                wasStarPromptOpenedFromMenu = false
+                                isStarPromptDialogVisible = false
                             },
                             onMaybeLater = {
                                 Analytics.track(AnalyticsEvent.STAR_PROMPT_DISMISSED)
-                                if (!starPromptOpenedFromMenu) {
+                                if (!wasStarPromptOpenedFromMenu) {
                                     AccountPreferences.device().snoozeStarPrompt()
                                 }
                             },
@@ -2091,18 +2122,18 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                 Analytics.track(AnalyticsEvent.STAR_PROMPT_ACCEPTED)
                                 AccountPreferences.device().markStarredPositively()
                                 AccountPreferences.device().dismissStarPromptPermanently()
-                                starPromptOpenedFromMenu = false
-                                showStarPromptDialog = false
+                                wasStarPromptOpenedFromMenu = false
+                                isStarPromptDialogVisible = false
                             },
-                            showReminderOnMaybeLater = !starPromptOpenedFromMenu,
+                            showReminderOnMaybeLater = !wasStarPromptOpenedFromMenu,
                         )
                     }
 
                     // Share Prompt Dialog (power-user milestone, separate from the star prompt)
-                    if (showSharePromptDialog) {
+                    if (isSharePromptDialogVisible) {
                         sharePromptDialog(
                             onDismiss = {
-                                showSharePromptDialog = false
+                                isSharePromptDialogVisible = false
                             },
                             onMaybeLater = {
                                 Analytics.track(AnalyticsEvent.SHARE_PROMPT_DISMISSED)
@@ -2113,35 +2144,35 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                 AccountPreferences.device().dismissSharePromptPermanently()
                             },
                             onClose = {
-                                showSharePromptDialog = false
+                                isSharePromptDialogVisible = false
                             },
                         )
                     }
 
                     // Happiness Gate Dialog — shown first; only happy users see the star prompt
-                    if (showHappinessGateDialog) {
+                    if (isHappinessGateDialogVisible) {
                         happinessGateDialog(
                             onHappy = {
-                                showHappinessGateDialog = false
-                                starPromptOpenedFromMenu = false
-                                showStarPromptDialog = true
+                                isHappinessGateDialogVisible = false
+                                wasStarPromptOpenedFromMenu = false
+                                isStarPromptDialogVisible = true
                                 Analytics.track(AnalyticsEvent.STAR_PROMPT_SHOWN)
                             },
                             onNeutral = {
-                                showHappinessGateDialog = false
+                                isHappinessGateDialogVisible = false
                                 feedbackSentiment = "neutral"
-                                showFeedbackPromptDialog = true
+                                isFeedbackPromptDialogVisible = true
                             },
                             onUnhappy = {
-                                showHappinessGateDialog = false
+                                isHappinessGateDialogVisible = false
                                 feedbackSentiment = "unhappy"
-                                showFeedbackPromptDialog = true
+                                isFeedbackPromptDialogVisible = true
                             },
                         )
                     }
 
                     // Feedback prompt — shown after neutral/unhappy; user picks reasons and optionally adds a comment
-                    if (showFeedbackPromptDialog) {
+                    if (isFeedbackPromptDialogVisible) {
                         feedbackPromptDialog(
                             onSubmit = { reasons, comment, email ->
                                 val effectiveSentiment = if (
@@ -2159,29 +2190,29 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                 )
                             },
                             onClose = {
-                                if (!feedbackOpenedFromMenu) {
+                                if (!wasFeedbackOpenedFromMenu) {
                                     AccountPreferences.device().markFeedbackCompletedWithoutStarring()
                                 }
                                 AccountPreferences.device().dismissStarPromptPermanently()
-                                feedbackOpenedFromMenu = false
-                                showFeedbackPromptDialog = false
+                                wasFeedbackOpenedFromMenu = false
+                                isFeedbackPromptDialogVisible = false
                             },
                             onSnooze = {
                                 AccountPreferences.device().snoozeStarPrompt()
-                                feedbackOpenedFromMenu = false
-                                showFeedbackPromptDialog = false
+                                wasFeedbackOpenedFromMenu = false
+                                isFeedbackPromptDialogVisible = false
                             },
-                            showReminderOnSkip = !feedbackOpenedFromMenu,
-                            pathSentiment = if (feedbackOpenedFromMenu) null else feedbackSentiment,
+                            showReminderOnSkip = !wasFeedbackOpenedFromMenu,
+                            pathSentiment = if (wasFeedbackOpenedFromMenu) null else feedbackSentiment,
                         )
                     }
 
                     // VRR / G-Sync hint dialog (Windows, one-time, high-refresh displays)
-                    if (showVrrHintDialog) {
+                    if (isVrrHintDialogVisible) {
                         alertDialog(
                             onDismissRequest = {
                                 AccountPreferences.device().dismissVrrHint()
-                                showVrrHintDialog = false
+                                isVrrHintDialogVisible = false
                             },
                             title = { Text(stringResource("settings.hardware.acceleration.vrr.hint.title")) },
                             text = { Text(stringResource("settings.hardware.acceleration.vrr.hint.message")) },
@@ -2190,9 +2221,9 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                     onClick = {
                                         AccountPreferences.device().setHardwareAccelerationEnabled(false)
                                         AccountPreferences.device().dismissVrrHint()
-                                        showVrrHintDialog = false
+                                        isVrrHintDialogVisible = false
                                         errorDialogState = ErrorDialogState(
-                                            show = true,
+                                            isVisible = true,
                                             title = LocalizationManager.getString("settings.hardware.acceleration.restart.title"),
                                             message = LocalizationManager.getString("settings.hardware.acceleration.restart.message"),
                                         )
@@ -2205,7 +2236,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                 secondaryButton(
                                     onClick = {
                                         AccountPreferences.device().dismissVrrHint()
-                                        showVrrHintDialog = false
+                                        isVrrHintDialogVisible = false
                                     },
                                 ) {
                                     Text(stringResource("settings.hardware.acceleration.vrr.hint.keep"))
@@ -2214,7 +2245,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                         )
                     }
 
-                    if (errorDialogState.show) {
+                    if (errorDialogState.isVisible) {
                         errorDialog(
                             title = errorDialogState.title,
                             message = errorDialogState.message,
@@ -2230,26 +2261,26 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     }
 
                     // File Viewer Dialog (fallback when system cannot open files)
-                    if (showFileViewerDialog) {
+                    if (isFileViewerDialogVisible) {
                         fileViewerDialog(
                             title = fileViewerTitle,
                             filePath = fileViewerPath,
                             content = fileViewerContent,
                             onDismiss = {
-                                showFileViewerDialog = false
+                                isFileViewerDialogVisible = false
                             },
                         )
                     }
 
                     // New Project Dialog
-                    if (showNewProjectDialog) {
+                    if (isNewProjectDialogVisible) {
                         newProjectDialog(
-                            onDismiss = { showNewProjectDialog = false },
+                            onDismiss = { isNewProjectDialogVisible = false },
                             onCreateProject = { _, _ ->
                                 projectsViewModel.refresh()
                             },
                             onNavigateToProject = { projectId ->
-                                showNewProjectDialog = false
+                                isNewProjectDialogVisible = false
                                 projectsViewModel.refresh()
                                 selectedProjectId = projectId
                                 currentView = View.PROJECT_DETAIL
@@ -2258,16 +2289,17 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     }
 
                     // Edit Project Dialog
-                    if (showEditProjectDialog && editingProjectId != null) {
+                    val currentEditingProjectId = editingProjectId
+                    if (isEditProjectDialogVisible && currentEditingProjectId != null) {
                         editProjectDialog(
-                            projectId = editingProjectId!!,
+                            projectId = currentEditingProjectId,
                             onDismiss = {
-                                showEditProjectDialog = false
+                                isEditProjectDialogVisible = false
                                 editingProjectId = null
                             },
                             onSave = { projectId, name, description, knowledgeSources ->
                                 projectsViewModel.updateProject(projectId, name, description, knowledgeSources)
-                                showEditProjectDialog = false
+                                isEditProjectDialogVisible = false
                                 editingProjectId = null
                             },
                             onSetDefaultDirective = { projectId, directiveId ->
@@ -2276,13 +2308,13 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                         )
                     }
 
-                    if (showGlobalSearchDialog) {
+                    if (isGlobalSearchDialogVisible) {
                         globalSearchDialog(
-                            onDismiss = { showGlobalSearchDialog = false },
+                            onDismiss = { isGlobalSearchDialogVisible = false },
                             onNavigateToMessage = { sessionId, messageId ->
                                 log.debug("Navigate to message: sessionId='$sessionId', messageId='$messageId'")
 
-                                showGlobalSearchDialog = false
+                                isGlobalSearchDialogVisible = false
 
                                 if (currentView != View.CHAT) {
                                     log.debug("Switching from {} to CHAT view", currentView)
@@ -2299,14 +2331,14 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                             messages.isNotEmpty() && messages.any { it.id == messageId }
                                         }
 
-                                    val message = chatViewModel.messages.find { it.id == messageId }
+                                    val messageTimestamp = chatViewModel.messages.find { it.id == messageId }?.timestamp
 
-                                    if (message != null && message.timestamp != null) {
+                                    if (messageTimestamp != null) {
                                         log.debug(
                                             "Messages loaded, jumping to message with timestamp: {}",
-                                            message.timestamp,
+                                            messageTimestamp,
                                         )
-                                        chatViewModel.jumpToMessage(messageId, message.timestamp!!)
+                                        chatViewModel.jumpToMessage(messageId, messageTimestamp)
                                     } else {
                                         log.warn("Message not found or has no timestamp after loading: messageId='$messageId'")
                                     }
@@ -2315,12 +2347,12 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                         )
                     }
 
-                    if (showQuickSwitcherDialog) {
+                    if (isQuickSwitcherDialogVisible) {
                         quickSwitcherDialog(
                             sessions = sessionsViewModel.recentSessions,
-                            onDismiss = { showQuickSwitcherDialog = false },
+                            onDismiss = { isQuickSwitcherDialogVisible = false },
                             onSelectSession = { sessionId ->
-                                showQuickSwitcherDialog = false
+                                isQuickSwitcherDialogVisible = false
                                 if (currentView != View.CHAT) {
                                     currentView = View.CHAT
                                 }
@@ -2416,7 +2448,6 @@ fun mainContent(
     onNavigateBackFromCollection: () -> Unit = {},
     onNavigateToResourceCollections: () -> Unit = {},
     activeSessionId: String?,
-    sessionChatState: ChatViewState?,
     onChatStateChange: (TextFieldValue, List<FileAttachmentDTO>, ChatMessageDTO?) -> Unit,
     selectedProjectId: String?,
     selectedCollectionId: String?,
@@ -2625,14 +2656,14 @@ fun mainContent(
                 viewModel = plansViewModel,
                 onBack = onNavigateToPlans,
                 onEditPlan = {
-                    plansViewModel.selectedPlan?.id?.let { planId ->
-                        plansViewModel.startEditPlan(planId)
+                    plansViewModel.selectedPlan?.let { plan ->
+                        plansViewModel.startEditPlan(plan.id)
                         onNavigateToPlanEditor()
                     }
                 },
                 onDuplicatePlan = {
-                    plansViewModel.selectedPlan?.id?.let { planId ->
-                        plansViewModel.startDuplicatePlan(planId)
+                    plansViewModel.selectedPlan?.let { plan ->
+                        plansViewModel.startDuplicatePlan(plan.id)
                         onNavigateToPlanEditor()
                     }
                 },

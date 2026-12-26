@@ -30,14 +30,14 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
     JsonSubTypes.Type(value = WorkflowNode.Parallel::class, name = "parallel"),
     JsonSubTypes.Type(value = WorkflowNode.Conditional::class, name = "conditional"),
 )
-sealed class WorkflowNode {
+sealed interface WorkflowNode {
 
     /**
      * Leaf node — references a [PlanStep] by its id.
      *
-     * @param stepId Must match a key in `PlanDef.steps`.
+     * @property stepId Must match a key in `PlanDef.steps`.
      */
-    data class Step(val stepId: String) : WorkflowNode()
+    data class Step(val stepId: String) : WorkflowNode
 
     /**
      * Interactive leaf node — pauses execution and asks the user a question.
@@ -52,25 +52,26 @@ sealed class WorkflowNode {
      * ```
      * (The question text lives in the corresponding [PlanStep.ask] field.)
      *
-     * @param stepId Must match a key in `PlanDef.steps` that has a non-blank [PlanStep.ask].
+     * @property stepId Must match a key in `PlanDef.steps` that has a non-blank [PlanStep.ask].
      */
-    data class Ask(val stepId: String) : WorkflowNode()
+    data class Ask(val stepId: String) : WorkflowNode
 
     /**
      * Executes child nodes one after another.
      * The output of each child is written to `AgenticScope` before the next runs.
      */
-    data class Sequence(val nodes: List<WorkflowNode>) : WorkflowNode()
+    data class Sequence(val nodes: List<WorkflowNode>) : WorkflowNode
 
     /**
      * Executes all child nodes concurrently.
      *
-     * @param outputKey The key under which the merged output is stored in `AgenticScope`.
+     * @property nodes     Child nodes to run in parallel.
+     * @property outputKey The key under which the merged output is stored in `AgenticScope`.
      */
     data class Parallel(
         val nodes: List<WorkflowNode>,
         val outputKey: String = "parallel_result",
-    ) : WorkflowNode()
+    ) : WorkflowNode
 
     /**
      * Executes [node] only when [condition] evaluates to `true`.
@@ -80,11 +81,11 @@ sealed class WorkflowNode {
      * - `"key == true"`        — boolean toggle check
      * - `"key contains text"`  — substring check
      *
-     * @param condition Simple expression string evaluated at runtime.
-     * @param node      The child node to execute when condition is true.
+     * @property condition Simple expression string evaluated at runtime.
+     * @property node      The child node to execute when condition is true.
      */
     data class Conditional(
         val condition: String,
         val node: WorkflowNode,
-    ) : WorkflowNode()
+    ) : WorkflowNode
 }

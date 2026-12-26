@@ -83,7 +83,7 @@ fun plansGalleryView(
 
     val scrollState = rememberScrollState()
 
-    LaunchedEffect(viewModel.galleryShowAll) { scrollState.scrollTo(0) }
+    LaunchedEffect(viewModel.isGalleryShowingAll) { scrollState.scrollTo(0) }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -168,9 +168,9 @@ fun plansGalleryView(
                     modifier = Modifier.padding(top = Spacing.extraSmall, bottom = Spacing.large),
                 )
 
-                val builtInCount = viewModel.plans.count { it.builtIn }
-                val myPlansCount = viewModel.plans.count { !it.builtIn }
-                val selectedTabIndex = if (viewModel.galleryShowAll) 0 else 1
+                val builtInCount = viewModel.plans.count { it.isBuiltIn }
+                val myPlansCount = viewModel.plans.count { !it.isBuiltIn }
+                val selectedTabIndex = if (viewModel.isGalleryShowingAll) 0 else 1
 
                 Column {
                     Row(modifier = Modifier.fillMaxWidth()) {
@@ -199,95 +199,13 @@ fun plansGalleryView(
                         modifier = Modifier.fillMaxWidth().height(200.dp),
                         contentAlignment = Alignment.Center,
                     ) { AppComponents.loadingSpinner() }
-                    return@Column
-                }
-
-                viewModel.plansError?.let { error ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.large),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = MaterialTheme.shapes.medium,
-                    ) {
-                        Text(
-                            text = error,
-                            modifier = Modifier.padding(Spacing.large),
-                            style = AppTextStyles.body,
-
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    }
-                }
-
-                // Filter plans by tab
-                val visiblePlans = if (viewModel.galleryShowAll) {
-                    viewModel.plans.filter { it.builtIn }
                 } else {
-                    viewModel.plans.filter { !it.builtIn }
-                }
-
-                if (visiblePlans.isEmpty()) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(200.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = if (viewModel.galleryShowAll) "📋" else "🤖",
-                                style = AppTextStyles.emptyStateEmoji,
-                            )
-                            Spacer(modifier = Modifier.height(Spacing.small))
-                            Text(
-                                text = if (viewModel.galleryShowAll) {
-                                    stringResource("plans.empty")
-                                } else {
-                                    stringResource("plans.tab.my.plans.empty")
-                                },
-
-                                style = AppTextStyles.bodySecondary,
-                            )
-                            if (!viewModel.galleryShowAll) {
-                                Spacer(modifier = Modifier.height(Spacing.small))
-                                Text(
-                                    text = stringResource("plans.tab.my.plans.empty.hint"),
-                                    style = AppTextStyles.bodySecondary,
-                                )
-                            }
-                        }
-                    }
-                    return@Column
-                }
-
-                visiblePlans.chunked(2).forEach { row ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Max)
-                            .padding(bottom = Spacing.large),
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.large),
-                    ) {
-                        row.forEach { plan ->
-                            // TEAM plans are admin-managed and read-only on the client — only
-                            // built-in and PERSONAL (user-owned) plans allow edit/delete.
-                            val isEditable = !plan.builtIn && plan.scope != PlanScope.TEAM
-                            planCard(
-                                plan = plan,
-                                onSelect = { onSelectPlan(plan) },
-                                onDelete = if (isEditable) {
-                                    { viewModel.deletePlan(plan.id) }
-                                } else {
-                                    null
-                                },
-                                onEdit = if (isEditable) {
-                                    { onEditPlan(plan.id) }
-                                } else {
-                                    null
-                                },
-                                onDuplicate = { onDuplicatePlan(plan.id) },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
-                    }
+                    plansGalleryBody(
+                        viewModel = viewModel,
+                        onSelectPlan = onSelectPlan,
+                        onEditPlan = onEditPlan,
+                        onDuplicatePlan = onDuplicatePlan,
+                    )
                 }
             }
         }
@@ -297,6 +215,101 @@ fun plansGalleryView(
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = Spacing.extraSmall),
             style = AppComponents.scrollbarStyle(),
         )
+    }
+}
+
+@Composable
+private fun plansGalleryBody(
+    viewModel: PlansViewModel,
+    onSelectPlan: (PlanDef) -> Unit,
+    onEditPlan: (String) -> Unit,
+    onDuplicatePlan: (String) -> Unit,
+) {
+    viewModel.plansError?.let { error ->
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.large),
+            color = MaterialTheme.colorScheme.errorContainer,
+            shape = MaterialTheme.shapes.medium,
+        ) {
+            Text(
+                text = error,
+                modifier = Modifier.padding(Spacing.large),
+                style = AppTextStyles.body,
+
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+        }
+    }
+
+    // Filter plans by tab
+    val visiblePlans = if (viewModel.isGalleryShowingAll) {
+        viewModel.plans.filter { it.isBuiltIn }
+    } else {
+        viewModel.plans.filter { !it.isBuiltIn }
+    }
+
+    if (visiblePlans.isEmpty()) {
+        Box(
+            modifier = Modifier.fillMaxWidth().height(200.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = if (viewModel.isGalleryShowingAll) "📋" else "🤖",
+                    style = AppTextStyles.emptyStateEmoji,
+                )
+                Spacer(modifier = Modifier.height(Spacing.small))
+                Text(
+                    text = if (viewModel.isGalleryShowingAll) {
+                        stringResource("plans.empty")
+                    } else {
+                        stringResource("plans.tab.my.plans.empty")
+                    },
+
+                    style = AppTextStyles.bodySecondary,
+                )
+                if (!viewModel.isGalleryShowingAll) {
+                    Spacer(modifier = Modifier.height(Spacing.small))
+                    Text(
+                        text = stringResource("plans.tab.my.plans.empty.hint"),
+                        style = AppTextStyles.bodySecondary,
+                    )
+                }
+            }
+        }
+    } else {
+        visiblePlans.chunked(2).forEach { row ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max)
+                    .padding(bottom = Spacing.large),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.large),
+            ) {
+                row.forEach { plan ->
+                    // TEAM plans are admin-managed and read-only on the client — only
+                    // built-in and PERSONAL (user-owned) plans allow edit/delete.
+                    val isEditable = !plan.isBuiltIn && plan.scope != PlanScope.TEAM
+                    planCard(
+                        plan = plan,
+                        onSelect = { onSelectPlan(plan) },
+                        onDelete = if (isEditable) {
+                            { viewModel.deletePlan(plan.id) }
+                        } else {
+                            null
+                        },
+                        onEdit = if (isEditable) {
+                            { onEditPlan(plan.id) }
+                        } else {
+                            null
+                        },
+                        onDuplicate = { onDuplicatePlan(plan.id) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
+            }
+        }
     }
 }
 
@@ -382,7 +395,7 @@ private fun planCard(
     onDuplicate: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    var showMenu by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
 
     clickableCard(
         onClick = onSelect,
@@ -434,7 +447,7 @@ private fun planCard(
                 }
                 if (onDelete != null || onEdit != null || onDuplicate != null) {
                     Box {
-                        IconButton(onClick = { showMenu = true }, modifier = Modifier.size(24.dp)) {
+                        IconButton(onClick = { isMenuVisible = true }, modifier = Modifier.size(24.dp)) {
                             Icon(
                                 Icons.Default.MoreVert,
                                 contentDescription = "More options",
@@ -443,8 +456,8 @@ private fun planCard(
                             )
                         }
                         AppComponents.dropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false },
+                            expanded = isMenuVisible,
+                            onDismissRequest = { isMenuVisible = false },
                         ) {
                             if (onDuplicate != null) {
                                 DropdownMenuItem(
@@ -453,7 +466,7 @@ private fun planCard(
                                         Icon(Icons.Default.ContentCopy, null, tint = MaterialTheme.colorScheme.onSurface)
                                     },
                                     onClick = {
-                                        showMenu = false
+                                        isMenuVisible = false
                                         onDuplicate()
                                     },
                                     colors = AppColors.menuItemColors(),
@@ -466,7 +479,7 @@ private fun planCard(
                                         Icon(Icons.Default.Edit, null, tint = MaterialTheme.colorScheme.onSurface)
                                     },
                                     onClick = {
-                                        showMenu = false
+                                        isMenuVisible = false
                                         onEdit()
                                     },
                                     colors = AppColors.menuItemColors(),
@@ -479,7 +492,7 @@ private fun planCard(
                                         Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error)
                                     },
                                     onClick = {
-                                        showMenu = false
+                                        isMenuVisible = false
                                         onDelete()
                                     },
                                     colors = AppColors.menuItemColors(),

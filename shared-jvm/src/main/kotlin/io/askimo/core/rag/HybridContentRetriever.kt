@@ -42,11 +42,11 @@ import kotlinx.coroutines.runBlocking
  *   hits are used two ways: (1) chunks whose `file_path` matches a
  *   returned summary get [documentSummaryBoostFactor] folded into their fused score — a boost,
  *   never a filter, so documents outside the Tier-1 top-M can still surface via a direct chunk
- *   match; (2) if [injectDocumentSummaries] is true, the top summaries are also appended to the
+ *   match; (2) if [shouldInjectDocumentSummaries] is true, the top summaries are also appended to the
  *   final result list as extra `Content` (tagged `source_type = "document_summary"`).
  * @param documentSummaryBoostFactor Multiplier applied to a chunk's priority when its document
  *   is a Tier-1 candidate (1.0 = no boost).
- * @param injectDocumentSummaries Whether to also surface raw Tier-1 summaries as extra context.
+ * @param shouldInjectDocumentSummaries Whether to also surface raw Tier-1 summaries as extra context.
  * @param minScoreResolver Resolves each result's per-source min-score override, or `null` for a
  *   source with none, in which case [globalMinScore] applies. Only
  *   ever filters the vector-search leg — [relevanceScoreOf] returns `null` for keyword/web
@@ -73,7 +73,7 @@ class HybridContentRetriever(
     private val priorityResolver: KnowledgeSourcePriorityResolver? = null,
     private val documentSummaryRetriever: ContentRetriever? = null,
     private val documentSummaryBoostFactor: Double = 1.0,
-    private val injectDocumentSummaries: Boolean = false,
+    private val shouldInjectDocumentSummaries: Boolean = false,
     private val minScoreResolver: KnowledgeSourceMinScoreResolver? = null,
     private val globalMinScore: Double? = null,
     private val reranker: Reranker = NoOpReranker(),
@@ -102,7 +102,7 @@ class HybridContentRetriever(
     private fun safeRetrieve(retriever: ContentRetriever, query: Query, label: String): List<Content> = try {
         retriever.retrieve(query)
     } catch (e: Exception) {
-        log.warn("$label retrieval failed: ${e.message}")
+        log.warn("$label retrieval failed: ${e.message ?: e.javaClass.simpleName}")
         emptyList()
     }
 
@@ -110,7 +110,7 @@ class HybridContentRetriever(
      *  both the chunk-priority boost and (optionally) raw-summary injection below. */
     private fun documentSummaryResults(query: Query): List<Content> = documentSummaryRetriever?.let {
         safeRetrieve(it, query, "Document summary")
-    } ?: emptyList()
+    }.orEmpty()
 
     /**
      * Applies the per-source (or global) min-score cutoff to [results] — a no-op unless a
@@ -120,9 +120,13 @@ class HybridContentRetriever(
     private fun applyMinScore(results: List<Content>, resolveMinScore: ((Content) -> Double?)?): List<Content> {
         if (resolveMinScore == null && globalMinScore == null) return results
         return results.filter { content ->
-            val score = relevanceScoreOf(content) ?: return@filter true
-            val threshold = resolveMinScore?.invoke(content) ?: globalMinScore ?: return@filter true
-            score >= threshold
+            val score = relevanceScoreOf(content)
+            if (score == null) {
+                true
+            } else {
+                val threshold = resolveMinScore?.invoke(content) ?: globalMinScore
+                threshold == null || score >= threshold
+            }
         }
     }
 
@@ -157,7 +161,7 @@ class HybridContentRetriever(
             // always was but multiple variants of the same query are not.
             .distinctBy { it.textSegment().text() }
         val keywordResults = safeRetrieve(keywordRetriever, primary, "Keyword")
-        val webResults = webRetriever?.let { safeRetrieve(it, primary, "Web") } ?: emptyList()
+        val webResults = webRetriever?.let { safeRetrieve(it, primary, "Web") }.orEmpty()
 
         // Per-source (or global) min-score cutoff — applied here rather than upstream in
         // vectorRetriever itself so a source configured more leniently than the global default
@@ -228,13 +232,13 @@ class HybridContentRetriever(
         // step — trims the reranked list down to `maxResults` while preferring a diverse set of
         // chunks over near-duplicates from the same file. `mmrSelector == null` (no embedding
         // model available) or the feature flag being off both degrade to plain truncation.
-        val chunkResults = if (mmrSelector != null && AppConfig.rag.diversitySelectionEnabled) {
+        val chunkResults = if (mmrSelector != null && AppConfig.rag.isDiversitySelectionEnabled) {
             mmrSelector.select(primary.text(), rerankedResults, maxResults)
         } else {
             rerankedResults.take(maxResults)
         }
 
-        if (!injectDocumentSummaries || summaryResults.isEmpty()) return chunkResults
+        if (!shouldInjectDocumentSummaries || summaryResults.isEmpty()) return chunkResults
 
         // Append the top couple of raw Tier-1 summaries as extra context, deduplicated against
         // anything already surfaced as a chunk (e.g. a very short file whose single chunk IS

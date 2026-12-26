@@ -93,8 +93,8 @@ internal object RipgrepArguments {
             ),
         )
         if (request.mode == SearchMode.LITERAL) add("--fixed-strings")
-        add(if (request.caseSensitive) "--case-sensitive" else "--ignore-case")
-        if (request.wholeWord) add("--word-regexp")
+        add(if (request.isCaseSensitive) "--case-sensitive" else "--ignore-case")
+        if (request.isWholeWord) add("--word-regexp")
         WorkspaceGlobs.normalize(request.includeGlobs).forEach { addAll(listOf("--glob", it)) }
         WorkspaceGlobs.normalize(request.excludeGlobs + settings.extraExcludeGlobs).forEach {
             addAll(listOf("--glob", "!" + it.removePrefix("!")))
@@ -107,7 +107,7 @@ internal object RipgrepArguments {
 /**
  * Turns ripgrep's `--json` lines into [WorkspaceSearchEvent]s. Each file's matches are held until
  * its `end` event so a file ripgrep later finds to be binary (`binary_offset`) is dropped whole.
- * Both caps count individual matches; [capReached] tells the caller to stop ripgrep.
+ * Both caps count individual matches; [isCapReached] tells the caller to stop ripgrep.
  */
 internal class RipgrepJsonParser(
     private val root: Path,
@@ -118,31 +118,31 @@ internal class RipgrepJsonParser(
     private class FileState(val path: Path?) {
         val matches = mutableListOf<SearchMatch>()
         var matchedLines = 0
-        var overflow = false
-        var drop = path == null
+        var hasOverflow = false
+        var shouldDrop = path == null
     }
 
     private var current: FileState? = null
 
     var matchCount: Int = 0
         private set
-    var truncated: Boolean = false
+    var isTruncated: Boolean = false
         private set
-    var capReached: Boolean = false
+    var isCapReached: Boolean = false
         private set
-    var summarySeen: Boolean = false
+    var hasSeenSummary: Boolean = false
         private set
 
     /** `summary.stats.searches`, or the number of files with matches when there is no summary. */
     var filesScanned: Long = 0
         private set
-    var sawOutput: Boolean = false
+    var hasSeenOutput: Boolean = false
         private set
 
     /** Parses one line of output; returns a [WorkspaceSearchEvent.FileMatches] when a file ends with matches. */
     fun accept(line: String): WorkspaceSearchEvent.FileMatches? {
         if (line.isBlank()) return null
-        sawOutput = true
+        hasSeenOutput = true
         val message = Json.parseToJsonElement(line) as? JsonObject ?: return null
         val data = message["data"] as? JsonObject ?: return null
         return when ((message["type"] as? JsonPrimitive)?.content) {
@@ -163,7 +163,7 @@ internal class RipgrepJsonParser(
             }
 
             "summary" -> {
-                summarySeen = true
+                hasSeenSummary = true
                 ((data["stats"] as? JsonObject)?.get("searches") as? JsonPrimitive)?.longOrNull?.let { filesScanned = it }
                 null
             }
@@ -183,12 +183,12 @@ internal class RipgrepJsonParser(
     }
 
     private fun onMatch(file: FileState, data: JsonObject) {
-        if (file.drop) return
+        if (file.shouldDrop) return
         val lineText = textOf(data["lines"])
         val lineNumber = (data["line_number"] as? JsonPrimitive)?.intOrNull
         if (lineText == null || lineNumber == null) {
             // Not valid UTF-8; the editor cannot open the file either.
-            file.drop = true
+            file.shouldDrop = true
             file.matches.clear()
             return
         }
@@ -197,31 +197,42 @@ internal class RipgrepJsonParser(
         val converter = Utf8ToUtf16(content)
         val limit = minOf(maxMatchesPerFile, maxResults - matchCount)
         (data["submatches"] as? JsonArray)?.forEach { element ->
-            val submatch = element as? JsonObject ?: return@forEach
-            val startByte = (submatch["start"] as? JsonPrimitive)?.intOrNull ?: return@forEach
-            val endByte = (submatch["end"] as? JsonPrimitive)?.intOrNull ?: return@forEach
-            val start = converter.toUtf16(startByte)
-            val end = converter.toUtf16(endByte)
-            if (end <= start) return@forEach
-            if (file.matches.size >= limit) {
-                file.overflow = true
-                return@forEach
-            }
-            file.matches += searchMatch(content, lineNumber, 0, content.length, start, end)
+            addSubmatch(file, element, content, converter, lineNumber, limit)
         }
     }
 
+    private fun addSubmatch(
+        file: FileState,
+        element: JsonElement,
+        content: String,
+        converter: Utf8ToUtf16,
+        lineNumber: Int,
+        limit: Int,
+    ) {
+        val submatch = element as? JsonObject ?: return
+        val startByte = (submatch["start"] as? JsonPrimitive)?.intOrNull ?: return
+        val endByte = (submatch["end"] as? JsonPrimitive)?.intOrNull ?: return
+        val start = converter.toUtf16(startByte)
+        val end = converter.toUtf16(endByte)
+        if (end <= start) return
+        if (file.matches.size >= limit) {
+            file.hasOverflow = true
+            return
+        }
+        file.matches += searchMatch(content, lineNumber, 0, content.length, start, end)
+    }
+
     private fun onEnd(file: FileState, data: JsonObject): WorkspaceSearchEvent.FileMatches? {
-        if (file.drop || file.path == null) return null
+        if (file.shouldDrop || file.path == null) return null
         val binaryOffset = data["binary_offset"]
         if (binaryOffset != null && binaryOffset !is JsonNull) return null
         if (file.matches.isEmpty()) return null
-        if (!summarySeen) filesScanned++
+        if (!hasSeenSummary) filesScanned++
         matchCount += file.matches.size
-        if (file.overflow || file.matchedLines >= maxMatchesPerFile) truncated = true
+        if (file.hasOverflow || file.matchedLines >= maxMatchesPerFile) isTruncated = true
         if (matchCount >= maxResults) {
-            capReached = true
-            truncated = true
+            isCapReached = true
+            isTruncated = true
         }
         return WorkspaceSearchEvent.FileMatches(file.path, file.matches.toList())
     }

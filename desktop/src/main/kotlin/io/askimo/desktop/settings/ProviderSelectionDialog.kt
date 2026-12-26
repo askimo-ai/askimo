@@ -83,11 +83,11 @@ fun providerWizardDialog(viewModel: ProviderWizardViewModel) {
                 // Prefer the pre-filled display name so template providers (Groq, NVIDIA NIM, etc.)
                 // show their own name rather than the generic "OpenAI Compatible" type label.
                 val providerName = viewModel.newInstanceDisplayName.ifBlank {
-                    ProviderRegistry.getProviderDisplayName(viewModel.selectedProvider!!)
+                    viewModel.selectedProvider?.let { ProviderRegistry.getProviderDisplayName(it) }.orEmpty()
                 }
                 stringResource("provider.configure.new.title", providerName)
             } else {
-                stringResource("provider.edit.title", viewModel.editingInstance?.displayName ?: "")
+                stringResource("provider.edit.title", viewModel.editingInstance?.displayName.orEmpty())
             }
         }
     }
@@ -95,23 +95,23 @@ fun providerWizardDialog(viewModel: ProviderWizardViewModel) {
     // ── Model-picker search state hoisted here so stickyHeader can reference it.
     // remember(wizardStep) resets both values whenever the user navigates to a new step.
     var searchQuery by remember(viewModel.wizardStep) { mutableStateOf("") }
-    var showAll by remember(viewModel.wizardStep) { mutableStateOf(false) }
+    var isShowingAll by remember(viewModel.wizardStep) { mutableStateOf(false) }
 
     val chatModels = remember(viewModel.availableModels) { filterChatModels(viewModel.availableModels) }
     val isFiltered = chatModels.size < viewModel.availableModels.size
-    val displayModels = if (showAll || !isFiltered) viewModel.availableModels else chatModels
+    val displayModels = if (isShowingAll || !isFiltered) viewModel.availableModels else chatModels
     val filteredModels = remember(displayModels, searchQuery) {
         if (searchQuery.isBlank()) {
             displayModels
         } else {
-            displayModels.filter {
-                it.displayName.contains(searchQuery, ignoreCase = true) ||
-                    it.modelId.contains(searchQuery, ignoreCase = true)
+            displayModels.filter { model ->
+                model.displayName.contains(searchQuery, ignoreCase = true) ||
+                    model.modelId.contains(searchQuery, ignoreCase = true)
             }
         }
     }
 
-    val modelPickerReady = viewModel.wizardStep == WizardStep.MODEL &&
+    val isModelPickerReady = viewModel.wizardStep == WizardStep.MODEL &&
         !viewModel.isLoadingModels &&
         viewModel.modelError == null &&
         viewModel.availableModels.isNotEmpty()
@@ -124,10 +124,10 @@ fun providerWizardDialog(viewModel: ProviderWizardViewModel) {
         title = {
             Text(text = title)
         },
-        stickyHeader = if (modelPickerReady) {
+        stickyHeader = if (isModelPickerReady) {
             {
                 val providerDisplayName = viewModel.selectedProvider
-                    ?.let { ProviderRegistry.getProviderDisplayName(it) } ?: ""
+                    ?.let { ProviderRegistry.getProviderDisplayName(it) }.orEmpty()
                 Text(
                     text = stringResource("settings.model.select", providerDisplayName),
                     style = AppTextStyles.body,
@@ -216,7 +216,7 @@ fun providerWizardDialog(viewModel: ProviderWizardViewModel) {
                         // Add mode: explicit Next button, enabled once connection verified
                         primaryButton(
                             onClick = { viewModel.advanceToModelPicker() },
-                            enabled = viewModel.connectionTestSuccess && !viewModel.isFetchingModelsForConfig,
+                            enabled = viewModel.isConnectionTestSuccess && !viewModel.isFetchingModelsForConfig,
                         ) {
                             if (viewModel.isFetchingModelsForConfig) {
                                 AppComponents.loadingSpinner(size = 16.dp)
@@ -263,8 +263,8 @@ fun providerWizardDialog(viewModel: ProviderWizardViewModel) {
                     filteredModels = filteredModels,
                     searchQuery = searchQuery,
                     isFiltered = isFiltered,
-                    showAll = showAll,
-                    onShowAll = { showAll = true },
+                    showAll = isShowingAll,
+                    onShowAll = { isShowingAll = true },
                 )
             }
         }
@@ -549,11 +549,11 @@ private fun instanceConfigScreen(viewModel: ProviderWizardViewModel) {
             Text(text = stringResource("provider.instance.name.label"), style = AppTextStyles.sectionTitle)
             OutlinedTextField(
                 value = if (viewModel.isAddingNewInstance) viewModel.newInstanceDisplayName else viewModel.editingInstanceDisplayName,
-                onValueChange = {
+                onValueChange = { displayName ->
                     if (viewModel.isAddingNewInstance) {
-                        viewModel.updateNewInstanceDisplayName(it)
+                        viewModel.updateNewInstanceDisplayName(displayName)
                     } else {
-                        viewModel.updateEditingInstanceDisplayName(it)
+                        viewModel.updateEditingInstanceDisplayName(displayName)
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -590,7 +590,10 @@ private fun instanceConfigScreen(viewModel: ProviderWizardViewModel) {
                         }
                     }
 
-                    else -> {
+                    is ProviderConfigField.ApiKeyField,
+                    is ProviderConfigField.BaseUrlField,
+                    is ProviderConfigField.SelectField,
+                    -> {
                         val fieldHint: (@Composable () -> Unit)? = if (field is ProviderConfigField.SelectField) {
                             val currentValue = viewModel.providerFieldValues[field.name] ?: field.value
                             field.options.find { it.value == currentValue }?.description
@@ -603,13 +606,13 @@ private fun instanceConfigScreen(viewModel: ProviderWizardViewModel) {
                         AppComponents.formField(
                             label = field.label,
                             description = field.description,
-                            required = field.required,
+                            required = field.isRequired,
                             hint = fieldHint,
                         ) {
                             when (field) {
                                 is ProviderConfigField.ApiKeyField -> {
                                     AppComponents.appSecretTextField(
-                                        value = viewModel.providerFieldValues[field.name] ?: "",
+                                        value = viewModel.providerFieldValues[field.name].orEmpty(),
                                         onValueChange = { viewModel.updateProviderField(field.name, it) },
                                         modifier = Modifier.fillMaxWidth(),
                                         placeholder = {
@@ -635,7 +638,7 @@ private fun instanceConfigScreen(viewModel: ProviderWizardViewModel) {
 
                                 is ProviderConfigField.BaseUrlField -> {
                                     OutlinedTextField(
-                                        value = viewModel.providerFieldValues[field.name] ?: "",
+                                        value = viewModel.providerFieldValues[field.name].orEmpty(),
                                         onValueChange = { viewModel.updateProviderField(field.name, it) },
                                         modifier = Modifier.fillMaxWidth(),
                                         singleLine = true,
@@ -661,7 +664,8 @@ private fun instanceConfigScreen(viewModel: ProviderWizardViewModel) {
                                     }
                                 }
 
-                                else -> {}
+                                // Rendered by the outer `when` above.
+                                is ProviderConfigField.InfoField -> Unit
                             }
                         }
                     }
@@ -693,10 +697,10 @@ private fun instanceConfigScreen(viewModel: ProviderWizardViewModel) {
                     Row(modifier = Modifier.fillMaxWidth().padding(Spacing.medium), horizontalArrangement = Arrangement.spacedBy(Spacing.small), verticalAlignment = Alignment.Top) {
                         Icon(Icons.Default.Warning, contentDescription = "Error", tint = MaterialTheme.colorScheme.error)
                         Column {
-                            Text(text = viewModel.connectionError ?: "", style = AppTextStyles.body, color = MaterialTheme.colorScheme.onErrorContainer)
-                            viewModel.connectionErrorHelp?.let {
+                            Text(text = viewModel.connectionError.orEmpty(), style = AppTextStyles.body, color = MaterialTheme.colorScheme.onErrorContainer)
+                            viewModel.connectionErrorHelp?.let { help ->
                                 Spacer(Modifier.height(Spacing.extraSmall))
-                                Text(text = it, style = AppTextStyles.caption, color = AppColors.cardSecondaryContentColor(MaterialTheme.colorScheme.onErrorContainer))
+                                Text(text = help, style = AppTextStyles.caption, color = AppColors.cardSecondaryContentColor(MaterialTheme.colorScheme.onErrorContainer))
                             }
                         }
                     }
@@ -728,10 +732,10 @@ private fun modelPickerScreen(
 
             viewModel.modelError != null -> {
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                    Text(text = viewModel.modelError ?: "", color = MaterialTheme.colorScheme.error, style = AppTextStyles.body)
-                    viewModel.modelErrorHelp?.let {
+                    Text(text = viewModel.modelError.orEmpty(), color = MaterialTheme.colorScheme.error, style = AppTextStyles.body)
+                    viewModel.modelErrorHelp?.let { help ->
                         Card(colors = AppColors.cardColors(AppColors.Elevation.RAISED)) {
-                            Text(text = it, style = AppTextStyles.caption, modifier = Modifier.padding(Spacing.medium))
+                            Text(text = help, style = AppTextStyles.caption, modifier = Modifier.padding(Spacing.medium))
                         }
                     }
                 }

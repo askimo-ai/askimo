@@ -17,10 +17,13 @@ import java.io.File
  * layer resolves [messageKey] via its own localized string-resource lookup (`stringResource`),
  * passing [args] as `MessageFormat`-style `{0}`, `{1}`, … placeholders.
  *
- * @param fixActionLabelKey Localization key for a UI-rendered "Fix" button, or `null` if this
+ * @property messageKey Localization key of the warning message, resolved by the UI layer.
+ * @property args Positional arguments substituted into the [messageKey] message's `{0}`, `{1}`, …
+ *   placeholders.
+ * @property fixActionLabelKey Localization key for a UI-rendered "Fix" button, or `null` if this
  *   warning has no automated remedy (the user must act manually, per the instructions already
  *   embedded in the warning's own message).
- * @param onFix Applies the fix when the "Fix" button is clicked. Only meaningful when
+ * @property onFix Applies the fix when the "Fix" button is clicked. Only meaningful when
  *   [fixActionLabelKey] is non-null. Implementations may do file I/O directly. Callers should
  *   re-check [ExternalAgent.nonBlockingWarning] afterward (e.g. via a readiness refresh) rather
  *   than assume success.
@@ -90,12 +93,12 @@ interface ExternalAgent {
      * `true`  → show inline API key input when [isConfigured] returns false (e.g. Antigravity CLI).
      * `false` → show [configurationHint] as a read-only banner (e.g. Claude Code uses OAuth login).
      */
-    val requiresApiKey: Boolean get() = false
+    val isApiKeyRequired: Boolean get() = false
 
     /**
      * Human-readable hint shown below the agent picker when [isBinaryAvailable] is `true`
      * but [isConfigured] returns `false`.
-     * Only relevant when [requiresApiKey] is `false`; for key-based agents the UI renders
+     * Only relevant when [isApiKeyRequired] is `false`; for key-based agents the UI renders
      * an inline key input instead.
      */
     val configurationHint: String get() = ""
@@ -194,12 +197,12 @@ interface ExternalAgent {
      *
      * Default `false` — override alongside [materializeSkill] when it does real work.
      */
-    val supportsNativeSkillDiscovery: Boolean get() = false
+    val isNativeSkillDiscoverySupported: Boolean get() = false
 
     /**
      * Saves an API key for this agent via [io.askimo.core.security.SecureKeyManager]
      * and optionally syncs it to the matching chat provider settings in AppContext.
-     * Only called when [requiresApiKey] is `true`.
+     * Only called when [isApiKeyRequired] is `true`.
      * Default implementation is a no-op — override in agents that need key injection.
      */
     fun saveApiKey(key: String) {}
@@ -266,6 +269,8 @@ interface ExternalAgent {
      *                        lifecycle/informational events (e.g. session init, run summary).
      *                        Defaults to no-op. Never called for actual tool invocations — see
      *                        [onToolCall] for those.
+     * @param onThinking      Called with the agent's reasoning/thinking text as it arrives, kept
+     *                        separate from the response tokens. Defaults to no-op.
      * @param onApprovalRequest Called when this agent needs a user decision before a tool action.
      *                        Providers map their available choices into the provider-neutral
      *                        [AgentApprovalRequest] model. Agents that do not request approval
@@ -332,7 +337,7 @@ interface ExternalAgent {
             mapOf(
                 "agent" to id,
                 "mode" to mode.name.lowercase(),
-                "has_user_input" to (userInput.isNotBlank()).toString(),
+                "has_user_input" to userInput.isNotBlank().toString(),
                 "success" to result.isSuccess.toString(),
                 "duration_bucket" to when {
                     durationMs < 5_000 -> "<5s"
@@ -352,4 +357,7 @@ interface ExternalAgent {
  * This lets the UI distinguish a missing login from other agent failures without relying
  * exclusively on provider-specific error text.
  */
-class AgentAuthenticationRequiredException(message: String) : IllegalStateException(message)
+class AgentAuthenticationRequiredException(
+    message: String,
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)

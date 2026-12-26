@@ -44,10 +44,12 @@ fun updateCheckDialog(
     viewModel: io.askimo.ui.shell.UpdateViewModel,
     onDismiss: () -> Unit,
 ) {
+    val releaseInfo = viewModel.releaseInfo
+    val errorMessage = viewModel.errorMessage
     when {
-        viewModel.showUpdateDialog && viewModel.releaseInfo?.isNewVersion == true -> {
+        viewModel.isUpdateDialogVisible && releaseInfo?.isNewVersion == true -> {
             newVersionDialog(
-                releaseInfo = viewModel.releaseInfo!!,
+                releaseInfo = releaseInfo,
                 currentVersion = viewModel.getCurrentVersion(),
                 onDownload = {
                     viewModel.openDownloadPage()
@@ -64,16 +66,16 @@ fun updateCheckDialog(
             )
         }
 
-        viewModel.releaseInfo != null && !viewModel.releaseInfo!!.isNewVersion -> {
+        releaseInfo != null && !releaseInfo.isNewVersion -> {
             upToDateDialog(
                 currentVersion = viewModel.getCurrentVersion(),
                 onDismiss = onDismiss,
             )
         }
 
-        viewModel.errorMessage != null -> {
+        errorMessage != null -> {
             errorDialog(
-                message = viewModel.errorMessage!!,
+                message = errorMessage,
                 onDismiss = onDismiss,
             )
         }

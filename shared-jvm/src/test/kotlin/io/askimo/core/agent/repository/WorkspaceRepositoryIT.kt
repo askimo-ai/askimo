@@ -76,7 +76,7 @@ class WorkspaceRepositoryIT {
         assertNotNull(workspace.id)
         assertEquals("project-a", workspace.name)
         assertEquals(folder.absoluteFile.normalize().path, workspace.path)
-        assertFalse(workspace.pinned)
+        assertFalse(workspace.isPinned)
     }
 
     @Test
@@ -225,10 +225,10 @@ class WorkspaceRepositoryIT {
         val workspace = track(repository.upsertByPath(dir.resolve("pin-me").toFile().apply { mkdirs() }))
 
         repository.setPinned(workspace.id, true)
-        assertTrue(repository.findById(workspace.id)!!.pinned)
+        assertTrue(repository.findById(workspace.id)!!.isPinned)
 
         repository.setPinned(workspace.id, false)
-        assertFalse(repository.findById(workspace.id)!!.pinned)
+        assertFalse(repository.findById(workspace.id)!!.isPinned)
     }
 
     @Test

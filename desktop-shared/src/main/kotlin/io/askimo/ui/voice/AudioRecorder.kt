@@ -123,14 +123,14 @@ class AudioRecorder {
         }
 
         val targetLine = try {
-            (AudioSystem.getLine(info) as TargetDataLine).also {
-                it.open(format)
-                it.start()
+            (AudioSystem.getLine(info) as TargetDataLine).also { dataLine ->
+                dataLine.open(format)
+                dataLine.start()
             }
         } catch (e: LineUnavailableException) {
             throw MicrophoneUnavailableException(
                 "Could not open the microphone. Check system permissions for Askimo under " +
-                    "Privacy & Security > Microphone. (${e.message})",
+                    "Privacy & Security > Microphone. (${e.message ?: e.javaClass.simpleName})",
                 e,
             )
         } catch (e: SecurityException) {
@@ -142,7 +142,7 @@ class AudioRecorder {
         } catch (e: Exception) {
             targetLine.close()
             throw MicrophoneUnavailableException(
-                "Could not allocate temporary storage for the recording. (${e.message})",
+                "Could not allocate temporary storage for the recording. (${e.message ?: e.javaClass.simpleName})",
                 e,
             )
         }
@@ -156,7 +156,7 @@ class AudioRecorder {
         captureThread = Thread({
             val readBuffer = ByteArray(READ_BUFFER_SIZE)
             // Local to the capture thread only — no synchronization needed.
-            var speechDetected = false
+            var wasSpeechDetected = false
             // Accumulated *audio* duration (ms) continuously below silenceThreshold, derived
             // purely from sample counts at the known SAMPLE_RATE — deliberately NOT wall-clock
             // time (System.currentTimeMillis()). A wall-clock timer is vulnerable to this
@@ -167,7 +167,7 @@ class AudioRecorder {
             // firing onSilenceTimeout mid-sentence. Tracking elapsed audio instead of elapsed
             // wall-clock time makes the threshold immune to that class of scheduling jitter.
             var accumulatedSilenceMs = 0.0
-            var silenceTimeoutFired = false
+            var hasSilenceTimeoutFired = false
             val msPerSample = 1000.0 / SAMPLE_RATE
             try {
                 while (targetLine.isOpen) {
@@ -184,16 +184,16 @@ class AudioRecorder {
                         onLevel?.invoke(level)
                         onPcmChunk?.invoke(PcmAudioEncoder.decodeToFloatMono(readBuffer, bytesRead))
 
-                        if (onSilenceTimeout != null && !silenceTimeoutFired) {
+                        if (onSilenceTimeout != null && !hasSilenceTimeoutFired) {
                             if (level >= silenceThreshold) {
-                                speechDetected = true
+                                wasSpeechDetected = true
                                 accumulatedSilenceMs = 0.0
-                            } else if (speechDetected) {
+                            } else if (wasSpeechDetected) {
                                 // 16-bit samples -> 2 bytes/sample; this chunk's audio duration.
                                 val chunkSampleCount = bytesRead / 2
                                 accumulatedSilenceMs += chunkSampleCount * msPerSample
                                 if (accumulatedSilenceMs >= silenceDurationMs) {
-                                    silenceTimeoutFired = true
+                                    hasSilenceTimeoutFired = true
                                     onSilenceTimeout()
                                 }
                             }
@@ -223,7 +223,7 @@ class AudioRecorder {
     fun stop(): ByteArray {
         val targetLine = line
         if (targetLine == null) {
-            cleanupTempFile()
+            synchronized(writeLock) { pcmFile }?.let(::cleanupTempFile)
             return PcmAudioEncoder.encodeFileAsWav(format, null, 0L)
         }
         targetLine.stop()
@@ -237,22 +237,22 @@ class AudioRecorder {
             val frameCount = file?.let { runCatching { Files.size(it) }.getOrDefault(0L) / format.frameSize } ?: 0L
             PcmAudioEncoder.encodeFileAsWav(format, file, frameCount)
         } finally {
-            cleanupTempFile(file)
+            file?.let(::cleanupTempFile)
         }
     }
 
     /** Stops recording and discards the captured audio without producing output. */
     fun cancel() {
-        line?.let {
-            it.stop()
-            it.close()
+        line?.let { dataLine ->
+            dataLine.stop()
+            dataLine.close()
         }
         line = null
         captureThread?.join(2_000)
         captureThread = null
 
         val file = closeAndTakeTempFile()
-        cleanupTempFile(file)
+        file?.let(::cleanupTempFile)
     }
 
     /** Flushes/closes the current temp-file output stream (if any) and returns its path. */
@@ -269,14 +269,12 @@ class AudioRecorder {
         file
     }
 
-    /** Deletes [file] (defaults to the current [pcmFile]) if present, ignoring failures. */
-    private fun cleanupTempFile(file: Path? = synchronized(writeLock) { pcmFile }) {
-        file?.let {
-            try {
-                Files.deleteIfExists(it)
-            } catch (e: Exception) {
-                log.debug("Failed to delete temp audio file {}", it, e)
-            }
+    /** Deletes [file] if present, ignoring failures. */
+    private fun cleanupTempFile(file: Path) {
+        try {
+            Files.deleteIfExists(file)
+        } catch (e: Exception) {
+            log.debug("Failed to delete temp audio file {}", file, e)
         }
     }
 }

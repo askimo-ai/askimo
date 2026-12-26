@@ -97,7 +97,7 @@ class CodeNavigationControllerTest {
                         listOf(location(MAIN, 1, 6), location(MAIN, 2, 8, CodeLocationKind.USAGE)),
                     ),
                 )
-                emit(UsageEvent.Completed(count = 3, truncated = false))
+                emit(UsageEvent.Completed(count = 3, isTruncated = false))
             },
         )
         withController(provider) { controller, _ ->
@@ -358,7 +358,7 @@ class CodeNavigationControllerTest {
         private val definitions: suspend (NavigationRequest) -> DefinitionResult = { DefinitionResult.None },
         private val usages: suspend FlowCollector<UsageEvent>.(NavigationRequest, UsageScope) -> Unit = { _, _ ->
             emit(UsageEvent.Started("fake", isExact = false))
-            emit(UsageEvent.Completed(count = 0, truncated = false))
+            emit(UsageEvent.Completed(count = 0, isTruncated = false))
         },
     ) : CodeNavigationProvider {
         override val id = "fake"

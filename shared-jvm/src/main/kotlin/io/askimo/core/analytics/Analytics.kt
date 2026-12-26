@@ -27,11 +27,11 @@ import kotlin.io.path.writeText
 object Analytics {
     private val log = logger<Analytics>()
 
-    @Volatile private var enabled = false
+    @Volatile private var isReportingEnabled = false
 
-    @Volatile private var initialized = false
+    @Volatile private var isInitialized = false
 
-    @Volatile private var reporterStarted = false
+    @Volatile private var hasReporterStarted = false
 
     private lateinit var queue: AnalyticsQueue
     private lateinit var reporter: AnalyticsReporter
@@ -43,7 +43,7 @@ object Analytics {
     @Volatile private var sessionStartMs: Long = 0L
 
     /** True when the user has opted in and analytics is actively collecting. */
-    val isEnabled: Boolean get() = enabled
+    val isEnabled: Boolean get() = isReportingEnabled
 
     /**
      * Anonymous stable install-scoped identifier sourced from [AnalyticsDeviceInfo.installId].
@@ -69,7 +69,7 @@ object Analytics {
      * @param messageCount total number of chat messages sent in this session.
      */
     fun trackSessionEnd(messageCount: Int) {
-        if (!enabled || !initialized) return
+        if (!isReportingEnabled || !isInitialized) return
         val durationMs = System.currentTimeMillis() - sessionStartMs
         val durationBucket = when {
             durationMs < 60_000L -> "<1m"
@@ -109,7 +109,7 @@ object Analytics {
             launchCount >= 365 && launchCount % 365 == 0 -> "365+"
             else -> return
         }
-        if (enabled && initialized) {
+        if (isReportingEnabled && isInitialized) {
             track(AnalyticsEvent.RETURNING_USER, mapOf("launch_count_bucket" to bucket))
         } else {
             sendRetentionPingDirect(bucket)
@@ -117,7 +117,7 @@ object Analytics {
     }
 
     fun sendInstallPingIfNeeded() {
-        if (runCatching { AppConfig.developer.active }.getOrDefault(false)) return
+        if (runCatching { AppConfig.developer.isActive }.getOrDefault(false)) return
         val flagPath = AskimoHome.base().resolve(INSTALL_PING_FILE)
         val currentVersion = VersionInfo.version
         // Re-send if the flag file is absent OR contains a different (older) version
@@ -143,12 +143,12 @@ object Analytics {
                 } else {
                     log.trace("Install ping HTTP $status — will retry on next launch")
                 }
-            }.onFailure { log.trace("Install ping failed: ${it.message} — will retry on next launch") }
+            }.onFailure { log.trace("Install ping failed: ${it.message ?: it.javaClass.simpleName} — will retry on next launch") }
         }, "askimo-install-ping").also { it.isDaemon = true }.start()
     }
 
     fun sendLaunchPing() {
-        if (runCatching { AppConfig.developer.active }.getOrDefault(false)) return
+        if (runCatching { AppConfig.developer.isActive }.getOrDefault(false)) return
         val endpoint = runCatching { AppConfig.analytics.endpoint }.getOrNull() ?: return
         val (os, version) = osAndVersion()
         val payload = """[{"event":"${AnalyticsEvent.LAUNCH_PING.eventName}","appVersion":"$version","os":"$os"}]"""
@@ -166,7 +166,7 @@ object Analytics {
                 } else {
                     log.trace("Launch ping HTTP $status")
                 }
-            }.onFailure { log.trace("Launch ping failed: ${it.message}") }
+            }.onFailure { log.trace("Launch ping failed: ${it.message ?: it.javaClass.simpleName}") }
         }, "askimo-launch-ping").also { it.isDaemon = true }.start()
     }
 
@@ -200,7 +200,7 @@ object Analytics {
                 } else {
                     log.trace("Feedback HTTP $status — not retried")
                 }
-            }.onFailure { log.trace("Feedback submission failed: ${it.message}") }
+            }.onFailure { log.trace("Feedback submission failed: ${it.message ?: it.javaClass.simpleName}") }
         }, "askimo-feedback").also { it.isDaemon = true }.start()
     }
 
@@ -245,7 +245,7 @@ object Analytics {
                 } else {
                     log.trace("Retention ping HTTP $status — will retry on next matching launch")
                 }
-            }.onFailure { log.trace("Retention ping failed: ${it.message} — will retry on next matching launch") }
+            }.onFailure { log.trace("Retention ping failed: ${it.message ?: it.javaClass.simpleName} — will retry on next matching launch") }
         }, "askimo-retention-ping").also { it.isDaemon = true }.start()
     }
 
@@ -268,18 +268,18 @@ object Analytics {
      */
     fun initialize() {
         synchronized(this) {
-            if (initialized) return
+            if (isInitialized) return
             val config = AppConfig.analytics
             queue = AnalyticsQueue()
             reporter = AnalyticsReporter(queue, config.endpoint)
-            enabled = config.optedIn
-            initialized = true
+            isReportingEnabled = config.isOptedIn
+            isInitialized = true
             sessionStartMs = System.currentTimeMillis()
-            if (enabled) {
+            if (isReportingEnabled) {
                 reporter.start()
-                reporterStarted = true
+                hasReporterStarted = true
             }
-            log.debug("Analytics initialized, enabled=$enabled")
+            log.debug("Analytics initialized, enabled=$isReportingEnabled")
         }
     }
 
@@ -288,7 +288,7 @@ object Analytics {
      * Call sites must never pass conversation content, file paths, or user identity.
      */
     fun track(event: AnalyticsEvent, properties: Map<String, String> = emptyMap()) {
-        if (!enabled || !initialized) return
+        if (!isReportingEnabled || !isInitialized) return
         queue.enqueue(AnalyticsEventPayload(event = event.eventName, properties = properties))
     }
 
@@ -297,11 +297,11 @@ object Analytics {
      */
     fun optIn() {
         synchronized(this) {
-            if (!initialized) return
-            enabled = true
-            if (!reporterStarted) {
+            if (!isInitialized) return
+            isReportingEnabled = true
+            if (!hasReporterStarted) {
                 reporter.start()
-                reporterStarted = true
+                hasReporterStarted = true
             }
         }
         track(AnalyticsEvent.ANALYTICS_OPT_IN)
@@ -316,8 +316,8 @@ object Analytics {
     fun optOut() {
         track(AnalyticsEvent.ANALYTICS_OPT_OUT)
         synchronized(this) {
-            enabled = false
-            if (initialized) {
+            isReportingEnabled = false
+            if (isInitialized) {
                 runCatching { reporter.flushNow() }
                 queue.drainAll()
                 queue.deleteDisk()
@@ -332,12 +332,12 @@ object Analytics {
      * Call once on clean app exit.
      */
     fun shutdown() {
-        if (!enabled || !initialized) return
+        if (!isReportingEnabled || !isInitialized) return
         runCatching { reporter.shutdown() }
     }
 
     private fun persistChoice(value: Boolean) {
         runCatching { AppConfig.updateField("analytics.opted_in", value) }
-            .onFailure { log.debug("Analytics: failed to persist opt-in: ${it.message}") }
+            .onFailure { log.debug("Analytics: failed to persist opt-in: ${it.message ?: it.javaClass.simpleName}") }
     }
 }

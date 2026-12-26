@@ -38,7 +38,7 @@ fun newDirectiveDialog(
 ) {
     var name by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
-    var applyToCurrent by remember { mutableStateOf(false) }
+    var shouldApplyToCurrent by remember { mutableStateOf(false) }
     var nameError by remember { mutableStateOf<String?>(null) }
     var contentError by remember { mutableStateOf<String?>(null) }
 
@@ -74,7 +74,7 @@ fun newDirectiveDialog(
                         hasError = true
                     }
 
-                    if (!hasError) onConfirm(name.trim(), content.trim(), applyToCurrent)
+                    if (!hasError) onConfirm(name.trim(), content.trim(), shouldApplyToCurrent)
                 },
             ) {
                 Text(stringResource("directive.new.create"))
@@ -88,8 +88,8 @@ fun newDirectiveDialog(
 
         OutlinedTextField(
             value = name,
-            onValueChange = {
-                name = it
+            onValueChange = { newName ->
+                name = newName
                 nameError = null
             },
             label = { Text(stringResource("directive.edit.name.label")) },
@@ -103,8 +103,8 @@ fun newDirectiveDialog(
 
         OutlinedTextField(
             value = content,
-            onValueChange = {
-                content = it
+            onValueChange = { newContent ->
+                content = newContent
                 contentError = null
             },
             label = { Text(stringResource("directive.edit.content.label")) },
@@ -124,8 +124,8 @@ fun newDirectiveDialog(
             horizontalArrangement = Arrangement.spacedBy(Spacing.small),
         ) {
             Checkbox(
-                checked = applyToCurrent,
-                onCheckedChange = { applyToCurrent = it },
+                checked = shouldApplyToCurrent,
+                onCheckedChange = { shouldApplyToCurrent = it },
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
             )
             Text(

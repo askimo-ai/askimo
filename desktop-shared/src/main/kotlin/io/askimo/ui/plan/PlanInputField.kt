@@ -105,14 +105,14 @@ fun planInputField(
     val resolvedProvider: ModelProvider? = appParams.activeProviderType.takeIf { it != ModelProvider.UNKNOWN }
     val currentModel: String = appParams.model
 
-    var supportsReasoning by remember(resolvedProvider, currentModel) {
+    var isReasoningSupported by remember(resolvedProvider, currentModel) {
         mutableStateOf(
             resolvedProvider != null && currentModel.isNotBlank() &&
                 ModelCapabilitiesCache.supportsThinking(resolvedProvider, currentModel),
         )
     }
     var reasoningEffort by remember { mutableStateOf(ReasoningEffort.DEFAULT) }
-    var showReasoningDropdown by remember { mutableStateOf(false) }
+    var isReasoningDropdownVisible by remember { mutableStateOf(false) }
     val reasoningEffortScope = rememberCoroutineScope()
 
     LaunchedEffect(resolvedProvider, currentModel) {
@@ -121,7 +121,7 @@ fun planInputField(
                 event.provider == resolvedProvider &&
                 event.model == currentModel
             ) {
-                supportsReasoning = event.supportsThinking
+                isReasoningSupported = event.isThinkingSupported
             }
         }
     }
@@ -138,7 +138,7 @@ fun planInputField(
     // that state also changes on session switches and we only want to broadcast real user edits.
     fun updateReasoningEffort(effort: ReasoningEffort) {
         reasoningEffort = effort
-        if (supportsReasoning && resolvedProvider != null && currentModel.isNotBlank()) {
+        if (isReasoningSupported && resolvedProvider != null && currentModel.isNotBlank()) {
             ModelCapabilitiesCache.setReasoningLevel(resolvedProvider, currentModel, effort)
             reasoningEffortScope.launch {
                 EventBus.emit(
@@ -165,7 +165,7 @@ fun planInputField(
         error = error,
         sendContentDescription = sendContentDescription,
         inlineControls = {
-            if (supportsReasoning) {
+            if (isReasoningSupported) {
                 Box {
                     themedTooltip(text = stringResource("chat.reasoning.effort.tooltip")) {
                         Surface(
@@ -177,7 +177,7 @@ fun planInputField(
                                     enabled = enabled && !isLoading,
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
-                                    onClick = { showReasoningDropdown = true },
+                                    onClick = { isReasoningDropdownVisible = true },
                                 )
                                 .pointerHoverIcon(PointerIcon.Hand),
                         ) {
@@ -214,8 +214,8 @@ fun planInputField(
                     }
 
                     dropdownMenu(
-                        expanded = showReasoningDropdown,
-                        onDismissRequest = { showReasoningDropdown = false },
+                        expanded = isReasoningDropdownVisible,
+                        onDismissRequest = { isReasoningDropdownVisible = false },
                     ) {
                         ReasoningEffort.entries.forEach { effort ->
                             val label = when (effort) {
@@ -242,7 +242,7 @@ fun planInputField(
                                     trailingIcon = null,
                                     onClick = {
                                         updateReasoningEffort(effort)
-                                        showReasoningDropdown = false
+                                        isReasoningDropdownVisible = false
                                     },
                                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                                     colors = AppColors.menuItemColors(),

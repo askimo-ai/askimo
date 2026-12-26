@@ -63,6 +63,7 @@ import io.askimo.core.mcp.McpInstance
 import io.askimo.core.mcp.McpInstanceService
 import io.askimo.core.mcp.SecretDetector
 import io.askimo.core.mcp.config.McpServersConfig
+import io.askimo.core.util.suspendRunCatching
 import io.askimo.ui.common.components.inlineErrorMessage
 import io.askimo.ui.common.components.inlineSuccessMessage
 import io.askimo.ui.common.components.primaryButton
@@ -74,6 +75,7 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.util.FileDialogUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -96,12 +98,13 @@ fun mcpToolsDialog(
 
     val filteredTools = remember(tools, searchQuery) {
         val query = searchQuery.trim().lowercase()
+        val allTools = tools.orEmpty()
         if (query.isEmpty()) {
-            tools
+            allTools
         } else {
-            tools?.filter { tool ->
+            allTools.filter { tool ->
                 tool.specification.name().lowercase().contains(query) ||
-                    tool.specification.description()?.lowercase()?.contains(query) == true
+                    tool.specification.description()?.run { lowercase().contains(query) } == true
             }
         }
     }
@@ -126,6 +129,8 @@ fun mcpToolsDialog(
                     )
                 },
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             dialogState.setError(e, "Failed to load tools")
         } finally {
@@ -159,12 +164,13 @@ fun mcpToolsDialog(
             }
         },
         actions = {
-            if (!tools.isNullOrEmpty()) {
+            val exportableTools = tools
+            if (!exportableTools.isNullOrEmpty()) {
                 secondaryButton(
                     onClick = {
                         scope.launch {
                             exportToolsToJson(
-                                tools = tools!!,
+                                tools = exportableTools,
                                 instanceName = instance.name,
                                 dialogTitle = exportDialogTitle,
                             ).fold(
@@ -234,7 +240,7 @@ fun mcpToolsDialog(
                     )
                     instance.parameterValues.forEach { (key, value) ->
                         val isSecret = SecretDetector.isSecret(key, serverDefinition)
-                        var showSecret by remember(key) { mutableStateOf(false) }
+                        var isSecretVisible by remember(key) { mutableStateOf(false) }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -254,7 +260,7 @@ fun mcpToolsDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.End,
                             ) {
-                                if (isSecret && showSecret) {
+                                if (isSecret && isSecretVisible) {
                                     SelectionContainer(modifier = Modifier.weight(1f, fill = false)) {
                                         Text(
                                             text = value,
@@ -279,15 +285,15 @@ fun mcpToolsDialog(
                                 }
                                 if (isSecret) {
                                     IconButton(
-                                        onClick = { showSecret = !showSecret },
+                                        onClick = { isSecretVisible = !isSecretVisible },
                                         modifier = Modifier
                                             .size(28.dp)
                                             .pointerHoverIcon(PointerIcon.Hand),
                                     ) {
                                         Icon(
-                                            imageVector = if (showSecret) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            imageVector = if (isSecretVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                             contentDescription = stringResource(
-                                                if (showSecret) "mcp.instance.password.hide" else "mcp.instance.password.show",
+                                                if (isSecretVisible) "mcp.instance.password.hide" else "mcp.instance.password.show",
                                             ),
                                             modifier = Modifier.size(14.dp),
                                             tint = accentSecondaryContentColor,
@@ -302,6 +308,8 @@ fun mcpToolsDialog(
         }
 
         // ── Main content ───────────────────────────────────────────────────
+        val loadedTools = tools
+        val loadErrorMessage = dialogState.errorMessage
         when {
             isLoading -> {
                 Row(
@@ -316,11 +324,11 @@ fun mcpToolsDialog(
                 }
             }
 
-            dialogState.errorMessage != null -> {
-                inlineErrorMessage(errorMessage = dialogState.errorMessage)
+            loadErrorMessage != null -> {
+                inlineErrorMessage(errorMessage = loadErrorMessage)
             }
 
-            tools.isNullOrEmpty() -> {
+            loadedTools.isNullOrEmpty() -> {
                 Text(
                     text = stringResource("mcp.tools.dialog.empty"),
                     style = AppTextStyles.bodySecondary,
@@ -330,14 +338,14 @@ fun mcpToolsDialog(
             else -> {
                 Text(
                     text = if (searchQuery.isBlank()) {
-                        stringResource("mcp.tools.dialog.count", tools!!.size)
+                        stringResource("mcp.tools.dialog.count", loadedTools.size)
                     } else {
-                        stringResource("mcp.tools.dialog.search.count", filteredTools!!.size, tools!!.size)
+                        stringResource("mcp.tools.dialog.search.count", filteredTools.size, loadedTools.size)
                     },
                     style = AppTextStyles.caption,
                 )
 
-                if (filteredTools.isNullOrEmpty()) {
+                if (filteredTools.isEmpty()) {
                     Text(
                         text = stringResource("mcp.tools.dialog.search.empty"),
                         style = AppTextStyles.bodySecondary,
@@ -347,7 +355,7 @@ fun mcpToolsDialog(
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .alpha(if (tool.enabled) 1f else 0.5f),
+                                .alpha(if (tool.isEnabled) 1f else 0.5f),
                             colors = AppColors.cardColors(AppColors.Elevation.RAISED),
                         ) {
                             val raisedSecondaryContentColor =
@@ -379,12 +387,12 @@ fun mcpToolsDialog(
                                             color = raisedSecondaryContentColor,
                                         )
                                         Switch(
-                                            checked = tool.enabled,
+                                            checked = tool.isEnabled,
                                             onCheckedChange = { enabled ->
                                                 // Reflect change locally so the UI updates instantly
                                                 tools = tools?.map { t ->
                                                     if (t.specification.name() == tool.specification.name()) {
-                                                        t.copy(enabled = enabled, selected = enabled || t.selected)
+                                                        t.copy(isEnabled = enabled, isSelected = enabled || t.isSelected)
                                                     } else {
                                                         t
                                                     }
@@ -452,15 +460,13 @@ private suspend fun exportToolsToJson(
     instanceName: String,
     dialogTitle: String,
 ): Result<String> = withContext(Dispatchers.IO) {
-    runCatching {
+    suspendRunCatching {
         val suggestedName = "${instanceName.replace(" ", "_")}_tools"
         val targetFile = FileDialogUtils.pickSavePath(
             suggestedName = suggestedName,
             extension = "json",
             title = dialogTitle,
-        ) ?: return@runCatching Result.failure<String>(
-            IllegalStateException("Export cancelled"),
-        ).getOrThrow()
+        ) ?: error("Export cancelled")
 
         val json = buildString {
             appendLine("[")
@@ -502,7 +508,7 @@ private fun toolApprovalPolicyControl(
     // between two concrete outcomes: "require approval" or "auto approve". Toggling always
     // persists an explicit policy (REQUIRE_APPROVAL / ALWAYS_AUTO), never DEFAULT, so the
     // choice sticks regardless of what the tool's category implies.
-    val requiresApproval = tool.requiresApproval()
+    val isApprovalRequired = tool.requiresApproval()
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
@@ -516,14 +522,14 @@ private fun toolApprovalPolicyControl(
         approvalPolicyButton(
             label = stringResource("mcp.tool.approval.require_approval"),
             tooltip = stringResource("mcp.tool.approval.require_approval.hint"),
-            isSelected = requiresApproval,
-            onClick = { if (!requiresApproval) onPolicyChanged(ToolApprovalPolicy.REQUIRE_APPROVAL) },
+            isSelected = isApprovalRequired,
+            onClick = { if (!isApprovalRequired) onPolicyChanged(ToolApprovalPolicy.REQUIRE_APPROVAL) },
         )
         approvalPolicyButton(
             label = stringResource("mcp.tool.approval.always_auto"),
             tooltip = stringResource("mcp.tool.approval.always_auto.hint"),
-            isSelected = !requiresApproval,
-            onClick = { if (requiresApproval) onPolicyChanged(ToolApprovalPolicy.ALWAYS_AUTO) },
+            isSelected = !isApprovalRequired,
+            onClick = { if (isApprovalRequired) onPolicyChanged(ToolApprovalPolicy.ALWAYS_AUTO) },
         )
     }
 }

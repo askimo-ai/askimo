@@ -71,8 +71,8 @@ fun renameSessionDialog(
         content = {
             OutlinedTextField(
                 value = newTitle,
-                onValueChange = {
-                    newTitle = it
+                onValueChange = { title ->
+                    newTitle = title
                     error = null
                 },
                 label = { Text(stringResource("session.rename.field.label")) },

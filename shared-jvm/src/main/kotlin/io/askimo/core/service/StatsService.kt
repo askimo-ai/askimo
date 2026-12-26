@@ -23,7 +23,7 @@ data class AppStats(
 
 /**
  * Fetches public Askimo stats (stars, downloads) from the public API.
- * Results are cached for [cacheDurationMs] to avoid repeated network calls.
+ * Results are cached for 6 hours (`cacheDurationMs`) to avoid repeated network calls.
  */
 class StatsService {
     private val log = logger<StatsService>()
@@ -41,7 +41,8 @@ class StatsService {
     /** Returns cached stats if fresh, otherwise fetches. Returns null on any failure. */
     fun getStats(): AppStats? {
         val now = System.currentTimeMillis()
-        if (cached != null && (now - cachedAt) < cacheDurationMs) return cached
+        val current = cached
+        if (current != null && now - cachedAt < cacheDurationMs) return current
 
         return try {
             val request = HttpRequest.newBuilder()

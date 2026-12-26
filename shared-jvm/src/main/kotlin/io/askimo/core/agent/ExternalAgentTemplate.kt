@@ -90,6 +90,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      * @param agentPath       The resolved binary path (from [resolveAgentPath]).
      * @param systemPrompt    The skill's system prompt content.
      * @param userInput       The user's runtime input (may be blank).
+     * @param effectiveWorkDir Directory the agent process runs in.
      * @param resumeSessionId Native session id to resume (from a prior [lastExecutionSessionId]),
      *                        or `null` to start a fresh conversation. Agents that expose a
      *                        native resume flag (e.g. `--resume <id>`) should append it here;
@@ -123,7 +124,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      * permission requests). stdin then stays open after [writeStdin] until the agent calls
      * [AgentTurnChannel.endInput] or the process exits.
      */
-    protected open val keepsStdinOpen: Boolean get() = false
+    protected open val shouldKeepStdinOpen: Boolean get() = false
 
     /**
      * Allows subclasses to customize process settings before start
@@ -159,7 +160,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
     }
 
     /**
-     * Turn-aware variant of [writeStdin]. Agents with [keepsStdinOpen] write their first message
+     * Turn-aware variant of [writeStdin]. Agents with [shouldKeepStdinOpen] write their first message
      * through [turn] ([AgentTurnChannel.send]) instead of [writer]. Defaults to the legacy overload.
      */
     protected open fun writeStdin(
@@ -167,7 +168,9 @@ abstract class ExternalAgentTemplate : ExternalAgent {
         systemPrompt: String,
         userInput: String,
         turn: AgentTurnChannel,
-    ) = writeStdin(writer, systemPrompt, userInput)
+    ) {
+        writeStdin(writer, systemPrompt, userInput)
+    }
 
     /**
      * Parses a single line from process stdout.
@@ -205,7 +208,9 @@ abstract class ExternalAgentTemplate : ExternalAgent {
         onThinking: (String) -> Unit,
         output: StringBuilder,
         turn: AgentTurnChannel,
-    ) = parseStdoutLine(line, onToken, onToolCall, onStatus, onThinking, output)
+    ) {
+        parseStdoutLine(line, onToken, onToolCall, onStatus, onThinking, output)
+    }
 
     /**
      * Called for each stderr line.
@@ -237,6 +242,13 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      * clobber user-owned files.
      */
     protected fun materializeSkillFolder(skill: SkillDefinition, skillsRootDir: Path): AutoCloseable = runCatching {
+        copySkillFolder(skill, skillsRootDir)
+    }.onFailure { e ->
+        log.warn("Failed to materialize skill '{}': {}", skill.name, e.message, e)
+    }.getOrElse { AutoCloseable {} }
+
+    /** Does the work of [materializeSkillFolder]; I/O failures propagate to its caller. */
+    private fun copySkillFolder(skill: SkillDefinition, skillsRootDir: Path): AutoCloseable {
         val sourceDir = skill.absolutePath.parent
         if (sourceDir == null || !Files.isDirectory(sourceDir)) {
             log.warn(
@@ -245,7 +257,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
                 skill.absolutePath,
                 sourceDir,
             )
-            return@runCatching AutoCloseable {}
+            return AutoCloseable {}
         }
 
         val folderName = skill.slug
@@ -260,7 +272,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
 
         if (Files.exists(targetDir)) {
             log.debug("Skill '{}' already present at {} — leaving as-is", folderName, targetDir)
-            return@runCatching AutoCloseable {}
+            return AutoCloseable {}
         }
 
         Files.createDirectories(targetDir)
@@ -293,16 +305,16 @@ abstract class ExternalAgentTemplate : ExternalAgent {
                             skill.name,
                             skill.absolutePath,
                         )
-                        return@forEach
-                    }
-                    val dest = if (isCanonicalEntryPoint) {
-                        targetDir.resolve(SkillDefinition.SKILL_ENTRY)
                     } else {
-                        targetDir.resolve(relPath)
+                        val dest = if (isCanonicalEntryPoint) {
+                            targetDir.resolve(SkillDefinition.SKILL_ENTRY)
+                        } else {
+                            targetDir.resolve(relPath)
+                        }
+                        Files.createDirectories(dest.parent)
+                        Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING)
+                        copiedCount++
                     }
-                    Files.createDirectories(dest.parent)
-                    Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING)
-                    copiedCount++
                 }
         }
         // The agent's native discovery mechanism (Claude/Codex/Antigravity) requires a file
@@ -323,15 +335,13 @@ abstract class ExternalAgentTemplate : ExternalAgent {
         }
         log.debug("Materialized skill '{}' into {} ({} files copied)", folderName, targetDir, copiedCount)
 
-        AutoCloseable {
+        return AutoCloseable {
             runCatching {
                 Files.walk(targetDir).use { s -> s.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
                 log.debug("Cleaned up materialized skill at {}", targetDir)
             }.onFailure { e -> log.warn("Failed to clean up materialized skill at {}: {}", targetDir, e.message) }
         }
-    }.onFailure { e ->
-        log.warn("Failed to materialize skill '{}': {}", skill.name, e.message, e)
-    }.getOrElse { AutoCloseable {} }
+    }
 
     /**
      * Materializes [skill] into an agent's own native, workspace-scoped skill folder under
@@ -349,30 +359,35 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      * never want to clobber user-owned files.
      */
     protected fun materializeSkillSymlink(skill: SkillDefinition, skillsRootDir: Path): AutoCloseable = runCatching {
+        symlinkSkillFolder(skill, skillsRootDir)
+    }.onFailure { e ->
+        log.warn("Failed to symlink skill '{}': {}", skill.name, e.message)
+    }.getOrElse { AutoCloseable {} }
+
+    /** Does the work of [materializeSkillSymlink]; I/O failures propagate to its caller. */
+    private fun symlinkSkillFolder(skill: SkillDefinition, skillsRootDir: Path): AutoCloseable {
         val sourceDir = skill.absolutePath.parent
-        if (sourceDir == null || !Files.isDirectory(sourceDir)) return@runCatching AutoCloseable {}
+        if (sourceDir == null || !Files.isDirectory(sourceDir)) return AutoCloseable {}
 
         val folderName = skill.slug
         val linkPath = skillsRootDir.resolve(folderName)
 
         if (Files.exists(linkPath, LinkOption.NOFOLLOW_LINKS)) {
             log.debug("Skill '{}' already present at {} — leaving as-is", folderName, linkPath)
-            return@runCatching AutoCloseable {}
+            return AutoCloseable {}
         }
 
         Files.createDirectories(skillsRootDir)
         Files.createSymbolicLink(linkPath, sourceDir)
         log.debug("Symlinked skill '{}' -> {} at {}", folderName, sourceDir, linkPath)
 
-        AutoCloseable {
+        return AutoCloseable {
             runCatching {
                 Files.deleteIfExists(linkPath)
                 log.debug("Removed symlinked skill at {}", linkPath)
             }.onFailure { e -> log.warn("Failed to remove symlinked skill at {}: {}", linkPath, e.message) }
         }
-    }.onFailure { e ->
-        log.warn("Failed to symlink skill '{}': {}", skill.name, e.message)
-    }.getOrElse { AutoCloseable {} }
+    }
 
     /**
      * Called when process exits with a non-zero exit code.
@@ -422,13 +437,13 @@ abstract class ExternalAgentTemplate : ExternalAgent {
 
     override fun isBinaryAvailable(): Boolean {
         val path = resolveAgentPath()
-        val found = path != null
-        if (found) {
+        val wasFound = path != null
+        if (wasFound) {
             log.debug("{} binary found on PATH: {}", name, path)
         } else {
             log.debug("{} binary not found on PATH", name)
         }
-        return found
+        return wasFound
     }
 
     /**
@@ -439,13 +454,13 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      */
     private fun terminateProcess(process: Process) {
         process.destroy()
-        val exitedInTime = try {
+        val hasExitedInTime = try {
             process.waitFor(3, TimeUnit.SECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
         }
-        if (!exitedInTime) {
+        if (!hasExitedInTime) {
             log.debug("{} did not exit after destroy(); escalating to destroyForcibly()", id)
             process.destroyForcibly()
         }
@@ -492,8 +507,8 @@ abstract class ExternalAgentTemplate : ExternalAgent {
         // Capture-then-clear instead of a plain reset: a Stop click can land before this run()
         // call is reached (e.g. while skills are still being materialized). getAndSet(false)
         // does this atomically so a concurrent cancel() can't be clobbered by our own clear.
-        val cancelledBeforeStart = cancelRequested.getAndSet(false)
-        if (cancelledBeforeStart) {
+        val isCancelledBeforeStart = cancelRequested.getAndSet(false)
+        if (isCancelledBeforeStart) {
             log.debug("{} cancel() was requested before this run started; aborting immediately", id)
             throw AgentCancelledException()
         }
@@ -543,9 +558,9 @@ abstract class ExternalAgentTemplate : ExternalAgent {
                     stderrOutput.appendLine(line)
                     onStderrLine(line, onStatus)
                 }
-            }.also {
-                it.isDaemon = true
-                it.start()
+            }.also { thread ->
+                thread.isDaemon = true
+                thread.start()
             }
 
             var stdinWriteError: IOException? = null
@@ -556,7 +571,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
             val stdinThread = Thread {
                 try {
                     turn.writeInitial { writer -> writeStdin(writer, systemPrompt, userInput, turn) }
-                    if (!keepsStdinOpen) turn.endInput()
+                    if (!shouldKeepStdinOpen) turn.endInput()
                 } catch (e: IOException) {
                     turn.endInput()
                     stdinWriteError = e
@@ -573,10 +588,10 @@ abstract class ExternalAgentTemplate : ExternalAgent {
                     )
                     // Some CLIs close stdin early after consuming enough input — safe to ignore.
                 }
-            }.also {
-                it.isDaemon = true
-                it.name = "$id-stdin"
-                it.start()
+            }.also { thread ->
+                thread.isDaemon = true
+                thread.name = "$id-stdin"
+                thread.start()
             }
 
             // Parse stdout — runs on calling thread while stdin is written concurrently.
@@ -584,8 +599,9 @@ abstract class ExternalAgentTemplate : ExternalAgent {
             // rather than throwing — the cancelRequested check below is what reports it.
             val output = StringBuilder()
             process.inputStream.bufferedReader().forEachLine { line ->
-                if (line.isBlank()) return@forEachLine
-                parseStdoutLine(line, onToken, onToolCall, onStatus, onThinking, output, turn)
+                if (line.isNotBlank()) {
+                    parseStdoutLine(line, onToken, onToolCall, onStatus, onThinking, output, turn)
+                }
             }
             turn.close()
 
@@ -665,7 +681,7 @@ class AgentTurnChannel internal constructor(
     private val pendingApprovals = mutableListOf<AgentApprovalRequest>()
 
     @Volatile
-    private var inputClosed = false
+    private var isInputClosed = false
 
     /** The mode this turn actually runs in — may drop to a safer mode via [changeMode]. */
     @Volatile
@@ -683,7 +699,7 @@ class AgentTurnChannel internal constructor(
 
     internal fun writeInitial(block: (BufferedWriter) -> Unit) {
         synchronized(lock) {
-            if (inputClosed) return
+            if (isInputClosed) return
             block(writer)
             writer.flush()
         }
@@ -692,7 +708,7 @@ class AgentTurnChannel internal constructor(
     /** Writes [line] plus a newline to stdin. Ignored once input is closed or the process is gone. */
     fun send(line: String) {
         synchronized(lock) {
-            if (inputClosed) return
+            if (isInputClosed) return
             try {
                 writer.write(line)
                 writer.newLine()
@@ -706,8 +722,8 @@ class AgentTurnChannel internal constructor(
     /** Closes stdin so the agent process can finish. Safe to call more than once. */
     fun endInput() {
         synchronized(lock) {
-            if (inputClosed) return
-            inputClosed = true
+            if (isInputClosed) return
+            isInputClosed = true
             runCatching { writer.close() }
         }
     }

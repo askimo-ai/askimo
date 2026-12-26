@@ -124,10 +124,10 @@ fun projectView(
     }
 
     // Local UI state
-    var showProjectMenu by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
-    var showReIndexConfirmDialog by remember { mutableStateOf(false) }
-    var showAddReferenceMaterialDialog by remember { mutableStateOf(false) }
+    var isProjectMenuVisible by remember { mutableStateOf(false) }
+    var isDeleteDialogVisible by remember { mutableStateOf(false) }
+    var isReIndexConfirmDialogVisible by remember { mutableStateOf(false) }
+    var isAddReferenceMaterialDialogVisible by remember { mutableStateOf(false) }
 
     // Use ViewModel state
     val currentProject = viewModel.currentProject ?: project
@@ -141,14 +141,14 @@ fun projectView(
     // Broadcast an indexing request on entry so sources are (re-)indexed/watched.
     // Gated on embeddingModelConfigured — otherwise RagIndexer would throw and surface
     // a duplicate error dialog on top of the banner shown below.
-    LaunchedEffect(currentProject.id, viewModel.embeddingModelConfigured) {
-        if (viewModel.embeddingModelConfigured) {
+    LaunchedEffect(currentProject.id, viewModel.isEmbeddingModelConfigured) {
+        if (viewModel.isEmbeddingModelConfigured) {
             EventBus.post(
                 IndexingRequestedEvent(
                     containerId = currentProject.id,
                     containerType = IndexingContainerType.PROJECT,
                     knowledgeSources = null,
-                    watchForChanges = true,
+                    shouldWatchForChanges = true,
                 ),
             )
         }
@@ -235,7 +235,7 @@ fun projectView(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = currentProject.name.firstOrNull()?.uppercaseChar()?.toString() ?: "P",
+                                    text = currentProject.name.firstOrNull()?.run { uppercaseChar().toString() } ?: "P",
                                     style = AppTextStyles.pageTitle,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
@@ -262,7 +262,7 @@ fun projectView(
                             Box {
                                 themedTooltip(text = stringResource("project.menu.tooltip")) {
                                     IconButton(
-                                        onClick = { showProjectMenu = true },
+                                        onClick = { isProjectMenuVisible = true },
                                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                                     ) {
                                         Icon(
@@ -273,24 +273,24 @@ fun projectView(
                                     }
                                 }
                                 dropdownMenu(
-                                    expanded = showProjectMenu,
-                                    onDismissRequest = { showProjectMenu = false },
+                                    expanded = isProjectMenuVisible,
+                                    onDismissRequest = { isProjectMenuVisible = false },
                                 ) {
                                     SessionActionMenu.projectActionMenu(
                                         onEditProject = {
                                             onEditProject(currentProject.id)
-                                            showProjectMenu = false
+                                            isProjectMenuVisible = false
                                         },
                                         onDeleteProject = {
-                                            showDeleteDialog = true
-                                            showProjectMenu = false
+                                            isDeleteDialogVisible = true
+                                            isProjectMenuVisible = false
                                         },
                                         onReindexProject = {
-                                            showProjectMenu = false
-                                            if (!viewModel.embeddingModelConfigured) {
+                                            isProjectMenuVisible = false
+                                            if (!viewModel.isEmbeddingModelConfigured) {
                                                 // No-op — banner above already prompts to configure an embedding model.
                                             } else if (indexProgress.status == IndexStatus.INDEXING) {
-                                                showReIndexConfirmDialog = true
+                                                isReIndexConfirmDialogVisible = true
                                             } else {
                                                 EventBus.post(
                                                     ReIndexEvent(
@@ -301,16 +301,16 @@ fun projectView(
                                                 )
                                             }
                                         },
-                                        onDismiss = { showProjectMenu = false },
+                                        onDismiss = { isProjectMenuVisible = false },
                                     )
                                 }
                             }
                         }
                     }
 
-                    if (!viewModel.embeddingModelConfigured && onNavigateToAiProviderSettings != null) {
+                    if (!viewModel.isEmbeddingModelConfigured && onNavigateToAiProviderSettings != null) {
                         embeddingModelNotConfiguredBanner(
-                            providerSupportsEmbedding = viewModel.embeddingSupportedByProvider,
+                            providerSupportsEmbedding = viewModel.isEmbeddingSupportedByProvider,
                             onConfigureClick = onNavigateToAiProviderSettings,
                         )
                         Spacer(modifier = Modifier.height(Spacing.large))
@@ -322,8 +322,8 @@ fun projectView(
                         key = currentProject.id,
                         knowledgeSources = currentProject.knowledgeSources,
                         indexProgress = indexProgress,
-                        embeddingModelConfigured = viewModel.embeddingModelConfigured,
-                        onShowAddDialog = { showAddReferenceMaterialDialog = true },
+                        embeddingModelConfigured = viewModel.isEmbeddingModelConfigured,
+                        onShowAddDialog = { isAddReferenceMaterialDialogVisible = true },
                         modifier = Modifier.padding(bottom = Spacing.extraLarge),
                     ) { source ->
                         knowledgeSourceItem(
@@ -398,23 +398,23 @@ fun projectView(
     } // end outer Box
 
     // Delete project confirmation dialog
-    if (showDeleteDialog) {
+    if (isDeleteDialogVisible) {
         deleteProjectDialog(
             projectName = currentProject.name,
             onConfirm = {
                 onDeleteProject(currentProject.id)
-                showDeleteDialog = false
+                isDeleteDialogVisible = false
             },
-            onDismiss = { showDeleteDialog = false },
+            onDismiss = { isDeleteDialogVisible = false },
         )
     }
 
     // Re-index confirmation (shown when a re-index is requested while already indexing)
-    if (showReIndexConfirmDialog) {
+    if (isReIndexConfirmDialogVisible) {
         reIndexConfirmDialog(
             projectName = currentProject.name,
             onConfirm = {
-                showReIndexConfirmDialog = false
+                isReIndexConfirmDialogVisible = false
                 EventBus.post(
                     ReIndexEvent(
                         containerId = currentProject.id,
@@ -423,14 +423,14 @@ fun projectView(
                     ),
                 )
             },
-            onDismiss = { showReIndexConfirmDialog = false },
+            onDismiss = { isReIndexConfirmDialogVisible = false },
         )
     }
 
     // Add reference material dialog
-    if (showAddReferenceMaterialDialog) {
+    if (isAddReferenceMaterialDialogVisible) {
         addReferenceMaterialDialog(
-            onDismiss = { showAddReferenceMaterialDialog = false },
+            onDismiss = { isAddReferenceMaterialDialogVisible = false },
             onAdd = { newSources ->
                 // Build knowledge source configs from the new items
                 val newConfigs = buildKnowledgeSourceConfigs(newSources)
@@ -452,13 +452,13 @@ fun projectView(
                 // Re-index the new sources only if embeddings are configured; otherwise
                 // they're saved but left un-indexed until the user configures a model
                 // (see banner above).
-                if (viewModel.embeddingModelConfigured) {
+                if (viewModel.isEmbeddingModelConfigured) {
                     EventBus.post(
                         IndexingRequestedEvent(
                             containerId = currentProject.id,
                             containerType = IndexingContainerType.PROJECT,
                             knowledgeSources = newConfigs,
-                            watchForChanges = true,
+                            shouldWatchForChanges = true,
                         ),
                     )
                 }
@@ -472,7 +472,7 @@ fun projectView(
                     ),
                 )
 
-                showAddReferenceMaterialDialog = false
+                isAddReferenceMaterialDialogVisible = false
             },
         )
     }
@@ -489,8 +489,8 @@ private fun sessionCard(
     allProjects: List<Project>,
     viewModel: ProjectViewModel,
 ) {
-    var showMenu by remember { mutableStateOf(false) }
-    var showNewProjectDialog by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
+    var isNewProjectDialogVisible by remember { mutableStateOf(false) }
     var sessionIdToMove by remember { mutableStateOf<String?>(null) }
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
@@ -540,10 +540,10 @@ private fun sessionCard(
                 )
             }
 
-            if (isHovered || showMenu) {
+            if (isHovered || isMenuVisible) {
                 Box {
                     IconButton(
-                        onClick = { showMenu = true },
+                        onClick = { isMenuVisible = true },
                         modifier = Modifier
                             .size(24.dp)
                             .pointerHoverIcon(PointerIcon.Hand),
@@ -557,8 +557,8 @@ private fun sessionCard(
                     }
 
                     dropdownMenu(
-                        expanded = showMenu,
-                        onDismissRequest = { showMenu = false },
+                        expanded = isMenuVisible,
+                        onDismissRequest = { isMenuVisible = false },
                     ) {
                         projectViewMenu(
                             currentProjectId = currentProject.id,
@@ -569,7 +569,7 @@ private fun sessionCard(
                             onDelete = { onDeleteSession(session.id) },
                             onMoveToNewProject = {
                                 sessionIdToMove = session.id
-                                showNewProjectDialog = true
+                                isNewProjectDialogVisible = true
                             },
                             onMoveToExistingProject = { selectedProject ->
                                 viewModel.moveSessionToProject(session.id, selectedProject.id)
@@ -583,7 +583,7 @@ private fun sessionCard(
                                     ),
                                 )
                             },
-                            onDismiss = { showMenu = false },
+                            onDismiss = { isMenuVisible = false },
                         )
                     }
                 } // end Box
@@ -592,22 +592,23 @@ private fun sessionCard(
     }
 
     // New Project Dialog
-    if (showNewProjectDialog && sessionIdToMove != null) {
+    if (isNewProjectDialogVisible && sessionIdToMove != null) {
         val projectRepository = remember { DatabaseManager.getInstance().getProjectRepository() }
         newProjectDialog(
             onDismiss = {
-                showNewProjectDialog = false
+                isNewProjectDialogVisible = false
                 sessionIdToMove = null
             },
             onCreateProject = { name, description ->
                 // Project is already created in the dialog with all knowledge sources
                 val createdProject = projectRepository.findProjectByName(name)
 
-                if (createdProject != null) {
-                    viewModel.moveSessionToProject(sessionIdToMove!!, createdProject.id)
+                val sessionId = sessionIdToMove
+                if (createdProject != null && sessionId != null) {
+                    viewModel.moveSessionToProject(sessionId, createdProject.id)
                 }
 
-                showNewProjectDialog = false
+                isNewProjectDialogVisible = false
                 sessionIdToMove = null
             },
         )
@@ -622,7 +623,7 @@ private fun knowledgeSourceItem(
     onWatchToggle: (Boolean) -> Unit = {},
     onPriorityChange: (KnowledgeSourcePriority) -> Unit = {},
 ) {
-    var showMenu by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
@@ -660,7 +661,7 @@ private fun knowledgeSourceItem(
             if (source is LocalFoldersKnowledgeSourceConfig) {
                 themedTooltip(text = stringResource("projects.sources.watch.tooltip")) {
                     Checkbox(
-                        checked = source.watchForChanges,
+                        checked = source.shouldWatchForChanges,
                         onCheckedChange = onWatchToggle,
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                     )
@@ -671,7 +672,7 @@ private fun knowledgeSourceItem(
             Box {
                 themedTooltip(text = stringResource("projects.sources.more.tooltip")) {
                     IconButton(
-                        onClick = { showMenu = true },
+                        onClick = { isMenuVisible = true },
                         modifier = Modifier
                             .size(32.dp)
                             .pointerHoverIcon(PointerIcon.Hand),
@@ -684,11 +685,11 @@ private fun knowledgeSourceItem(
                         )
                     }
                 }
-                AppComponents.dropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                AppComponents.dropdownMenu(expanded = isMenuVisible, onDismissRequest = { isMenuVisible = false }) {
                     DropdownMenuItem(
                         text = { Text(stringResource("action.rescan")) },
                         onClick = {
-                            showMenu = false
+                            isMenuVisible = false
                             onRescan()
                         },
                         leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
@@ -697,7 +698,7 @@ private fun knowledgeSourceItem(
                     DropdownMenuItem(
                         text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
                         onClick = {
-                            showMenu = false
+                            isMenuVisible = false
                             onDelete()
                         },
                         leadingIcon = {
@@ -736,7 +737,7 @@ private fun projectChatInputFooter(
             GlobalContext.get().get<ChatDirectiveService>().resolveDefaultDirectiveId(projectId),
         )
     }
-    var webSearchInRag by remember { mutableStateOf(false) }
+    var useWebSearchInRag by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier.fillMaxWidth(),
@@ -755,7 +756,7 @@ private fun projectChatInputFooter(
                 onAttachmentsChange = { attachments = it },
                 onSendMessage = { mode ->
                     if (inputText.text.isNotBlank()) {
-                        onStartChat(projectId, mode, inputText.text, attachments, currentEnabledServerIds, selectedDirective, webSearchInRag)
+                        onStartChat(projectId, mode, inputText.text, attachments, currentEnabledServerIds, selectedDirective, useWebSearchInRag)
                         inputText = TextFieldValue("")
                         attachments = emptyList()
                     }
@@ -765,7 +766,7 @@ private fun projectChatInputFooter(
                 selectedDirective = selectedDirective,
                 onToggleDirective = { selectedDirective = it },
                 isProjectSession = true,
-                onWebSearchInRagChange = { webSearchInRag = it },
+                onWebSearchInRagChange = { useWebSearchInRag = it },
                 sessionId = projectId,
                 placeholder = stringResource("project.new.chat.placeholder", projectName),
                 modifier = Modifier.padding(top = Spacing.large),
