@@ -9,11 +9,11 @@ import io.askimo.core.search.workspace.WorkspaceSearchOffsets
 
 /**
  * Asks the editor for [path] to select a Find in Files match, a code navigation location, or a
- * line opened from a link. [line] is 1-based; the columns are 0-based UTF-16 offsets within the
- * line, without a leading BOM (see [WorkspaceSearchOffsets]). A link may set [endLine] to select
- * whole lines [line]..[endLine] instead (see [agentEditorLineRange]). [id] differs for every
- * click, so revealing the same match twice still navigates. [origin] tells which panel to mark
- * stale when the text moved.
+ * line opened from a link or Go to Line. [line] is 1-based; the columns are 0-based UTF-16 offsets
+ * within the line, without a leading BOM (see [WorkspaceSearchOffsets]). A link may set [endLine]
+ * to select whole lines [line]..[endLine] instead (see [agentEditorLineRange]). [id] differs for
+ * every click, so revealing the same match twice still navigates. [origin] tells which panel to
+ * mark stale when the text moved.
  */
 internal data class AgentEditorRevealRequest(
     val id: Long,
@@ -26,8 +26,11 @@ internal data class AgentEditorRevealRequest(
     val endLine: Int? = null,
 )
 
-/** Where an [AgentEditorRevealRequest] came from. A [LINK] (e.g. a tool-call file) that misses marks nothing stale. */
-internal enum class AgentEditorRevealOrigin { SEARCH, CODE_NAVIGATION, LINK }
+/**
+ * Where an [AgentEditorRevealRequest] came from. A [LINK] or [GO_TO_LINE] that misses marks
+ * nothing stale.
+ */
+internal enum class AgentEditorRevealOrigin { SEARCH, CODE_NAVIGATION, LINK, GO_TO_LINE }
 
 /**
  * Whole lines [startLine]..[endLine] (1-based) of [text], selected backwards so the caret, which

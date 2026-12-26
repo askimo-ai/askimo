@@ -160,6 +160,7 @@ class AgentWorkspaceBreadcrumbTest {
                                 cursor = null,
                                 onOpenFile = {},
                                 onRevealFile = {},
+                                onGoToLine = {},
                             )
                             Text(
                                 text = "Switch active file",

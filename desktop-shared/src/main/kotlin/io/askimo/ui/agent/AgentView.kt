@@ -411,10 +411,23 @@ fun agentsView(
                     when (request.origin) {
                         AgentEditorRevealOrigin.SEARCH -> searchController.markStale(request.path)
                         AgentEditorRevealOrigin.CODE_NAVIGATION -> navigationController.markStale(request.path)
-                        AgentEditorRevealOrigin.LINK -> Unit
+                        AgentEditorRevealOrigin.LINK, AgentEditorRevealOrigin.GO_TO_LINE -> Unit
                     }
                 }
                 editorRevealRequest = null
+            }
+
+            fun goToEditorLine(line: Int) {
+                val path = tabs.activePath ?: return
+                editorRevealRequest = AgentEditorRevealRequest(
+                    id = ++lastRevealRequestId,
+                    path = path,
+                    line = line,
+                    startColumn = 0,
+                    endColumn = 0,
+                    matchedText = "",
+                    origin = AgentEditorRevealOrigin.GO_TO_LINE,
+                )
             }
 
             fun onEditorNavigate(action: AgentEditorNavigationAction, target: AgentEditorNavigationTarget) {
@@ -496,6 +509,7 @@ fun agentsView(
                 cursor = editorCursor,
                 onOpenFile = ::replaceActiveAgentTab,
                 onRevealFile = ::revealActiveAgentFile,
+                onGoToLine = ::goToEditorLine,
             )
 
             fun moveTabSwitcher(direction: Int): Boolean {

@@ -41,6 +41,23 @@ class AgentEditorRevealTest {
     }
 
     @Test
+    fun `reveals a requested line at its start`() {
+        val text = "\uFEFFfirst\nsecond\n"
+
+        assertEquals(TextRange(1, 1), agentEditorRevealRange(text, line = 1, startColumn = 0, endColumn = 0, matchedText = ""))
+        assertEquals(TextRange(7, 7), agentEditorRevealRange(text, line = 2, startColumn = 0, endColumn = 0, matchedText = ""))
+        assertEquals(TextRange(text.length, text.length), agentEditorRevealRange(text, line = 3, startColumn = 0, endColumn = 0, matchedText = ""))
+    }
+
+    @Test
+    fun `does not reveal requested lines outside the document`() {
+        val text = "first\nsecond"
+
+        assertNull(agentEditorRevealRange(text, line = 0, startColumn = 0, endColumn = 0, matchedText = ""))
+        assertNull(agentEditorRevealRange(text, line = 3, startColumn = 0, endColumn = 0, matchedText = ""))
+    }
+
+    @Test
     fun `a truncated matched text is checked as a prefix of the full range`() {
         val text = "a" + "x".repeat(1_500) + "b"
 

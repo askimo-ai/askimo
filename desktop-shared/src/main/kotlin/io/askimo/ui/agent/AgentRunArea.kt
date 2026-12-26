@@ -4,6 +4,11 @@
  */
 package io.askimo.ui.agent
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
@@ -62,6 +67,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -126,6 +132,10 @@ internal fun agentReadinessDotColor(state: AgentReadiness?): Color = when (state
     AgentReadiness.NOT_INSTALLED, null -> AppColors.surfaceColor(AppColors.Elevation.RECESSED)
 }
 
+internal fun agentPickerStatus(isRunning: Boolean, fallbackStatus: String): String = if (isRunning) "" else fallbackStatus
+
+internal fun agentRunningBadgeAlpha(isRunning: Boolean, pulseAlpha: Float): Float = if (isRunning) pulseAlpha else 1f
+
 /**
  * Autonomous run area — user selects an agent and describes a goal;
  * the agent decides which skills to apply based on the full skills catalog
@@ -172,6 +182,16 @@ internal fun agenticRunArea(
     val inputText = viewModel.draftInput
     val inputFocusRequester = remember { FocusRequester() }
     var isAgentDropdownExpanded by remember { mutableStateOf(false) }
+    val agentRunningTransition = rememberInfiniteTransition(label = "agentRunningPulse")
+    val agentRunningBadgePulseAlpha by agentRunningTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "agentRunningBadgePulseAlpha",
+    )
     var dismissedSlashToken by remember { mutableStateOf<String?>(null) }
     var slashPickerSelectedIndex by remember { mutableStateOf(0) }
     val slashToken = remember(inputText) { findAgentSlashToken(inputText) }
@@ -885,8 +905,6 @@ internal fun agenticRunArea(
                             val selectedAgent = viewModel.selectedAgentRaw
                             val selectedAgentReadiness = selectedAgent?.let { viewModel.agentStateMap[it.id] }
                             val selectedAgentStatus = when {
-                                viewModel.isRunning -> stringResource("agents.view.workspace.switcher.running")
-
                                 selectedAgent == null -> stringResource("agents.view.agent.not.installed")
 
                                 selectedAgentReadiness == AgentReadiness.NOT_INSTALLED ->
@@ -898,11 +916,15 @@ internal fun agenticRunArea(
 
                                 else -> stringResource("agents.footer.checking")
                             }
+                            val visibleSelectedAgentStatus =
+                                agentPickerStatus(viewModel.isRunning, selectedAgentStatus)
                             val isSelectedAgentReady = selectedAgentReadiness == AgentReadiness.READY && !viewModel.isRunning
                             val agentPickerTooltip = buildString {
                                 append(selectedAgent?.name ?: stringResource("agents.view.no.agent"))
-                                append(" · ")
-                                append(selectedAgentStatus)
+                                if (visibleSelectedAgentStatus.isNotBlank()) {
+                                    append(" · ")
+                                    append(visibleSelectedAgentStatus)
+                                }
                                 if (viewModel.isAgentSelectionLocked) {
                                     append("\n")
                                     append(stringResource("agents.view.agent.locked"))
@@ -934,6 +956,12 @@ internal fun agenticRunArea(
                                                 agentIdentityBadge(
                                                     kind = selectedAgent.kind,
                                                     readiness = selectedAgentReadiness,
+                                                    modifier = Modifier.alpha(
+                                                        agentRunningBadgeAlpha(
+                                                            viewModel.isRunning,
+                                                            agentRunningBadgePulseAlpha,
+                                                        ),
+                                                    ),
                                                 )
                                             } else {
                                                 Text(
@@ -942,9 +970,9 @@ internal fun agenticRunArea(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
                                             }
-                                            if (!isSelectedAgentReady) {
+                                            if (!isSelectedAgentReady && visibleSelectedAgentStatus.isNotBlank()) {
                                                 Text(
-                                                    text = selectedAgentStatus,
+                                                    text = visibleSelectedAgentStatus,
                                                     style = AppTextStyles.hint,
                                                     color = if (
                                                         !viewModel.isRunning &&
@@ -981,7 +1009,7 @@ internal fun agenticRunArea(
                                             viewModel.allAgents.forEach { agent ->
                                                 val agentState = viewModel.agentStateMap[agent.id]
                                                 val agentStatus = when {
-                                                    agent.id == selectedAgent?.id && viewModel.isRunning -> selectedAgentStatus
+                                                    agent.id == selectedAgent?.id && viewModel.isRunning -> ""
 
                                                     agentState == AgentReadiness.NOT_INSTALLED ->
                                                         stringResource("agents.view.agent.not.installed")
@@ -1002,12 +1030,20 @@ internal fun agenticRunArea(
                                                             agentIdentityBadge(
                                                                 kind = agent.kind,
                                                                 readiness = agentState,
+                                                                modifier = Modifier.alpha(
+                                                                    agentRunningBadgeAlpha(
+                                                                        agent.id == selectedAgent?.id && viewModel.isRunning,
+                                                                        agentRunningBadgePulseAlpha,
+                                                                    ),
+                                                                ),
                                                             )
                                                             Text(
                                                                 text = agent.name,
                                                                 style = AppTextStyles.body,
                                                             )
-                                                            Text(text = agentStatus, style = AppTextStyles.hint)
+                                                            if (agentStatus.isNotBlank()) {
+                                                                Text(text = agentStatus, style = AppTextStyles.hint)
+                                                            }
                                                             if (agent.id == selectedAgent?.id) {
                                                                 Icon(
                                                                     imageVector = Icons.Default.Check,
