@@ -258,7 +258,7 @@ internal class GitCommandRunner(
         timeoutNanos: Long,
         timedOut: AtomicBoolean,
         since: () -> Long,
-    ) = timeoutScheduler.scheduleAtFixedRate(
+    ) = timeoutScheduler.scheduleWithFixedDelay(
         {
             if (callerThread.isInterrupted) {
                 process.destroyTree()
@@ -373,7 +373,7 @@ internal class GitCommandRunner(
             val timedOut = AtomicBoolean(false)
             val callerThread = Thread.currentThread()
             val processDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(commandTimeoutMillis)
-            val watchdog = timeoutScheduler.scheduleAtFixedRate(
+            val watchdog = timeoutScheduler.scheduleWithFixedDelay(
                 {
                     if (callerThread.isInterrupted) {
                         process.destroyForcibly()

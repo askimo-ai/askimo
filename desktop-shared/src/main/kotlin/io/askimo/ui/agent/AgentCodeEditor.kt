@@ -35,6 +35,7 @@ import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
@@ -116,7 +117,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -152,6 +152,7 @@ import io.askimo.ui.common.ui.CodeHighlighter
 import io.askimo.ui.common.ui.filePreviewPane
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -427,11 +428,16 @@ private fun editableDocument(
         mutableStateOf(emptyList<EditorHistoryEntry>())
     }
     var isSearchVisible by rememberSaveable(path) { mutableStateOf(false) }
-    var searchQuery by rememberSaveable(path) { mutableStateOf("") }
+    val searchQueryState = rememberSaveable(path, saver = TextFieldState.Saver) { TextFieldState() }
+    val searchQuery = searchQueryState.text.toString()
     var isSearchCaseSensitive by rememberSaveable(path) { mutableStateOf(false) }
     var currentSearchMatchIndex by rememberSaveable(path) { mutableStateOf(0) }
     var isReplaceVisible by rememberSaveable(path) { mutableStateOf(false) }
-    var replaceText by rememberSaveable(path) { mutableStateOf("") }
+    val replaceTextState = rememberSaveable(path, saver = TextFieldState.Saver) { TextFieldState() }
+    // Any query edit, including undo, starts again from the first match.
+    LaunchedEffect(searchQueryState) {
+        snapshotFlow { searchQueryState.text.toString() }.drop(1).collect { currentSearchMatchIndex = 0 }
+    }
     var lastEditTime by remember(path) { mutableLongStateOf(0L) }
     var lastChangeSelection by remember(path) { mutableStateOf(textState.selection) }
     val editorFocusRequester = remember { FocusRequester() }
@@ -766,7 +772,7 @@ private fun editableDocument(
             val selection = textState.selection
             val selectedText = textState.text.substring(selection.min, selection.max)
             if (selectedText.isNotEmpty() && '\n' !in selectedText) {
-                searchQuery = selectedText
+                searchQueryState.setTextAndPlaceCursorAtEnd(selectedText)
                 currentSearchMatchIndex = 0
             }
         }
@@ -775,7 +781,7 @@ private fun editableDocument(
         } else if (!isSearchVisible) {
             isReplaceVisible = false
         }
-        shouldFocusReplaceField = replace && searchQuery.isNotEmpty()
+        shouldFocusReplaceField = replace && searchQueryState.text.isNotEmpty()
         isSearchVisible = true
         searchBarFocusRequest++
     }
@@ -920,12 +926,13 @@ private fun editableDocument(
 
     fun replaceCurrentMatch() {
         val match = searchResults.matches.getOrNull(activeSearchMatchIndex) ?: return
-        val caret = match.start + replaceText.length
-        val after = applySearchReplace(listOf(TextEdit(match.start, match.end, replaceText))) { TextRange(caret) }
+        val replacement = replaceTextState.text.toString()
+        val caret = match.start + replacement.length
+        val after = applySearchReplace(listOf(TextEdit(match.start, match.end, replacement))) { TextRange(caret) }
         val nextFrom = if (after == null) match.end else caret
         val matches = findEditorSearchMatches(
             text = after ?: editorText,
-            query = searchQuery,
+            query = searchQueryState.text.toString(),
             caseSensitive = isSearchCaseSensitive,
             limit = editorConfig.maxSearchMatches,
         ).matches
@@ -934,7 +941,12 @@ private fun editableDocument(
 
     // Replaces every occurrence, including those past the find bar's match limit.
     fun replaceAllMatches() {
-        val edits = editorReplaceAllEdits(editorText, searchQuery, replaceText, isSearchCaseSensitive)
+        val edits = editorReplaceAllEdits(
+            editorText,
+            searchQueryState.text.toString(),
+            replaceTextState.text.toString(),
+            isSearchCaseSensitive,
+        )
         val selection = textState.selection
         applySearchReplace(edits) { after ->
             TextRange(
@@ -1143,11 +1155,7 @@ private fun editableDocument(
                     verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                 ) {
                     editorSearchField(
-                        value = searchQuery,
-                        onValueChange = { query ->
-                            searchQuery = query
-                            currentSearchMatchIndex = 0
-                        },
+                        state = searchQueryState,
                         placeholder = stringResource("agents.editor.search.placeholder"),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1157,8 +1165,7 @@ private fun editableDocument(
                     )
                     if (isReplaceVisible) {
                         editorSearchField(
-                            value = replaceText,
-                            onValueChange = { replaceText = it },
+                            state = replaceTextState,
                             placeholder = stringResource("agents.editor.replace.placeholder"),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2119,41 +2126,36 @@ private fun highlightEditorSearchMatches(
 /** A single-line outlined field, shorter than Material's 56dp OutlinedTextField, for the search bar. */
 @Composable
 private fun editorSearchField(
-    value: String,
-    onValueChange: (String) -> Unit,
+    state: TextFieldState,
     placeholder: String,
     modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val colors = AppColors.outlinedTextFieldColors()
     BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
+        state = state,
         modifier = modifier,
-        singleLine = true,
+        lineLimits = TextFieldLineLimits.SingleLine,
         textStyle = AppTextStyles.body.copy(color = MaterialTheme.colorScheme.onSurface),
         cursorBrush = SolidColor(colors.cursorColor),
         interactionSource = interactionSource,
-        decorationBox = { innerTextField ->
-            OutlinedTextFieldDefaults.DecorationBox(
-                value = value,
-                innerTextField = innerTextField,
-                enabled = true,
-                singleLine = true,
-                visualTransformation = VisualTransformation.None,
-                interactionSource = interactionSource,
-                placeholder = { Text(placeholder, style = AppTextStyles.body) },
-                colors = colors,
-                contentPadding = PaddingValues(horizontal = Spacing.small, vertical = 6.dp),
-                container = {
-                    OutlinedTextFieldDefaults.Container(
-                        enabled = true,
-                        isError = false,
-                        interactionSource = interactionSource,
-                        colors = colors,
-                    )
-                },
-            )
-        },
+        decorator = OutlinedTextFieldDefaults.decorator(
+            state = state,
+            enabled = true,
+            lineLimits = TextFieldLineLimits.SingleLine,
+            outputTransformation = null,
+            interactionSource = interactionSource,
+            placeholder = { Text(placeholder, style = AppTextStyles.body) },
+            colors = colors,
+            contentPadding = PaddingValues(horizontal = Spacing.small, vertical = 6.dp),
+            container = {
+                OutlinedTextFieldDefaults.Container(
+                    enabled = true,
+                    isError = false,
+                    interactionSource = interactionSource,
+                    colors = colors,
+                )
+            },
+        ),
     )
 }
