@@ -360,36 +360,7 @@ internal fun createTerminalWidget(
     workDir: String,
     connector: PtyTtyConnector,
 ): JediTermWidget {
-    val settingsProvider = object : DefaultSettingsProvider() {
-        private val hyperlinkColor = com.jediterm.core.Color(0x56, 0xA8, 0xFF)
-
-        override fun getDefaultBackground(): TerminalColor = TerminalColor {
-            com.jediterm.core.Color(backgroundColor.red, backgroundColor.green, backgroundColor.blue)
-        }
-
-        override fun getDefaultForeground(): TerminalColor = TerminalColor {
-            com.jediterm.core.Color(foregroundColor.red, foregroundColor.green, foregroundColor.blue)
-        }
-
-        override fun getHyperlinkColor(): TextStyle = TextStyle(TerminalColor { hyperlinkColor }, null)
-
-        override fun getHyperlinkHighlightingMode(): HyperlinkStyle.HighlightMode = HyperlinkStyle.HighlightMode.HOVER
-
-        // Enable antialiasing for better text rendering
-        override fun useAntialiasing(): Boolean = true
-
-        // CRITICAL: Disable copy on select - this prevents automatic selection behavior
-        override fun copyOnSelect(): Boolean = false
-
-        // CRITICAL: Disable paste on middle mouse button
-        override fun pasteOnMiddleMouseClick(): Boolean = false
-
-        // Don't fill character backgrounds to prevent grid effect
-        override fun shouldFillCharacterBackgroundIncludingLineSpacing(): Boolean = false
-
-        // Set proper buffer size to prevent out of bounds errors
-        override fun getBufferMaxLinesCount(): Int = 10000
-    }
+    val settingsProvider = terminalSettingsProvider(backgroundColor, foregroundColor)
 
     return JediTermWidget(settingsProvider).apply {
         this.ttyConnector = connector
@@ -408,6 +379,42 @@ internal fun createTerminalWidget(
             // Ignore if setting size fails
         }
     }
+}
+
+internal fun terminalSettingsProvider(backgroundColor: Color, foregroundColor: Color): DefaultSettingsProvider = object : DefaultSettingsProvider() {
+    private val hyperlinkColor = com.jediterm.core.Color(0x56, 0xA8, 0xFF)
+
+    override fun getDefaultBackground(): TerminalColor = TerminalColor {
+        com.jediterm.core.Color(backgroundColor.red, backgroundColor.green, backgroundColor.blue)
+    }
+
+    override fun getDefaultForeground(): TerminalColor = TerminalColor {
+        com.jediterm.core.Color(foregroundColor.red, foregroundColor.green, foregroundColor.blue)
+    }
+
+    // JediTerm still seeds StyleState (and so the cursor colors) from this deprecated method,
+    // whose default is black on white; without it the cursor stays black in dark mode.
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun getDefaultStyle(): TextStyle = TextStyle(getDefaultForeground(), getDefaultBackground())
+
+    override fun getHyperlinkColor(): TextStyle = TextStyle(TerminalColor { hyperlinkColor }, null)
+
+    override fun getHyperlinkHighlightingMode(): HyperlinkStyle.HighlightMode = HyperlinkStyle.HighlightMode.HOVER
+
+    // Enable antialiasing for better text rendering
+    override fun useAntialiasing(): Boolean = true
+
+    // CRITICAL: Disable copy on select - this prevents automatic selection behavior
+    override fun copyOnSelect(): Boolean = false
+
+    // CRITICAL: Disable paste on middle mouse button
+    override fun pasteOnMiddleMouseClick(): Boolean = false
+
+    // Don't fill character backgrounds to prevent grid effect
+    override fun shouldFillCharacterBackgroundIncludingLineSpacing(): Boolean = false
+
+    // Set proper buffer size to prevent out of bounds errors
+    override fun getBufferMaxLinesCount(): Int = 10000
 }
 
 /**
