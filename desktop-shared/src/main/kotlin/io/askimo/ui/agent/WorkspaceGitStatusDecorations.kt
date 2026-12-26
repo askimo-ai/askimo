@@ -117,6 +117,9 @@ private fun gitBadge(letter: String, color: Color, tooltip: String) {
 @Composable
 private fun gitBranchChip(repo: VcsRepoInfo) {
     val branch = repo.branch ?: stringResource("agents.workspace.git.detached")
+    val colors = repo.branch?.let {
+        AppColors.categoricalColors(AppColors.CategoricalHue.forKey(it))
+    }
     val label = buildString {
         append(branch)
         if (repo.ahead > 0) append(" ↑").append(repo.ahead)
@@ -126,12 +129,15 @@ private fun gitBranchChip(repo: VcsRepoInfo) {
         Text(
             text = label,
             style = AppTextStyles.caption,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = colors?.onSoftContainer ?: MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .widthIn(max = 120.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))
+                .background(
+                    colors?.softContainer ?: MaterialTheme.colorScheme.surfaceVariant,
+                    RoundedCornerShape(4.dp),
+                )
                 .padding(horizontal = Spacing.extraSmall),
         )
     }
