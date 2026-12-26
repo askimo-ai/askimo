@@ -4,6 +4,8 @@
  */
 package io.askimo.core.agent
 
+import io.askimo.core.chat.dto.ToolCallDisplay
+import io.askimo.core.chat.dto.ToolCallKind
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -36,7 +38,14 @@ class AcpClientTest {
         assertEquals(5, result.usage?.outputTokens)
         assertTrue(result.promptText.contains("system context\n\n---\n\nuser goal"))
         assertEquals(listOf("Ready"), result.tokens)
-        assertEquals("git push", result.toolNames.single())
+        assertEquals(
+            AgentToolCall(
+                name = "git push",
+                rawInput = """{"command":"git push"}""",
+                display = ToolCallDisplay(ToolCallKind.EXECUTE, subject = "git push"),
+            ),
+            result.toolCalls.single(),
+        )
         assertEquals("ALLOW", result.selectedEffect)
     }
 
@@ -85,7 +94,7 @@ class AcpClientTest {
             cwd = "/tmp/acp-discovery-test",
             profile = CopilotAgent.ACP_PROFILE,
             onToken = {},
-            onToolCall = { _, _ -> },
+            onToolCall = {},
             onStatus = {},
             onThinking = {},
             onApprovalRequest = null,
@@ -301,7 +310,7 @@ class AcpClientTest {
             cwd = "/tmp/acp-test",
             profile = profile,
             onToken = {},
-            onToolCall = { name, _ -> toolCalls += name },
+            onToolCall = { toolCalls += it.name },
             onStatus = statuses::add,
             onThinking = {},
             onApprovalRequest = onApprovalRequest,
@@ -381,7 +390,7 @@ class AcpClientTest {
         val serverReader = BufferedReader(serverInput)
         val serverWriter = BufferedWriter(serverOutput)
         val tokens = mutableListOf<String>()
-        val toolNames = mutableListOf<String>()
+        val toolCalls = mutableListOf<AgentToolCall>()
         val selectedRequest = AtomicReference<AgentApprovalRequest?>()
         val requestAvailable = CountDownLatch(1)
         val selectedOptionId = AtomicReference<String?>()
@@ -396,7 +405,7 @@ class AcpClientTest {
             cwd = "/tmp/acp-test",
             profile = CopilotAgent.ACP_PROFILE,
             onToken = tokens::add,
-            onToolCall = { name, _ -> toolNames += name },
+            onToolCall = toolCalls::add,
             onStatus = {},
             onThinking = {},
             onApprovalRequest = if (provideApprovalCallback) {
@@ -494,7 +503,7 @@ class AcpClientTest {
             sessionId = sessionId.get(),
             usage = usage.get(),
             tokens = tokens,
-            toolNames = toolNames,
+            toolCalls = toolCalls,
             promptText = promptText.get().orEmpty(),
             selectedOptionId = selectedOptionId.get(),
             selectedEffect = if (approve && provideApprovalCallback) "ALLOW" else "DENY",
@@ -576,7 +585,7 @@ class AcpClientTest {
         val sessionId: String?,
         val usage: AgentUsage?,
         val tokens: List<String>,
-        val toolNames: List<String>,
+        val toolCalls: List<AgentToolCall>,
         val promptText: String,
         val selectedOptionId: String?,
         val selectedEffect: String,

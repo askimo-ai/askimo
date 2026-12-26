@@ -88,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.askimo.core.chat.dto.ChatMessageDTO
 import io.askimo.core.chat.dto.FileAttachmentDTO
+import io.askimo.core.chat.dto.ToolCallDisplay
 import io.askimo.core.chat.dto.ToolCallInfo
 import io.askimo.core.chat.dto.ToolCallStatus
 import io.askimo.core.chat.dto.TurnTimelineGroup
@@ -1227,6 +1228,7 @@ internal fun turnTimelineView(
     isStreaming: Boolean,
     messageId: String? = null,
     onLinkClick: ((url: String) -> Unit)? = null,
+    toolCallFiles: ToolCallFiles? = null,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1272,6 +1274,7 @@ internal fun turnTimelineView(
                             toolCalls = group.entries.map { it.toolCall },
                             isExpanded = isExpanded,
                             onToggle = { isExpanded = !isExpanded },
+                            files = toolCallFiles,
                         )
                     }
 
@@ -1387,12 +1390,16 @@ private fun tickingStatusText(text: String, tickerKey: String) {
  *
  * The elapsed timer gives feedback during long-running tool calls (e.g. shell commands) where
  * no other events would otherwise indicate the AI is still working.
+ *
+ * Calls with a [ToolCallInfo.display] read as "Read Panel.kt L1–90"; [files] makes their file
+ * names open the file (Agent view only).
  */
 @Composable
 internal fun toolCallsSection(
     toolCalls: List<ToolCallInfo>,
     isExpanded: Boolean,
     onToggle: () -> Unit,
+    files: ToolCallFiles? = null,
 ) {
     val hasRunning = toolCalls.any { it.status == ToolCallStatus.RUNNING }
 
@@ -1466,7 +1473,7 @@ internal fun toolCallsSection(
                     verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                 ) {
                     toolCalls.forEach { toolCall ->
-                        toolCallRow(toolCall)
+                        toolCallRow(toolCall, files)
                     }
                 }
                 // Only render once we know the viewport height (after the first layout pass),
@@ -1500,13 +1507,16 @@ private fun String.isSkillToolCall(): Boolean = startsWith("skill", ignoreCase =
  * done → primary, failed → error.
  */
 @Composable
-private fun toolCallRow(toolCall: ToolCallInfo) {
+private fun toolCallRow(toolCall: ToolCallInfo, files: ToolCallFiles?) {
     val isDone = toolCall.status == ToolCallStatus.DONE
     val hasFailed = toolCall.hasFailed
+    val display = toolCall.display?.takeIf { it.isRenderable() }
     val isSkillCall = toolCall.toolName.isSkillToolCall()
     // For a Skill invocation, the skill id already shows inline in the header below, so it's
     // excluded from `hasDetails` to avoid repeating it in an "Arguments:" section.
-    val hasDetails = (!toolCall.arguments.isNullOrBlank() && !isSkillCall) || !toolCall.result.isNullOrBlank()
+    val shouldShowArguments = !toolCall.arguments.isNullOrBlank() && !isSkillCall
+    val hasPathList = display != null && display.paths.size > 1
+    val hasDetails = shouldShowArguments || !toolCall.result.isNullOrBlank() || hasPathList
 
     var areDetailsExpanded by remember { mutableStateOf(false) }
 
@@ -1567,15 +1577,19 @@ private fun toolCallRow(toolCall: ToolCallInfo) {
                     modifier = Modifier.size(12.dp),
                     tint = statusIconColor,
                 )
-                Text(
-                    text = if (isSkillCall) {
-                        stringResource("tool.call.skill.label", toolCall.arguments ?: toolCall.toolName)
-                    } else {
-                        toolCall.toolName
-                    },
-                    style = AppTextStyles.hint,
-                    modifier = Modifier.weight(1f),
-                )
+                if (display != null) {
+                    toolCallDisplayLine(display, isRunning = !isDone, fallbackName = toolCall.toolName, files = files)
+                } else {
+                    Text(
+                        text = if (isSkillCall) {
+                            stringResource("tool.call.skill.label", toolCall.arguments ?: toolCall.toolName)
+                        } else {
+                            toolCall.toolName
+                        },
+                        style = AppTextStyles.hint,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 // Status indicator
                 when {
                     !isDone -> Text(
@@ -1611,29 +1625,50 @@ private fun toolCallRow(toolCall: ToolCallInfo) {
 
             // Expandable details: arguments + result
             if (areDetailsExpanded && hasDetails) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = Spacing.extraSmall),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.micro),
-                ) {
-                    val toolArguments = toolCall.arguments
-                    if (!toolArguments.isNullOrBlank() && !isSkillCall) {
-                        toolCallDetailSection(
-                            label = stringResource("tool.call.detail.arguments"),
-                            content = toolArguments,
-                        )
-                    }
-                    val toolResult = toolCall.result
-                    if (!toolResult.isNullOrBlank()) {
-                        toolCallDetailSection(
-                            label = stringResource("tool.call.detail.result"),
-                            content = toolResult,
-                            labelColor = if (hasFailed) AppColors.warningColor() else null,
-                        )
-                    }
-                }
+                toolCallDetails(
+                    toolCall = toolCall,
+                    pathListDisplay = display?.takeIf { hasPathList },
+                    arguments = toolCall.arguments?.takeIf { shouldShowArguments },
+                    files = files,
+                )
             }
+        }
+    }
+}
+
+/**
+ * Expanded part of a tool-call row: every path of [pathListDisplay], then [arguments] (the new
+ * text of an edit or create, or the pretty-printed input), then the result.
+ */
+@Composable
+private fun toolCallDetails(
+    toolCall: ToolCallInfo,
+    pathListDisplay: ToolCallDisplay?,
+    arguments: String?,
+    files: ToolCallFiles?,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = Spacing.extraSmall),
+        verticalArrangement = Arrangement.spacedBy(Spacing.micro),
+    ) {
+        pathListDisplay?.let { display -> toolCallPathList(display, files) }
+        if (arguments != null) {
+            val kind = toolCall.display?.kind
+            val input = remember(arguments, kind) { toolCallInputText(arguments, kind) }
+            toolCallDetailSection(
+                label = stringResource(if (input.isNewText) "tool.call.detail.new.text" else "tool.call.detail.arguments"),
+                content = input.text,
+            )
+        }
+        val toolResult = toolCall.result
+        if (!toolResult.isNullOrBlank()) {
+            toolCallDetailSection(
+                label = stringResource("tool.call.detail.result"),
+                content = toolResult,
+                labelColor = if (toolCall.hasFailed) AppColors.warningColor() else null,
+            )
         }
     }
 }

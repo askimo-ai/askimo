@@ -6,6 +6,7 @@ package io.askimo.core.agent
 
 import io.askimo.core.agent.domain.AgentKind
 import io.askimo.core.agent.domain.SkillDefinition
+import io.askimo.core.agent.tooldisplay.CodexToolCallDisplays
 import io.askimo.core.context.AppContext
 import io.askimo.core.logging.logger
 import io.askimo.core.providers.ModelProvider
@@ -209,7 +210,7 @@ class CodexAgent : ExternalAgentTemplate() {
     override fun parseStdoutLine(
         line: String,
         onToken: (String) -> Unit,
-        onToolCall: (toolName: String, detail: String?) -> Unit,
+        onToolCall: (AgentToolCall) -> Unit,
         onStatus: (String) -> Unit,
         onThinking: (String) -> Unit,
         output: StringBuilder,
@@ -251,6 +252,7 @@ class CodexAgent : ExternalAgentTemplate() {
             "item.completed" -> CodexStreamJsonEventParser.item(event.fields)?.let { item ->
                 handleCompletedItem(
                     item,
+                    line,
                     onToken,
                     onToolCall,
                     onThinking,
@@ -287,8 +289,9 @@ class CodexAgent : ExternalAgentTemplate() {
      */
     private fun handleCompletedItem(
         item: Map<String, Any>,
+        line: String,
         onToken: (String) -> Unit,
-        onToolCall: (toolName: String, detail: String?) -> Unit,
+        onToolCall: (AgentToolCall) -> Unit,
         onThinking: (String) -> Unit,
         output: StringBuilder,
     ) {
@@ -315,13 +318,21 @@ class CodexAgent : ExternalAgentTemplate() {
                     append(command.orEmpty())
                     if (exitCode != null) append(" (exit $exitCode)")
                 }
-                onToolCall("exec", detail)
+                val display = CodexStreamJsonEventParser.rawItem(line)?.let(CodexToolCallDisplays::from)
+                onToolCall(AgentToolCall(name = "exec", rawInput = detail, display = display))
             }
 
             "mcp_tool_call" -> {
+                val rawItem = CodexStreamJsonEventParser.rawItem(line)
                 val toolName = item["tool"] as? String ?: item["name"] as? String ?: "mcp_tool"
-                val args = item["arguments"] ?: item["args"]
-                onToolCall(toolName, args?.toString())
+                val args = rawItem?.let(CodexToolCallDisplays::mcpArguments)
+                onToolCall(
+                    AgentToolCall(
+                        name = toolName,
+                        rawInput = args?.toString() ?: (item["arguments"] ?: item["args"])?.toString(),
+                        display = rawItem?.let(CodexToolCallDisplays::from),
+                    ),
+                )
             }
 
             else -> log.debug("codex unhandled item type: {}", item["type"])

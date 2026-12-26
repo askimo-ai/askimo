@@ -7,6 +7,7 @@ package io.askimo.ui.agent
 import io.askimo.core.agent.AgentApprovalRequest
 import io.askimo.core.agent.AgentMode
 import io.askimo.core.agent.AgentRunOptions
+import io.askimo.core.agent.AgentToolCall
 import io.askimo.core.agent.ExternalAgent
 import io.askimo.core.agent.domain.AgentKind
 import io.askimo.core.db.DatabaseManager
@@ -44,7 +45,7 @@ class AgentRunViewModelModeTest {
             workDir: File?,
             resumeSessionId: String?,
             onToken: (String) -> Unit,
-            onToolCall: (String, String?) -> Unit,
+            onToolCall: (AgentToolCall) -> Unit,
             onStatus: (String) -> Unit,
             onThinking: (String) -> Unit,
             onApprovalRequest: ((AgentApprovalRequest) -> Unit)?,

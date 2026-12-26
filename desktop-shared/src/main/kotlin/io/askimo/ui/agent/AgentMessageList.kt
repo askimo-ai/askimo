@@ -23,6 +23,7 @@ import io.askimo.core.chat.dto.TurnTimelineGroup
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.OpenFileInEditorEvent
 import io.askimo.core.util.parseFileUrl
+import io.askimo.ui.chat.ToolCallFiles
 import io.askimo.ui.chat.messageBubble
 import io.askimo.ui.chat.turnTimelineView
 import io.askimo.ui.common.i18n.stringResource
@@ -58,6 +59,7 @@ fun agentMessageList(
         verticalArrangement = Arrangement.spacedBy(Spacing.extraLarge),
     ) {
         val onLinkClick = remember(workspaceRoot) { agentLinkClickHandler(workspaceRoot) }
+        val toolCallFiles = remember(workspaceRoot) { agentToolCallFiles(workspaceRoot) }
         messages.forEachIndexed { index, turn ->
             val message = turn.toRenderableMessage()
             val isStreamingMessage = !message.isUser && message.id == null
@@ -89,6 +91,7 @@ fun agentMessageList(
                             isStreaming = isStreamingMessage,
                             messageId = message.id,
                             onLinkClick = onLinkClick,
+                            toolCallFiles = toolCallFiles,
                         )
                     }
                 } else {
@@ -113,7 +116,12 @@ fun agentMessageList(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
-                        turnTimelineView(liveTimelineGroups, isStreaming = true, onLinkClick = onLinkClick)
+                        turnTimelineView(
+                            liveTimelineGroups,
+                            isStreaming = true,
+                            onLinkClick = onLinkClick,
+                            toolCallFiles = toolCallFiles,
+                        )
                     }
                 }
             }
@@ -146,6 +154,11 @@ internal fun agentLinkClickHandler(workspaceRoot: File): LocalFileLinkClickHandl
     resolveAgentLinkFile(url, workspaceRoot)
         ?.takeIf { it.isFile }
         ?.let { EventBus.post(OpenFileInEditorEvent(it.path)) }
+}
+
+/** Tool-call file names open the file at the tool's line; files the agent has since deleted are ignored. */
+internal fun agentToolCallFiles(workspaceRoot: File): ToolCallFiles = ToolCallFiles(workspaceRoot) { file, line ->
+    if (file.isFile) EventBus.post(OpenFileInEditorEvent(file.path, line))
 }
 
 /**

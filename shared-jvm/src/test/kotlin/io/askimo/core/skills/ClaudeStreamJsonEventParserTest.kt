@@ -5,6 +5,7 @@
 package io.askimo.core.skills
 
 import io.askimo.core.agent.ClaudeStreamJsonEventParser
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -122,6 +123,17 @@ class ClaudeStreamJsonEventParserTest {
             @Suppress("UNCHECKED_CAST")
             val inputMap = input as Map<String, Any>
             assertEquals("mkdir -p spring-boot", inputMap["command"])
+        }
+
+        @Test
+        fun `tool_use block keeps the raw input with numbers and arrays`() {
+            val line = """{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a.kt","offset":10,"limit":20,"tags":["x"]}}]}}"""
+            val event = ClaudeStreamJsonEventParser.parse(line)!!
+            val block = ClaudeStreamJsonEventParser.extractContentBlocks(event.fields).single()
+            assertEquals(
+                Json.parseToJsonElement("""{"file_path":"a.kt","offset":10,"limit":20,"tags":["x"]}"""),
+                block.raw["input"],
+            )
         }
 
         @Test

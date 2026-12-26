@@ -1028,13 +1028,18 @@ internal class AgentRunViewModel(
                                 appendTimelineEntry(turnId, TurnTimelineEntry.Token(token))
                             }
                         },
-                        onToolCall = { toolName, detail ->
+                        onToolCall = { call ->
                             turnTimelineQueue.enqueue {
                                 isWaitingForFirstEvent = false
                                 appendTimelineEntry(
                                     turnId,
                                     TurnTimelineEntry.Tool(
-                                        ToolCallInfo(toolName = toolName, status = ToolCallStatus.RUNNING, arguments = detail),
+                                        ToolCallInfo(
+                                            toolName = call.name,
+                                            status = ToolCallStatus.RUNNING,
+                                            arguments = call.rawInput,
+                                            display = call.display,
+                                        ),
                                     ),
                                 )
                             }

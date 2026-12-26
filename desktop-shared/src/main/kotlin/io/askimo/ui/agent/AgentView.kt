@@ -210,6 +210,8 @@ fun agentsView(
                 tabs = updated
                 AgentWorkspaceTabSessions.set(currentWorkspace.id, currentWorkspace.path, updated)
             }
+            var editorRevealRequest by remember(currentWorkspace.path) { mutableStateOf<AgentEditorRevealRequest?>(null) }
+            var lastRevealRequestId by remember { mutableLongStateOf(0L) }
             LaunchedEffect(currentWorkspace.id, workDir) {
                 EventBus.internalEvents
                     .filterIsInstance<OpenFileInEditorEvent>()
@@ -219,7 +221,21 @@ fun agentsView(
                         }
                         if (workspaceFile != null) {
                             val currentTabs = AgentWorkspaceTabSessions.get(currentWorkspace.id, currentWorkspace.path)
-                            updateTabs(currentTabs.open(workspaceFile))
+                            val openedTabs = currentTabs.open(workspaceFile)
+                            updateTabs(openedTabs)
+                            val path = openedTabs.activePath
+                            val line = event.line
+                            if (path != null && line != null) {
+                                editorRevealRequest = AgentEditorRevealRequest(
+                                    id = ++lastRevealRequestId,
+                                    path = path,
+                                    line = line,
+                                    startColumn = 0,
+                                    endColumn = 0,
+                                    matchedText = "",
+                                    origin = AgentEditorRevealOrigin.LINK,
+                                )
+                            }
                         } else {
                             Platform.openWithDefaultApp(File(event.filePath))
                         }
@@ -253,8 +269,6 @@ fun agentsView(
                 mutableStateOf<AgentEditorNavigationCommand?>(null)
             }
             var lastEditorNavigationCommandId by remember { mutableLongStateOf(0L) }
-            var editorRevealRequest by remember(currentWorkspace.path) { mutableStateOf<AgentEditorRevealRequest?>(null) }
-            var lastRevealRequestId by remember { mutableLongStateOf(0L) }
             var editorSearchCommand by remember(currentWorkspace.path) { mutableStateOf<AgentEditorSearchCommand?>(null) }
             var lastEditorSearchCommandId by remember { mutableLongStateOf(0L) }
             LaunchedEffect(tabs.activePath) {
@@ -358,7 +372,7 @@ fun agentsView(
                 }
             }
 
-            fun openMatch(path: String, match: SearchMatch, isCodeNavigation: Boolean) {
+            fun openMatch(path: String, match: SearchMatch, origin: AgentEditorRevealOrigin) {
                 val file = File(path).absoluteFile.normalize()
                 updateTabs(tabs.open(file))
                 editorRevealRequest = AgentEditorRevealRequest(
@@ -368,29 +382,29 @@ fun agentsView(
                     startColumn = match.startColumn,
                     endColumn = match.endColumn,
                     matchedText = match.matchedText,
-                    isCodeNavigation = isCodeNavigation,
+                    origin = origin,
                 )
             }
 
             fun openSearchMatch(result: WorkspaceSearchFileResult, match: SearchMatch) {
-                openMatch(result.path, match, isCodeNavigation = false)
+                openMatch(result.path, match, AgentEditorRevealOrigin.SEARCH)
             }
 
             fun openUsage(result: WorkspaceSearchFileResult, match: SearchMatch) {
-                openMatch(result.path, match, isCodeNavigation = true)
+                openMatch(result.path, match, AgentEditorRevealOrigin.CODE_NAVIGATION)
             }
 
             fun openLocation(location: CodeLocation) {
-                openMatch(location.file.toString(), location.match, isCodeNavigation = true)
+                openMatch(location.file.toString(), location.match, AgentEditorRevealOrigin.CODE_NAVIGATION)
             }
 
             fun onEditorRevealHandled(id: Long, isRevealed: Boolean) {
                 val request = editorRevealRequest?.takeIf { it.id == id } ?: return
                 if (!isRevealed) {
-                    if (request.isCodeNavigation) {
-                        navigationController.markStale(request.path)
-                    } else {
-                        searchController.markStale(request.path)
+                    when (request.origin) {
+                        AgentEditorRevealOrigin.SEARCH -> searchController.markStale(request.path)
+                        AgentEditorRevealOrigin.CODE_NAVIGATION -> navigationController.markStale(request.path)
+                        AgentEditorRevealOrigin.LINK -> Unit
                     }
                 }
                 editorRevealRequest = null

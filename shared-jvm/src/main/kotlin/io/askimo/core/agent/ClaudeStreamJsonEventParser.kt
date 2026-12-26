@@ -4,6 +4,8 @@
  */
 package io.askimo.core.agent
 
+import kotlinx.serialization.json.JsonObject
+
 /**
  * Parses a single `stream-json` event line emitted by the Claude CLI (`claude --output-format stream-json`).
  * Uses [JsonLineParser] for the underlying JSON parsing, independent of the other agent parsers.
@@ -19,10 +21,12 @@ object ClaudeStreamJsonEventParser {
      * A parsed content block from `message.content[]`.
      * @property type   `"text"`, `"tool_use"`, or `"thinking"`
      * @property fields All remaining fields for that block (e.g. `text`, `name`, `input`, `thinking`)
+     * @property raw    The block as parsed JSON, for values [fields] flattens to text (numbers, arrays)
      */
     data class ContentBlock(
         val type: String,
         val fields: Map<String, Any>,
+        val raw: JsonObject = JsonObject(emptyMap()),
     )
 
     fun parse(line: String): StreamJsonEvent? {
@@ -44,15 +48,12 @@ object ClaudeStreamJsonEventParser {
 
         // content is stored as a raw JSON array string by JsonLineParser
         val contentJson = contentRaw as? String ?: return emptyList()
-        if (!contentJson.startsWith("[")) return emptyList()
+        val content = JsonLineParser.parseJsonArray(contentJson) ?: return emptyList()
 
-        return parseArray(contentJson).mapNotNull { item ->
-            val block = item as? Map<String, Any>
-            val blockType = block?.get("type") as? String
-            if (block == null || blockType == null) {
-                null
-            } else {
-                ContentBlock(type = blockType, fields = block.filterKeys { it != "type" })
+        return content.filterIsInstance<JsonObject>().mapNotNull { raw ->
+            val block = JsonLineParser.toMap(raw)
+            (block["type"] as? String)?.let { blockType ->
+                ContentBlock(type = blockType, fields = block.filterKeys { it != "type" }, raw = raw)
             }
         }
     }

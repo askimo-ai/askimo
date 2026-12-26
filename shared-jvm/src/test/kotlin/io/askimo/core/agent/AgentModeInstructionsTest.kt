@@ -54,7 +54,7 @@ class AgentModeInstructionsTest {
             workDir: File?,
             resumeSessionId: String?,
             onToken: (String) -> Unit,
-            onToolCall: (toolName: String, detail: String?) -> Unit,
+            onToolCall: (AgentToolCall) -> Unit,
             onStatus: (String) -> Unit,
             onThinking: (String) -> Unit,
             onApprovalRequest: ((AgentApprovalRequest) -> Unit)?,

@@ -12,14 +12,16 @@ import kotlin.time.Instant
 
 /**
  * Fired when a file path in the terminal or an agent transcript link is activated.
- * The Agent view opens workspace files in its editor; the app shell handles other files.
+ * The Agent view opens workspace files in its editor, with the caret on 1-based [line] when set;
+ * the app shell handles other files.
  */
 data class OpenFileInEditorEvent(
     val filePath: String,
+    val line: Int? = null,
     override val timestamp: Instant = Clock.System.now(),
     override val source: EventSource = EventSource.SYSTEM,
 ) : Event {
     override val type = EventType.INTERNAL
 
-    override fun getDetails() = "Open file in editor: $filePath"
+    override fun getDetails() = "Open file in editor: $filePath${line?.let { ":$it" }.orEmpty()}"
 }
