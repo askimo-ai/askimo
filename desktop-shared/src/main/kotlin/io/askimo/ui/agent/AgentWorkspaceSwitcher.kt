@@ -256,10 +256,7 @@ internal fun agentWorkspaceSwitcher(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    TextButton(
-                        onClick = ::addWorkspace,
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    ) {
+                    primaryButton(onClick = ::addWorkspace) {
                         Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(Spacing.extraSmall))
                         Text(stringResource("agents.view.workspace.switcher.add"))
