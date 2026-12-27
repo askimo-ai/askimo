@@ -91,12 +91,12 @@ import io.askimo.ui.common.components.linkButton
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.preferences.AccountPreferences
+import io.askimo.ui.common.terminal.freezeTerminalWhileShown
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.linkifyUrls
-import io.askimo.ui.terminal.freezeTerminalWhileShown
 import java.awt.Desktop
 import java.net.URI
 

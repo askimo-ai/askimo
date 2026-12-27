@@ -19,6 +19,7 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import io.askimo.core.chat.domain.ChatSession
+import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.FontSize
 import io.askimo.ui.common.theme.askimoTheme
@@ -27,6 +28,31 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalTestApi::class)
 class NavigationSidebarRowHeightTest {
+    @Test
+    fun `nav items use explicit hues and stable fallback hues`() {
+        val explicit = SidebarNavItem(
+            id = "projects",
+            labelRes = "project.title",
+            icon = Icons.AutoMirrored.Filled.Chat,
+            isSelected = true,
+            selectionHue = AppColors.CategoricalHue.BLUE,
+            onClick = {},
+        )
+        val fallback = SidebarNavItem(
+            id = "custom-section",
+            labelRes = "custom.title",
+            icon = Icons.AutoMirrored.Filled.Chat,
+            isSelected = true,
+            onClick = {},
+        )
+
+        assertEquals(AppColors.CategoricalHue.BLUE, sidebarNavSelectionHue(explicit))
+        assertEquals(
+            AppColors.CategoricalHue.forKey("custom-section"),
+            sidebarNavSelectionHue(fallback),
+        )
+    }
+
     @Test
     fun `session rows are as tall as nav rows at every font size, hovered or not`() {
         val heights = FontSize.entries.associateWith { fontSize -> rowHeights(fontSize) }

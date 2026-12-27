@@ -1,0 +1,310 @@
+/* SPDX-License-Identifier: AGPLv3
+ *
+ * Copyright (c) 2026 Askimo
+ */
+package io.askimo.ui.agent.view
+
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.rightClick
+import androidx.compose.ui.test.runComposeUiTest
+import io.askimo.core.vcs.NoOpWorkspaceVcsStatusProvider
+import io.askimo.core.vcs.VcsRepoInfo
+import io.askimo.core.vcs.VcsStatusSnapshot
+import io.askimo.test.extensions.AskimoTestHome
+import io.askimo.ui.agent.git.model.FakeRepoVcs
+import io.askimo.ui.agent.git.model.HEAD_OID
+import io.askimo.ui.agent.git.state.AgentGitRepoAction
+import io.askimo.ui.agent.git.state.AgentGitRepoDialogRequest
+import io.askimo.ui.agent.git.state.AgentGitRepoView
+import io.askimo.ui.agent.git.view.GIT_BRANCH_CHIP_TEST_TAG
+import io.askimo.ui.common.theme.FontSettings
+import io.askimo.ui.common.theme.askimoTheme
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+
+@AskimoTestHome
+@OptIn(ExperimentalTestApi::class)
+class WorkspaceFilesPanelTest {
+
+    @Test
+    fun `single click selects and toggles a folder, highlight follows the active file`(@TempDir tempDir: Path) {
+        val folder = Files.createDirectories(tempDir.resolve("src")).toFile()
+        val child = Files.writeString(folder.toPath().resolve("App.kt"), "").toFile()
+        val main = Files.writeString(tempDir.resolve("Main.kt"), "").toFile()
+        val readme = Files.writeString(tempDir.resolve("README.md"), "").toFile()
+        val openFilePath = mutableStateOf(main.absolutePath)
+
+        runComposeUiTest {
+            setContent {
+                askimoTheme(lightColorScheme(), FontSettings()) {
+                    workspaceFilesPanel(
+                        workDir = tempDir.toFile(),
+                        vcs = NoOpWorkspaceVcsStatusProvider,
+                        onOpenFile = {},
+                        openFilePath = openFilePath.value,
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { exists(folder) }
+            onNodeWithTag(tag(main)).assertIsSelected()
+            onNodeWithTag(tag(folder)).assertIsNotSelected()
+            assertFalse(exists(child))
+
+            onNodeWithTag(tag(folder)).performMouseInput {
+                moveTo(center)
+                press()
+            }
+            onNodeWithTag(tag(folder)).assertIsSelected()
+            onNodeWithTag(tag(main)).assertIsNotSelected()
+            onNodeWithTag(tag(folder)).performMouseInput { release() }
+            waitUntil(timeoutMillis = 5_000) { exists(child) }
+
+            onNodeWithTag(tag(folder)).performMouseInput { click() }
+            waitUntil(timeoutMillis = 5_000) { !exists(child) }
+            onNodeWithTag(tag(folder)).performMouseInput { click() }
+            waitUntil(timeoutMillis = 5_000) { exists(child) }
+
+            // Right-clicking the already-selected folder opens the context menu without collapsing it.
+            onNodeWithTag(tag(folder)).performMouseInput { rightClick() }
+            waitForIdle()
+            assertTrue(exists(child))
+            onNodeWithTag(tag(folder)).assertIsSelected()
+
+            openFilePath.value = readme.absolutePath
+            waitForIdle()
+            onNodeWithTag(tag(readme)).assertIsSelected()
+            onNodeWithTag(tag(folder)).assertIsNotSelected()
+        }
+    }
+
+    @Test
+    fun `deleting a file inside an expanded folder removes its row`(@TempDir tempDir: Path) {
+        val folder = Files.createDirectories(tempDir.resolve("src")).toFile()
+        val child = Files.writeString(folder.toPath().resolve("App.kt"), "").toFile()
+        val sibling = Files.writeString(folder.toPath().resolve("Util.kt"), "").toFile()
+
+        runComposeUiTest {
+            setContent {
+                askimoTheme(lightColorScheme(), FontSettings()) {
+                    workspaceFilesPanel(
+                        workDir = tempDir.toFile(),
+                        vcs = NoOpWorkspaceVcsStatusProvider,
+                        onOpenFile = {},
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { exists(folder) }
+            onNodeWithTag(tag(folder)).performMouseInput { click() }
+            waitUntil(timeoutMillis = 5_000) { exists(child) }
+
+            onNodeWithTag(tag(child)).performMouseInput { rightClick() }
+            onNodeWithText("Delete").performClick()
+            onNodeWithText("Delete \"App.kt\"?").assertExists()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Delete").fetchSemanticsNodes().size == 1 }
+            onNodeWithText("Delete").performClick()
+
+            waitUntil(timeoutMillis = 5_000) { !child.exists() }
+            waitUntil(timeoutMillis = 5_000) { !exists(child) }
+            assertTrue(exists(sibling))
+        }
+    }
+
+    private fun ComposeUiTest.exists(file: File) = onAllNodes(hasTestTag(tag(file))).fetchSemanticsNodes().isNotEmpty()
+
+    private fun tag(file: File) = "workspace-node:${file.absolutePath}"
+
+    @Test
+    fun `folders inside a repository get the Git submenu, with branch actions once the snapshot knows the branch`(@TempDir tempDir: Path) {
+        val repoRoot = Files.createDirectories(tempDir.resolve("app"))
+        val outside = Files.createDirectories(tempDir.resolve("notes"))
+        val vcs = FakeRepoVcs(repoRoot)
+        val opened = CopyOnWriteArrayList<AgentGitRepoDialogRequest>()
+        val branchLogs = CopyOnWriteArrayList<Path>()
+
+        runComposeUiTest {
+            setContent {
+                themed {
+                    workspaceFilesPanel(
+                        workDir = tempDir.toFile(),
+                        vcs = vcs,
+                        onOpenFile = {},
+                        onOpenGitRepository = { opened += it },
+                        onShowGitBranchLog = { branchLogs.add(it) },
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { exists(repoRoot.toFile()) }
+
+            // The snapshot does not know this repository yet: the menu looks it up and offers only the dialog.
+            onNodeWithTag(tag(repoRoot.toFile())).performMouseInput { rightClick() }
+            waitUntil(timeoutMillis = 5_000) { hasText("Git") }
+            onNodeWithText("Git").performClick()
+            onNodeWithText("Copy Branch Name").assertDoesNotExist()
+            onNodeWithText("Show Branch Log in Terminal").assertDoesNotExist()
+            onNodeWithText("Commits on This Branch").assertExists()
+            onNodeWithText("Repository…").performClick()
+            assertEquals(listOf(AgentGitRepoDialogRequest(repoRoot)), opened)
+            waitUntil(timeoutMillis = 5_000) { !hasText("Git") }
+
+            vcs.snapshot.value = VcsStatusSnapshot(repos = mapOf(repoRoot to VcsRepoInfo(repoRoot, "feature", headOid = HEAD_OID)))
+            onNodeWithTag(tag(repoRoot.toFile())).performMouseInput { rightClick() }
+            onNodeWithText("Git").performClick()
+            onNodeWithText("Copy Branch Name").assertExists()
+            onNodeWithText("Show Branch Log in Terminal").performClick()
+            assertEquals(listOf(repoRoot), branchLogs)
+            waitUntil(timeoutMillis = 5_000) { !hasText("Git") }
+
+            onNodeWithTag(tag(repoRoot.toFile())).performMouseInput { rightClick() }
+            onNodeWithText("Git").performClick()
+            onNodeWithText("Compare with Base Branch").performClick()
+            assertEquals(AgentGitRepoDialogRequest(repoRoot, view = AgentGitRepoView.COMPARE), opened.last())
+            waitUntil(timeoutMillis = 5_000) { !hasText("Git") }
+
+            onNodeWithTag(tag(repoRoot.toFile())).performMouseInput { rightClick() }
+            onNodeWithText("Git").performClick()
+            onNodeWithText("Uncommitted Changes").performClick()
+            assertEquals(AgentGitRepoDialogRequest(repoRoot, view = AgentGitRepoView.CHANGES), opened.last())
+            waitUntil(timeoutMillis = 5_000) { !hasText("Git") }
+
+            onNodeWithTag(tag(repoRoot.toFile())).performMouseInput { rightClick() }
+            onNodeWithText("Git").performClick()
+            onNodeWithText("Fetch").performClick()
+            assertEquals(AgentGitRepoDialogRequest(repoRoot, action = AgentGitRepoAction.FETCH), opened.last())
+            waitUntil(timeoutMillis = 5_000) { !hasText("Git") }
+
+            onNodeWithTag(tag(outside.toFile())).performMouseInput { rightClick() }
+            waitUntil(timeoutMillis = 5_000) { outside in vcs.repository.lookups }
+            waitForIdle()
+            onNodeWithText("Copy Path").assertExists()
+            onNodeWithText("Git").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `History opens the repository's history from its root, and a folder's history from a folder in it`(@TempDir tempDir: Path) {
+        val src = Files.createDirectories(tempDir.resolve("src"))
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "main", headOid = HEAD_OID))))
+        val opened = CopyOnWriteArrayList<AgentGitRepoDialogRequest>()
+
+        runComposeUiTest {
+            setContent {
+                themed {
+                    workspaceFilesPanel(workDir = tempDir.toFile(), vcs = vcs, onOpenFile = {}, onOpenGitRepository = { opened += it })
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { exists(src.toFile()) }
+
+            onNodeWithTag(tag(tempDir.toFile())).performMouseInput { rightClick() }
+            onNodeWithText("Git").performClick()
+            onNodeWithText("Folder History").assertDoesNotExist()
+            onNodeWithText("Repository History").performClick()
+            assertEquals(listOf(AgentGitRepoDialogRequest(tempDir, view = AgentGitRepoView.HISTORY)), opened)
+            waitUntil(timeoutMillis = 5_000) { !hasText("Git") }
+
+            onNodeWithTag(tag(src.toFile())).performMouseInput { rightClick() }
+            onNodeWithText("Git").performClick()
+            onNodeWithText("Repository History").assertDoesNotExist()
+            onNodeWithText("Folder History").performClick()
+            assertEquals(AgentGitRepoDialogRequest(tempDir, folder = src, view = AgentGitRepoView.HISTORY), opened.last())
+        }
+    }
+
+    @Test
+    fun `folders have no Git submenu when Git is off`(@TempDir tempDir: Path) {
+        val folder = Files.createDirectories(tempDir.resolve("app")).toFile()
+
+        runComposeUiTest {
+            setContent {
+                themed {
+                    workspaceFilesPanel(
+                        workDir = tempDir.toFile(),
+                        vcs = NoOpWorkspaceVcsStatusProvider,
+                        onOpenFile = {},
+                        onOpenGitRepository = {},
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { exists(folder) }
+            onNodeWithTag(tag(folder)).performMouseInput { rightClick() }
+            onNodeWithText("Copy Path").assertExists()
+            onNodeWithText("Git").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `a branch chip opens its repository without toggling the folder, and the root row shows the enclosing repository`(@TempDir tempDir: Path) {
+        val workDir = Files.createDirectories(tempDir.resolve("services"))
+        val nested = Files.createDirectories(workDir.resolve("lib"))
+        val nestedFile = Files.writeString(nested.resolve("Lib.kt"), "").toFile()
+        val snapshot = VcsStatusSnapshot(
+            repos = mapOf(
+                tempDir to VcsRepoInfo(tempDir, "main", headOid = HEAD_OID),
+                nested to VcsRepoInfo(nested, "feature", headOid = HEAD_OID),
+            ),
+        )
+        val opened = CopyOnWriteArrayList<AgentGitRepoDialogRequest>()
+
+        runComposeUiTest {
+            setContent {
+                themed {
+                    workspaceFilesPanel(
+                        workDir = workDir.toFile(),
+                        vcs = FakeRepoVcs(tempDir, snapshot),
+                        onOpenFile = {},
+                        onOpenGitRepository = { opened += it },
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { exists(nested.toFile()) }
+            chip(workDir.toFile()).assertTextEquals("main")
+
+            chip(nested.toFile()).performMouseInput { click() }
+            waitForIdle()
+            assertEquals(listOf(AgentGitRepoDialogRequest(nested)), opened)
+            assertFalse(exists(nestedFile))
+
+            onNodeWithTag(tag(nested.toFile())).performMouseInput { click() }
+            waitUntil(timeoutMillis = 5_000) { exists(nestedFile) }
+            chip(nested.toFile()).performMouseInput { click() }
+            waitForIdle()
+            assertEquals(2, opened.size)
+            assertTrue(exists(nestedFile))
+
+            chip(workDir.toFile()).performMouseInput { click() }
+            waitForIdle()
+            assertEquals(AgentGitRepoDialogRequest(tempDir), opened.last())
+        }
+    }
+
+    private fun ComposeUiTest.hasText(text: String) = onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+
+    private fun ComposeUiTest.chip(row: File) = onNode(hasTestTag(GIT_BRANCH_CHIP_TEST_TAG) and hasAnyAncestor(hasTestTag(tag(row))))
+
+    @Composable
+    private fun themed(content: @Composable () -> Unit) {
+        askimoTheme(lightColorScheme(), FontSettings(), content)
+    }
+}

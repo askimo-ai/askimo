@@ -92,6 +92,7 @@ fun List<TurnTimelineEntry>.truncatedForStorage(): List<TurnTimelineEntry> = map
                 result = entry.toolCall.result,
                 hasFailed = entry.toolCall.hasFailed,
                 startedAtMillis = entry.toolCall.startedAtMillis,
+                display = entry.toolCall.display,
             ),
         )
     } else {

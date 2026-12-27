@@ -42,6 +42,7 @@ import io.askimo.core.config.FeatureFlags
 import io.askimo.core.util.AskimoHome
 import io.askimo.ui.common.AppMode
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.terminal.freezeTerminalWhileShown
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
@@ -49,7 +50,6 @@ import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemeMode
 import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.common.ui.clickableCard
-import io.askimo.ui.terminal.freezeTerminalWhileShown
 import java.awt.Desktop
 import java.net.URI
 

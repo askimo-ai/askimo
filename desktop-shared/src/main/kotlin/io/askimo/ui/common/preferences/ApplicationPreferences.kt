@@ -7,6 +7,8 @@ package io.askimo.ui.common.preferences
 import io.askimo.core.agent.AgentMode
 import io.askimo.core.logging.logger
 import io.askimo.core.util.AskimoHome
+import java.nio.file.Path
+import java.security.MessageDigest
 
 /**
  * Resettable application preferences — UI layout, onboarding state, and device identity.
@@ -26,6 +28,11 @@ object ApplicationPreferences {
     private fun safeGet(key: String, default: String?): String? = runCatching { prefs().get(key, default) }
         .onFailure { log.warn("Preferences.get failed for key='$key': ${it.message ?: it.javaClass.simpleName}") }
         .getOrDefault(default)
+
+    private fun safeRemove(key: String) {
+        runCatching { prefs().remove(key) }
+            .onFailure { log.warn("Preferences.remove failed for key='$key': ${it.message ?: it.javaClass.simpleName}") }
+    }
 
     private fun safePutBoolean(key: String, value: Boolean) {
         safePut(key, value.toString())
@@ -226,6 +233,29 @@ object ApplicationPreferences {
 
     fun setDiscoverRecentFilter(value: String) {
         safePut(DISCOVER_RECENT_FILTER_KEY, value)
+    }
+
+    // ============================================================
+    // GIT  (resettable — the base branch is detected again)
+    // ============================================================
+
+    private const val GIT_BASE_KEY_PREFIX = "git.base."
+    private const val GIT_BASE_KEY_HASH_CHARS = 16
+
+    /** The base branch chosen for [repoRoot] in the Repository dialog, as a full ref name; null when it is detected. */
+    fun getGitBaseRef(repoRoot: Path): String? = safeGet(gitBaseKey(repoRoot), null)?.takeIf { it.isNotBlank() }
+
+    /** Saves [ref], a full ref name, as the base branch of [repoRoot]; null removes it so the base is detected again. */
+    fun setGitBaseRef(repoRoot: Path, ref: String?) {
+        val key = gitBaseKey(repoRoot)
+        if (ref == null) safeRemove(key) else safePut(key, ref)
+    }
+
+    /** Keyed by a hash of the path, which can be long and hold characters a property key escapes. */
+    private fun gitBaseKey(repoRoot: Path): String {
+        val path = repoRoot.toAbsolutePath().normalize().toString()
+        val hash = MessageDigest.getInstance("SHA-256").digest(path.toByteArray(Charsets.UTF_8)).toHexString()
+        return GIT_BASE_KEY_PREFIX + hash.take(GIT_BASE_KEY_HASH_CHARS)
     }
 
     // ============================================================

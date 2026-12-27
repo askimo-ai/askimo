@@ -59,6 +59,7 @@ dependencies {
     testImplementation(libs.compose.ui.test)
     testImplementation(testFixtures(project(":shared-jvm")))
     testImplementation(libs.lincheck)
+    testImplementation(libs.konsist)
 }
 
 kotlin {

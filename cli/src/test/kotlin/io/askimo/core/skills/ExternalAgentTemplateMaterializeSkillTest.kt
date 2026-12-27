@@ -4,6 +4,7 @@
  */
 package io.askimo.core.skills
 
+import io.askimo.core.agent.AgentToolCall
 import io.askimo.core.agent.ExternalAgentTemplate
 import io.askimo.core.agent.domain.AgentKind
 import io.askimo.core.agent.domain.SkillDefinition
@@ -45,7 +46,7 @@ class ExternalAgentTemplateMaterializeSkillTest {
         override fun parseStdoutLine(
             line: String,
             onToken: (String) -> Unit,
-            onToolCall: (toolName: String, detail: String?) -> Unit,
+            onToolCall: (AgentToolCall) -> Unit,
             onStatus: (String) -> Unit,
             onThinking: (String) -> Unit,
             output: StringBuilder,

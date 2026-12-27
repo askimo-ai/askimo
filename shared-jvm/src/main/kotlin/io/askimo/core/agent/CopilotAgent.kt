@@ -109,7 +109,7 @@ class CopilotAgent : AcpExternalAgent() {
             cwd = workDir.absolutePath,
             profile = ACP_PROFILE,
             onToken = {},
-            onToolCall = { _, _ -> },
+            onToolCall = {},
             onStatus = {},
             onThinking = {},
             onApprovalRequest = null,

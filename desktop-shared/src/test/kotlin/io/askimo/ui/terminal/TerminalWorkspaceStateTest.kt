@@ -6,8 +6,8 @@ package io.askimo.ui.terminal
 
 import androidx.compose.ui.unit.dp
 import io.askimo.core.db.DatabaseManager
-import io.askimo.ui.agent.state.WorkspaceStateContext
-import io.askimo.ui.agent.state.WorkspaceStateStore
+import io.askimo.ui.common.workspace.WorkspaceStateContext
+import io.askimo.ui.common.workspace.WorkspaceStateStore
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals

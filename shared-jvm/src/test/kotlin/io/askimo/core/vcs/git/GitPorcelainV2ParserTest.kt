@@ -5,6 +5,7 @@
 package io.askimo.core.vcs.git
 
 import io.askimo.core.vcs.VcsFileStatus
+import io.askimo.core.vcs.VcsWorktreeEntry
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -44,6 +45,29 @@ class GitPorcelainV2ParserTest {
                 GitStatusEntry("build", VcsFileStatus.UNTRACKED, isDirectory = true),
             ),
             result.entries,
+        )
+    }
+
+    @Test
+    fun `detailed entries keep both status letters and the original path`() {
+        val output = listOf(
+            "# branch.oid 1234",
+            "1 MM N... 100644 100644 100644 aaa bbb both.kt",
+            "2 RM N... 100644 100644 100644 aaa bbb R90 new.kt",
+            // The original path is a record of its own, even when it looks like an ordinary-change record.
+            "1 A. old.kt",
+            "u AA N... 000000 100644 100644 100644 a b c added twice.kt",
+            "? build/",
+        ).joinToString("\u0000", postfix = "\u0000")
+
+        assertEquals(
+            listOf(
+                VcsWorktreeEntry("both.kt", null, 'M', 'M', VcsFileStatus.MODIFIED),
+                VcsWorktreeEntry("new.kt", "1 A. old.kt", 'R', 'M', VcsFileStatus.RENAMED),
+                VcsWorktreeEntry("added twice.kt", null, 'A', 'A', VcsFileStatus.CONFLICTED),
+                VcsWorktreeEntry("build", null, '?', '?', VcsFileStatus.UNTRACKED, isDirectory = true),
+            ),
+            GitPorcelainV2Parser.parseDetailed(output),
         )
     }
 

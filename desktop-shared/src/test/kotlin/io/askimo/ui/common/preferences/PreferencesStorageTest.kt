@@ -12,6 +12,7 @@ import kotlin.io.path.inputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PreferencesStorageTest {
@@ -63,6 +64,27 @@ class PreferencesStorageTest {
             assertEquals(20, ThemePreferences.getWindowX())
             assertEquals(30, ThemePreferences.getWindowY())
             assertFalse(ThemePreferences.isWindowMaximized())
+        }
+    }
+
+    @Test
+    fun `saves, reads and removes the base branch of a repository`() {
+        val root = Files.createTempDirectory("askimo-git-prefs")
+
+        AskimoHome.withTestBase(root).use {
+            val repo = root.resolve("work")
+            val other = root.resolve("other")
+
+            ApplicationPreferences.setGitBaseRef(repo, "refs/heads/release")
+
+            assertEquals("refs/heads/release", ApplicationPreferences.getGitBaseRef(repo.resolve("src/..")))
+            assertNull(ApplicationPreferences.getGitBaseRef(other))
+            val keys = load(AskimoHome.base().resolve("prefs/app.properties")).stringPropertyNames()
+            assertTrue(keys.single().matches(Regex("git\\.base\\.[0-9a-f]{16}")))
+
+            ApplicationPreferences.setGitBaseRef(repo, null)
+
+            assertNull(ApplicationPreferences.getGitBaseRef(repo))
         }
     }
 

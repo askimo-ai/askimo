@@ -19,6 +19,8 @@ detekt = "2.0.0-alpha.6"
 kover = "0.9.11"
 licenseReport = "3.1.6"
 lincheck = "2.39"
+# A beta: recheck it when bumping Kotlin (its parser is Kotlin 2.4.21).
+konsist = "1.0.0-beta.1"
 graalvmSvm = "25.0.5.1"
 sqldelight = "2.4.1"
 logback = "1.6.10"
@@ -171,6 +173,7 @@ testcontainers-ollama = { module = "org.testcontainers:ollama", version.ref = "t
 testcontainers-junit-jupiter = { module = "org.testcontainers:junit-jupiter", version.ref = "testcontainers" }
 mockito-kotlin = { module = "org.mockito.kotlin:mockito-kotlin", version.ref = "mockitoKotlin" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
+konsist = { module = "com.lemonappdev:konsist", version.ref = "konsist" }
 
 # Detekt
 detekt-api = { module = "dev.detekt:detekt-api", version.ref = "detekt" }

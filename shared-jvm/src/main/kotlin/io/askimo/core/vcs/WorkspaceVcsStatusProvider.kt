@@ -72,6 +72,11 @@ data class VcsStatusSnapshot(
     /** True when [folder] contains at least one changed or untracked entry. */
     fun isDirtyFolder(folder: Path): Boolean = folder in dirtyFolders || statusOf(folder) == VcsFileStatus.UNTRACKED
 
+    /** The deepest repository in this snapshot that contains [path], an absolute and normalized path, or null. */
+    fun repoContaining(path: Path): VcsRepoInfo? = repos.values
+        .filter { path.startsWith(it.root) }
+        .maxByOrNull { it.root.nameCount }
+
     companion object {
         val EMPTY = VcsStatusSnapshot()
     }
@@ -235,6 +240,12 @@ interface WorkspaceVcsStatusProvider : AutoCloseable {
         paths: List<String>,
         limits: GitDiffConfig,
     ): VcsCommitPatch
+
+    /** Repository-level reads for the Repository dialog. */
+    val repository: WorkspaceVcsRepository get() = NoOpWorkspaceVcsRepository
+
+    /** Re-checks the status of [repoRoot], e.g. after a Git action changed it. */
+    fun markRepoStale(repoRoot: Path) = Unit
 
     override fun close()
 

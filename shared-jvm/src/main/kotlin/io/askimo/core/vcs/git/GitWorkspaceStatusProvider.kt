@@ -19,6 +19,7 @@ import io.askimo.core.vcs.VcsHistoryCursor
 import io.askimo.core.vcs.VcsHistoryEnd
 import io.askimo.core.vcs.VcsHistoryEvent
 import io.askimo.core.vcs.VcsStatusSnapshot
+import io.askimo.core.vcs.WorkspaceVcsRepository
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -86,8 +87,24 @@ internal class GitWorkspaceStatusProvider(
     private val historyRunner = GitCommandRunner(config.commandTimeoutMillis.toLong(), isInteractive = true)
     private val history = GitFileHistory(historyRunner, historyDispatcher)
 
+    /** One thread, so write actions (fetch, …) never overlap; normal priority, because the user waits for them. */
+    private val writeExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "git-write-worker").apply { isDaemon = true }
+    }
+    private val writeDispatcher = writeExecutor.asCoroutineDispatcher()
+    private val writeRunner = GitCommandRunner(config.commandTimeoutMillis.toLong(), isInteractive = true)
+
     @Volatile
     private var isClosed = false
+
+    override val repository: WorkspaceVcsRepository = GitWorkspaceRepository(
+        historyRunner,
+        historyDispatcher,
+        locator,
+        { isClosed },
+        writeRunner,
+        writeDispatcher,
+    )
 
     override val snapshot: StateFlow<VcsStatusSnapshot> = snapshotState.asStateFlow()
 
@@ -115,6 +132,10 @@ internal class GitWorkspaceStatusProvider(
 
     override fun invalidateVisible() {
         commands.trySend(Command.Invalidate)
+    }
+
+    override fun markRepoStale(repoRoot: Path) {
+        commands.trySend(Command.RepoChanged(normalized(repoRoot)))
     }
 
     override suspend fun baselineContent(file: Path, maxBytes: Int): VcsBaseline {
@@ -322,8 +343,10 @@ internal class GitWorkspaceStatusProvider(
         scope.cancel()
         runner.killAll()
         historyRunner.killAll()
+        writeRunner.killAll()
         dispatcher.close()
         historyDispatcher.close()
+        writeDispatcher.close()
     }
 
     private suspend fun workerLoop() {

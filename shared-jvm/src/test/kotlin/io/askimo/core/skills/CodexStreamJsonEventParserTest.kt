@@ -5,6 +5,9 @@
 package io.askimo.core.skills
 
 import io.askimo.core.agent.CodexStreamJsonEventParser
+import io.askimo.core.agent.tooldisplay.CodexToolCallDisplays
+import io.askimo.core.chat.dto.ToolCallDisplay
+import io.askimo.core.chat.dto.ToolCallKind
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -125,6 +128,16 @@ class CodexStreamJsonEventParserTest {
             val event = CodexStreamJsonEventParser.parse(line)!!
             val item = CodexStreamJsonEventParser.item(event.fields)!!
             assertEquals("echo \"hi\"\nline2", item["command"])
+        }
+
+        @Test
+        fun `raw item of a real command_execution maps to a command with its exit code`() {
+            val line = """{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc \"pwd && rg --files -g '\"'!**/.git/**'\"' | sed -n '1,40p'\"","aggregated_output":"/Users/hainguyen/Downloads/askimo_rag_demo_docs\nPRD_Notification_System.txt\n","exit_code":0,"status":"completed"}}"""
+            val display = CodexToolCallDisplays.from(CodexStreamJsonEventParser.rawItem(line)!!)
+            assertEquals(
+                ToolCallDisplay(ToolCallKind.EXECUTE, subject = "/bin/zsh -lc \"pwd && rg --files -g '\"'!**/.git/**'\"' | sed -n '1,40p'\"", exitCode = 0),
+                display,
+            )
         }
     }
 }

@@ -18,9 +18,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.jediterm.terminal.ui.JediTermWidget
 import io.askimo.core.logging.logger
-import io.askimo.ui.agent.state.ActiveWorkspace
-import io.askimo.ui.agent.state.WorkspaceStateContext
-import io.askimo.ui.agent.state.WorkspaceStateStore
+import io.askimo.ui.common.terminal.createTerminalWidget
+import io.askimo.ui.common.workspace.ActiveWorkspace
+import io.askimo.ui.common.workspace.WorkspaceStateContext
+import io.askimo.ui.common.workspace.WorkspaceStateStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.awt.Color

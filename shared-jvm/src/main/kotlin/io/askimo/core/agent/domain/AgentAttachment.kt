@@ -16,6 +16,8 @@ import kotlinx.serialization.Serializable
  * @property selectedText Selected text, already clipped to the prompt limits.
  * @property isTruncated  Whether inline content was clipped.
  * @property patchContent Unified diff content for a generated patch attachment.
+ * @property patchLabel   What a patch covers when it is not the worktree diff of [relativePath], e.g. `branch main
+ *                        compared with origin/main, merge base e2ca617`. The prompt uses it as the patch's heading.
  */
 @Serializable
 data class AgentAttachment(
@@ -26,6 +28,7 @@ data class AgentAttachment(
     val selectedText: String? = null,
     val isTruncated: Boolean = false,
     val patchContent: String? = null,
+    val patchLabel: String? = null,
 ) {
     val fileName: String get() = relativePath.substringAfterLast('/')
 
@@ -47,14 +50,20 @@ data class AgentAttachment(
     /** Relative path with its line range, e.g. `src/Main.kt:12-30`. */
     val displayPath: String get() = rangeLabel?.let { "$relativePath:$it" } ?: relativePath
 
-    /** Identity used to de-duplicate attachments: the path plus the line range. */
-    val key: String get() = if (isPatch) "patch:$relativePath" else displayPath
+    /** Identity used to de-duplicate attachments: the path plus the line range, or the patch's label and path. */
+    val key: String
+        get() = when {
+            !isPatch -> displayPath
+            patchLabel != null -> "patch:$patchLabel:$relativePath"
+            else -> "patch:$relativePath"
+        }
 
     companion object {
-        fun patch(relativePath: String, content: String): AgentAttachment = AgentAttachment(
+        fun patch(relativePath: String, content: String, label: String? = null): AgentAttachment = AgentAttachment(
             relativePath = relativePath,
             sizeBytes = content.toByteArray(Charsets.UTF_8).size.toLong(),
             patchContent = content,
+            patchLabel = label,
         )
     }
 }

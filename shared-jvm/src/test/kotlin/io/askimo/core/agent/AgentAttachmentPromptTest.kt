@@ -129,4 +129,35 @@ class AgentAttachmentPromptTest {
         assertEquals(false, attachment.isPatch)
         assertEquals(null, attachment.patchContent)
     }
+
+    @Test
+    fun `gives a labelled patch its own heading and key`() {
+        val label = "branch feature compared with origin/main, merge base abc1234"
+        val branch = AgentAttachment.patch(".", "Full diff: git diff a b\n\ndiff --git a/x b/x\n", label)
+        val prompt = AgentAttachmentPrompt.compose("review", listOf(branch))
+
+        assertTrue(prompt.contains("${AgentAttachmentPrompt.labelledPatchHeader(label)}\n```diff\nFull diff: git diff a b\n"), prompt)
+        assertTrue(!prompt.contains(AgentAttachmentPrompt.PATCHES_HEADER) && !prompt.contains("`.` diff:"), prompt)
+        assertEquals("patch:$label:.", branch.key)
+    }
+
+    @Test
+    fun `keeps unlabelled patches under the worktree heading next to a labelled one`() {
+        val branch = AgentAttachment.patch(".", "+branch\n", "branch feature compared with main, merge base abc1234")
+        val worktree = AgentAttachment.patch("src/Main.kt", "+worktree\n")
+        val prompt = AgentAttachmentPrompt.compose("review", listOf(branch, worktree))
+
+        assertTrue(prompt.contains("${AgentAttachmentPrompt.PATCHES_HEADER}\n\n`src/Main.kt` diff:\n```diff\n+worktree\n```"), prompt)
+        assertTrue(prompt.contains("Git changes (branch feature compared with main, merge base abc1234):\n```diff\n+branch\n```"), prompt)
+        assertEquals("patch:src/Main.kt", worktree.key)
+    }
+
+    @Test
+    fun `old serialized patch attachments load without a label`() {
+        val attachment = Json.decodeFromString<AgentAttachment>("""{"relativePath":"src/Main.kt","patchContent":"+new\n"}""")
+
+        assertEquals(null, attachment.patchLabel)
+        assertEquals("patch:src/Main.kt", attachment.key)
+        assertTrue(AgentAttachmentPrompt.compose("review", listOf(attachment)).contains("${AgentAttachmentPrompt.PATCHES_HEADER}\n\n`src/Main.kt` diff:"))
+    }
 }

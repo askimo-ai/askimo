@@ -122,13 +122,12 @@ import io.askimo.desktop.shell.footerBar
 import io.askimo.desktop.shell.navigationSidebar
 import io.askimo.desktop.shell.telemetryPanel
 import io.askimo.desktop.user.userProfileDialog
-import io.askimo.ui.agent.AgentOpenRequest
-import io.askimo.ui.agent.AgentShellCommand
-import io.askimo.ui.agent.AgentShellCommandRequest
-import io.askimo.ui.agent.agentsView
-import io.askimo.ui.agent.quickrun.QuickRunPanelState
-import io.askimo.ui.agent.quickrun.rememberQuickRunPanelState
-import io.askimo.ui.agent.state.WorkspaceStateStore
+import io.askimo.ui.agent.model.AgentOpenRequest
+import io.askimo.ui.agent.model.AgentShellCommand
+import io.askimo.ui.agent.model.AgentShellCommandRequest
+import io.askimo.ui.agent.quickrun.state.QuickRunPanelState
+import io.askimo.ui.agent.quickrun.state.rememberQuickRunPanelState
+import io.askimo.ui.agent.view.agentsView
 import io.askimo.ui.bookmarks.BookmarksViewModel
 import io.askimo.ui.bookmarks.bookmarksView
 import io.askimo.ui.chat.ChatViewModel
@@ -140,7 +139,8 @@ import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.components.successIcon
 import io.askimo.ui.common.dialog.errorDialog
-import io.askimo.ui.common.dialog.updateCheckDialog
+import io.askimo.ui.common.footer.LocalFooterSlot
+import io.askimo.ui.common.footer.rememberFooterSlot
 import io.askimo.ui.common.i18n.provideLocalization
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
@@ -169,6 +169,7 @@ import io.askimo.ui.common.ui.clickableCard
 import io.askimo.ui.common.ui.focusRequesterAutoFocus
 import io.askimo.ui.common.ui.util.CustomUriHandler
 import io.askimo.ui.common.ui.util.FileDialogUtils
+import io.askimo.ui.common.workspace.WorkspaceStateStore
 import io.askimo.ui.discover.DiscoverViewModel
 import io.askimo.ui.discover.discoverView
 import io.askimo.ui.onboarding.onboardingWizardDialog
@@ -185,7 +186,6 @@ import io.askimo.ui.session.sessionMemoryDialog
 import io.askimo.ui.session.sessionsView
 import io.askimo.ui.shell.ChatViewState
 import io.askimo.ui.shell.ErrorDialogState
-import io.askimo.ui.shell.LocalFooterSlot
 import io.askimo.ui.shell.NativeMenuBar
 import io.askimo.ui.shell.UpdateViewModel
 import io.askimo.ui.shell.composeTopMenuBar
@@ -199,7 +199,6 @@ import io.askimo.ui.shell.navigationSidebarFractionAfterDrag
 import io.askimo.ui.shell.navigationSidebarWidth
 import io.askimo.ui.shell.quickSwitcherDialog
 import io.askimo.ui.shell.rememberAppShellNavigationState
-import io.askimo.ui.shell.rememberFooterSlot
 import io.askimo.ui.shell.rememberPersistedWindowState
 import io.askimo.ui.shell.rememberThemeState
 import io.askimo.ui.shell.sharePromptDialog
@@ -207,10 +206,11 @@ import io.askimo.ui.shell.splashScreen
 import io.askimo.ui.shell.starPromptDialog
 import io.askimo.ui.shell.systemResourcesDialog
 import io.askimo.ui.shell.toastHost
+import io.askimo.ui.shell.view.bottomPanel
+import io.askimo.ui.shell.view.updateCheckDialog
 import io.askimo.ui.terminal.PendingTerminalCommand
 import io.askimo.ui.terminal.TerminalDirectoryRequest
 import io.askimo.ui.terminal.rememberTerminalPanelState
-import io.askimo.ui.terminal.terminalPanel
 import io.askimo.ui.util.Platform
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -1587,8 +1587,8 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
 
                             // Terminal Panel - above the footer
                             if (terminalPanelState.isOpen) {
-                                terminalPanel(
-                                    state = terminalPanelState,
+                                bottomPanel(
+                                    terminalState = terminalPanelState,
                                     onClose = {
                                         terminalPanelState.close()
                                         terminalDirectoryRequest = null
