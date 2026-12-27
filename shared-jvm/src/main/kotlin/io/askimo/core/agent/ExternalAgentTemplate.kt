@@ -180,7 +180,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      *
      * @param line      A non-blank line from stdout.
      * @param onToken   Callback to emit response text tokens.
-     * @param onToolCall Callback to emit a discrete tool invocation (name + optional detail).
+     * @param onToolCall Callback to emit a discrete tool invocation (see [AgentToolCall]).
      * @param onStatus  Callback to emit non-tool status messages (e.g. session init, run summary).
      * @param onThinking Callback to emit thinking messages (e.g. "thinking...").
      * @param output    StringBuilder accumulating all processed output (append final result).
@@ -188,7 +188,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
     protected open fun parseStdoutLine(
         line: String,
         onToken: (String) -> Unit,
-        onToolCall: (toolName: String, detail: String?) -> Unit,
+        onToolCall: (AgentToolCall) -> Unit,
         onStatus: (String) -> Unit,
         onThinking: (String) -> Unit,
         output: StringBuilder,
@@ -203,7 +203,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
     protected open fun parseStdoutLine(
         line: String,
         onToken: (String) -> Unit,
-        onToolCall: (toolName: String, detail: String?) -> Unit,
+        onToolCall: (AgentToolCall) -> Unit,
         onStatus: (String) -> Unit,
         onThinking: (String) -> Unit,
         output: StringBuilder,
@@ -489,7 +489,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
         workDir: File?,
         resumeSessionId: String?,
         onToken: (String) -> Unit,
-        onToolCall: (toolName: String, detail: String?) -> Unit,
+        onToolCall: (AgentToolCall) -> Unit,
         onStatus: (String) -> Unit,
         onThinking: (String) -> Unit,
         onApprovalRequest: ((AgentApprovalRequest) -> Unit)?,

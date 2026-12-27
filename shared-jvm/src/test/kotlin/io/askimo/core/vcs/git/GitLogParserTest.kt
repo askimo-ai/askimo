@@ -99,4 +99,21 @@ class GitLogParserTest {
         assertTrue(fits.accept(text, text.size))
         assertEquals(String(text), String(fits.bytes()))
     }
+
+    @Test
+    fun `bounded buffer keeps the start, or the end from a line start`() {
+        val text = (1..10).joinToString("") { "line $it\n" }.toByteArray()
+        val head = BoundedBuffer(limit = 10)
+        val tail = BoundedBuffer(limit = 10, shouldKeepTail = true)
+        val fits = BoundedBuffer(limit = 100, shouldKeepTail = true)
+
+        for (start in text.indices step 7) {
+            val chunk = text.copyOfRange(start, minOf(start + 7, text.size))
+            listOf(head, tail, fits).forEach { it.append(chunk, chunk.size) }
+        }
+
+        assertEquals("line 1\nlin", head.text())
+        assertEquals("line 10\n", tail.text())
+        assertEquals(String(text), fits.text())
+    }
 }

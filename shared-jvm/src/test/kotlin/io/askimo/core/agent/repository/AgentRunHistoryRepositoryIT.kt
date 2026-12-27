@@ -6,6 +6,11 @@ package io.askimo.core.agent.repository
 
 import io.askimo.core.agent.domain.AgentAttachment
 import io.askimo.core.agent.domain.AgentRunRecord
+import io.askimo.core.chat.dto.ToolCallDisplay
+import io.askimo.core.chat.dto.ToolCallInfo
+import io.askimo.core.chat.dto.ToolCallKind
+import io.askimo.core.chat.dto.ToolCallStatus
+import io.askimo.core.chat.dto.TurnTimelineEntry
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.util.AskimoHome
 import org.junit.jupiter.api.AfterAll
@@ -222,6 +227,40 @@ class AgentRunHistoryRepositoryIT {
 
         val saved = historyRepository.findByWorkspaceId(testWorkspaceId).first { it.id == record.id }
         assertTrue(saved.attachments.isEmpty())
+    }
+
+    @Test
+    fun `should round-trip a tool call display in content blocks`() {
+        val display = ToolCallDisplay(ToolCallKind.READ, paths = listOf("/w/src/Panel.kt"), startLine = 1, endLine = 90)
+        val record = newRecord().copy(
+            contentBlocks = listOf(
+                TurnTimelineEntry.Tool(
+                    ToolCallInfo(toolName = "Viewing", status = ToolCallStatus.DONE, arguments = "{}", display = display),
+                ),
+            ),
+        )
+
+        historyRepository.save(record)
+
+        val saved = historyRepository.findByWorkspaceId(testWorkspaceId).first { it.id == record.id }
+        assertEquals(display, (saved.contentBlocks.single() as TurnTimelineEntry.Tool).toolCall.display)
+    }
+
+    @Test
+    fun `should load tool calls saved before tool call displays existed`() {
+        val record = newRecord()
+        historyRepository.save(record)
+        databaseManager.driver.execute(
+            null,
+            """UPDATE agent_run_history SET content_json = '[{"type":"io.askimo.core.chat.dto.TurnTimelineEntry.Tool",""" +
+                """"toolCall":{"toolName":"Read","status":"DONE","arguments":"a.kt"}}]' WHERE id = '${record.id}'""",
+            0,
+        )
+
+        val saved = historyRepository.findByWorkspaceId(testWorkspaceId).first { it.id == record.id }
+        val toolCall = (saved.contentBlocks.single() as TurnTimelineEntry.Tool).toolCall
+        assertEquals("Read", toolCall.toolName)
+        assertNull(toolCall.display)
     }
 
     @Test

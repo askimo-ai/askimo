@@ -258,13 +258,10 @@ interface ExternalAgent {
      *                        Agents that do not support resuming ignore this.
      * @param onToken         Called for each content token as it arrives (pure response text).
      * @param onToolCall       Called when the agent actually invokes a tool (e.g. reads a file,
-     *                        runs a command) — `toolName` is the tool's name, `detail` is an
-     *                        optional human-readable summary of its arguments (e.g. the file
-     *                        path/command, plus generated content for write/edit tools) — kept
-     *                        full/untruncated here; only the copy persisted to `content_json` is
-     *                        capped (see [io.askimo.core.chat.dto.truncatedForStorage]). Defaults
-     *                        to no-op. This is distinct from [onStatus]: a tool call is a
-     *                        discrete, structured event the UI renders as a "tool call" chip.
+     *                        runs a command), with its name, raw input and readable
+     *                        [AgentToolCall.display]. Defaults to no-op. This is distinct from
+     *                        [onStatus]: a tool call is a discrete, structured event the UI
+     *                        renders as a "tool call" row.
      * @param onStatus        Called with a short human-readable status string for non-tool
      *                        lifecycle/informational events (e.g. session init, run summary).
      *                        Defaults to no-op. Never called for actual tool invocations — see
@@ -288,7 +285,7 @@ interface ExternalAgent {
         workDir: File? = null,
         resumeSessionId: String? = null,
         onToken: (String) -> Unit = {},
-        onToolCall: (toolName: String, detail: String?) -> Unit = { _, _ -> },
+        onToolCall: (AgentToolCall) -> Unit = {},
         onStatus: (String) -> Unit = {},
         onThinking: (String) -> Unit = {},
         onApprovalRequest: ((AgentApprovalRequest) -> Unit)? = null,
@@ -307,7 +304,7 @@ interface ExternalAgent {
         workDir: File? = null,
         resumeSessionId: String? = null,
         onToken: (String) -> Unit = {},
-        onToolCall: (toolName: String, detail: String?) -> Unit = { _, _ -> },
+        onToolCall: (AgentToolCall) -> Unit = {},
         onStatus: (String) -> Unit = {},
         onThinking: (String) -> Unit = {},
         onApprovalRequest: ((AgentApprovalRequest) -> Unit)? = null,

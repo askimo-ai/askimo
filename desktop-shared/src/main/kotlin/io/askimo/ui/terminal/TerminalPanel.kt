@@ -33,37 +33,21 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-import com.jediterm.terminal.HyperlinkStyle
-import com.jediterm.terminal.TerminalColor
-import com.jediterm.terminal.TextStyle
 import com.jediterm.terminal.TtyConnector
 import com.jediterm.terminal.ui.JediTermWidget
-import com.jediterm.terminal.ui.settings.DefaultSettingsProvider
-import com.pty4j.PtyProcess
-import com.pty4j.PtyProcessBuilder
-import com.pty4j.WinSize
 import io.askimo.core.logging.currentFileLogger
-import io.askimo.ui.agent.quickrun.QuickRunPanelState
-import io.askimo.ui.agent.quickrun.applyQuickRunEnvironmentAdditions
-import io.askimo.ui.agent.quickrun.quickRunsView
+import io.askimo.ui.common.terminal.TerminalFreeze
+import io.askimo.ui.common.terminal.freezableContent
+import io.askimo.ui.common.terminal.snapshot
 import io.askimo.ui.common.ui.panelAction
 import io.askimo.ui.common.ui.panelHeader
 import io.askimo.ui.common.ui.panelTabRow
-import io.askimo.ui.shell.bottomPanelToolRail
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.Color
 import java.awt.Cursor
-import java.awt.Dimension
 import java.io.File
-import java.nio.charset.StandardCharsets
 import java.util.UUID
-import javax.swing.BorderFactory
-import javax.swing.JButton
-import javax.swing.JComponent
-import javax.swing.JScrollBar
-import javax.swing.UIManager
-import javax.swing.plaf.basic.BasicScrollBarUI
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val TERMINAL_CONNECTOR_START_TIMEOUT_MILLIS = 15_000L
@@ -72,6 +56,8 @@ private val log = currentFileLogger()
 /**
  * Terminal panel component with tabbed interface using JediTerm.
  * Tabs, height, and visibility come from [state], which persists them per workspace.
+ * A host can add a [toolRail] on the left edge and show [toolContent] in place of the terminal
+ * tabs; it gets the terminal's background and foreground colors.
  */
 @Composable
 fun terminalPanel(
@@ -80,8 +66,9 @@ fun terminalPanel(
     pendingCommand: PendingTerminalCommand? = null,
     onPendingCommandConsumed: (String) -> Unit = {},
     openDirectoryRequest: TerminalDirectoryRequest? = null,
-    quickRunPanelState: QuickRunPanelState? = null,
     modifier: Modifier = Modifier,
+    toolRail: (@Composable () -> Unit)? = null,
+    toolContent: (@Composable (backgroundColor: Color, foregroundColor: Color, modifier: Modifier) -> Unit)? = null,
 ) {
     key(state) {
         terminalPanelContent(
@@ -90,8 +77,9 @@ fun terminalPanel(
             pendingCommand = pendingCommand,
             onPendingCommandConsumed = onPendingCommandConsumed,
             openDirectoryRequest = openDirectoryRequest,
-            quickRunPanelState = quickRunPanelState,
             modifier = modifier,
+            toolRail = toolRail,
+            toolContent = toolContent,
         )
     }
 }
@@ -103,8 +91,9 @@ private fun terminalPanelContent(
     pendingCommand: PendingTerminalCommand?,
     onPendingCommandConsumed: (String) -> Unit,
     openDirectoryRequest: TerminalDirectoryRequest?,
-    quickRunPanelState: QuickRunPanelState?,
     modifier: Modifier,
+    toolRail: (@Composable () -> Unit)?,
+    toolContent: (@Composable (backgroundColor: Color, foregroundColor: Color, modifier: Modifier) -> Unit)?,
 ) {
     // Get theme colors from Material3
     val backgroundColor = MaterialTheme.colorScheme.surface
@@ -205,23 +194,10 @@ private fun terminalPanelContent(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            if (quickRunPanelState != null) {
-                bottomPanelToolRail(
-                    quickRunPanelState = quickRunPanelState,
-                    selectedTool = state.selectedTool,
-                    onSelectTool = state::selectTool,
-                )
-            }
+            toolRail?.invoke()
 
-            val selectedQuickRunPanelState = quickRunPanelState?.takeIf { state.selectedTool == TerminalPanelTool.QUICK_RUNS }
-            if (selectedQuickRunPanelState != null) {
-                quickRunsView(
-                    state = selectedQuickRunPanelState,
-                    backgroundColor = terminalBackground,
-                    foregroundColor = terminalForeground,
-                    onClose = onClose,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                )
+            if (toolContent != null) {
+                toolContent(terminalBackground, terminalForeground, Modifier.weight(1f).fillMaxHeight())
             } else {
                 Column(
                     modifier = Modifier
@@ -341,207 +317,6 @@ private suspend fun awaitReadyConnector(widget: JediTermWidget): TtyConnector {
 }
 
 /**
- * Creates and configures a JediTerm terminal widget with theme colors.
- */
-internal fun createTerminalWidget(
-    backgroundColor: Color,
-    foregroundColor: Color,
-    workDir: String,
-): JediTermWidget = createTerminalWidget(
-    backgroundColor = backgroundColor,
-    foregroundColor = foregroundColor,
-    workDir = workDir,
-    connector = createTtyConnector(workDir),
-)
-
-internal fun createTerminalWidget(
-    backgroundColor: Color,
-    foregroundColor: Color,
-    workDir: String,
-    connector: PtyTtyConnector,
-): JediTermWidget {
-    val settingsProvider = object : DefaultSettingsProvider() {
-        private val hyperlinkColor = com.jediterm.core.Color(0x56, 0xA8, 0xFF)
-
-        override fun getDefaultBackground(): TerminalColor = TerminalColor {
-            com.jediterm.core.Color(backgroundColor.red, backgroundColor.green, backgroundColor.blue)
-        }
-
-        override fun getDefaultForeground(): TerminalColor = TerminalColor {
-            com.jediterm.core.Color(foregroundColor.red, foregroundColor.green, foregroundColor.blue)
-        }
-
-        override fun getHyperlinkColor(): TextStyle = TextStyle(TerminalColor { hyperlinkColor }, null)
-
-        override fun getHyperlinkHighlightingMode(): HyperlinkStyle.HighlightMode = HyperlinkStyle.HighlightMode.HOVER
-
-        // Enable antialiasing for better text rendering
-        override fun useAntialiasing(): Boolean = true
-
-        // CRITICAL: Disable copy on select - this prevents automatic selection behavior
-        override fun copyOnSelect(): Boolean = false
-
-        // CRITICAL: Disable paste on middle mouse button
-        override fun pasteOnMiddleMouseClick(): Boolean = false
-
-        // Don't fill character backgrounds to prevent grid effect
-        override fun shouldFillCharacterBackgroundIncludingLineSpacing(): Boolean = false
-
-        // Set proper buffer size to prevent out of bounds errors
-        override fun getBufferMaxLinesCount(): Int = 10000
-    }
-
-    return JediTermWidget(settingsProvider).apply {
-        this.ttyConnector = connector
-        addHyperlinkFilter(TerminalLinkFilter(File(workDir), connector.pid))
-
-        // Force initial size to prevent buffer errors
-        // This ensures the terminal buffer is properly initialized before rendering
-        try {
-            terminalPanel?.setSize(800, 600)
-
-            // Apply theme colors to scrollbar
-            terminalPanel?.let { panel ->
-                applyThemeToScrollBar(panel, backgroundColor, foregroundColor)
-            }
-        } catch (_: Exception) {
-            // Ignore if setting size fails
-        }
-    }
-}
-
-/**
- * Applies theme colors to JediTerm's scrollbar and other UI components.
- */
-private fun applyThemeToScrollBar(panel: JComponent, bgColor: Color, fgColor: Color) {
-    try {
-        // Find and style the vertical scrollbar
-        for (component in panel.components) {
-            if (component is JScrollBar) {
-                component.apply {
-                    background = bgColor
-                    foreground = fgColor
-
-                    // Custom scrollbar UI with theme colors
-                    setUI(object : BasicScrollBarUI() {
-                        override fun configureScrollBarColors() {
-                            // Thumb color (the draggable part)
-                            thumbColor = Color(
-                                (fgColor.red * 0.3 + bgColor.red * 0.7).toInt(),
-                                (fgColor.green * 0.3 + bgColor.green * 0.7).toInt(),
-                                (fgColor.blue * 0.3 + bgColor.blue * 0.7).toInt(),
-                            )
-                            thumbDarkShadowColor = thumbColor
-                            thumbHighlightColor = thumbColor
-                            thumbLightShadowColor = thumbColor
-
-                            // Track color (the background)
-                            trackColor = bgColor
-                            trackHighlightColor = bgColor
-                        }
-
-                        override fun createDecreaseButton(orientation: Int) = JButton().apply { preferredSize = Dimension(0, 0) }
-
-                        override fun createIncreaseButton(orientation: Int) = JButton().apply { preferredSize = Dimension(0, 0) }
-                    })
-                }
-            }
-        }
-
-        // Calculate outline/border color (similar to AppComponents.outlineVariant)
-        val outlineColor = Color(
-            (fgColor.red * 0.15 + bgColor.red * 0.85).toInt(),
-            (fgColor.green * 0.15 + bgColor.green * 0.85).toInt(),
-            (fgColor.blue * 0.15 + bgColor.blue * 0.85).toInt(),
-        )
-
-        // Calculate surfaceVariant color (for text field background)
-        val surfaceVariantColor = Color(
-            (fgColor.red * 0.08 + bgColor.red * 0.92).toInt(),
-            (fgColor.green * 0.08 + bgColor.green * 0.92).toInt(),
-            (fgColor.blue * 0.08 + bgColor.blue * 0.92).toInt(),
-        )
-
-        // Calculate button background (subtle)
-        val buttonBgColor = Color(
-            (fgColor.red * 0.12 + bgColor.red * 0.88).toInt(),
-            (fgColor.green * 0.12 + bgColor.green * 0.88).toInt(),
-            (fgColor.blue * 0.12 + bgColor.blue * 0.88).toInt(),
-        )
-
-        // Set UIManager defaults for find dialog and other components
-        UIManager.put("TextField.background", surfaceVariantColor)
-        UIManager.put("TextField.foreground", fgColor)
-        UIManager.put("TextField.caretForeground", fgColor)
-        UIManager.put("TextField.border", BorderFactory.createLineBorder(outlineColor, 1))
-
-        UIManager.put("Panel.background", bgColor)
-        UIManager.put("Panel.foreground", fgColor)
-
-        UIManager.put("Button.background", buttonBgColor)
-        UIManager.put("Button.foreground", fgColor)
-
-        // Checkbox styling for "Ignore Case" checkbox in find dialog
-        UIManager.put("CheckBox.background", bgColor)
-        UIManager.put("CheckBox.foreground", fgColor)
-        UIManager.put("CheckBox.select", fgColor) // Checkmark color
-        UIManager.put("CheckBox.border", BorderFactory.createLineBorder(outlineColor, 1))
-
-        // Label styling (for "Find:" label)
-        UIManager.put("Label.background", bgColor)
-        UIManager.put("Label.foreground", fgColor)
-    } catch (_: Exception) {
-        // Ignore if theming fails
-    }
-}
-
-/**
- * Creates a PTY connector for the terminal.
- * Automatically detects the shell based on the operating system.
- */
-private fun createTtyConnector(workDir: String): PtyTtyConnector {
-    val shell = getShellCommand()
-    val process = PtyProcessBuilder()
-        .setCommand(arrayOf(shell))
-        .setDirectory(workDir)
-        .setEnvironment(terminalBaseEnvironment())
-        .start()
-
-    return PtyTtyConnector(process)
-}
-
-internal fun terminalBaseEnvironment(): MutableMap<String, String> = applyQuickRunEnvironmentAdditions(System.getenv()).toMutableMap()
-
-/**
- * Determines the appropriate shell command based on the operating system.
- */
-internal fun getShellCommand(): String {
-    val os = System.getProperty("os.name").lowercase()
-
-    return when {
-        os.contains("win") -> {
-            // Try PowerShell first, fall back to cmd
-            val pwsh = System.getenv("SystemRoot")?.let { "$it\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" }
-            if (pwsh != null && File(pwsh).exists()) {
-                pwsh
-            } else {
-                "cmd.exe"
-            }
-        }
-
-        os.contains("mac") -> {
-            // macOS: prefer zsh (default since Catalina)
-            System.getenv("SHELL") ?: "/bin/zsh"
-        }
-
-        else -> {
-            // Linux/Unix: use user's default shell
-            System.getenv("SHELL") ?: "/bin/bash"
-        }
-    }
-}
-
-/**
  * A command waiting to be injected into the active terminal tab.
  *
  * @property code          The script/command text to send.
@@ -565,52 +340,3 @@ data class TerminalDirectoryRequest(
 private fun terminalTitle(directory: File): String = "Terminal: ${directory.name.ifBlank { directory.absolutePath }}"
 
 private fun terminalTitle(request: TerminalDirectoryRequest): String = request.title?.takeIf(String::isNotBlank) ?: terminalTitle(request.directory)
-
-/**
- * Wrapper for PtyProcess to implement TtyConnector interface.
- */
-internal class PtyTtyConnector(private val process: PtyProcess) : TtyConnector {
-    val pid: Long? get() = runCatching { process.pid() }.getOrNull()
-
-    override fun read(buf: CharArray, offset: Int, length: Int): Int {
-        val bytes = ByteArray(length)
-        val bytesRead = process.inputStream.read(bytes, 0, length)
-        if (bytesRead <= 0) return bytesRead
-
-        val str = String(bytes, 0, bytesRead, StandardCharsets.UTF_8)
-        str.toCharArray(buf, offset, 0, minOf(str.length, length))
-        return minOf(str.length, length)
-    }
-
-    override fun write(bytes: ByteArray) {
-        process.outputStream.write(bytes)
-        process.outputStream.flush()
-    }
-
-    override fun write(string: String) {
-        write(string.toByteArray(StandardCharsets.UTF_8))
-    }
-
-    override fun isConnected(): Boolean = process.isAlive
-
-    override fun waitFor(): Int = process.waitFor()
-
-    override fun close() {
-        process.destroy()
-    }
-
-    override fun getName(): String = "Local Terminal"
-
-    override fun ready(): Boolean = true
-
-    @Suppress("OVERRIDE_DEPRECATION")
-    override fun resize(termWinSize: Dimension) {
-        if (process.isAlive) {
-            try {
-                process.winSize = WinSize(termWinSize.width, termWinSize.height)
-            } catch (_: Exception) {
-                // Ignore resize errors
-            }
-        }
-    }
-}

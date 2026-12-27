@@ -126,6 +126,7 @@ import io.askimo.ui.common.theme.AppComponents.dropdownMenu
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.LocalFontScale
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.theme.appShellHeaderHeight
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.session.SessionActionMenu.sidebarMenu
 import io.askimo.ui.session.SessionDateBucket
@@ -168,9 +169,6 @@ interface ProjectsSidebarState {
 interface PinnedSidebarState {
     val starredSessions: List<ChatSession>
 }
-
-@Composable
-fun appShellHeaderHeight(): Dp = maxOf(48.dp, (48f * LocalFontScale.current).dp) + Spacing.large * 2
 
 private val NAVIGATION_SIDEBAR_MIN_WIDTH = 200.dp
 private val MAIN_CONTENT_MIN_WIDTH = 360.dp
@@ -502,6 +500,8 @@ private fun expandedNavigationSidebar(
                             },
                             selected = isSessionsSelected,
                             onClick = onToggleSessions,
+                            selectedContainerColor = AppColors.categoricalColors(AppColors.CategoricalHue.TEAL).softContainer,
+                            selectedContentColor = AppColors.categoricalColors(AppColors.CategoricalHue.TEAL).fill,
                             badge = {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -702,25 +702,35 @@ private fun collapsedNavigationSidebar(
 
             navItems.filter { it.isVisible }.forEach { item ->
                 themedTooltip(text = stringResource(item.labelRes)) {
+                    val selectionColors = AppColors.categoricalColors(
+                        sidebarNavSelectionHue(item),
+                    )
                     NavigationRailItem(
                         icon = { Icon(item.icon, contentDescription = stringResource(item.labelRes)) },
                         label = null,
                         selected = item.isSelected,
                         onClick = item.onClick,
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        colors = AppColors.navigationRailItemColors(),
+                        colors = AppColors.navigationRailItemColors(
+                            selectedIconColor = selectionColors.fill,
+                            indicatorColor = selectionColors.softContainer,
+                        ),
                     )
                 }
             }
 
             themedTooltip(text = stringResource("chat.sessions.tooltip")) {
+                val sessionsColors = AppColors.categoricalColors(AppColors.CategoricalHue.TEAL)
                 NavigationRailItem(
                     icon = { Icon(Icons.Default.History, contentDescription = stringResource("chat.sessions")) },
                     label = null,
                     selected = isSessionsSelected,
                     onClick = onNavigateToSessions,
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    colors = AppColors.navigationRailItemColors(),
+                    colors = AppColors.navigationRailItemColors(
+                        selectedIconColor = sessionsColors.fill,
+                        indicatorColor = sessionsColors.softContainer,
+                    ),
                 )
             }
         }
@@ -734,10 +744,15 @@ private fun collapsedNavigationSidebar(
 // Nav item row (expanded sidebar)
 // ────────────────────────────────────────────────────────────────────────────
 
+internal fun sidebarNavSelectionHue(item: SidebarNavItem): AppColors.CategoricalHue = item.selectionHue ?: AppColors.CategoricalHue.forKey(item.id)
+
 @Composable
 internal fun sidebarNavItemRow(item: SidebarNavItem) {
     val interactionSource = remember(item.id) { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
+    val selectionColors = AppColors.categoricalColors(
+        sidebarNavSelectionHue(item),
+    )
 
     Box(
         modifier = Modifier
@@ -750,7 +765,7 @@ internal fun sidebarNavItemRow(item: SidebarNavItem) {
                 Text(
                     stringResource(item.labelRes),
                     style = AppTextStyles.groupTitle,
-                    color = if (item.isSelected) AppColors.Selection.content() else AppTextStyles.primaryContent,
+                    color = if (item.isSelected) selectionColors.fill else AppTextStyles.primaryContent,
                 )
             },
             selected = item.isSelected,
@@ -758,6 +773,8 @@ internal fun sidebarNavItemRow(item: SidebarNavItem) {
             badge = item.badge?.let { badgeFn -> { badgeFn(isHovered) } },
             minContentHeight = sidebarRowContentHeight(),
             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            selectedContainerColor = selectionColors.softContainer,
+            selectedContentColor = selectionColors.fill,
         )
     }
 }
@@ -779,9 +796,11 @@ private fun sidebarItem(
     badge: (@Composable () -> Unit)? = null,
     shape: Shape = AppComponents.navigationItemShape,
     minContentHeight: Dp = Dp.Unspecified,
+    selectedContainerColor: Color = AppColors.Selection.background(),
+    selectedContentColor: Color = AppColors.Selection.content(),
 ) {
-    val containerColor = if (selected) AppColors.Selection.background() else Color.Transparent
-    val contentColor = if (selected) AppColors.Selection.content() else MaterialTheme.colorScheme.onSurfaceVariant
+    val containerColor = if (selected) selectedContainerColor else Color.Transparent
+    val contentColor = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant
 
     CompositionLocalProvider(LocalContentColor provides contentColor) {
         Box(

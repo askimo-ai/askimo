@@ -39,6 +39,16 @@ data class UnifiedLineDiff(
     val removed: Int = 0,
 )
 
+/** A patch shown in part: [shownLines] patch lines, out of a change of [added] and [removed] lines. */
+data class GitDiffTruncation(val shownLines: Int, val added: Int, val removed: Int)
+
+/** The summary for a cut working-tree patch, or null when the whole patch is shown. */
+fun UnifiedLineDiff.truncation(): GitDiffTruncation? = if (isTruncated) {
+    GitDiffTruncation(shownLines = patch.count { it == '\n' }, added = added, removed = removed)
+} else {
+    null
+}
+
 /** Adapts java-diff-utils' Myers diff into the editor's simple gutter-marker model. */
 object LineDiff {
     const val DEFAULT_MAX_LINES = 20_000

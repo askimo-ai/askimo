@@ -6,8 +6,8 @@ package io.askimo.ui.terminal
 
 import io.askimo.core.util.AskimoHome
 import io.askimo.core.util.JsonUtils
-import io.askimo.ui.agent.state.WorkspaceStateContext
-import io.askimo.ui.agent.state.WorkspaceStateSection
+import io.askimo.ui.common.workspace.WorkspaceStateContext
+import io.askimo.ui.common.workspace.WorkspaceStateSection
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject

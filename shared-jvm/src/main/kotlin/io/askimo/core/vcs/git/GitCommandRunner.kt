@@ -12,6 +12,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Path
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -37,6 +38,9 @@ internal class GitCommandRunner(
 ) {
     private val log = logger<GitCommandRunner>()
     private val running: MutableSet<Process> = Collections.synchronizedSet(mutableSetOf())
+
+    /** The [GracefulStop] of each running write, so that [killAll] stops writes the same way. */
+    private val gracefulStops: MutableMap<Process, GracefulStop> = ConcurrentHashMap()
     private val developerDirLogged = AtomicBoolean(false)
     private val isMac = System.getProperty("os.name", "").lowercase().contains("mac")
 
@@ -193,28 +197,95 @@ internal class GitCommandRunner(
     }
 
     /**
+     * `git status` for the whole of [repoRoot], with the flags of [fullStatus]. Entries are counted as they arrive
+     * instead of kept, so memory does not grow with the number of changes. [timeoutMillis] is a total deadline.
+     */
+    fun countStatusEntries(repoRoot: Path, timeoutMillis: Long): GitCountOutcome {
+        val counter = StatusEntryCounter()
+        return when (val result = pump(repoRoot, FULL_STATUS_ARGS, timeoutMillis, idle = false) { buffer, length -> counter.accept(buffer, length) }) {
+            GitStreamResult.Completed, GitStreamResult.Stopped -> GitCountOutcome.Counted(counter.count)
+            GitStreamResult.TimedOut -> GitCountOutcome.Failed(GitFailure(GitFailure.Kind.TIMEOUT, "git did not finish within $timeoutMillis ms"))
+            GitStreamResult.Cancelled -> GitCountOutcome.Failed(GitFailure(GitFailure.Kind.CANCELLED, "cancelled"))
+            is GitStreamResult.Failed -> GitCountOutcome.Failed(result.failure)
+        }
+    }
+
+    /**
+     * `git status --porcelain=v2 -z` for the whole of [repoRoot], untracked folders listed once: the entries
+     * [countStatusEntries] counts.
+     */
+    fun fullStatus(repoRoot: Path, timeoutMillis: Long): GitOutcome = output(repoRoot, FULL_STATUS_ARGS, timeoutMillis)
+
+    /**
+     * Runs a command that changes the repository, with [env] added to git's environment and [stdin], when given, sent
+     * to it. Keeps the start of stdout and the end of stderr, for success and failure alike: some failures, such as a
+     * stash that conflicts, are reported on stdout. Output on either stream counts as activity, so progress lines keep
+     * an [idle] command alive; [timeoutMillis] is the idle limit when [idle], else a total deadline. A timeout, an
+     * interrupted caller and [killAll] stop git the way [GracefulStop] does, so it removes its lock files.
+     */
+    fun write(
+        dir: Path,
+        args: List<String>,
+        timeoutMillis: Long,
+        idle: Boolean,
+        env: Map<String, String> = emptyMap(),
+        stdin: ByteArray? = null,
+    ): GitWriteOutcome {
+        val stdout = BoundedBuffer(MAX_WRITE_STDOUT_BYTES)
+        val stderr = BoundedBuffer(MAX_STDERR_BYTES, shouldKeepTail = true)
+        val result = pump(dir, args, timeoutMillis, idle, env, stderr, WRITE_LOG_TAG, stdin, shouldStopGracefully = true) { buffer, length ->
+            stdout.append(buffer, length)
+            true
+        }
+        return when (result) {
+            GitStreamResult.Completed -> GitWriteOutcome.Done(stdout.text(), stderr.text())
+
+            GitStreamResult.TimedOut -> {
+                val detail = if (idle) "git sent nothing for $timeoutMillis ms" else "git did not finish within $timeoutMillis ms"
+                GitWriteOutcome.Failed(GitFailure(GitFailure.Kind.TIMEOUT, detail), stdout.text(), stderr.text())
+            }
+
+            GitStreamResult.Stopped, GitStreamResult.Cancelled -> GitWriteOutcome.Failed(GitFailure(GitFailure.Kind.CANCELLED, "cancelled"), stdout.text(), stderr.text())
+
+            is GitStreamResult.Failed -> GitWriteOutcome.Failed(result.failure, stdout.text(), stderr.text())
+        }
+    }
+
+    /**
      * Starts git and hands stdout chunks to [onChunk] until it returns false. The watchdog stops git after
-     * [timeoutMillis] without output ([idle]) or in total, and when the calling thread is interrupted.
+     * [timeoutMillis] without output on stdout or stderr ([idle]) or in total, and when the calling thread is
+     * interrupted; git does not start when it already is. [env] is added to git's environment, [stdin] is sent to it,
+     * and [stderr] collects its error output. [shouldStopGracefully] stops git with [GracefulStop] instead of at once.
      */
     private fun pump(
         dir: Path,
         args: List<String>,
         timeoutMillis: Long,
         idle: Boolean,
+        env: Map<String, String> = emptyMap(),
+        stderr: BoundedBuffer = BoundedBuffer(MAX_STDERR_BYTES),
+        logTag: String = HISTORY_LOG_TAG,
+        stdin: ByteArray? = null,
+        shouldStopGracefully: Boolean = false,
         onChunk: (ByteArray, Int) -> Boolean,
     ): GitStreamResult {
         val subcommand = args.subcommand()
         val git = gitExecutable ?: return GitStreamResult.Failed(GitFailure(GitFailure.Kind.GIT_NOT_FOUND, "git executable not found on PATH"))
+        if (Thread.currentThread().isInterrupted) return GitStreamResult.Cancelled
         val command = gitCommand(git, dir, args)
-        log.debug("[git-history] stream: {}", command.joinToString(" ").abbreviate())
+        log.debug("[{}] stream: {}", logTag, command.joinToString(" ").abbreviate())
         val startedAt = System.nanoTime()
         val process = try {
-            processBuilder(command, dir).apply { environment()["GIT_FLUSH"] = "1" }.start()
+            processBuilder(command, dir).apply {
+                environment()["GIT_FLUSH"] = "1"
+                environment().putAll(env)
+            }.start()
         } catch (e: Exception) {
-            log.warn("[git-history] git {} could not run in {}: {}", subcommand, dir, e.message)
+            log.warn("[{}] git {} could not run in {}: {}", logTag, subcommand, dir, e.message)
             return GitStreamResult.Failed(GitFailure(GitFailure.Kind.START_FAILED, e.describe()))
         }
         running += process
+        val stop = stopperFor(process, shouldStopGracefully)
         val timedOut = AtomicBoolean(false)
         val lastActivity = AtomicLong(startedAt)
         val callerThread = Thread.currentThread()
@@ -223,13 +294,12 @@ internal class GitCommandRunner(
         } else {
             { startedAt }
         }
-        val watchdog = watch(process, callerThread, TimeUnit.MILLISECONDS.toNanos(timeoutMillis), timedOut, since)
-        val run = StreamRun(subcommand, dir, startedAt, timeoutMillis)
+        val watchdog = watch(callerThread, TimeUnit.MILLISECONDS.toNanos(timeoutMillis), timedOut, since, stop)
+        val run = StreamRun(subcommand, dir, startedAt, timeoutMillis, logTag)
         return try {
-            process.outputStream.close()
-            val stderr = BoundedBuffer(MAX_STDERR_BYTES)
-            val stderrReader = thread(isDaemon = true, name = "git-history-stderr") {
-                runCatching { process.errorStream.use { stderr.drain(it) } }
+            feed(process, stdin, logTag)
+            val stderrReader = thread(isDaemon = true, name = "$logTag-stderr") {
+                runCatching { process.errorStream.use { input -> stderr.drain(input) { lastActivity.set(System.nanoTime()) } } }
             }
             val wasStopped = process.inputStream.use { readChunks(it, lastActivity, onChunk) }
             when {
@@ -240,37 +310,75 @@ internal class GitCommandRunner(
             }
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
-            log.debug("[git-history] git {} interrupted in {}: {}", subcommand, dir, e.message)
+            log.debug("[{}] git {} interrupted in {}: {}", logTag, subcommand, dir, e.message)
             GitStreamResult.Cancelled
         } catch (e: Exception) {
             run.crashed(e)
         } finally {
             watchdog.cancel(false)
             running -= process
+            gracefulStops -= process
             if (process.isAlive) process.destroyTree()
         }
     }
 
-    /** Stops [process] when [callerThread] is interrupted or [timeoutNanos] have passed since [since]. */
+    /** How [process] is stopped: by a [GracefulStop] that [killAll] can also find, or at once with its children. */
+    private fun stopperFor(process: Process, shouldStopGracefully: Boolean): () -> Unit = if (shouldStopGracefully) {
+        GracefulStop(process).also { gracefulStops[process] = it }
+    } else {
+        { process.destroyTree() }
+    }
+
+    /** Sends [stdin] to [process] on its own thread, or closes its input when there is none. */
+    private fun feed(process: Process, stdin: ByteArray?, logTag: String) {
+        if (stdin == null) {
+            process.outputStream.close()
+            return
+        }
+        thread(isDaemon = true, name = "$logTag-stdin") {
+            // Git may exit before it reads, such as when a pre-commit hook fails; the broken pipe is not an error.
+            runCatching { process.outputStream.use { it.write(stdin) } }
+        }
+    }
+
+    /** Calls [stop] when [callerThread] is interrupted or [timeoutNanos] have passed since [since]. */
     private fun watch(
-        process: Process,
         callerThread: Thread,
         timeoutNanos: Long,
         timedOut: AtomicBoolean,
         since: () -> Long,
-    ) = timeoutScheduler.scheduleAtFixedRate(
+        stop: () -> Unit,
+    ) = timeoutScheduler.scheduleWithFixedDelay(
         {
             if (callerThread.isInterrupted) {
-                process.destroyTree()
+                stop()
             } else if (System.nanoTime() - since() >= timeoutNanos) {
                 timedOut.set(true)
-                process.destroyTree()
+                stop()
             }
         },
         PROCESS_WATCHDOG_POLL_MILLIS,
         PROCESS_WATCHDOG_POLL_MILLIS,
         TimeUnit.MILLISECONDS,
     )
+
+    /**
+     * Stops a write so that git can remove its lock files: killing git outright leaves `.git/index.lock` behind, and
+     * every later write fails until the user deletes it. First the processes git started (hooks, ssh, gpg) are killed,
+     * which makes git fail at once and clean up; git itself is asked to stop [GRACEFUL_TERM_MILLIS] later and killed
+     * [GRACEFUL_KILL_MILLIS] later, only if it is still running. Runs once, however often it is called. On Windows
+     * `destroy` cannot be caught, so a git that started no process may still leave its locks there.
+     */
+    private class GracefulStop(private val process: Process) : () -> Unit {
+        private val isStopping = AtomicBoolean(false)
+
+        override fun invoke() {
+            if (!isStopping.compareAndSet(false, true)) return
+            runCatching { process.descendants().forEach { it.destroyForcibly() } }
+            timeoutScheduler.schedule({ if (process.isAlive) process.destroy() }, GRACEFUL_TERM_MILLIS, TimeUnit.MILLISECONDS)
+            timeoutScheduler.schedule({ if (process.isAlive) process.destroyForcibly() }, GRACEFUL_KILL_MILLIS, TimeUnit.MILLISECONDS)
+        }
+    }
 
     /** Feeds [input] to [onChunk] until the end of the stream. Returns true when [onChunk] asked to stop. */
     private fun readChunks(input: InputStream, lastActivity: AtomicLong, onChunk: (ByteArray, Int) -> Boolean): Boolean {
@@ -288,28 +396,28 @@ internal class GitCommandRunner(
     }
 
     /** Logs and builds the [GitStreamResult] of one [pump] call. */
-    private inner class StreamRun(val subcommand: String?, val dir: Path, val startedAt: Long, val timeoutMillis: Long) {
+    private inner class StreamRun(val subcommand: String?, val dir: Path, val startedAt: Long, val timeoutMillis: Long, val logTag: String) {
         private val elapsedMs get() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
 
         fun stopped(process: Process): GitStreamResult {
             process.destroyTree()
-            log.debug("[git-history] git {} stopped by the reader after {} ms, dir={}", subcommand, elapsedMs, dir)
+            log.debug("[{}] git {} stopped by the reader after {} ms, dir={}", logTag, subcommand, elapsedMs, dir)
             return GitStreamResult.Stopped
         }
 
         fun cancelled(): GitStreamResult {
-            log.debug("[git-history] git {} cancelled after {} ms, dir={}", subcommand, elapsedMs, dir)
+            log.debug("[{}] git {} cancelled after {} ms, dir={}", logTag, subcommand, elapsedMs, dir)
             return GitStreamResult.Cancelled
         }
 
         fun timedOut(): GitStreamResult {
-            log.warn("[git-history] git {} sent nothing for {} ms; stopped after {} ms, dir={}", subcommand, timeoutMillis, elapsedMs, dir)
+            log.warn("[{}] git {} hit its {} ms limit; stopped after {} ms, dir={}", logTag, subcommand, timeoutMillis, elapsedMs, dir)
             return GitStreamResult.TimedOut
         }
 
         fun crashed(e: Exception): GitStreamResult {
             if (wasKilled) return GitStreamResult.Cancelled
-            log.warn("[git-history] git {} output could not be read in {}", subcommand, dir, e)
+            log.warn("[{}] git {} output could not be read in {}", logTag, subcommand, dir, e)
             return GitStreamResult.Failed(GitFailure(GitFailure.Kind.CRASHED, e.describe()))
         }
 
@@ -318,21 +426,24 @@ internal class GitCommandRunner(
             stderrReader.join(STDERR_WAIT_MILLIS)
             val exit = process.exitValue()
             if (exit == 0) {
-                log.debug("[git-history] git {} ok in {} ms, dir={}", subcommand, elapsedMs, dir)
+                log.debug("[{}] git {} ok in {} ms, dir={}", logTag, subcommand, elapsedMs, dir)
                 return GitStreamResult.Completed
             }
             val message = stderr.text().trim().abbreviate()
-            log.warn("[git-history] git {} failed with exit {} in {} ms, dir={}: {}", subcommand, exit, elapsedMs, dir, message)
+            log.warn("[{}] git {} failed with exit {} in {} ms, dir={}: {}", logTag, subcommand, exit, elapsedMs, dir, message)
             return GitStreamResult.Failed(GitFailure.fromStderr(exit, message))
         }
     }
 
-    /** Kills every running git process; used when the provider closes. */
+    /** Kills every running git process; used when the provider closes. Writes are stopped by their [GracefulStop]. */
     fun killAll() {
         wasKilled = true
         val processes = synchronized(running) { running.toList() }
         if (processes.isNotEmpty()) log.debug("[git-status] killing {} running git process(es)", processes.size)
-        processes.forEach { it.destroyForcibly() }
+        processes.forEach { process ->
+            val stop = gracefulStops[process]
+            if (stop != null) stop() else process.destroyForcibly()
+        }
     }
 
     /**
@@ -373,7 +484,7 @@ internal class GitCommandRunner(
             val timedOut = AtomicBoolean(false)
             val callerThread = Thread.currentThread()
             val processDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(commandTimeoutMillis)
-            val watchdog = timeoutScheduler.scheduleAtFixedRate(
+            val watchdog = timeoutScheduler.scheduleWithFixedDelay(
                 {
                     if (callerThread.isInterrupted) {
                         process.destroyForcibly()
@@ -504,7 +615,8 @@ internal class GitCommandRunner(
         class Failed(val failure: GitFailure) : RawResult
     }
 
-    private fun chunk(pathspecs: List<String>): List<List<String>> {
+    /** [pathspecs] split into lists that each fit one command line; a single empty list when there are none. */
+    fun chunk(pathspecs: List<String>): List<List<String>> {
         val chunks = mutableListOf<List<String>>()
         val current = mutableListOf<String>()
         var length = 0
@@ -532,7 +644,10 @@ internal class GitCommandRunner(
         const val READ_BUFFER_BYTES = 8 * 1024
         const val STREAM_BUFFER_BYTES = 64 * 1024
         const val MAX_STDERR_BYTES = 64 * 1024
+        const val MAX_WRITE_STDOUT_BYTES = 64 * 1024
         const val PROCESS_WATCHDOG_POLL_MILLIS = 50L
+        const val HISTORY_LOG_TAG = "git-history"
+        const val WRITE_LOG_TAG = "git-write"
 
         /** stderr fragments of `git cat-file` when the path (or HEAD itself) is not committed. */
         val BLOB_MISSING_MARKERS = listOf("does not exist in", "exists on disk, but not in", "invalid object name", "not a valid object name")
@@ -544,7 +659,14 @@ internal class GitCommandRunner(
 
         const val STDERR_WAIT_MILLIS = 200L
 
+        /** How long a [GracefulStop] lets git fail by itself before asking it to stop, and before killing it. */
+        const val GRACEFUL_TERM_MILLIS = 1_000L
+        const val GRACEFUL_KILL_MILLIS = 3_000L
+
         const val MAX_LOGGED_CHARS = 500
+
+        /** The whole repository's status, untracked folders listed once; see [countStatusEntries] and [fullStatus]. */
+        val FULL_STATUS_ARGS = listOf("status", "--porcelain=v2", "-z", "--untracked-files=normal")
 
         /** The git subcommand, skipping global options such as `-c key=value` and `--literal-pathspecs`. */
         fun List<String>.subcommand(): String? {
@@ -594,6 +716,70 @@ internal sealed interface GitTruncatedOutcome {
     class Content(val bytes: ByteArray, val isTruncated: Boolean) : GitTruncatedOutcome
 
     data class Failed(val failure: GitFailure) : GitTruncatedOutcome
+}
+
+internal sealed interface GitCountOutcome {
+    data class Counted(val count: Int) : GitCountOutcome
+
+    data class Failed(val failure: GitFailure) : GitCountOutcome
+}
+
+/** The result of [GitCommandRunner.write]. */
+internal sealed interface GitWriteOutcome {
+    /** Git exited with status 0. */
+    data class Done(val stdout: String, val stderr: String) : GitWriteOutcome
+
+    /** Git failed, was stopped, or could not start; [stdout] is the start of its output, [stderr] the end of its error output. */
+    data class Failed(val failure: GitFailure, val stdout: String, val stderr: String) : GitWriteOutcome
+}
+
+/**
+ * Counts the entries of `git status --porcelain=v2 -z` output; see [GitCommandRunner.countStatusEntries]. Records end
+ * with NUL. A rename record (`2 …`) is followed by a record holding the original path, which is not an entry.
+ */
+internal class StatusEntryCounter {
+    var count = 0
+        private set
+
+    private var isAtRecordStart = true
+    private var isOriginalPathNext = false
+
+    fun accept(buffer: ByteArray, length: Int): Boolean {
+        for (i in 0 until length) {
+            val byte = buffer[i]
+            when {
+                byte == NUL -> isAtRecordStart = true
+
+                !isAtRecordStart -> Unit
+
+                isOriginalPathNext -> {
+                    isAtRecordStart = false
+                    isOriginalPathNext = false
+                }
+
+                else -> {
+                    isAtRecordStart = false
+                    when (byte) {
+                        ORDINARY, UNMERGED, UNTRACKED -> count++
+
+                        RENAMED -> {
+                            count++
+                            isOriginalPathNext = true
+                        }
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    private companion object {
+        const val NUL: Byte = 0
+        const val ORDINARY = '1'.code.toByte()
+        const val RENAMED = '2'.code.toByte()
+        const val UNMERGED = 'u'.code.toByte()
+        const val UNTRACKED = '?'.code.toByte()
+    }
 }
 
 /** Splits a byte stream into records; see [GitCommandRunner.streamRecords]. */
@@ -688,18 +874,47 @@ internal class TruncatingReader(private val maxBytes: Int, private val maxLines:
     }
 }
 
-/** Collects the first [limit] bytes of a stream and discards the rest, so git never blocks on a full pipe. */
-private class BoundedBuffer(private val limit: Int) {
+/**
+ * Collects the first [limit] bytes of a stream, or with [shouldKeepTail] the last [limit] bytes, and discards the rest, so
+ * git never blocks on a full pipe.
+ */
+internal class BoundedBuffer(private val limit: Int, private val shouldKeepTail: Boolean = false) {
     private val out = ByteArrayOutputStream()
+    private var wasCut = false
 
-    fun drain(input: InputStream) {
+    /** Reads [input] to its end; [onRead] runs after every read. */
+    fun drain(input: InputStream, onRead: () -> Unit = {}) {
         val buffer = ByteArray(8 * 1024)
         while (true) {
             val read = input.read(buffer)
             if (read < 0) return
-            synchronized(out) { out.write(buffer, 0, minOf(read, limit - out.size()).coerceAtLeast(0)) }
+            onRead()
+            append(buffer, read)
         }
     }
 
-    fun text(): String = synchronized(out) { out.toString(Charsets.UTF_8) }
+    fun append(buffer: ByteArray, length: Int) {
+        synchronized(out) {
+            if (!shouldKeepTail) {
+                out.write(buffer, 0, minOf(length, limit - out.size()).coerceAtLeast(0))
+                return
+            }
+            out.write(buffer, 0, length)
+            if (out.size() > 2 * limit) {
+                val bytes = out.toByteArray()
+                out.reset()
+                out.write(bytes, bytes.size - limit, limit)
+                wasCut = true
+            }
+        }
+    }
+
+    /** The kept text. A cut tail starts after its first line break, so it never starts inside a line or a character. */
+    fun text(): String {
+        synchronized(out) {
+            val bytes = out.toByteArray()
+            if (!shouldKeepTail || (!wasCut && bytes.size <= limit)) return bytes.toString(Charsets.UTF_8)
+            return bytes.copyOfRange((bytes.size - limit).coerceAtLeast(0), bytes.size).toString(Charsets.UTF_8).substringAfter('\n')
+        }
+    }
 }

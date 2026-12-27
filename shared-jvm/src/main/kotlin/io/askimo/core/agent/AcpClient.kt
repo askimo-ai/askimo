@@ -4,6 +4,8 @@
  */
 package io.askimo.core.agent
 
+import io.askimo.core.agent.tooldisplay.AcpToolCallDisplays
+import io.askimo.core.agent.tooldisplay.ToolInputs
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.logger
 import kotlinx.serialization.json.Json
@@ -59,7 +61,7 @@ internal class AcpClient(
     private val cwd: String,
     private val profile: AcpAgentProfile,
     private val onToken: (String) -> Unit,
-    private val onToolCall: (String, String?) -> Unit,
+    private val onToolCall: (AgentToolCall) -> Unit,
     private val onStatus: (String) -> Unit,
     private val onThinking: (String) -> Unit,
     private val onApprovalRequest: ((AgentApprovalRequest) -> Unit)?,
@@ -509,11 +511,13 @@ internal class AcpClient(
                 if (thinking.isNotEmpty()) onThinking(thinking)
             }
 
-            "tool_call" -> {
-                val title = update["title"].stringValue() ?: update["kind"].stringValue() ?: "tool"
-                val detail = update["rawInput"]?.takeUnless { it is JsonNull }?.toString()
-                onToolCall(title, detail)
-            }
+            "tool_call" -> onToolCall(
+                AgentToolCall(
+                    name = update["title"].stringValue() ?: update["kind"].stringValue() ?: "tool",
+                    rawInput = update["rawInput"]?.takeUnless { it is JsonNull }?.toString(),
+                    display = AcpToolCallDisplays.from(update),
+                ),
+            )
 
             "tool_call_update" -> {
                 val status = update["status"].stringValue()
@@ -587,17 +591,9 @@ internal class AcpClient(
             category = ToolCategory.fromAcpKind(kind),
             detail = toolCall["rawInput"]?.takeUnless { it is JsonNull }?.toString(),
             ruleName = toolCall["name"].stringValue() ?: toolName,
-            command = rawInput?.let(::commandOf),
+            command = ToolInputs.command(rawInput),
             paths = pathsOf(toolCall, rawInput),
         )
-    }
-
-    private fun commandOf(rawInput: JsonObject): String? = COMMAND_KEYS.firstNotNullOfOrNull { key ->
-        when (val value = rawInput[key]) {
-            is JsonPrimitive -> value.contentOrNull
-            is JsonArray -> value.mapNotNull { it.stringValue() }.joinToString(" ")
-            else -> null
-        }?.takeIf { it.isNotBlank() }
     }
 
     private fun pathsOf(toolCall: JsonObject, rawInput: JsonObject?): List<String> {
@@ -606,7 +602,7 @@ internal class AcpClient(
             (location as? JsonObject)?.get("path").stringValue()?.let(paths::add)
         }
         rawInput?.let { input ->
-            PATH_KEYS.forEach { key -> input[key].stringValue()?.let(paths::add) }
+            ToolInputs.PATH_KEYS.forEach { key -> input[key].stringValue()?.let(paths::add) }
             for (value in input.values) {
                 val text = value.stringValue() ?: continue
                 text.lineSequence().forEach { line ->
@@ -681,8 +677,6 @@ internal class AcpClient(
         const val MODE_OPTION_ID = "mode"
         const val AUTH_REQUIRED_CODE = "-32000"
         val TRANSCRIPT_UPDATES = setOf("user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan")
-        val COMMAND_KEYS = listOf("command", "CommandLine", "commandLine", "cmd")
-        val PATH_KEYS = listOf("path", "file_path", "filePath", "TargetFile", "targetFile", "notebook_path")
         val PATCH_FILE_LINE = Regex("^\\*\\*\\* (Add File|Update File|Delete File|Move to): (.+)$")
     }
 }

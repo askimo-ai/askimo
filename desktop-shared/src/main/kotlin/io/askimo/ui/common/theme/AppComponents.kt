@@ -125,7 +125,7 @@ import androidx.compose.ui.window.PopupProperties
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.util.NumberFormatUtil
 import io.askimo.ui.common.i18n.stringResource
-import io.askimo.ui.terminal.freezeTerminalWhileShown
+import io.askimo.ui.common.terminal.freezeTerminalWhileShown
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -281,6 +281,7 @@ object AppComponents {
      * @param selected Whether the chip is selected.
      * @param onClick Called when the chip is clicked.
      * @param modifier Modifier applied to the chip.
+     * @param enabled When false, the chip ignores clicks and hover, and its label is dimmed.
      * @param hue Optional identity color for chips that stand for distinct peers (e.g. catalog
      *            categories). Unselected chips use the hue's soft style and the selected chip its
      *            solid style. Leave `null` for neutral filters such as "All" or "Pinned".
@@ -292,6 +293,7 @@ object AppComponents {
         selected: Boolean,
         onClick: () -> Unit,
         modifier: Modifier = Modifier,
+        enabled: Boolean = true,
         hue: AppColors.CategoricalHue? = null,
         shape: Shape = RoundedCornerShape(8.dp),
     ) {
@@ -307,6 +309,7 @@ object AppComponents {
             else -> AppColors.surfaceColor(AppColors.Elevation.RAISED)
         }
         val contentColor = when {
+            !enabled -> AppColors.disabledContentColor()
             categorical != null -> if (selected) categorical.onFill else categorical.onSoftContainer
             isEmphasized -> AppColors.contentColorFor(AppColors.Elevation.SELECTED)
             else -> AppColors.contentColorFor(AppColors.Elevation.RAISED)
@@ -326,15 +329,16 @@ object AppComponents {
                 .clip(shape)
                 .background(containerColor, shape)
                 .border(BorderStroke(borderWidth, borderColor), shape)
-                .hoverable(interactionSource)
+                .hoverable(interactionSource, enabled = enabled)
                 .selectable(
                     selected = selected,
                     interactionSource = interactionSource,
                     indication = null,
+                    enabled = enabled,
                     role = Role.RadioButton,
                     onClick = onClick,
                 )
-                .pointerHoverIcon(PointerIcon.Hand)
+                .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
                 .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
             contentAlignment = Alignment.Center,
         ) {

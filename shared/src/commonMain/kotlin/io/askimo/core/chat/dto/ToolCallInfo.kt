@@ -34,9 +34,8 @@ enum class ToolCallStatus {
  * [MAX_FIELD_LENGTH] (see [truncated]) is applied only once, right before persisting a turn
  * (via [io.askimo.core.chat.dto.truncatedForStorage]) — some tools can otherwise produce
  * megabytes of raw text, bloating the persisted `content_json` column and any sync payload.
- * Unlike `ExternalAgent`'s `onToolCall` `detail` (a short display label,
- * never truncated), these fields retain enough raw content to stay useful for debugging/audit
- * once truncated — just not unbounded.
+ * Once truncated, these fields still retain enough raw content to stay useful for
+ * debugging/audit — just not unbounded.
  *
  * @property toolName     The name of the tool being called (e.g. "weather_lookup", "read_file")
  * @property status       Current execution status: [ToolCallStatus.RUNNING] or [ToolCallStatus.DONE]
@@ -52,6 +51,9 @@ enum class ToolCallStatus {
  *   called more than once with identical arguments in one parallel batch — `(toolName,
  *   arguments)` alone can't distinguish those. Marked [Transient]: meaningless once reloaded
  *   from persisted `content_json`, and not every tool-calling model provider supplies one.
+ * @property display      What the call did (read a file, ran a command, …) for a readable row;
+ *   `null` for tools no mapper recognizes, chat-mode tools and turns saved before it existed.
+ *   Persisted, so reloaded turns render the same rows as live ones.
  */
 @Serializable
 data class ToolCallInfo(
@@ -62,13 +64,15 @@ data class ToolCallInfo(
     val hasFailed: Boolean = false,
     @Transient val startedAtMillis: Long = Clock.System.now().toEpochMilliseconds(),
     @Transient val requestId: String? = null,
+    val display: ToolCallDisplay? = null,
 ) {
     companion object {
         /** Max length of [arguments]/[result] before truncation — see [truncated]. */
         const val MAX_FIELD_LENGTH = 1_000
 
         /**
-         * Builds a [ToolCallInfo] with [arguments]/[result] truncated to [MAX_FIELD_LENGTH].
+         * Builds a [ToolCallInfo] with [arguments]/[result] truncated to [MAX_FIELD_LENGTH] and
+         * [display] capped (see [ToolCallDisplay.capped]).
          * Call only once, right before persisting a turn — see
          * [io.askimo.core.chat.dto.truncatedForStorage] — never at live construction time
          * (the in-memory/UI timeline should always see the full content).
@@ -80,6 +84,7 @@ data class ToolCallInfo(
             result: String? = null,
             hasFailed: Boolean = false,
             startedAtMillis: Long = Clock.System.now().toEpochMilliseconds(),
+            display: ToolCallDisplay? = null,
         ): ToolCallInfo = ToolCallInfo(
             toolName = toolName,
             status = status,
@@ -87,6 +92,7 @@ data class ToolCallInfo(
             result = result?.truncateField(),
             hasFailed = hasFailed,
             startedAtMillis = startedAtMillis,
+            display = display?.capped(),
         )
 
         private fun String.truncateField(): String = if (length > MAX_FIELD_LENGTH) take(MAX_FIELD_LENGTH) + "…" else this

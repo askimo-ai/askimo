@@ -100,9 +100,6 @@ data class DiscoverActivity(
         .mapNotNull { itemsOf(it).maxByOrNull(DiscoverItem::lastActivity) }
         .sortedByDescending { it.lastActivity }
 
-    /** The kind of the most recent activity among enabled kinds; [DiscoverKind.CHAT] when there is none. */
-    fun lastUsedKind(enabledKinds: Set<DiscoverKind>): DiscoverKind = continueItems(enabledKinds).firstOrNull()?.kind ?: DiscoverKind.CHAT
-
     companion object {
         /** Number of items loaded per kind and shown in the Recent list. */
         const val RECENT_LIMIT = 10
@@ -115,5 +112,5 @@ fun effectiveFilter(filter: RecentFilter, enabledKinds: Set<DiscoverKind>): Rece
 /** Filter tabs to show: none when fewer than two kinds are enabled. */
 fun visibleFilters(enabledKinds: Set<DiscoverKind>): List<RecentFilter> = if (enabledKinds.size < 2) emptyList() else RecentFilter.entries.filter { it.kind == null || it.kind in enabledKinds }
 
-/** Action buttons in display order: [lastUsed] first, then the rest in default order. */
-fun orderedActions(lastUsed: DiscoverKind, enabledKinds: Set<DiscoverKind>): List<DiscoverKind> = DiscoverKind.entries.filter { it in enabledKinds }.sortedBy { if (it == lastUsed) 0 else 1 }
+/** Enabled action buttons in their default order. */
+fun orderedActions(enabledKinds: Set<DiscoverKind>): List<DiscoverKind> = DiscoverKind.entries.filter { it in enabledKinds }

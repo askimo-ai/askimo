@@ -31,6 +31,9 @@ internal sealed interface GitBlameOutcome {
 }
 
 internal data class GitFailure(val kind: Kind, val detail: String) {
+    /** Whether git ran and exited with [code]. */
+    fun isExit(code: Int): Boolean = kind == Kind.EXIT_NONZERO && detail.startsWith("exit $code:")
+
     enum class Kind(val id: String, val hint: String) {
         GIT_NOT_FOUND("git_not_found", "Install git or add it to PATH."),
         XCODE_TOOLS(

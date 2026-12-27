@@ -48,10 +48,15 @@ object AgentAttachmentPrompt {
                 append(SELECTIONS_HEADER)
                 selections.forEach { appendSelection(it) }
             }
-            if (patches.isNotEmpty()) {
+            val (labelled, unlabelled) = patches.partition { it.patchLabel != null }
+            if (unlabelled.isNotEmpty()) {
                 append("\n\n")
                 append(PATCHES_HEADER)
-                patches.forEach { appendPatch(it) }
+                unlabelled.forEach { appendPatch(it) }
+            }
+            labelled.forEach { attachment ->
+                append("\n\n").append(labelledPatchHeader(attachment.patchLabel.orEmpty()))
+                appendPatchBody(attachment)
             }
         }
     }
@@ -78,10 +83,17 @@ object AgentAttachmentPrompt {
         if (attachment.isTruncated) append('\n').append(TRUNCATED_NOTE)
     }
 
+    /** The heading of a patch with a label, which gets its own section instead of going under [PATCHES_HEADER]. */
+    fun labelledPatchHeader(label: String): String = "Git changes ($label):"
+
     private fun StringBuilder.appendPatch(attachment: AgentAttachment) {
+        append("\n\n`").append(attachment.relativePath).append("` diff:")
+        appendPatchBody(attachment)
+    }
+
+    private fun StringBuilder.appendPatchBody(attachment: AgentAttachment) {
         val (text, clipped) = clipPatch(attachment.patchContent.orEmpty().trimEnd('\n'))
         val fence = "`".repeat(maxOf(3, longestBacktickRun(text) + 1))
-        append("\n\n`").append(attachment.relativePath).append("` diff:")
         append('\n').append(fence).append("diff")
         append('\n').append(text)
         append('\n').append(fence)

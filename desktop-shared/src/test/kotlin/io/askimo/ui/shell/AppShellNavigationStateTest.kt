@@ -4,7 +4,7 @@
  */
 package io.askimo.ui.shell
 
-import io.askimo.ui.agent.AgentShellCommand
+import io.askimo.ui.agent.model.AgentShellCommand
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

@@ -368,18 +368,8 @@ internal class GitFileHistory(
         return result
     }
 
-    /** Sums `--numstat` lines; binary files (`-\t-`) count as zero. */
-    private fun numstat(repoRoot: Path, args: List<String>): Pair<Int, Int>? {
-        val output = (runner.output(repoRoot, args, commandTimeoutMillis) as? GitOutcome.Success)?.output ?: return null
-        var added = 0
-        var removed = 0
-        output.lineSequence().filter { it.isNotBlank() }.forEach { line ->
-            val parts = line.split('\t')
-            added += parts.getOrNull(0)?.toIntOrNull() ?: 0
-            removed += parts.getOrNull(1)?.toIntOrNull() ?: 0
-        }
-        return added to removed
-    }
+    /** Sums the `--numstat` output of [args]; null when git fails. */
+    private fun numstat(repoRoot: Path, args: List<String>): Pair<Int, Int>? = (runner.output(repoRoot, args, commandTimeoutMillis) as? GitOutcome.Success)?.let { sumNumstat(it.output) }
 
     private fun resolveHead(repoRoot: Path): String? = (runner.output(repoRoot, listOf("rev-parse", "--verify", "-q", "HEAD^{commit}"), commandTimeoutMillis, failureExpected = true) as? GitOutcome.Success)
         ?.run {
@@ -510,6 +500,18 @@ internal class GitFileHistory(
         private val OBJECT_ID = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
 
         fun String.isObjectId(): Boolean = OBJECT_ID.matches(this)
+
+        /** Sums `--numstat` lines (added, removed); binary files (`-\t-`) count as zero. */
+        fun sumNumstat(output: String): Pair<Int, Int> {
+            var added = 0
+            var removed = 0
+            output.lineSequence().filter { it.isNotBlank() }.forEach { line ->
+                val parts = line.split('\t')
+                added += parts.getOrNull(0)?.toIntOrNull() ?: 0
+                removed += parts.getOrNull(1)?.toIntOrNull() ?: 0
+            }
+            return added to removed
+        }
 
         private fun VcsHistoryCursor.isValid(): Boolean {
             val isValidRename = if (hops == 0) renamedIn == null else renamedIn?.isObjectId() == true

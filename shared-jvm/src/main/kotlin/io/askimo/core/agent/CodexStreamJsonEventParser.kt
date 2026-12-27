@@ -4,6 +4,9 @@
  */
 package io.askimo.core.agent
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+
 /**
  * Parses a single JSONL event line emitted by `codex exec --json` (OpenAI Codex CLI).
  *
@@ -26,6 +29,8 @@ package io.askimo.core.agent
  */
 object CodexStreamJsonEventParser {
 
+    private val json = Json { ignoreUnknownKeys = true }
+
     fun parse(line: String): StreamJsonEvent? {
         if (line.isBlank() || !line.trimStart().startsWith("{")) return null
         val fields = JsonLineParser.parseObject(line.trim()) ?: return null
@@ -40,4 +45,8 @@ object CodexStreamJsonEventParser {
      */
     @Suppress("UNCHECKED_CAST")
     fun item(fields: Map<String, Any>): Map<String, Any>? = fields["item"] as? Map<String, Any>
+
+    /** The `item` object of an event [line] as parsed JSON, keeping number and array values intact. */
+    fun rawItem(line: String): JsonObject? = runCatching { json.parseToJsonElement(line.trim()) }.getOrNull()
+        ?.let { (it as? JsonObject)?.get("item") as? JsonObject }
 }

@@ -6,10 +6,12 @@ package io.askimo.core.agent
 
 import io.askimo.core.agent.domain.AgentKind
 import io.askimo.core.agent.domain.SkillDefinition
+import io.askimo.core.agent.tooldisplay.ClaudeToolCallDisplays
 import io.askimo.core.config.AppConfig
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.logger
 import io.askimo.core.util.ProcessBuilderExt
+import kotlinx.serialization.json.JsonObject
 import java.io.BufferedWriter
 import java.io.File
 
@@ -153,7 +155,7 @@ class ClaudeAgent : ExternalAgentTemplate() {
     override fun parseStdoutLine(
         line: String,
         onToken: (String) -> Unit,
-        onToolCall: (toolName: String, detail: String?) -> Unit,
+        onToolCall: (AgentToolCall) -> Unit,
         onStatus: (String) -> Unit,
         onThinking: (String) -> Unit,
         output: StringBuilder,
@@ -172,7 +174,7 @@ class ClaudeAgent : ExternalAgentTemplate() {
     private fun parseStreamEvent(
         line: String,
         onToken: (String) -> Unit,
-        onToolCall: (toolName: String, detail: String?) -> Unit,
+        onToolCall: (AgentToolCall) -> Unit,
         onStatus: (String) -> Unit,
         onThinking: (String) -> Unit,
         output: StringBuilder,
@@ -231,7 +233,7 @@ class ClaudeAgent : ExternalAgentTemplate() {
 
             "assistant" -> {
                 val blocks = ClaudeStreamJsonEventParser.extractContentBlocks(event.fields)
-                for ((type, fields) in blocks) {
+                for ((type, fields, raw) in blocks) {
                     when (type) {
                         "text" -> {
                             val text = fields["text"] as? String ?: continue
@@ -240,10 +242,14 @@ class ClaudeAgent : ExternalAgentTemplate() {
 
                         "tool_use" -> {
                             val toolName = fields["name"] as? String ?: "tool"
-
-                            @Suppress("UNCHECKED_CAST")
-                            val input = fields["input"] as? Map<String, Any>
-                            onToolCall(toolName, buildToolCallDetail(input))
+                            val input = raw["input"] as? JsonObject
+                            onToolCall(
+                                AgentToolCall(
+                                    name = toolName,
+                                    rawInput = input?.toString(),
+                                    display = ClaudeToolCallDisplays.from(toolName, input),
+                                ),
+                            )
                         }
 
                         "thinking" -> {
@@ -312,27 +318,5 @@ class ClaudeAgent : ExternalAgentTemplate() {
 
         /** Plan mode already blocks edits; Write stays available for Claude's own plan file. */
         const val PLAN_DISALLOWED_TOOLS = "NotebookEdit,Bash"
-    }
-
-    /**
-     * Builds the display detail for a `tool_use` event's `input`. Prefers a `file_path`/
-     * `command` "target" plus, when present, the tool's actual generated content (`content`
-     * for `Write`, `new_string` for `Edit`) — without this, a `Write`/`Edit` call's real
-     * content would never surface, since `file_path` always won the old fallback chain
-     * before `content` was even looked at.
-     *
-     * Deliberately returns the **full, untruncated** detail: the live timeline shows the
-     * entire content; only the persisted copy gets capped, right before being written to
-     * `content_json` (see [io.askimo.core.chat.dto.truncatedForStorage]).
-     */
-    private fun buildToolCallDetail(input: Map<String, Any>?): String? {
-        if (input == null) return null
-        val target = input["file_path"] ?: input["command"]
-        val content = ((input["content"] ?: input["new_string"]) as? String)?.takeIf { it.isNotBlank() }
-        return when {
-            target != null && content != null -> "$target: $content"
-            target != null -> target.toString()
-            else -> input.values.firstOrNull()?.toString()
-        }
     }
 }

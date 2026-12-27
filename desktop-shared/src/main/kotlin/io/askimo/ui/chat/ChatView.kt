@@ -125,6 +125,7 @@ import io.askimo.ui.service.AvatarService
 import io.askimo.ui.session.labelBadgeRow
 import io.askimo.ui.session.sessionActionsMenu
 import io.askimo.ui.session.sessionMemoryDialog
+import io.askimo.ui.voice.VoicePlaybackController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch

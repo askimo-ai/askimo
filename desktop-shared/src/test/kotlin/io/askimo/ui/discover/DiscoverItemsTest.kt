@@ -77,18 +77,9 @@ class DiscoverItemsTest {
     }
 
     @Test
-    fun `last used kind follows the newest activity and defaults to chat`() {
-        val agentNewest = activity.copy(agentConversations = listOf(agent("a2", 9)))
-
-        assertEquals(DiscoverKind.AGENT, agentNewest.lastUsedKind(allKinds))
-        assertEquals(DiscoverKind.CHAT, agentNewest.lastUsedKind(setOf(DiscoverKind.CHAT, DiscoverKind.PLAN)))
-        assertEquals(DiscoverKind.CHAT, DiscoverActivity().lastUsedKind(allKinds))
-    }
-
-    @Test
-    fun `actions put the last used kind first and keep the default order otherwise`() {
-        assertEquals(listOf(DiscoverKind.PLAN, DiscoverKind.CHAT, DiscoverKind.AGENT), orderedActions(DiscoverKind.PLAN, allKinds))
-        assertEquals(listOf(DiscoverKind.CHAT, DiscoverKind.PLAN), orderedActions(DiscoverKind.CHAT, setOf(DiscoverKind.PLAN, DiscoverKind.CHAT)))
+    fun `actions keep the default order and omit disabled kinds`() {
+        assertEquals(listOf(DiscoverKind.CHAT, DiscoverKind.AGENT, DiscoverKind.PLAN), orderedActions(allKinds))
+        assertEquals(listOf(DiscoverKind.CHAT, DiscoverKind.PLAN), orderedActions(setOf(DiscoverKind.PLAN, DiscoverKind.CHAT)))
     }
 
     @Test

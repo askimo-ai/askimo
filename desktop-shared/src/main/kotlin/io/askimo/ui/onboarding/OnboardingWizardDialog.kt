@@ -55,6 +55,7 @@ import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.common.terminal.freezeTerminalWhileShown
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
@@ -62,7 +63,6 @@ import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.common.theme.appPopupTheme
 import io.askimo.ui.common.ui.clickableCard
-import io.askimo.ui.terminal.freezeTerminalWhileShown
 import java.util.Locale
 
 /** Steps that can appear in the onboarding wizard, in display order. */

@@ -1,0 +1,309 @@
+/* SPDX-License-Identifier: AGPLv3
+ *
+ * Copyright (c) 2026 Askimo
+ */
+package io.askimo.ui.agent.git.model
+
+import io.askimo.core.config.GitDiffConfig
+import io.askimo.core.vcs.NoOpWorkspaceVcsStatusProvider
+import io.askimo.core.vcs.VcsBranch
+import io.askimo.core.vcs.VcsChangedFile
+import io.askimo.core.vcs.VcsCommit
+import io.askimo.core.vcs.VcsCommitPatch
+import io.askimo.core.vcs.VcsCompareTarget
+import io.askimo.core.vcs.VcsDiffSide
+import io.askimo.core.vcs.VcsFileStatus
+import io.askimo.core.vcs.VcsHistoryEnd
+import io.askimo.core.vcs.VcsLogEvent
+import io.askimo.core.vcs.VcsLogQuery
+import io.askimo.core.vcs.VcsRef
+import io.askimo.core.vcs.VcsRepoResult
+import io.askimo.core.vcs.VcsRepoSummary
+import io.askimo.core.vcs.VcsStash
+import io.askimo.core.vcs.VcsStashCommand
+import io.askimo.core.vcs.VcsStatusSnapshot
+import io.askimo.core.vcs.VcsSummaryNote
+import io.askimo.core.vcs.VcsSwitchTarget
+import io.askimo.core.vcs.VcsWorktreeEntry
+import io.askimo.core.vcs.VcsWriteResult
+import io.askimo.core.vcs.WorkspaceVcsRepository
+import io.askimo.core.vcs.WorkspaceVcsStatusProvider
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+
+internal val HEAD_OID = "a".repeat(40)
+
+internal val BASE_OID = "b".repeat(40)
+
+internal const val FETCHED_BEHIND = 4
+
+internal val DETECTED_BASE = VcsRef("origin/main", "refs/remotes/origin/main", "c".repeat(40))
+
+internal val OLDER_COMMIT = fakeCommit("e".repeat(40), listOf(BASE_OID), "Write the guide")
+
+internal val MERGE_COMMIT = fakeCommit("f".repeat(40), listOf(OLDER_COMMIT.id, "1".repeat(40)), "Merge the docs branch")
+
+internal val CHANGED_FILES = listOf(
+    VcsChangedFile("src/Main.kt", previousPath = null, change = 'M', added = 3, removed = 1),
+    VcsChangedFile("docs/Guide.md", previousPath = "docs/Old.md", change = 'R', added = 1, removed = 0),
+)
+
+internal val STASHES = listOf(
+    VcsStash(index = 0, oid = "5".repeat(40), message = "On feature: try the parser", time = 1_700_000_000),
+    VcsStash(index = 1, oid = "6".repeat(40), message = "WIP on main: 1234567 Write the guide", time = 0),
+)
+
+internal val BRANCHES = listOf(
+    fakeBranch("feature", "refs/heads/feature", isRemote = false),
+    fakeBranch("main", "refs/heads/main", isRemote = false),
+    fakeBranch("origin/main", "refs/remotes/origin/main", isRemote = true),
+    fakeBranch("origin/develop", "refs/remotes/origin/develop", isRemote = true),
+)
+
+/** A path in every group of Changes, with a file staged and then edited again, a staged rename, and an untracked folder. */
+internal val WORKTREE = listOf(
+    VcsWorktreeEntry("src/Main.kt", previousPath = null, index = 'M', worktree = 'M', status = VcsFileStatus.MODIFIED),
+    VcsWorktreeEntry("docs/Guide.md", previousPath = "docs/Old.md", index = 'R', worktree = '.', status = VcsFileStatus.RENAMED),
+    VcsWorktreeEntry("src/Gone.kt", previousPath = null, index = '.', worktree = 'D', status = VcsFileStatus.DELETED),
+    VcsWorktreeEntry("src/Clash.kt", previousPath = null, index = 'U', worktree = 'U', status = VcsFileStatus.CONFLICTED),
+    VcsWorktreeEntry("notes.txt", previousPath = null, index = '?', worktree = '?', status = VcsFileStatus.UNTRACKED),
+    VcsWorktreeEntry("build", previousPath = null, index = '?', worktree = '?', status = VcsFileStatus.UNTRACKED, isDirectory = true),
+)
+
+internal fun fakeBranch(shortName: String, fullName: String, isRemote: Boolean) = VcsBranch(
+    ref = VcsRef(shortName, fullName, "d".repeat(40)),
+    isRemote = isRemote,
+    upstream = null,
+    ahead = null,
+    behind = null,
+    committerTime = 0,
+    subject = "Work on $shortName",
+    isCurrent = shortName == "feature",
+)
+
+internal fun fakeCommit(id: String, parentIds: List<String>, subject: String) = VcsCommit(
+    id = id,
+    parentIds = parentIds,
+    author = "Ada",
+    authorEmail = "ada@example.com",
+    authorTime = 0,
+    subject = subject,
+    body = "",
+    path = "",
+)
+
+/**
+ * The repository at [root], on `feature` [ahead] commits ahead of its base, with [stashList]; it records lookups, saved
+ * bases, branch loads, log queries, the commits whose files were listed, range requests, status loads, fetches,
+ * switches, stash list loads, stash commands and commits. Every commit and every range changed [CHANGED_FILES], of
+ * which a commit's files in a folder are those under it, and the working tree has [worktree]'s changes. A range patch
+ * adds one line per file, "<path> at <the new side: the commit's first four characters, index or worktree>".
+ */
+internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
+    val lookups = CopyOnWriteArrayList<Path>()
+    val savedBases = CopyOnWriteArrayList<String?>()
+    val branchLoads = AtomicInteger()
+    val logQueries = CopyOnWriteArrayList<VcsLogQuery>()
+    val worktreeLoads = AtomicInteger()
+
+    /** Commit and parent of each file list. */
+    val fileRequests = CopyOnWriteArrayList<Pair<String, String?>>()
+
+    /** Folder of each file list; null for all the commit's files. */
+    val fileFolders = CopyOnWriteArrayList<String?>()
+
+    /** Old and new commit of each range file list; the new one is null for the working tree. */
+    val rangeFileRequests = CopyOnWriteArrayList<Pair<String, String?>>()
+
+    /** Sides and paths of each range patch. */
+    val rangePatchRequests = CopyOnWriteArrayList<Triple<VcsDiffSide, VcsDiffSide, List<String>>>()
+
+    @Volatile var mergeBase: String? = BASE_OID
+
+    /** `HEAD`; null before the first commit. */
+    @Volatile var head: String? = HEAD_OID
+
+    @Volatile var commits: List<VcsCommit> = listOf(MERGE_COMMIT, OLDER_COMMIT)
+
+    @Volatile var worktree: List<VcsWorktreeEntry> = WORKTREE
+
+    /** How far `feature` is behind its base; a fetch that succeeds brings in [FETCHED_BEHIND] commits. */
+    @Volatile var behind: Int = 1
+
+    /** How far `feature` is ahead of its base; a commit that succeeds adds one, and its paths leave [worktree]. */
+    @Volatile var ahead: Int = 2
+
+    @Volatile var fetchResult: VcsWriteResult = VcsWriteResult.Done("From origin\n   ccccccc..ddddddd  main -> origin/main")
+
+    /** Holds each fetch until it completes, while set. */
+    @Volatile var fetchGate: CompletableDeferred<Unit>? = null
+
+    val fetches = AtomicInteger()
+
+    /** Holds each summary load until it completes, while set. */
+    @Volatile var summaryGate: CompletableDeferred<Unit>? = null
+
+    /** The branch the summary shows; a switch that succeeds moves it to the target's branch. */
+    @Volatile var branch: String = "feature"
+
+    @Volatile var uncommitted: VcsRepoResult<Int> = VcsRepoResult.Ok(3)
+
+    @Volatile var switchResult: VcsWriteResult = VcsWriteResult.Done()
+
+    @Volatile var stashResult: VcsWriteResult = VcsWriteResult.Done()
+
+    @Volatile var stashList: VcsRepoResult<List<VcsStash>> = VcsRepoResult.Ok(STASHES)
+
+    val switchTargets = CopyOnWriteArrayList<VcsSwitchTarget>()
+    val stashLoads = AtomicInteger()
+    val stashCommands = CopyOnWriteArrayList<VcsStashCommand>()
+
+    @Volatile var commitResult: VcsWriteResult = VcsWriteResult.Done("[feature 1234567] Add the parser")
+
+    /** Holds each commit until it completes, while set. */
+    @Volatile var commitGate: CompletableDeferred<Unit>? = null
+
+    /** Message, paths and the untracked paths to add first, of each commit. */
+    val commitRequests = CopyOnWriteArrayList<Triple<String, List<String>, List<String>>>()
+
+    override suspend fun repoRootFor(path: Path): Path? {
+        lookups.add(path)
+        return root.takeIf { path.startsWith(it) }
+    }
+
+    override suspend fun summary(repoRoot: Path, savedBase: String?): VcsRepoResult<VcsRepoSummary> {
+        savedBases += savedBase
+        summaryGate?.await()
+        val saved = BRANCHES.firstOrNull { it.ref.fullName == savedBase }?.ref
+        val source = if (saved != null) VcsCompareTarget.Source.SAVED else VcsCompareTarget.Source.REMOTE_HEAD
+        return VcsRepoResult.Ok(
+            VcsRepoSummary(
+                repoRoot = repoRoot,
+                branch = branch,
+                headOid = head,
+                upstream = null,
+                aheadOfUpstream = null,
+                behindUpstream = null,
+                target = VcsCompareTarget(saved ?: DETECTED_BASE, source, mergeBase, ahead = ahead, behind = behind),
+                operation = null,
+                lastFetchMillis = null,
+                stashCount = 0,
+                notes = if (savedBase != null && saved == null) setOf(VcsSummaryNote.SAVED_BASE_MISSING) else emptySet(),
+                detectedBase = DETECTED_BASE,
+            ),
+        )
+    }
+
+    override suspend fun branches(repoRoot: Path): VcsRepoResult<List<VcsBranch>> {
+        branchLoads.incrementAndGet()
+        return VcsRepoResult.Ok(BRANCHES)
+    }
+
+    override suspend fun uncommittedCount(repoRoot: Path): VcsRepoResult<Int> = uncommitted
+
+    override suspend fun worktreeStatus(repoRoot: Path): VcsRepoResult<List<VcsWorktreeEntry>> {
+        worktreeLoads.incrementAndGet()
+        return VcsRepoResult.Ok(worktree)
+    }
+
+    override fun log(query: VcsLogQuery, skip: Int, limit: Int): Flow<VcsLogEvent> {
+        logQueries += query
+        val page = commits
+        return flow {
+            if (page.isNotEmpty()) emit(VcsLogEvent.Commits(page, nextSkip = page.size))
+            emit(VcsLogEvent.End(VcsHistoryEnd.COMPLETE, nextSkip = null))
+        }
+    }
+
+    override suspend fun commitFiles(repoRoot: Path, commitId: String, parentId: String?, folder: String?): VcsRepoResult<List<VcsChangedFile>> {
+        fileRequests += commitId to parentId
+        fileFolders += folder
+        return VcsRepoResult.Ok(CHANGED_FILES.filter { folder == null || it.path.startsWith("$folder/") })
+    }
+
+    override suspend fun rangeFiles(repoRoot: Path, fromId: String, toId: String?): VcsRepoResult<List<VcsChangedFile>> {
+        rangeFileRequests += fromId to toId
+        return VcsRepoResult.Ok(CHANGED_FILES)
+    }
+
+    override suspend fun rangePatch(repoRoot: Path, from: VcsDiffSide, to: VcsDiffSide, paths: List<String>, limits: GitDiffConfig): VcsCommitPatch {
+        rangePatchRequests += Triple(from, to, paths)
+        val side = when (to) {
+            is VcsDiffSide.Commit -> to.id.take(4)
+            VcsDiffSide.Index -> "index"
+            VcsDiffSide.WorkingTree -> "worktree"
+            VcsDiffSide.Empty -> "empty"
+        }
+        val files = if (paths.isEmpty()) CHANGED_FILES.map { it.path } else paths.takeLast(1)
+        return VcsCommitPatch.Text(files.joinToString("") { "diff --git a/$it b/$it\n--- a/$it\n+++ b/$it\n@@ -1 +1 @@\n-old\n+$it at $side\n" })
+    }
+
+    override suspend fun fetch(repoRoot: Path): VcsWriteResult {
+        fetches.incrementAndGet()
+        fetchGate?.await()
+        return fetchResult.also { if (it is VcsWriteResult.Done) behind = FETCHED_BEHIND }
+    }
+
+    override suspend fun switchBranch(repoRoot: Path, target: VcsSwitchTarget): VcsWriteResult {
+        switchTargets += target
+        val result = switchResult
+        if (result is VcsWriteResult.Done) {
+            branch = when (target) {
+                is VcsSwitchTarget.Local -> target.name
+                is VcsSwitchTarget.Remote -> target.fullName.substringAfterLast('/')
+                is VcsSwitchTarget.New -> target.name
+            }
+        }
+        return result
+    }
+
+    override suspend fun stashes(repoRoot: Path): VcsRepoResult<List<VcsStash>> {
+        stashLoads.incrementAndGet()
+        return stashList
+    }
+
+    override suspend fun stash(repoRoot: Path, command: VcsStashCommand): VcsWriteResult {
+        stashCommands += command
+        return stashResult
+    }
+
+    override suspend fun commit(repoRoot: Path, message: String, paths: List<String>, addFirst: List<String>): VcsWriteResult {
+        commitRequests += Triple(message, paths, addFirst)
+        commitGate?.await()
+        val result = commitResult
+        if (result is VcsWriteResult.Done) {
+            ahead++
+            worktree = worktree.filter { it.path !in paths }
+        }
+        return result
+    }
+}
+
+/** Git for [root]; each commit's change to a file adds one line, "<path> in <the commit id's first four characters>". */
+internal class FakeRepoVcs(
+    root: Path,
+    snapshot: VcsStatusSnapshot = VcsStatusSnapshot(),
+) : WorkspaceVcsStatusProvider by NoOpWorkspaceVcsStatusProvider {
+    override val snapshot = MutableStateFlow(snapshot)
+    override val repository = FakeRepository(root)
+
+    /** Commit, parent and paths of each patch. */
+    val patchRequests = CopyOnWriteArrayList<Triple<String, String?, List<String>>>()
+
+    override suspend fun commitPatch(
+        repoRoot: Path,
+        commitId: String,
+        parentId: String?,
+        paths: List<String>,
+        limits: GitDiffConfig,
+    ): VcsCommitPatch {
+        patchRequests += Triple(commitId, parentId, paths)
+        val path = paths.last()
+        return VcsCommitPatch.Text("diff --git a/$path b/$path\n--- a/$path\n+++ b/$path\n@@ -1 +1 @@\n-old\n+$path in ${commitId.take(4)}\n")
+    }
+}

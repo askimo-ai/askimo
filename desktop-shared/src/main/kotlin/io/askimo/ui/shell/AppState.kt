@@ -21,9 +21,9 @@ import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.rememberWindowState
 import io.askimo.core.chat.dto.ChatMessageDTO
 import io.askimo.core.chat.dto.FileAttachmentDTO
-import io.askimo.ui.agent.AgentOpenRequest
-import io.askimo.ui.agent.AgentShellCommand
-import io.askimo.ui.agent.AgentShellCommandRequest
+import io.askimo.ui.agent.model.AgentOpenRequest
+import io.askimo.ui.agent.model.AgentShellCommand
+import io.askimo.ui.agent.model.AgentShellCommandRequest
 import io.askimo.ui.common.theme.BackgroundImage
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.LayoutDensity
