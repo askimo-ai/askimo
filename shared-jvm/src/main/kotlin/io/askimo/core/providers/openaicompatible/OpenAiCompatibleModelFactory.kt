@@ -4,6 +4,7 @@
  */
 package io.askimo.core.providers.openaicompatible
 
+import dev.langchain4j.http.client.HttpClientBuilder
 import dev.langchain4j.model.chat.ChatModel
 import dev.langchain4j.model.chat.StreamingChatModel
 import dev.langchain4j.model.embedding.EmbeddingModel
@@ -52,6 +53,14 @@ class OpenAiCompatibleModelFactory : OpenAiCompatibleChatModelFactory<OpenAiComp
         LlamaServerProcessManager.proxyBaseUrl
     } else {
         settings.baseUrl
+    }
+
+    /** HTTP client for chat requests, carrying the template's own [OpenAiCompatibleTemplate.requestHeaders]. */
+    private fun httpClientBuilder(settings: OpenAiCompatibleSettings, baseUrl: String): HttpClientBuilder {
+        val headers = settings.templateName
+            ?.let { name -> OpenAiCompatibleTemplate.entries.find { it.name == name } }
+            ?.requestHeaders.orEmpty()
+        return createJdkHttpClientBuilder(baseUrl, settings.httpVersion, extraHeaders = { headers })
     }
 
     override fun getProvider(): ModelProvider = ModelProvider.OPENAI_COMPATIBLE
@@ -129,7 +138,7 @@ class OpenAiCompatibleModelFactory : OpenAiCompatibleChatModelFactory<OpenAiComp
             baseUrl = baseUrl,
             apiKey = resolveApiKey(settings),
             modelName = settings.defaultModel,
-            httpClientBuilder = createJdkHttpClientBuilder(baseUrl, settings.httpVersion),
+            httpClientBuilder = httpClientBuilder(settings, baseUrl),
             log = log,
         )
     }
@@ -141,7 +150,7 @@ class OpenAiCompatibleModelFactory : OpenAiCompatibleChatModelFactory<OpenAiComp
             baseUrl = baseUrl,
             apiKey = resolveApiKey(settings),
             modelName = settings.defaultModel,
-            httpClientBuilder = createJdkHttpClientBuilder(baseUrl, settings.httpVersion),
+            httpClientBuilder = httpClientBuilder(settings, baseUrl),
             listener = listener,
             provider = getProvider(),
         )
@@ -155,7 +164,7 @@ class OpenAiCompatibleModelFactory : OpenAiCompatibleChatModelFactory<OpenAiComp
             baseUrl = baseUrl,
             apiKey = resolveApiKey(settings),
             modelName = modelName,
-            httpClientBuilder = createJdkHttpClientBuilder(baseUrl, settings.httpVersion),
+            httpClientBuilder = httpClientBuilder(settings, baseUrl),
             listener = listener,
         )
     }
@@ -167,7 +176,7 @@ class OpenAiCompatibleModelFactory : OpenAiCompatibleChatModelFactory<OpenAiComp
             baseUrl = baseUrl,
             apiKey = resolveApiKey(settings),
             modelName = settings.defaultModel,
-            httpClientBuilder = createJdkHttpClientBuilder(baseUrl, settings.httpVersion),
+            httpClientBuilder = httpClientBuilder(settings, baseUrl),
             listener = listener,
             provider = getProvider(),
         )
