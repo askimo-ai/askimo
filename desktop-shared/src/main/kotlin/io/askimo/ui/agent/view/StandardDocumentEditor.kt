@@ -44,6 +44,8 @@ internal object StandardDocumentEditor : AgentDocumentEditor {
             onRevealHandled = context.onRevealHandled,
             navigationCommand = context.navigationCommand,
             onNavigationCommandHandled = context.onNavigationCommandHandled,
+            formatRequest = context.formatRequest,
+            onFormatRequestHandled = context.onFormatRequestHandled,
             onNavigate = context.onNavigate,
             onPreviewDefinition = context.onPreviewDefinition,
             modifier = modifier,

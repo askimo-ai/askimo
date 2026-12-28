@@ -41,6 +41,7 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallMade
+import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ManageSearch
 import androidx.compose.material.icons.filled.Close
@@ -127,6 +128,7 @@ import androidx.compose.ui.window.PopupProperties
 import io.askimo.core.config.AppConfig
 import io.askimo.core.event.EventSeverity
 import io.askimo.core.language.CodeLanguage
+import io.askimo.core.logging.currentFileLogger
 import io.askimo.core.navigation.CodeSymbols
 import io.askimo.core.navigation.SymbolHint
 import io.askimo.core.search.workspace.TextEdit
@@ -142,6 +144,11 @@ import io.askimo.ui.agent.common.model.lineStartOffsets
 import io.askimo.ui.agent.common.model.logicalLineAt
 import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentSession
 import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentState
+import io.askimo.ui.agent.format.model.FormatResult
+import io.askimo.ui.agent.format.model.ShownFormatFailure
+import io.askimo.ui.agent.format.model.formatDocument
+import io.askimo.ui.agent.format.model.mapSelectionThroughWhitespaceChange
+import io.askimo.ui.agent.format.view.formatProblemBar
 import io.askimo.ui.agent.git.model.GitCommitRef
 import io.askimo.ui.agent.git.model.gitCommitRef
 import io.askimo.ui.agent.model.AgentEditorCursor
@@ -196,6 +203,8 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
+private val log = currentFileLogger()
+
 private const val LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_MILLIS = 100L
 private const val LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_CHARS = 32 * 1024
 private val EDITOR_VERTICAL_PADDING = 8.dp
@@ -231,6 +240,8 @@ internal fun agentCodeEditor(
     onRevealHandled: (Long, Boolean) -> Unit = { _, _ -> },
     navigationCommand: AgentEditorNavigationCommand? = null,
     onNavigationCommandHandled: (Long) -> Unit = {},
+    formatRequest: Long? = null,
+    onFormatRequestHandled: (Long) -> Unit = {},
     onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)? = null,
     onPreviewDefinition: (suspend (AgentEditorNavigationTarget) -> DefinitionPreview)? = null,
     modifier: Modifier = Modifier,
@@ -252,6 +263,9 @@ internal fun agentCodeEditor(
             }
             LaunchedEffect(navigationCommand?.id) {
                 navigationCommand?.let { onNavigationCommandHandled(it.id) }
+            }
+            LaunchedEffect(formatRequest) {
+                formatRequest?.let(onFormatRequestHandled)
             }
             filePreviewPane(
                 path = path,
@@ -286,6 +300,8 @@ internal fun agentCodeEditor(
             onRevealHandled = onRevealHandled,
             navigationCommand = navigationCommand,
             onNavigationCommandHandled = onNavigationCommandHandled,
+            formatRequest = formatRequest,
+            onFormatRequestHandled = onFormatRequestHandled,
             onNavigate = onNavigate,
             onPreviewDefinition = onPreviewDefinition,
             modifier = modifier,
@@ -343,6 +359,8 @@ private fun editableDocument(
     onRevealHandled: (Long, Boolean) -> Unit,
     navigationCommand: AgentEditorNavigationCommand?,
     onNavigationCommandHandled: (Long) -> Unit,
+    formatRequest: Long?,
+    onFormatRequestHandled: (Long) -> Unit,
     onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)?,
     onPreviewDefinition: (suspend (AgentEditorNavigationTarget) -> DefinitionPreview)?,
     modifier: Modifier,
@@ -383,6 +401,9 @@ private fun editableDocument(
     val searchFocusRequester = remember { FocusRequester() }
     val replaceFocusRequester = remember { FocusRequester() }
     val language = remember(path) { CodeLanguage.fromFileName(File(path).name) }
+    var shownFormatFailure by remember(path) { mutableStateOf<ShownFormatFailure?>(null) }
+    var isFormatting by remember(path) { mutableStateOf(false) }
+    var shouldSwallowTypedFormatKey by remember { mutableStateOf(false) }
     var isSearchFieldFocused by remember { mutableStateOf(false) }
     var isReplaceFieldFocused by remember { mutableStateOf(false) }
     var searchBarFocusRequest by remember(path) { mutableIntStateOf(0) }
@@ -434,6 +455,8 @@ private fun editableDocument(
     val goToDefinitionShortcut = KeyMapManager.AppShortcut.GO_TO_DEFINITION.getDisplayString()
     val findUsagesLabel = stringResource("menu.find.usages")
     val findUsagesShortcut = KeyMapManager.AppShortcut.FIND_USAGES.getDisplayString()
+    val formatDocumentLabel = stringResource("menu.format.document")
+    val formatDocumentShortcut = KeyMapManager.AppShortcut.FORMAT_DOCUMENT.getDisplayString()
     val fileMenuItems = rememberAgentFileContextMenuItems(
         onAddFileToAgent = onAddFileToAgent,
         canAddFileToAgent = canAddFileToAgent,
@@ -658,6 +681,15 @@ private fun editableDocument(
         if (expandedIds.isNotEmpty()) foldedRegionIds = foldedRegionIds - expandedIds
     }
 
+    /** Selects [range], opening any fold around it, and scrolls it to the middle of the focused editor. */
+    fun selectAndReveal(range: TextRange) {
+        expandFoldsForSelection(range)
+        textState.edit { selection = range }
+        shouldCenterCaretOnReveal = true
+        caretRevealRequest++
+        runCatching { editorFocusRequester.requestFocus() }
+    }
+
     // Find in Files result: select the match once the editor shows the document's current text.
     LaunchedEffect(revealRequest?.id, editorText, document.text) {
         val request = revealRequest?.takeIf { it.path == path }
@@ -674,13 +706,7 @@ private fun editableDocument(
                     matchedText = request.matchedText,
                 )
             }
-            if (range != null) {
-                expandFoldsForSelection(range)
-                textState.edit { selection = range }
-                shouldCenterCaretOnReveal = true
-                caretRevealRequest++
-                runCatching { editorFocusRequester.requestFocus() }
-            }
+            if (range != null) selectAndReveal(range)
             onRevealHandled(request.id, range != null)
         }
     }
@@ -837,14 +863,10 @@ private fun editableDocument(
         currentSearchMatchIndex = (activeSearchMatchIndex + direction + matchCount) % matchCount
     }
 
-    // Replacing is one undo step, like a single typed edit. Returns the new text, or null when nothing changed.
-    fun applySearchReplace(edits: List<TextEdit>, selectionAfter: (String) -> TextRange): String? {
-        val before = textState.text.toString()
-        val after = WorkspaceReplaceEdits.apply(before, edits)
-        if (after == before) return null
-        val selection = selectionAfter(after)
+    /** Replaces the whole text in one undo step, which restores the current text and selection. */
+    fun replaceTextAsOneEdit(after: String, selection: TextRange) {
         undoHistory = undoHistory.appendSnapshot(
-            EditorHistoryEntry(before, textState.selection),
+            EditorHistoryEntry(textState.text.toString(), textState.selection),
             editorConfig.undoHistoryLimit,
             editorConfig.undoHistoryMaxChars,
         )
@@ -857,7 +879,72 @@ private fun editableDocument(
         lastChangeSelection = selection
         lastEditTime = 0L
         session.updateText(after)
+    }
+
+    // Replacing is one undo step, like a single typed edit. Returns the new text, or null when nothing changed.
+    fun applySearchReplace(edits: List<TextEdit>, selectionAfter: (String) -> TextRange): String? {
+        val before = textState.text.toString()
+        val after = WorkspaceReplaceEdits.apply(before, edits)
+        if (after == before) return null
+        replaceTextAsOneEdit(after, selectionAfter(after))
         return after
+    }
+
+    fun applyFormatResult(before: String, result: FormatResult) {
+        when (result) {
+            is FormatResult.Formatted -> {
+                replaceTextAsOneEdit(result.text, mapSelectionThroughWhitespaceChange(before, result.text, textState.selection))
+                shownFormatFailure = null
+                caretRevealRequest++
+            }
+
+            FormatResult.Unchanged -> shownFormatFailure = null
+
+            is FormatResult.Problem -> shownFormatFailure = ShownFormatFailure(before, result)
+
+            FormatResult.Unsafe -> {
+                log.warn("Format Document left {} unchanged: the formatter changed more than whitespace", path)
+                shownFormatFailure = ShownFormatFailure(before, FormatResult.Unsafe)
+            }
+        }
+    }
+
+    /**
+     * Formats the text off the UI thread. Returns false when the language has no formatter, so the key types as usual.
+     * A second request while one runs is ignored, and a result is dropped if the text changed in the meantime.
+     */
+    fun formatEditorText(): Boolean {
+        val formatLanguage = language?.takeIf { it.isFormattable } ?: return false
+        if (isFormatting) return true
+        isFormatting = true
+        val before = textState.text.toString()
+        scope.launch {
+            val result = try {
+                withContext(Dispatchers.Default) {
+                    try {
+                        formatDocument(before, formatLanguage)
+                    } catch (e: Exception) {
+                        log.warn("Format Document failed for $path", e)
+                        FormatResult.Unsafe
+                    }
+                }
+            } finally {
+                isFormatting = false
+            }
+            if (textState.text.contentEquals(before)) applyFormatResult(before, result)
+        }
+        return true
+    }
+
+    LaunchedEffect(formatRequest) {
+        if (formatRequest != null) {
+            onFormatRequestHandled(formatRequest)
+            formatEditorText()
+        }
+    }
+
+    fun goToFormatProblem(problem: FormatResult.Problem) {
+        selectAndReveal(TextRange(problem.offset.coerceIn(0, textState.text.length)))
     }
 
     fun replaceCurrentMatch() {
@@ -1001,7 +1088,12 @@ private fun editableDocument(
             .fillMaxSize()
             .background(AppColors.contentSurfaceColor())
             .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) {
+                // On macOS ⇧⌥F also types Ï: AWT sends the character as a separate typed event after the key press.
+                val isTypedFormatKey = shouldSwallowTypedFormatKey && event.type == KeyEventType.Unknown
+                shouldSwallowTypedFormatKey = false
+                if (isTypedFormatKey) {
+                    true
+                } else if (event.type != KeyEventType.KeyDown) {
                     false
                 } else {
                     val shortcut = KeyMapManager.handleKeyEvent(event, AppMode.AGENT)
@@ -1021,6 +1113,11 @@ private fun editableDocument(
 
                         shortcut == KeyMapManager.AppShortcut.FIND_USAGES ->
                             !isSearchFieldFocused && !isReplaceFieldFocused && navigate(AgentEditorNavigationAction.FIND_USAGES)
+
+                        shortcut == KeyMapManager.AppShortcut.FORMAT_DOCUMENT -> {
+                            shouldSwallowTypedFormatKey = !isSearchFieldFocused && !isReplaceFieldFocused && formatEditorText()
+                            shouldSwallowTypedFormatKey
+                        }
 
                         shortcut == KeyMapManager.AppShortcut.CLOSE_SEARCH -> if (isSearchVisible) {
                             closeSearch()
@@ -1262,6 +1359,14 @@ private fun editableDocument(
                     Text(stringResource("action.save"))
                 }
             }
+        }
+
+        shownFormatFailure?.takeIf { it.text == editorText }?.let { shown ->
+            formatProblemBar(
+                failure = shown.failure,
+                onGoToLine = ::goToFormatProblem,
+                onDismiss = { shownFormatFailure = null },
+            )
         }
 
         val contentColor = AppColors.codeBlockContentColor()
@@ -1652,6 +1757,16 @@ private fun editableDocument(
                                                 ) { navigate(AgentEditorNavigationAction.FIND_USAGES, menuOffset, anchor) },
                                             )
                                         }
+                                        if (language?.isFormattable == true) {
+                                            add(
+                                                AppContextMenuItem(
+                                                    label = formatDocumentLabel,
+                                                    icon = Icons.AutoMirrored.Filled.FormatAlignLeft,
+                                                    shortcut = formatDocumentShortcut,
+                                                    group = FORMAT_CONTEXT_MENU_GROUP,
+                                                ) { formatEditorText() },
+                                            )
+                                        }
                                         if (onAddSelectionToAgent != null && currentSelection() != null) {
                                             add(
                                                 AppContextMenuItem(
@@ -1894,6 +2009,7 @@ private fun editableDocument(
 }
 
 private const val NAVIGATION_CONTEXT_MENU_GROUP = "navigation"
+private const val FORMAT_CONTEXT_MENU_GROUP = "format"
 
 /** ⌘-click on macOS and Ctrl-click elsewhere goes to the definition, as in IntelliJ and VS Code. */
 private fun PointerKeyboardModifiers.isNavigationClick(): Boolean = KeyMapManager.modifierScheme.isPrimaryPressed(this)

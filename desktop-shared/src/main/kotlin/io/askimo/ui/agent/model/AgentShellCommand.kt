@@ -28,6 +28,9 @@ enum class AgentShellCommand {
     /** List the usages of the symbol at the editor caret. */
     FIND_USAGES,
 
+    /** Format the document open in the editor. */
+    FORMAT_DOCUMENT,
+
     /** Pick a folder and open it as this host's workspace. */
     OPEN_WORKSPACE,
 

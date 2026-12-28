@@ -75,6 +75,9 @@ internal data class AgentDocumentEditorContext(
     val onRevealHandled: (Long, Boolean) -> Unit = { _, _ -> },
     val navigationCommand: AgentEditorNavigationCommand? = null,
     val onNavigationCommandHandled: (Long) -> Unit = {},
+    /** Format Document from the menu bar; ids only go up, so a repeated request still arrives. */
+    val formatRequest: Long? = null,
+    val onFormatRequestHandled: (Long) -> Unit = {},
     /** Go to Definition or Find Usages at the caret; null where code navigation isn't offered. */
     val onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)? = null,
     /** What Go to Definition would find, for the ⌘/Ctrl-hover tooltip; null shows no preview. */

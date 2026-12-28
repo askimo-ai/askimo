@@ -11,8 +11,10 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import io.askimo.core.language.CodeLanguage
 import io.askimo.core.language.FoldStyle
+import io.askimo.ui.agent.common.model.CodeSpanKind
 import io.askimo.ui.agent.common.model.lineStartOffsets
 import io.askimo.ui.agent.common.model.logicalLineAt
+import io.askimo.ui.agent.common.model.scanCodeText
 
 internal data class EditorFoldRegion(
     val id: String,
@@ -120,39 +122,13 @@ private fun findBracketFoldRegions(
     language: CodeLanguage,
     lineStarts: IntArray,
 ): List<BracketFold> {
-    val comments = language.comments
-    val lineComment = comments?.line
-    val blockStart = comments?.blockStart
-    val blockEnd = comments?.blockEnd
     val stack = mutableListOf<FoldOpener>()
     val regions = mutableListOf<BracketFold>()
-    var index = 0
-
-    while (index < text.length) {
-        val char = text[index]
-        index = when {
-            lineComment != null && text.startsWith(lineComment, index) ->
-                text.indexOf('\n', index).let { if (it < 0) text.length else it }
-
-            blockStart != null && blockEnd != null && text.startsWith(blockStart, index) ->
-                skipBlockComment(text, index, blockStart, blockEnd, comments.areNestedBlocksSupported)
-
-            language == CodeLanguage.RUST && char == '\'' && isRustLifetime(text, index) -> index + 1
-
-            char == '"' || char == '\'' || char == '`' -> {
-                val delimiter = when {
-                    char != '`' && text.startsWith("$char$char$char", index) -> "$char$char$char"
-                    else -> char.toString()
-                }
-                skipQuotedText(text, index, delimiter)
-            }
-
-            else -> {
-                trackBracket(char, index, lineStarts, stack, regions)
-                index + 1
-            }
+    scanCodeText(text, language).spans
+        .filter { it.kind == CodeSpanKind.CODE }
+        .forEach { span ->
+            for (index in span.start until span.end) trackBracket(text[index], index, lineStarts, stack, regions)
         }
-    }
     return regions
 }
 
@@ -175,36 +151,6 @@ private fun trackBracket(
             }
         }
     }
-}
-
-private fun isRustLifetime(text: String, apostropheIndex: Int): Boolean {
-    val first = text.getOrNull(apostropheIndex + 1) ?: return false
-    if (!first.isLetter() && first != '_') return false
-    var index = apostropheIndex + 2
-    while (text.getOrNull(index)?.let { it.isLetterOrDigit() || it == '_' } == true) index++
-    return text.getOrNull(index) != '\''
-}
-
-private fun skipBlockComment(text: String, start: Int, blockStart: String, blockEnd: String, nested: Boolean): Int {
-    var depth = 1
-    var index = start + blockStart.length
-    while (index < text.length) {
-        when {
-            nested && text.startsWith(blockStart, index) -> {
-                depth++
-                index += blockStart.length
-            }
-
-            text.startsWith(blockEnd, index) -> {
-                depth--
-                index += blockEnd.length
-                if (depth == 0) return index
-            }
-
-            else -> index++
-        }
-    }
-    return text.length
 }
 
 private fun skipQuotedText(

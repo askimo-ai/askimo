@@ -14,7 +14,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.v2.runComposeUiTest
 import io.askimo.core.navigation.CodeLocation
 import io.askimo.core.navigation.CodeLocationKind
 import io.askimo.core.navigation.CodeNavigationService
