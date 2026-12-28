@@ -4,12 +4,46 @@
  */
 package io.askimo.ui.agent.view
 
+import androidx.compose.foundation.ContextMenuItem
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.runComposeUiTest
+import io.askimo.ui.common.theme.AppContextMenuItem
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 import java.io.File
 
 class AgentDocumentEditorTest {
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `file menu offers open and copy items like the workspace panel while it has a file`() = runComposeUiTest {
+        var file: File? by mutableStateOf(File("src/App.kt"))
+        lateinit var items: () -> List<ContextMenuItem>
+        setContent {
+            items = rememberAgentFileContextMenuItems(
+                onAddFileToAgent = null,
+                canAddFileToAgent = false,
+                onOpenTerminal = {},
+                file = file,
+                onShowGitHistory = null,
+            )
+        }
+        fun fileGroupLabels() = items().filter { (it as? AppContextMenuItem)?.group == "file" }.map { it.label }
+
+        assertEquals(
+            listOf("Open File", "Open Containing Folder", "Open in Terminal", "Copy Path"),
+            fileGroupLabels(),
+        )
+
+        file = null
+        waitForIdle()
+
+        assertEquals(listOf("Open in Terminal"), fileGroupLabels())
+    }
 
     @Test
     fun `markdown files use markdown editor and default to edit`() {

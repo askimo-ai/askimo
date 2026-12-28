@@ -281,6 +281,14 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
 
     val resolvedPaths = CopyOnWriteArrayList<List<String>>()
 
+    @Volatile var discardResult: VcsWriteResult = VcsWriteResult.Done()
+
+    val discardedPaths = CopyOnWriteArrayList<List<String>>()
+
+    @Volatile var removeResult: VcsWriteResult = VcsWriteResult.Done()
+
+    val removedPaths = CopyOnWriteArrayList<String>()
+
     override suspend fun repoRootFor(path: Path): Path? {
         lookups.add(path)
         return root.takeIf { path.startsWith(it) }
@@ -452,6 +460,16 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
     override suspend fun markResolved(repoRoot: Path, paths: List<String>): VcsWriteResult {
         resolvedPaths += paths
         return markResolvedResult
+    }
+
+    override suspend fun discardChanges(repoRoot: Path, paths: List<String>): VcsWriteResult {
+        discardedPaths += listOf(paths)
+        return discardResult
+    }
+
+    override suspend fun removePath(repoRoot: Path, path: String): VcsWriteResult {
+        removedPaths += path
+        return removeResult
     }
 }
 

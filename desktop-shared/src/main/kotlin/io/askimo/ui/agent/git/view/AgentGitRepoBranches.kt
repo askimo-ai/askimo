@@ -100,7 +100,7 @@ internal const val GIT_REPO_STASH_ROW_TEST_TAG = "agentGitRepoStashRow"
 
 /**
  * The Repository dialog's Branches column: New branch, then the local branches, with the checked-out one in bold, the
- * remote ones, and the stashes, each list loaded when the column first shows. Clicking a row shows it in the History
+ * remote ones, and the stashes, each list loaded when the column first shows and again on each refresh. Clicking a row shows it in the History
  * column; clicking the checked-out branch shows it again. Double-clicking a branch, or its Switch icon, which shows on
  * the selected row and on hover, switches to it through [switch], with the working tree's [uncommitted] count. Every
  * remote branch can be viewed, but only those that no local branch tracks can be switched to, which creates the local
@@ -121,8 +121,10 @@ internal fun gitRepoBranches(
 ) {
     val branches = state.branches
     val stashes = state.stashes
-    LaunchedEffect(branches) { if (branches == null) state.loadBranches() }
-    LaunchedEffect(stashes) { if (stashes == null) state.loadStashList() }
+    LaunchedEffect(state) {
+        state.loadBranches()
+        state.loadStashList()
+    }
     var isRemoteOpen by rememberSaveable { mutableStateOf(true) }
     var isStashesOpen by rememberSaveable { mutableStateOf(true) }
     Column(modifier = Modifier.fillMaxSize()) {

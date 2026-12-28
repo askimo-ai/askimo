@@ -261,6 +261,28 @@ class AgentGitRepoDialogTest {
     }
 
     @Test
+    fun `a file's right-click menu opens it in the editor while it is on disk, and keeps Copy Path once it is gone`(@TempDir tempDir: Path) = runComposeUiTest {
+        tempDir.resolve("src").createDirectories().resolve("Main.kt").writeText("fun main() {}\n")
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val opened = CopyOnWriteArrayList<Pair<Path, Int?>>()
+        setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.HISTORY, onOpenFile = { path, line -> opened += path to line }) } }
+        waitUntil(timeoutMillis = 5_000) { hasText("Changed files: 2") }
+
+        textIn(GIT_REPO_COMMIT_FILES_TEST_TAG, "src/Main.kt").performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Copy Path") }
+        listOf("Open File", "Open with Default App", "Open Containing Folder").forEach { onNodeWithText(it).assertExists() }
+        onNodeWithText("Open File").performClick()
+        waitUntil(timeoutMillis = 5_000) { opened.isNotEmpty() }
+        assertEquals(listOf(tempDir.resolve("src/Main.kt") to null), opened.toList())
+        onNodeWithTag(GIT_REPO_DIFF_STRIP_TEST_TAG).assertExists()
+
+        // Neither docs/Guide.md nor its folder is on disk.
+        textIn(GIT_REPO_COMMIT_FILES_TEST_TAG, "docs/Old.md → docs/Guide.md").performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Copy Path") }
+        listOf("Open File", "Open with Default App", "Open Containing Folder").forEach { assertFalse(hasText(it), it) }
+    }
+
+    @Test
     fun `Commits keeps the chosen commit on Refresh, and lists the new HEAD's commits when HEAD moves`(@TempDir tempDir: Path) = runComposeUiTest {
         val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
         setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.COMMITS) } }
@@ -598,6 +620,142 @@ class AgentGitRepoDialogTest {
         row.performMouseInput { doubleClick() }
         waitUntil(timeoutMillis = 5_000) { opened.isNotEmpty() }
         assertEquals(listOf(tempDir.resolve(longPath) to null), opened)
+    }
+
+    @Test
+    fun `a change's menu discards it after asking, with both paths of a rename, and Remove says a deleted file is gone`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.CHANGES) } }
+        waitUntil(timeoutMillis = 5_000) { hasText("src/Clash.kt at worktree") }
+
+        // The Not staged row puts back the whole file, as its Staged row would.
+        changeRow("src/Main.kt", 1).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Discard Changes…") }
+        onNodeWithText("Discard Changes…").performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_DISCARD_CONFIRM_TEST_TAG) }
+        onNodeWithText("Discard the changes to src/Main.kt?").assertExists()
+        assertTrue(repository.discardedPaths.isEmpty(), "nothing is discarded before the confirmation")
+        onNodeWithTag(GIT_DISCARD_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Discarded the changes to src/Main.kt") }
+        assertEquals(listOf(listOf("src/Main.kt")), repository.discardedPaths.toList())
+
+        textIn(GIT_REPO_CHANGES_LIST_TEST_TAG, "docs/Old.md → docs/Guide.md").performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Discard Changes…") }
+        onNodeWithText("Discard Changes…").performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Discard the changes to docs/Guide.md?") }
+        val renameText = "The rename is undone: docs/Old.md comes back as it is in the last commit, and docs/Guide.md is deleted. " +
+            "Staged and unstaged changes, and unsaved edits in the editor, are lost. This can't be undone."
+        onNodeWithText(renameText).assertExists()
+        onNodeWithTag(GIT_DISCARD_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { repository.discardedPaths.size == 2 }
+        assertEquals(listOf("docs/Old.md", "docs/Guide.md"), repository.discardedPaths.last())
+
+        // src/Gone.kt is already deleted, so Remove is there but has nothing to delete.
+        textIn(GIT_REPO_CHANGES_LIST_TEST_TAG, "src/Gone.kt").performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Discard Changes…") }
+        onNodeWithText("Remove…").assertIsNotEnabled()
+        onNodeWithText("Already deleted from the disk").assertExists()
+    }
+
+    @Test
+    fun `Remove deletes a file, an untracked folder or a conflict after asking, and a file HEAD lacks has no Discard Changes`(@TempDir tempDir: Path) = runComposeUiTest {
+        tempDir.resolve("notes.txt").writeText("notes\n")
+        tempDir.resolve("build").createDirectories()
+        tempDir.resolve("src").createDirectories().resolve("New.kt").writeText("new\n")
+        tempDir.resolve("src/Clash.kt").writeText("<<<<<<< ours\n")
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        repository.worktree += VcsWorktreeEntry("src/New.kt", previousPath = null, index = 'A', worktree = '.', status = VcsFileStatus.ADDED)
+        repository.worktree += VcsWorktreeEntry("src/Added.kt", previousPath = null, index = 'A', worktree = 'D', status = VcsFileStatus.DELETED)
+        setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.CHANGES) } }
+        waitUntil(timeoutMillis = 5_000) { hasText("src/Clash.kt at worktree") }
+
+        textIn(GIT_REPO_CHANGES_LIST_TEST_TAG, "notes.txt").performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Remove…") }
+        assertFalse(hasText("Discard Changes…"))
+        onNodeWithText("Remove…").performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Remove notes.txt?") }
+        onNodeWithText("The file is deleted from the disk. This can't be undone.").assertExists()
+        assertTrue(repository.removedPaths.isEmpty(), "nothing is removed before the confirmation")
+        onNodeWithTag(GIT_DISCARD_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Removed notes.txt") }
+
+        textIn(GIT_REPO_CHANGES_LIST_TEST_TAG, "build/").performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Remove…") }
+        onNodeWithText("Remove…").performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("The folder and everything in it are deleted from the disk. This can't be undone.") }
+        onNodeWithTag(GIT_DISCARD_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { repository.removedPaths.size == 2 }
+        assertEquals(listOf("notes.txt", "build"), repository.removedPaths.toList())
+
+        // A conflict has Mark Resolved instead of Discard Changes, and Remove too.
+        textIn(GIT_REPO_CHANGES_LIST_TEST_TAG, "src/Clash.kt").performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Mark Resolved") && hasText("Remove…") }
+        assertFalse(hasText("Discard Changes…"))
+        onNodeWithText("Remove…").performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Remove src/Clash.kt?") }
+        onNodeWithTag(GIT_DISCARD_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { repository.removedPaths.size == 3 }
+
+        // A staged new file can only be removed, which takes it out of the staged changes too; Cancel keeps it.
+        textIn(GIT_REPO_CHANGES_LIST_TEST_TAG, "src/New.kt").performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Remove…") }
+        assertFalse(hasText("Discard Changes…"))
+        onNodeWithText("Remove…").performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_DISCARD_CONFIRM_TEST_TAG) }
+        onNodeWithText("The file is deleted from the disk and taken out of the staged changes. This can't be undone.").assertExists()
+        onNodeWithText("Cancel").performClick()
+        waitUntil(timeoutMillis = 5_000) { !exists(GIT_DISCARD_CONFIRM_TEST_TAG) }
+        assertEquals(3, repository.removedPaths.size)
+
+        // A staged new file that is already gone can still be taken out of the staged changes, from either row.
+        changeRow("src/Added.kt", 1).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Remove…") }
+        onNodeWithText("Remove…").assertIsEnabled()
+        onNodeWithText("Remove…").performClick()
+        val goneText = "The file is already deleted from the disk. Remove takes it out of the staged changes, so the next commit doesn't add it."
+        waitUntil(timeoutMillis = 5_000) { hasText(goneText) }
+        onNodeWithTag(GIT_DISCARD_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { repository.removedPaths.size == 4 }
+        assertEquals(listOf("notes.txt", "build", "src/Clash.kt", "src/Added.kt"), repository.removedPaths.toList())
+        assertTrue(repository.discardedPaths.isEmpty())
+    }
+
+    @Test
+    fun `Remove says why it is disabled while the agent runs, and the open menu follows`(@TempDir tempDir: Path) = runComposeUiTest {
+        tempDir.resolve("notes.txt").writeText("notes\n")
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        var isAgentRunning by mutableStateOf(true)
+        setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.CHANGES, isAgentRunning = isAgentRunning) } }
+        waitUntil(timeoutMillis = 5_000) { hasText("src/Clash.kt at worktree") }
+
+        textIn(GIT_REPO_CHANGES_LIST_TEST_TAG, "notes.txt").performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Remove…") }
+        onNodeWithText("Remove…").assertIsNotEnabled()
+        onNodeWithText("Not available while the agent is running").assertExists()
+        onNodeWithText("Copy Path").assertIsEnabled()
+
+        isAgentRunning = false
+        waitUntil(timeoutMillis = 5_000) { !hasText("Not available while the agent is running") }
+        onNodeWithText("Remove…").assertIsEnabled()
+    }
+
+    @Test
+    fun `Discard Changes and Remove are disabled with the banner's sentence while a merge is in progress`(@TempDir tempDir: Path) = runComposeUiTest {
+        tempDir.resolve("src").createDirectories().resolve("Main.kt").writeText("main\n")
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        vcs.repository.operation = VcsRepoOperation.MERGE
+        setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.CHANGES) } }
+        waitUntil(timeoutMillis = 5_000) { hasText("src/Clash.kt at worktree") && exists(GIT_OPERATION_BANNER_TEST_TAG) }
+        fun sentences() = onAllNodesWithText("A merge is in progress.").fetchSemanticsNodes().size
+        val inBanner = sentences()
+
+        changeRow("src/Main.kt", 1).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Discard Changes…") }
+        onNodeWithText("Discard Changes…").assertIsNotEnabled()
+        onNodeWithText("Remove…").assertIsNotEnabled()
+        assertEquals(inBanner + 2, sentences())
     }
 
     @Test
@@ -1535,6 +1693,9 @@ class AgentGitRepoDialogTest {
         repository.worktree = WORKTREE.filter { it.status != VcsFileStatus.CONFLICTED }
         textIn(GIT_REPO_CHANGES_LIST_TEST_TAG, "src/Clash.kt").performMouseInput { rightClick() }
         waitUntil(timeoutMillis = 5_000) { hasText("Mark Resolved") }
+        onNodeWithText("Copy Path").assertExists()
+        assertFalse(hasText("Discard Changes…"), "a conflict is Mark Resolved's")
+        onNodeWithText("Remove…").assertIsNotEnabled()
         onNodeWithText("Mark Resolved").performClick()
         waitUntil(timeoutMillis = 5_000) { hasText("Marked src/Clash.kt resolved") }
         assertEquals(listOf(listOf("src/Clash.kt")), repository.resolvedPaths.toList())

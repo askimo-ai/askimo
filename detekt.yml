@@ -585,6 +585,8 @@ askimo:
     excludes:
       - '**/common/theme/**'
       - '**/src/test/**'
+  NullKeyTriggeredEffect:
+    active: true
   RawDialogButton:
     active: true
     excludes:

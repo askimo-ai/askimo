@@ -438,6 +438,7 @@ private fun editableDocument(
         onAddFileToAgent = onAddFileToAgent,
         canAddFileToAgent = canAddFileToAgent,
         onOpenTerminal = onOpenTerminal,
+        file = remember(path) { File(path) },
         onShowGitHistory = onShowGitHistory,
         gitBlameEnabled = gitBlameEnabled,
         onToggleGitBlame = onToggleGitBlame,

@@ -158,12 +158,14 @@ internal fun gitRepoBrowser(
     val selection = browser.selection
     // A branch or stash stays selected only while its list has it, so the list loads even with the branches collapsed.
     LaunchedEffect(browser, state.branches, state.stashes) { browser.settle(state.branches, state.stashes) }
-    if (selection is GitRepoBranchSelection.Branch) LaunchedEffect(state.branches) { if (state.branches == null) state.loadBranches() }
-    if (selection is GitRepoBranchSelection.Stash) LaunchedEffect(state.stashes) { if (state.stashes == null) state.loadStashList() }
+    if (selection is GitRepoBranchSelection.Branch) LaunchedEffect(state) { state.loadBranches() }
+    if (selection is GitRepoBranchSelection.Stash) LaunchedEffect(state) { state.loadStashList() }
     val canWrite = summary.operation == null
     val scope = rememberCoroutineScope()
     val currentBlock by rememberUpdatedState(block)
     val markResolved = remember(writes) { GitMarkResolvedFlow(writes, scope) { currentBlock } }
+    val currentOperation by rememberUpdatedState(summary.operation)
+    val discard = remember(writes) { GitDiscardFlow(writes, blockOf = { currentBlock }, operationOf = { currentOperation }) }
     val shownItem = browser.shownItem(head, uncommitted, hasUpstreamOnly = summary.upstreamOnlyCount() > 0)
     gitRepoBrowserLoads(browser, lists, state, summary, shownItem, folder)
     val showDiff = { browser.focus = GitRepoColumnFocus.DIFF }
@@ -200,6 +202,7 @@ internal fun gitRepoBrowser(
                     onOpenCommitInTerminal = onOpenCommitInTerminal,
                     onAddToAgent = onAddToAgent,
                     markResolved = markResolved,
+                    discard = discard,
                 )
             }
         },
@@ -210,6 +213,7 @@ internal fun gitRepoBrowser(
         },
     )
     gitMarkResolvedConfirmation(markResolved)
+    gitDiscardConfirmation(discard)
 }
 
 /** The History column for the selection. Without [canWrite], while an operation is in progress, it cannot switch or apply. */
@@ -798,11 +802,11 @@ private fun gitRepoBaseText(summary: VcsRepoSummary): String {
     }
 }
 
-/** The ▾ button that opens the base picker. Branches load when it opens, and again if a refresh drops them while it is open. */
+/** The ▾ button that opens the base picker. Branches load when it first opens, and again on each refresh. */
 @Composable
 private fun gitRepoBasePicker(state: AgentGitRepoState, summary: VcsRepoSummary) {
     var isOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(isOpen, state.branches) { if (isOpen && state.branches == null) state.loadBranches() }
+    LaunchedEffect(isOpen) { if (isOpen) state.loadBranches() }
     val detected = summary.detectedBase
     Box {
         val label = stringResource("agents.workspace.gitRepo.base.change")
@@ -863,16 +867,18 @@ private fun ColumnScope.gitRepoFilesColumn(
     onOpenCommitInTerminal: (VcsCommit) -> Unit,
     onAddToAgent: (AgentAttachment) -> Boolean,
     markResolved: GitMarkResolvedFlow,
+    discard: GitDiscardFlow,
 ) {
+    val openFile: (Path) -> Unit = { path -> onOpenFile(path, null) }
     when (val selection = browser.selection) {
-        is GitRepoBranchSelection.Branch -> gitRepoCommitFiles(lists.branch, onShowDiff) { gitRepoCompactCommitHeader(lists.branch, onOpenCommitInTerminal) }
+        is GitRepoBranchSelection.Branch -> gitRepoCommitFiles(lists.branch, onShowDiff, openFile) { gitRepoCompactCommitHeader(lists.branch, onOpenCommitInTerminal) }
 
-        is GitRepoBranchSelection.Stash -> gitRepoCommitFiles(lists.stash, onShowDiff) { gitRepoStashHeader(selection.stash) }
+        is GitRepoBranchSelection.Stash -> gitRepoCommitFiles(lists.stash, onShowDiff, openFile) { gitRepoStashHeader(selection.stash) }
 
         GitRepoBranchSelection.Head -> when (shownItem) {
-            GitRepoHistoryItem.COMMIT -> gitRepoCommitFiles(lists.head, onShowDiff) { gitRepoCompactCommitHeader(lists.head, onOpenCommitInTerminal) }
+            GitRepoHistoryItem.COMMIT -> gitRepoCommitFiles(lists.head, onShowDiff, openFile) { gitRepoCompactCommitHeader(lists.head, onOpenCommitInTerminal) }
 
-            GitRepoHistoryItem.UPSTREAM_ONLY -> gitRepoCommitFiles(lists.upstreamOnly, onShowDiff) {
+            GitRepoHistoryItem.UPSTREAM_ONLY -> gitRepoCommitFiles(lists.upstreamOnly, onShowDiff, openFile) {
                 gitRepoCompactCommitHeader(lists.upstreamOnly, onOpenCommitInTerminal)
             }
 
@@ -881,6 +887,7 @@ private fun ColumnScope.gitRepoFilesColumn(
                 onOpen = { row -> onOpenFile(lists.changes.repoRoot.resolve(row.path), null) },
                 onShowDiff = onShowDiff,
                 markResolved = markResolved,
+                discard = discard,
             )
 
             GitRepoHistoryItem.SINCE_BASE -> {
@@ -905,6 +912,7 @@ private fun ColumnScope.gitRepoFilesColumn(
                             targetName = target.ref.shortName,
                             onAddToAgent = { lists.compare.addToAgent(context, onAddToAgent) },
                             onShowDiff = onShowDiff,
+                            onOpenFile = openFile,
                         )
                     }
                 }

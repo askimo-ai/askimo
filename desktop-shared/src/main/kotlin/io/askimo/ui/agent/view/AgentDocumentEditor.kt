@@ -7,8 +7,11 @@ package io.askimo.ui.agent.view
 import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallSplit
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Visibility
@@ -33,6 +36,7 @@ import io.askimo.ui.agent.run.model.AgentEditorSelection
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppContextMenuItem
 import io.askimo.ui.common.theme.AppContextSubmenuItem
+import io.askimo.ui.util.Platform
 import java.io.File
 
 internal enum class AgentDocumentEditorMode(
@@ -92,11 +96,17 @@ internal interface AgentDocumentEditor {
 
 internal const val AGENT_CONTEXT_MENU_GROUP = "agent"
 
+/**
+ * The editor's file items: Add to Chat, then, as in the workspace panel's menu, Open File, Open Containing Folder,
+ * Open in Terminal and Copy Path, then the `Git ▸` submenu. The open and copy items show when [file] is set; Open File
+ * opens the saved file, so unsaved edits are not in it.
+ */
 @Composable
 internal fun rememberAgentFileContextMenuItems(
     onAddFileToAgent: (() -> Unit)?,
     canAddFileToAgent: Boolean,
     onOpenTerminal: (() -> Unit)?,
+    file: File? = null,
     onShowGitHistory: (() -> Unit)? = null,
     gitBlameEnabled: Boolean = false,
     onToggleGitBlame: (() -> Unit)? = null,
@@ -106,7 +116,10 @@ internal fun rememberAgentFileContextMenuItems(
     canAddDiffToAgent: Boolean = true,
 ): () -> List<ContextMenuItem> {
     val addFileLabel = stringResource("agents.attach.file.add")
+    val openFileLabel = stringResource("agents.view.workspace.open.file")
+    val openFolderLabel = stringResource("agents.view.workspace.open.folder")
     val openTerminalLabel = stringResource("agents.view.workspace.open.terminal")
+    val copyPathLabel = stringResource("agents.view.workspace.copy.path")
     val gitMenuLabel = stringResource("agents.editor.git.menu")
     val annotateBlameLabel = stringResource("agents.editor.gitBlame.annotate")
     val hideBlameLabel = stringResource("agents.editor.gitBlame.hide")
@@ -116,6 +129,7 @@ internal fun rememberAgentFileContextMenuItems(
     val addDiffToAgentLabel = stringResource("agents.editor.gitDiff.addToAgent")
     val currentOnAddFileToAgent by rememberUpdatedState(onAddFileToAgent)
     val currentOnOpenTerminal by rememberUpdatedState(onOpenTerminal)
+    val currentFile by rememberUpdatedState(file)
     val currentOnShowGitHistory by rememberUpdatedState(onShowGitHistory)
     val currentOnToggleGitBlame by rememberUpdatedState(onToggleGitBlame)
     val isCurrentGitBlameEnabled by rememberUpdatedState(gitBlameEnabled)
@@ -125,7 +139,10 @@ internal fun rememberAgentFileContextMenuItems(
     val canCurrentlyAddDiffToAgent by rememberUpdatedState(canAddDiffToAgent)
     return remember(
         addFileLabel,
+        openFileLabel,
+        openFolderLabel,
         openTerminalLabel,
+        copyPathLabel,
         gitMenuLabel,
         annotateBlameLabel,
         hideBlameLabel,
@@ -147,6 +164,25 @@ internal fun rememberAgentFileContextMenuItems(
                         ),
                     )
                 }
+                val shownFile = currentFile?.absoluteFile
+                if (shownFile != null) {
+                    add(
+                        AppContextMenuItem(
+                            label = openFileLabel,
+                            icon = Icons.AutoMirrored.Filled.InsertDriveFile,
+                            group = "file",
+                            onClick = { Platform.openWithDefaultApp(shownFile) },
+                        ),
+                    )
+                    add(
+                        AppContextMenuItem(
+                            label = openFolderLabel,
+                            icon = Icons.Default.FolderOpen,
+                            group = "file",
+                            onClick = { Platform.openInFileManager(shownFile) },
+                        ),
+                    )
+                }
                 currentOnOpenTerminal?.let { onClick ->
                     add(
                         AppContextMenuItem(
@@ -154,6 +190,16 @@ internal fun rememberAgentFileContextMenuItems(
                             icon = Icons.Default.Terminal,
                             group = "file",
                             onClick = onClick,
+                        ),
+                    )
+                }
+                if (shownFile != null) {
+                    add(
+                        AppContextMenuItem(
+                            label = copyPathLabel,
+                            icon = Icons.Default.ContentCopy,
+                            group = "file",
+                            onClick = { workspaceCopyToClipboard(shownFile.path) },
                         ),
                     )
                 }

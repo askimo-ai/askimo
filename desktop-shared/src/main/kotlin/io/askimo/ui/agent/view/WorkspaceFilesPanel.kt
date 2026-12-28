@@ -118,6 +118,7 @@ import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.filePreviewPane
 import io.askimo.ui.common.ui.overflowTooltipText
 import io.askimo.ui.common.ui.themedTooltip
+import io.askimo.ui.util.Platform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -1233,7 +1234,7 @@ private fun workspaceNodeRow(
                             text = { Text(stringResource("agents.view.workspace.open.file")) },
                             leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, modifier = Modifier.size(16.dp)) },
                             onClick = {
-                                runCatching { Desktop.getDesktop().open(node.file) }
+                                Platform.openWithDefaultApp(node.file)
                                 isContextMenuVisible = false
                             },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1242,7 +1243,8 @@ private fun workspaceNodeRow(
                             text = { Text(stringResource("agents.view.workspace.open.folder")) },
                             leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp)) },
                             onClick = {
-                                runCatching { Desktop.getDesktop().open(node.file.parentFile) }
+                                // Selects the file in Finder or Explorer; Linux opens its folder.
+                                Platform.openInFileManager(node.file)
                                 isContextMenuVisible = false
                             },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1375,7 +1377,7 @@ private fun loadWorkspaceChildren(dir: File): List<WorkspaceNode> {
         .map { if (it.isDirectory) WorkspaceFolderNode(it) else WorkspaceFileNode(it) }
 }
 
-private fun workspaceCopyToClipboard(text: String) {
+internal fun workspaceCopyToClipboard(text: String) {
     runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) }
 }
 

@@ -108,7 +108,7 @@ internal fun gitSwitchDialogs(flow: GitSwitchFlow, state: AgentGitRepoState, sum
     }
     if (flow.newBranchStart != null) {
         val branches = state.branches
-        LaunchedEffect(branches) { if (branches == null) state.loadBranches() }
+        LaunchedEffect(state) { state.loadBranches() }
         val localNames = remember(branches) {
             (branches as? VcsRepoResult.Ok)?.value.orEmpty().filterNot { it.isRemote }.mapTo(HashSet()) { it.ref.shortName }
         }

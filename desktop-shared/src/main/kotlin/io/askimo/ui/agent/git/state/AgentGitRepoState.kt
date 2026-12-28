@@ -69,11 +69,14 @@ internal class AgentGitRepoState(
     var uncommitted by mutableStateOf<VcsRepoResult<Int>?>(null)
         private set
 
-    /** The branches for the base picker and the Branches column; null until one first needs them, and while they load. */
+    /**
+     * The branches for the base picker and the Branches column; null until one first needs them, and while they load.
+     * Once asked for, they reload with each [refresh].
+     */
     var branches by mutableStateOf<VcsRepoResult<List<VcsBranch>>?>(null)
         private set
 
-    /** The stashes for the Branches column, newest first; null until it first needs them, and while they load. */
+    /** The stashes for the Branches column, newest first; null until it first needs them, and while they load. Once asked for, they reload with each [refresh]. */
     var stashes by mutableStateOf<VcsRepoResult<List<VcsStash>>?>(null)
         private set
 
@@ -91,6 +94,8 @@ internal class AgentGitRepoState(
     private var countJob: Job? = null
     private var branchesJob: Job? = null
     private var stashesJob: Job? = null
+    private var areBranchesWanted = false
+    private var areStashesWanted = false
 
     /** The jobs [refresh] returned; the next summary load that ends completes them. */
     private val summaryWaiters = mutableListOf<CompletableJob>()
@@ -108,22 +113,21 @@ internal class AgentGitRepoState(
     }
 
     /**
-     * Reloads the summary and the count, and drops the branch and stash lists; whatever shows them loads them again. A
-     * list that was loading loads again here: it is null already, so dropping it changes no state and its view would not
-     * ask again, as when a write's reload and the one after `HEAD` moved follow each other. Returns a job that completes
+     * Reloads the summary and the count, and the branch and stash lists once something has asked for them. The lists
+     * reload here rather than when a view sees them go back to null: two refreshes close together, such as a write's
+     * reload and the one after `HEAD` moved, can set a list to null, load it and set it to null again between two
+     * frames, and a view keyed on the list would then see no change and never ask again. Returns a job that completes
      * when a summary load ends, so a write action can show its result with the new summary. A load started later, such
      * as the one after `HEAD` moved, cancels this one; the job then waits for that load.
      */
     fun refresh(): Job {
         isStarted = true
-        val wasLoadingBranches = branchesJob?.isActive == true
         branchesJob?.cancel()
         branches = null
-        if (wasLoadingBranches) loadBranches()
-        val wasLoadingStashes = stashesJob?.isActive == true
+        if (areBranchesWanted) loadBranches()
         stashesJob?.cancel()
         stashes = null
-        if (wasLoadingStashes) loadStashList()
+        if (areStashesWanted) loadStashList()
         val loaded = Job(scope.coroutineContext[Job])
         synchronized(summaryWaiters) { summaryWaiters += loaded }
         loadSummary()
@@ -131,15 +135,17 @@ internal class AgentGitRepoState(
         return loaded
     }
 
-    /** Loads the branch list unless it is loaded or loading; after a failure, loads it again. */
+    /** Loads the branch list unless it is loaded or loading; after a failure, loads it again. Each [refresh] reloads it from now on. */
     fun loadBranches() {
+        areBranchesWanted = true
         if (branches is VcsRepoResult.Ok || branchesJob?.isActive == true) return
         branches = null
         branchesJob = scope.launch { branches = repository.branches(repoRoot) }
     }
 
-    /** Loads the stash list unless it is loaded or loading; after a failure, loads it again. */
+    /** Loads the stash list unless it is loaded or loading; after a failure, loads it again. Each [refresh] reloads it from now on. */
     fun loadStashList() {
+        areStashesWanted = true
         if (stashes is VcsRepoResult.Ok || stashesJob?.isActive == true) return
         stashes = null
         stashesJob = scope.launch { stashes = repository.stashes(repoRoot) }

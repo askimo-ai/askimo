@@ -515,6 +515,7 @@ tasks.register("detekt") {
             "RememberCoroutineScopeInConditionalComposable",
             "HardcodedTypography",
             "RawDialogButton",
+            "NullKeyTriggeredEffect",
             // coroutines
             "GlobalCoroutineUsage",
             "RedundantSuspendModifier", // (type resolution)

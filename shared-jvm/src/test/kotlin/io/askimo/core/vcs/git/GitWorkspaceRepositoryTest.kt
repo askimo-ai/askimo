@@ -43,6 +43,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.util.concurrent.CopyOnWriteArrayList
@@ -988,6 +989,115 @@ class GitWorkspaceRepositoryTest {
     }
 
     @Test
+    fun `discard puts a file with staged and unstaged edits back as it is in HEAD`() = runBlocking {
+        write(work, "a.txt", "staged\n")
+        git(work, "add", "a.txt")
+        write(work, "a.txt", "staged and unstaged\n")
+        assertEquals(listOf("MM a.txt"), statusLines())
+
+        assertIs<VcsWriteResult.Done>(discard("a.txt"))
+
+        assertEquals("one\n", work.resolve("a.txt").readText())
+        assertEquals(emptyList(), statusLines())
+    }
+
+    @Test
+    fun `discard of both paths undoes a staged rename and deletes the new name`() = runBlocking {
+        git(work, "mv", "a.txt", "b.txt")
+        write(work, "b.txt", "renamed and edited\n")
+        assertTrue(statusLines().any { it.startsWith("R") }, statusLines().toString())
+
+        assertIs<VcsWriteResult.Done>(discard("a.txt", "b.txt"))
+
+        assertEquals("one\n", work.resolve("a.txt").readText())
+        assertFalse(work.resolve("b.txt").exists())
+        assertEquals(emptyList(), statusLines())
+    }
+
+    @Test
+    fun `discard brings back a deleted file and takes the path literally`() = runBlocking {
+        commit(work, "glob names", "[x].txt", "bracket\n")
+        write(work, "x.txt", "x\n")
+        git(work, "add", "x.txt")
+        git(work, "commit", "-q", "-m", "x", env = identity())
+        work.resolve("[x].txt").deleteExisting()
+        write(work, "x.txt", "edited\n")
+
+        assertIs<VcsWriteResult.Done>(discard("[x].txt"))
+
+        assertEquals("bracket\n", work.resolve("[x].txt").readText())
+        assertEquals(listOf(" M x.txt"), statusLines())
+    }
+
+    @Test
+    fun `remove deletes an untracked file and an untracked folder with its contents`() = runBlocking {
+        write(work, "notes.txt", "notes\n")
+        work.resolve("build/out").createDirectories()
+        write(work, "build/out/app.bin", "bin\n")
+
+        assertIs<VcsWriteResult.Done>(remove("notes.txt"))
+        assertIs<VcsWriteResult.Done>(remove("build"))
+
+        assertFalse(work.resolve("notes.txt").exists())
+        assertFalse(work.resolve("build").exists())
+        assertEquals(emptyList(), statusLines())
+    }
+
+    @Test
+    fun `remove drops a staged new file from the index, and leaves a tracked file's deletion unstaged`() = runBlocking {
+        write(work, "new.txt", "new\n")
+        git(work, "add", "new.txt")
+
+        assertIs<VcsWriteResult.Done>(remove("new.txt"))
+        assertIs<VcsWriteResult.Done>(remove("a.txt"))
+
+        assertFalse(work.resolve("new.txt").exists())
+        assertEquals(listOf(" D a.txt"), statusLines())
+    }
+
+    @Test
+    fun `remove takes a staged new file that is already gone, and the new name of a rename, out of the index`() = runBlocking {
+        write(work, "new.txt", "new\n")
+        git(work, "add", "new.txt")
+        work.resolve("new.txt").deleteExisting()
+        assertEquals(listOf("AD new.txt"), statusLines())
+
+        assertIs<VcsWriteResult.Done>(remove("new.txt"))
+        assertEquals(emptyList(), statusLines())
+
+        git(work, "mv", "a.txt", "b.txt")
+        assertIs<VcsWriteResult.Done>(remove("b.txt"))
+
+        assertFalse(work.resolve("b.txt").exists())
+        assertEquals(listOf("D  a.txt"), statusLines())
+    }
+
+    @Test
+    fun `remove deletes a symbolic link to a folder and keeps what it points to`() = runBlocking {
+        val outside = root.resolve("outside").createDirectories()
+        write(outside, "keep.txt", "keep\n")
+        val link = runCatching { Files.createSymbolicLink(work.resolve("link"), outside) }.getOrNull()
+        assumeTrue(link != null, "symbolic links not supported")
+
+        assertIs<VcsWriteResult.Done>(remove("link"))
+
+        assertFalse(Files.exists(work.resolve("link"), LinkOption.NOFOLLOW_LINKS))
+        assertEquals("keep\n", outside.resolve("keep.txt").readText())
+    }
+
+    @Test
+    fun `remove refuses a path outside the repository and the repository itself`() = runBlocking {
+        write(root, "sibling.txt", "sibling\n")
+
+        assertEquals(VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE), remove("../sibling.txt"))
+        assertEquals(VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE), remove("."))
+        assertEquals(VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE), remove(".git"))
+
+        assertTrue(root.resolve("sibling.txt").exists())
+        assertTrue(work.resolve(".git").exists())
+    }
+
+    @Test
     fun `force push replaces a rewritten branch, which a plain push cannot`() = runBlocking {
         git(work, "config", "push.default", "simple")
         commit(work, "local work", "l.txt")
@@ -1536,6 +1646,10 @@ class GitWorkspaceRepositoryTest {
     private suspend fun operationStep(step: VcsOperationStep): VcsWriteResult = provider().use { it.repository.operationStep(work, step) }
 
     private suspend fun markResolved(vararg paths: String): VcsWriteResult = provider().use { it.repository.markResolved(work, paths.toList()) }
+
+    private suspend fun discard(vararg paths: String): VcsWriteResult = provider().use { it.repository.discardChanges(work, paths.toList()) }
+
+    private suspend fun remove(path: String): VcsWriteResult = provider().use { it.repository.removePath(work, path) }
 
     /**
      * `feature` with two commits on [base]: "feature change" to `a.txt`, which conflicts with `main`'s, then "second
