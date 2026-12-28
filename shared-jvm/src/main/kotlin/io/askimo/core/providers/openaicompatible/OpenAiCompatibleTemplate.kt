@@ -207,7 +207,7 @@ enum class OpenAiCompatibleTemplate(
         initials = "HS",
         taglineKey = "provider.template.hopscotch.tagline",
         baseUrl = "https://api.hopscotchlabs.ai/v1",
-        apiKeyRequired = true,
+        isApiKeyRequired = true,
         apiKeyUrl = "https://platform.hopscotchlabs.ai/keys",
         helpTextKey = "provider.template.hopscotch.help",
     ),

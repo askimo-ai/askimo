@@ -9,7 +9,6 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronRight
@@ -30,7 +28,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,7 +46,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.askimo.core.agent.ExternalAgentLoader
 import io.askimo.core.agent.domain.AgentRunRecord
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.Workspace
@@ -82,6 +78,7 @@ internal fun agentRunPanel(
     onSelectHistoryRecord: (AgentRunRecord) -> Unit,
     onDeleteHistoryRecord: (AgentRunRecord) -> Unit,
     onTogglePinHistoryRecord: (AgentRunRecord) -> Unit,
+    onRefreshHistory: () -> Unit,
     newConversationRequestKey: Int,
     onNewConversation: () -> Unit,
     attachmentContext: AgentAttachmentContext,
@@ -118,6 +115,7 @@ internal fun agentRunPanel(
                             onSelectHistoryRecord = onSelectHistoryRecord,
                             onDeleteHistoryRecord = onDeleteHistoryRecord,
                             onTogglePinHistoryRecord = onTogglePinHistoryRecord,
+                            onRefreshHistory = onRefreshHistory,
                             onNavigateToSkillsSettings = onNavigateToSkillsSettings,
                             onAgentSkillCountChanged = { agentSkillCount = it },
                             attachmentContext = attachmentContext,
@@ -242,41 +240,7 @@ private fun agentRunHomeIntro(
     agentSkillCount: Int,
     onNavigateToSkillsSettings: () -> Unit,
 ) {
-    val runtimes = ExternalAgentLoader.displayNames()
-    val runtimesLabel = runtimes.mapIndexed { index, runtime ->
-        if (index == runtimes.lastIndex) "or $runtime" else runtime
-    }.joinToString(", ")
-
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-        SelectionContainer {
-            Text(
-                text = stringResource("agents.view.description", runtimesLabel),
-                style = AppTextStyles.bodySecondary,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        FlowRow(
-            verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-        ) {
-            Text(
-                text = stringResource("settings.agents.runtimes"),
-                style = AppTextStyles.caption,
-                modifier = Modifier.padding(vertical = Spacing.micro),
-            )
-            runtimes.forEach { runtime ->
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = AppColors.surfaceColor(AppColors.Elevation.RECESSED),
-                ) {
-                    Text(
-                        text = runtime,
-                        style = AppTextStyles.hint,
-                        modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.micro),
-                    )
-                }
-            }
-        }
         skillsContextPill(
             skills = skills,
             agentSkillCount = agentSkillCount,
