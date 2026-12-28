@@ -22,7 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
-import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.v2.runComposeUiTest
 import io.askimo.core.vcs.NoOpWorkspaceVcsStatusProvider
 import io.askimo.core.vcs.VcsRepoInfo
 import io.askimo.core.vcs.VcsStatusSnapshot

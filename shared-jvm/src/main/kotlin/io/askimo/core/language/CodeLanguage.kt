@@ -15,7 +15,8 @@ import java.nio.file.Path
  * - [comments]: comment syntax for keyword highlighting and folding;
  * - [highlighting]: how the code highlighter colors it;
  * - [folding]: which fold regions the editor offers;
- * - [navigation]: Go to Definition and Find Usages.
+ * - [navigation]: Go to Definition and Find Usages;
+ * - [formatting]: Format Document.
  *
  * To add a language, add an entry here; extensions, file names and aliases must belong to one entry
  * only. Then build: the compiler lists the `when (language)` blocks that must handle the new entry,
@@ -33,6 +34,7 @@ enum class CodeLanguage(
     val highlighting: Highlighting? = null,
     val folding: Set<FoldStyle> = emptySet(),
     val navigation: NavigationSpec? = null,
+    val formatting: Formatting? = null,
 ) {
     KOTLIN(
         id = "kotlin",
@@ -42,6 +44,7 @@ enum class CodeLanguage(
         highlighting = Highlighting.Keywords(HighlightKeywords.KOTLIN),
         folding = setOf(FoldStyle.BRACKETS),
         navigation = NavigationSpec(ReservedWords.KOTLIN),
+        formatting = Formatting.BRACE_INDENT,
     ),
     JAVA(
         id = "java",
@@ -51,6 +54,7 @@ enum class CodeLanguage(
         highlighting = Highlighting.Keywords(HighlightKeywords.JAVA),
         folding = setOf(FoldStyle.BRACKETS),
         navigation = NavigationSpec(ReservedWords.JAVA, areDollarInIdentifiersAllowed = true),
+        formatting = Formatting.BRACE_INDENT,
     ),
     JAVASCRIPT(
         id = "javascript",
@@ -61,6 +65,7 @@ enum class CodeLanguage(
         highlighting = Highlighting.Keywords(HighlightKeywords.JAVASCRIPT),
         folding = setOf(FoldStyle.BRACKETS),
         navigation = NavigationSpec(ReservedWords.JAVASCRIPT, areDollarInIdentifiersAllowed = true),
+        formatting = Formatting.BRACE_INDENT,
     ),
     TYPESCRIPT(
         id = "typescript",
@@ -70,6 +75,7 @@ enum class CodeLanguage(
         highlighting = Highlighting.Keywords(HighlightKeywords.JAVASCRIPT),
         folding = setOf(FoldStyle.BRACKETS),
         navigation = NavigationSpec(ReservedWords.TYPESCRIPT, areDollarInIdentifiersAllowed = true),
+        formatting = Formatting.BRACE_INDENT,
     ),
     PYTHON(
         id = "python",
@@ -90,6 +96,7 @@ enum class CodeLanguage(
         highlighting = Highlighting.Keywords(HighlightKeywords.GO),
         folding = setOf(FoldStyle.BRACKETS),
         navigation = NavigationSpec(ReservedWords.GO),
+        formatting = Formatting.BRACE_INDENT,
     ),
     RUST(
         id = "rust",
@@ -99,6 +106,7 @@ enum class CodeLanguage(
         highlighting = Highlighting.Keywords(HighlightKeywords.RUST),
         folding = setOf(FoldStyle.BRACKETS),
         navigation = NavigationSpec(ReservedWords.RUST),
+        formatting = Formatting.BRACE_INDENT,
     ),
     C(
         id = "c",
@@ -108,6 +116,7 @@ enum class CodeLanguage(
         highlighting = Highlighting.Keywords(HighlightKeywords.C),
         folding = setOf(FoldStyle.BRACKETS),
         navigation = NavigationSpec(ReservedWords.C),
+        formatting = Formatting.BRACE_INDENT,
     ),
     CPP(
         id = "cpp",
@@ -118,6 +127,7 @@ enum class CodeLanguage(
         highlighting = Highlighting.Keywords(HighlightKeywords.CPP),
         folding = setOf(FoldStyle.BRACKETS),
         navigation = NavigationSpec(ReservedWords.CPP),
+        formatting = Formatting.BRACE_INDENT,
     ),
     CSHARP(
         id = "csharp",
@@ -128,6 +138,7 @@ enum class CodeLanguage(
         highlighting = Highlighting.Keywords(HighlightKeywords.CSHARP),
         folding = setOf(FoldStyle.BRACKETS),
         navigation = NavigationSpec(ReservedWords.CSHARP),
+        formatting = Formatting.BRACE_INDENT,
     ),
     RUBY(
         id = "ruby",
@@ -146,6 +157,7 @@ enum class CodeLanguage(
         highlighting = Highlighting.Keywords(HighlightKeywords.PHP),
         folding = setOf(FoldStyle.BRACKETS),
         navigation = NavigationSpec(ReservedWords.PHP),
+        formatting = Formatting.BRACE_INDENT,
     ),
     SWIFT(
         id = "swift",
@@ -155,6 +167,7 @@ enum class CodeLanguage(
         highlighting = Highlighting.Keywords(HighlightKeywords.SWIFT),
         folding = setOf(FoldStyle.BRACKETS),
         navigation = NavigationSpec(ReservedWords.SWIFT),
+        formatting = Formatting.BRACE_INDENT,
     ),
     SHELL(
         id = "shellscript",
@@ -180,6 +193,7 @@ enum class CodeLanguage(
         extensions = setOf("json"),
         highlighting = Highlighting.Json,
         folding = setOf(FoldStyle.BRACKETS),
+        formatting = Formatting.JSON,
     ),
     XML(id = "xml", extensions = setOf("xml", "xsd", "xsl", "xslt"), highlighting = Highlighting.Markup),
     HTML(id = "html", extensions = setOf("html", "htm"), highlighting = Highlighting.Markup),
@@ -226,6 +240,9 @@ enum class CodeLanguage(
 
     /** True when Go to Definition and Find Usages understand this language. */
     val isNavigable: Boolean get() = navigation != null
+
+    /** True when Format Document can format this language. */
+    val isFormattable: Boolean get() = formatting != null
 
     companion object {
         private val byFileName: Map<String, CodeLanguage> by lazy {

@@ -79,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.askimo.core.agent.domain.AgentAttachment
 import io.askimo.core.i18n.LocalizationManager
+import io.askimo.core.language.CodeLanguage
 import io.askimo.core.vcs.NoOpWorkspaceVcsStatusProvider
 import io.askimo.core.vcs.VcsFileStatus
 import io.askimo.core.vcs.VcsRepoInfo
@@ -159,6 +160,9 @@ internal fun agentWorkspaceEditor(
     onMarkdownPreviewAvailabilityChange: (Boolean) -> Unit = {},
     navigationCommand: AgentEditorNavigationCommand? = null,
     onNavigationCommandHandled: (Long) -> Unit = {},
+    formatRequest: Long? = null,
+    onFormatRequestHandled: (Long) -> Unit = {},
+    onFormatAvailabilityChange: (Boolean) -> Unit = {},
     onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)? = null,
     onPreviewDefinition: (suspend (AgentEditorNavigationTarget) -> DefinitionPreview)? = null,
     modifier: Modifier = Modifier,
@@ -204,9 +208,22 @@ internal fun agentWorkspaceEditor(
             onNavigationCommandHandled(navigationCommand.id)
         }
     }
+    val isActiveFileFormattable = remember(activePath) {
+        activePath?.let { CodeLanguage.fromFileName(File(it).name)?.isFormattable } == true
+    }
+    // Formatting also needs the text editor; elsewhere the request is dropped.
+    LaunchedEffect(formatRequest, activeEditorMode) {
+        if (formatRequest != null && activeEditorMode != AgentDocumentEditorMode.EDIT) {
+            onFormatRequestHandled(formatRequest)
+        }
+    }
     val currentOnFindAvailabilityChange by rememberUpdatedState(onFindAvailabilityChange)
+    val currentOnFormatAvailabilityChange by rememberUpdatedState(onFormatAvailabilityChange)
     DisposableEffect(Unit) {
-        onDispose { currentOnFindAvailabilityChange(false) }
+        onDispose {
+            currentOnFindAvailabilityChange(false)
+            currentOnFormatAvailabilityChange(false)
+        }
     }
 
     /** Switches the active editor to its next mode (Markdown source ↔ preview); false when it has only one. */
@@ -706,7 +723,10 @@ internal fun agentWorkspaceEditor(
         }
 
         if (activePath == null) {
-            LaunchedEffect(Unit) { currentOnFindAvailabilityChange(false) }
+            LaunchedEffect(Unit) {
+                currentOnFindAvailabilityChange(false)
+                currentOnFormatAvailabilityChange(false)
+            }
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
@@ -734,6 +754,8 @@ internal fun agentWorkspaceEditor(
             // Files too large to edit open in a read-only preview without a find bar.
             val canFind = activeDocument.isLoaded && activeDocument.isEditable && activeDocument.loadError == null
             LaunchedEffect(canFind) { currentOnFindAvailabilityChange(canFind) }
+            val canFormat = canFind && activeEditorMode == AgentDocumentEditorMode.EDIT && isActiveFileFormattable
+            LaunchedEffect(canFormat) { currentOnFormatAvailabilityChange(canFormat) }
             LaunchedEffect(vcs, activePath, activeDocument.text, activeDocument.isLoaded, activeDocument.isDirty, activeDocument.isSaving) {
                 if (activeDocument.isLoaded && !activeDocument.isDirty && !activeDocument.isSaving) {
                     vcs.markStale(listOf(activeFile.toPath()))
@@ -854,6 +876,8 @@ internal fun agentWorkspaceEditor(
                         onOpenSearch = { request -> requestSearch(activePath, request) },
                         navigationCommand = navigationCommand,
                         onNavigationCommandHandled = onNavigationCommandHandled,
+                        formatRequest = formatRequest,
+                        onFormatRequestHandled = onFormatRequestHandled,
                         onNavigate = onNavigate,
                         onPreviewDefinition = onPreviewDefinition,
                     ),

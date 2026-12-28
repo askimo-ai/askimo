@@ -61,6 +61,18 @@ enum class FoldStyle {
     INDENTATION,
 }
 
+/** How Format Document handles a language. */
+enum class Formatting {
+    /** Pretty-prints, keeping comments and trailing commas. */
+    JSON,
+
+    /**
+     * Re-indents lines from bracket nesting; only leading whitespace changes. Needs `//` and `/* */`
+     * [CodeLanguage.comments].
+     */
+    BRACE_INDENT,
+}
+
 /**
  * What code navigation needs to know about a language. [reservedWords] are never symbols to navigate
  * to; they are deliberately fewer than the highlighted keywords, so names such as Kotlin's `data`

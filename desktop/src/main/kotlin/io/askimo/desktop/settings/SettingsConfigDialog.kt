@@ -8,23 +8,27 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import io.askimo.core.providers.SettingField
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
@@ -33,8 +37,8 @@ import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import kotlinx.coroutines.flow.drop
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun settingsConfigDialog(
     viewModel: AIProviderViewModel,
@@ -56,7 +60,11 @@ fun settingsConfigDialog(
             ) {
                 viewModel.settingsFields.forEach { field ->
                     when (field) {
-                        is SettingField.TextField -> {
+                        is SettingField.TextField -> if (field.isPassword) {
+                            key(field.name) {
+                                settingsPasswordField(field) { viewModel.updateSettingsField(field.name, it) }
+                            }
+                        } else {
                             OutlinedTextField(
                                 value = field.value,
                                 onValueChange = { viewModel.updateSettingsField(field.name, it) },
@@ -64,11 +72,6 @@ fun settingsConfigDialog(
                                 placeholder = { Text(field.description) },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
-                                visualTransformation = if (field.isPassword) {
-                                    PasswordVisualTransformation()
-                                } else {
-                                    VisualTransformation.None
-                                },
                                 colors = AppColors.outlinedTextFieldColors(),
                             )
                         }
@@ -149,5 +152,27 @@ fun settingsConfigDialog(
                 Text(stringResource("action.cancel"))
             }
         },
+    )
+}
+
+/**
+ * A password setting, fully masked. The state-based secure field replaces the deprecated `PasswordVisualTransformation`.
+ * Its state starts from the saved value and then owns the text, so the view model's reply to each edit does not move
+ * the cursor; every change after the first value goes to [onValueChange].
+ */
+@Composable
+private fun settingsPasswordField(field: SettingField.TextField, onValueChange: (String) -> Unit) {
+    val state = rememberTextFieldState(field.value)
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }.drop(1).collect { currentOnValueChange(it) }
+    }
+    OutlinedSecureTextField(
+        state = state,
+        label = { Text(field.label) },
+        placeholder = { Text(field.description) },
+        modifier = Modifier.fillMaxWidth(),
+        textObfuscationMode = TextObfuscationMode.Hidden,
+        colors = AppColors.outlinedTextFieldColors(),
     )
 }

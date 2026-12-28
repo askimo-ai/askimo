@@ -32,6 +32,15 @@ class CodeLanguageTest {
     }
 
     @Test
+    fun `brace-indented languages use C-style comments, which the re-indenter relies on`() {
+        CodeLanguage.entries.filter { it.formatting == Formatting.BRACE_INDENT }.forEach { language ->
+            assertEquals("//", language.comments?.line, language.name)
+            assertEquals("/*", language.comments?.blockStart, language.name)
+            assertTrue(FoldStyle.BRACKETS in language.folding, language.name)
+        }
+    }
+
+    @Test
     fun `file names and extensions are matched case-insensitively`() {
         assertEquals(CodeLanguage.RUBY, CodeLanguage.fromFileName("Rakefile"))
         assertEquals(CodeLanguage.RUBY, CodeLanguage.fromFileName("gemfile"))

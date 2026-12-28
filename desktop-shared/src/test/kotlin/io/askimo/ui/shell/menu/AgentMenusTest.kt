@@ -90,6 +90,25 @@ class AgentMenusTest {
     }
 
     @Test
+    fun `format document follows find usages and is enabled only when the file has a formatter`() {
+        val editorShown = AgentMenuState(hasWorkspace = true, isEditorFindAvailable = true)
+        val withoutFormatter = agentEditMenuEntries(editorShown, actions) { it }
+        val entries = agentEditMenuEntries(editorShown.copy(canFormatDocument = true), actions) { it }
+        val labels = entries.map { (it as? MenuEntry.Action)?.label ?: it }
+
+        entries.action("menu.format.document").onClick()
+
+        assertEquals(
+            listOf("menu.find.usages", MenuEntry.Separator, "menu.format.document", MenuEntry.Separator),
+            labels.subList(labels.indexOf("menu.find.usages"), labels.indexOf("menu.format.document") + 2),
+        )
+        assertEquals(AppShortcut.FORMAT_DOCUMENT, entries.action("menu.format.document").shortcut)
+        assertFalse(withoutFormatter.action("menu.format.document").isEnabled)
+        assertTrue(entries.action("menu.format.document").isEnabled)
+        assertEquals(listOf(AgentShellCommand.FORMAT_DOCUMENT), commands)
+    }
+
+    @Test
     fun `view menu checks visible panels and toggles them`() {
         val entries = agentViewMenuEntries(
             AgentMenuState(hasWorkspace = true, isFilesPanelVisible = false, isAgentPanelVisible = true),
@@ -162,6 +181,7 @@ class AgentMenusTest {
         assertEquals(false, close?.usesShiftModifier())
         assertEquals(true, reopen?.usesShiftModifier())
         assertNull(AppShortcut.FIND_USAGES.awtMenuShortcut())
+        assertNull(AppShortcut.FORMAT_DOCUMENT.awtMenuShortcut())
         assertNull(AppShortcut.NEXT_AGENT_TAB.awtMenuShortcut())
         assertNull(AppShortcut.REVEAL_OPEN_AGENT_FILE.awtMenuShortcut())
     }

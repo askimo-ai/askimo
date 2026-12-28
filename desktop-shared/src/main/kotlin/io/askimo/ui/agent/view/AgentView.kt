@@ -407,6 +407,9 @@ fun agentsView(
             val activeSelection = editorCursor?.takeIf { it.path == tabs.activePath }?.selection
             // Not keyed by workspace: the editor stays composed across a switch and only reports changes.
             var isEditorFindAvailable by remember { mutableStateOf(false) }
+            var isEditorFormatAvailable by remember { mutableStateOf(false) }
+            var editorFormatRequest by remember { mutableStateOf<Long?>(null) }
+            var lastEditorFormatRequestId by remember { mutableLongStateOf(0L) }
             var canToggleMarkdownPreview by remember { mutableStateOf(false) }
             var markdownPreviewToggleRequest by remember { mutableStateOf<Long?>(null) }
             var lastMarkdownPreviewToggleRequestId by remember { mutableLongStateOf(0L) }
@@ -420,6 +423,7 @@ fun agentsView(
                     canSwitchTab = tabs.recentFirstPaths().size >= 2,
                     isEditorFindAvailable = isEditorFindAvailable,
                     hasEditorSelection = activeSelection != null,
+                    canFormatDocument = isEditorFormatAvailable,
                     canToggleMarkdownPreview = canToggleMarkdownPreview,
                     isFilesPanelVisible = isWorkspaceExpanded,
                     isAgentPanelVisible = isChatPanelExpanded,
@@ -708,6 +712,8 @@ fun agentsView(
                             },
                         )
 
+                        AgentShellCommand.FORMAT_DOCUMENT -> editorFormatRequest = ++lastEditorFormatRequestId
+
                         AgentShellCommand.FIND_IN_FILES,
                         AgentShellCommand.REPLACE_IN_FILES,
                         -> {
@@ -929,6 +935,11 @@ fun agentsView(
                                 onNavigationCommandHandled = { id ->
                                     if (editorNavigationCommand?.id == id) editorNavigationCommand = null
                                 },
+                                formatRequest = editorFormatRequest,
+                                onFormatRequestHandled = { id ->
+                                    if (editorFormatRequest == id) editorFormatRequest = null
+                                },
+                                onFormatAvailabilityChange = { isEditorFormatAvailable = it },
                                 onNavigate = ::onEditorNavigate,
                                 onPreviewDefinition = navigationController::previewDefinition,
                             )

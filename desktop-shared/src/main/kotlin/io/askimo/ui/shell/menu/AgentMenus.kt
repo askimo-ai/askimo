@@ -103,6 +103,7 @@ internal fun agentEditMenuEntries(
     fun action(key: String, shortcut: AppShortcut, command: AgentShellCommand, isEnabled: Boolean) = MenuEntry.Action(label(key), shortcut, isEnabled) { actions.onCommand(command) }
 
     // Find, Replace, Go to Definition and Find Usages act on the text editor, so they need it showing.
+    // Format Document also needs a formatter for the file.
     val isEditorFindAvailable = state.isEditorFindAvailable
     return listOf(
         action("menu.find", AppShortcut.SEARCH_IN_CHAT, AgentShellCommand.FIND, isEditorFindAvailable),
@@ -114,6 +115,8 @@ internal fun agentEditMenuEntries(
         action("menu.go.to.file", AppShortcut.OPEN_AGENT_FILE, AgentShellCommand.GO_TO_FILE, state.hasWorkspace),
         action("menu.go.to.definition", AppShortcut.GO_TO_DEFINITION, AgentShellCommand.GO_TO_DEFINITION, isEditorFindAvailable),
         action("menu.find.usages", AppShortcut.FIND_USAGES, AgentShellCommand.FIND_USAGES, isEditorFindAvailable),
+        MenuEntry.Separator,
+        action("menu.format.document", AppShortcut.FORMAT_DOCUMENT, AgentShellCommand.FORMAT_DOCUMENT, state.canFormatDocument),
         MenuEntry.Separator,
         action(
             "menu.add.selection.to.agent",

@@ -180,6 +180,19 @@ class KeyMapManagerTest {
     }
 
     @Test
+    fun `Shift+Alt+F formats only in Agent mode and leaves Ctrl+Alt+F to full screen`() {
+        val event = keyEvent(Key.F, shift = true, alt = true)
+        assertEquals(KeyMapManager.AppShortcut.FORMAT_DOCUMENT, KeyMapManager.handleKeyEvent(event, AppMode.AGENT))
+        assertNull(KeyMapManager.handleKeyEvent(event, AppMode.CHAT))
+        assertNull(KeyMapManager.handleKeyEvent(event))
+        assertEquals(
+            KeyMapManager.AppShortcut.ENTER_FULLSCREEN,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.F, ctrl = true, alt = true), AppMode.AGENT),
+        )
+        assertEquals("Shift+Alt+F", KeyMapManager.AppShortcut.FORMAT_DOCUMENT.getDisplayString())
+    }
+
+    @Test
     fun `function keys are labelled by name`() {
         assertEquals("Alt+F7", KeyMapManager.AppShortcut.FIND_USAGES.getDisplayString())
         assertEquals("Alt+F1", KeyMapManager.AppShortcut.REVEAL_OPEN_AGENT_FILE.getDisplayString())

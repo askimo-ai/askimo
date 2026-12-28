@@ -16,7 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.v2.runComposeUiTest
 import io.askimo.core.search.workspace.SearchBackend
 import io.askimo.core.search.workspace.SearchMatch
 import io.askimo.core.search.workspace.SearchPreview
