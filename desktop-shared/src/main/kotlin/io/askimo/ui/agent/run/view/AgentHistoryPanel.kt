@@ -21,19 +21,31 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.style.TextOverflow
@@ -192,6 +204,80 @@ private fun historyRowActions(pinned: Boolean, onTogglePin: () -> Unit, onDelete
             tint = AppColors.destructiveIconColor(),
             modifier = Modifier.size(14.dp),
         )
+    }
+}
+
+/** Sessions whose title or first prompt contains [query], ignoring case; all of them when [query] is blank. */
+internal fun filterRunHistory(runHistory: List<AgentRunRecord>, query: String): List<AgentRunRecord> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return runHistory
+    return runHistory.filter { it.title.contains(needle, ignoreCase = true) || it.userInput.contains(needle, ignoreCase = true) }
+}
+
+/** "Sessions" title with search and refresh actions; the search field shows below it while open. */
+@Composable
+internal fun agentRunSessionsHeader(
+    isSearchVisible: Boolean,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onToggleSearch: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource("agents.view.sessions.title"),
+                style = AppTextStyles.fieldLabel,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            sessionsHeaderIcon(Icons.Default.Search, stringResource("agents.view.sessions.search"), onToggleSearch)
+            sessionsHeaderIcon(Icons.Default.Refresh, stringResource("action.refresh"), onRefresh)
+        }
+        if (isSearchVisible) {
+            val focusRequester = remember { FocusRequester() }
+            LaunchedEffect(Unit) { focusRequester.requestFocus() }
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = { Text(stringResource("agents.view.sessions.search.placeholder"), style = AppTextStyles.body) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = stringResource("agents.view.search.clear"),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                textStyle = AppTextStyles.body,
+                colors = AppColors.outlinedTextFieldColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .onPreviewKeyEvent { event ->
+                        if (event.key == Key.Escape && event.type == KeyEventType.KeyDown) {
+                            onToggleSearch()
+                            true
+                        } else {
+                            false
+                        }
+                    },
+            )
+        }
+    }
+}
+
+@Composable
+private fun sessionsHeaderIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
+    themedTooltip(text = label) {
+        IconButton(onClick = onClick, modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand)) {
+            Icon(icon, contentDescription = label, modifier = Modifier.size(16.dp), tint = AppColors.secondaryIconColor())
+        }
     }
 }
 

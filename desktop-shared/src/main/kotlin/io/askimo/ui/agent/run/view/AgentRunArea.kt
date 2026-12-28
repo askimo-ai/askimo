@@ -161,6 +161,7 @@ internal fun agenticRunArea(
     onSelectHistoryRecord: (AgentRunRecord) -> Unit = {},
     onDeleteHistoryRecord: (AgentRunRecord) -> Unit = {},
     onTogglePinHistoryRecord: (AgentRunRecord) -> Unit = {},
+    onRefreshHistory: () -> Unit = {},
     onNavigateToSkillsSettings: () -> Unit = {},
     onAgentSkillCountChanged: (Int) -> Unit = {},
     attachmentContext: AgentAttachmentContext,
@@ -608,18 +609,36 @@ internal fun agenticRunArea(
                         // button. Replaces the old side-panel "History" tab so past runs
                         // are the first thing visible, not hidden behind a tab click.
                         homeHeader?.invoke()
-                        Text(
-                            text = stringResource("agents.view.tab.history"),
-                            style = AppTextStyles.fieldLabel,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        var isSessionSearchVisible by remember { mutableStateOf(false) }
+                        var sessionQuery by remember(workspace.id) { mutableStateOf("") }
+                        val filteredHistory = remember(runHistory, sessionQuery) {
+                            filterRunHistory(runHistory, sessionQuery)
+                        }
+                        agentRunSessionsHeader(
+                            isSearchVisible = isSessionSearchVisible,
+                            query = sessionQuery,
+                            onQueryChange = { sessionQuery = it },
+                            onToggleSearch = {
+                                isSessionSearchVisible = !isSessionSearchVisible
+                                if (!isSessionSearchVisible) sessionQuery = ""
+                            },
+                            onRefresh = onRefreshHistory,
                         )
-                        agentRunHistoryList(
-                            runHistory = runHistory,
-                            agentNameById = { agentId -> viewModel.allAgents.firstOrNull { it.id == agentId }?.name },
-                            onSelectRecord = onSelectHistoryRecord,
-                            onDeleteRecord = onDeleteHistoryRecord,
-                            onTogglePinRecord = onTogglePinHistoryRecord,
-                        )
+                        if (sessionQuery.isNotBlank() && filteredHistory.isEmpty()) {
+                            Text(
+                                text = stringResource("agents.view.sessions.search.empty", sessionQuery),
+                                style = AppTextStyles.caption,
+                                color = AppColors.tertiaryIconColor(),
+                            )
+                        } else {
+                            agentRunHistoryList(
+                                runHistory = filteredHistory,
+                                agentNameById = { agentId -> viewModel.allAgents.firstOrNull { it.id == agentId }?.name },
+                                onSelectRecord = onSelectHistoryRecord,
+                                onDeleteRecord = onDeleteHistoryRecord,
+                                onTogglePinRecord = onTogglePinHistoryRecord,
+                            )
+                        }
                     }
                 }
             }
