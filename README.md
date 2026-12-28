@@ -115,7 +115,7 @@ You shouldn't have to choose between the best AI model, your privacy, and gettin
 ## Features
 
 **AI & Providers**
-- **Multi-provider** - OpenAI, Claude, Gemini, Grok, and Ollama built in, plus one-click templates for OpenRouter, Groq, DeepSeek, Together AI, NVIDIA NIM, Hugging Face, Cloudflare AI, and LiteLLM, or connect **any OpenAI-compatible endpoint** (self-hosted vLLM, LocalAI, Docker Model Runner, internal proxies) with a custom base URL
+- **Multi-provider** - OpenAI, Claude, Gemini, Grok, and Ollama built in, plus one-click templates for OpenRouter, TrustedRouter, Groq, DeepSeek, Together AI, NVIDIA NIM, Hugging Face, Cloudflare AI, and LiteLLM, or connect **any OpenAI-compatible endpoint** (self-hosted vLLM, LocalAI, Docker Model Runner, internal proxies) with a custom base URL
 - **Vision** - Attach images to conversations; works with any multimodal model
 
 **Search & Data**

@@ -5,6 +5,7 @@
 package io.askimo.core.providers.openaicompatible
 
 import io.askimo.core.providers.HttpVersion
+import io.askimo.core.providers.ProviderModelUtils
 import io.askimo.core.providers.llama.LlamaServerProcessManager
 import io.askimo.core.util.appJson
 import io.askimo.core.util.httpGet
@@ -66,6 +67,8 @@ enum class OpenAiCompatibleTemplate(
      * returns a sorted, deduplicated list of model ID strings.
      */
     val embeddingModelFetcher: ((apiKey: String, baseUrl: String, httpVersion: HttpClient.Version) -> List<String>)? = null,
+    /** Fixed headers sent with every chat request made through this template, and no other. */
+    val requestHeaders: Map<String, String> = emptyMap(),
 ) {
     CLOUDFLARE_AI(
         displayName = "Cloudflare AI",
@@ -167,6 +170,26 @@ enum class OpenAiCompatibleTemplate(
                 .sorted()
                 .toList()
         },
+    ),
+
+    TRUSTEDROUTER(
+        displayName = "TrustedRouter",
+        initials = "TR",
+        taglineKey = "provider.template.trustedrouter.tagline",
+        baseUrl = "https://api.trustedrouter.com/v1",
+        isApiKeyRequired = true,
+        apiKeyUrl = "https://trustedrouter.com/console/api-keys?utm_source=askimo",
+        helpTextKey = "provider.template.trustedrouter.help",
+        httpVersion = HttpVersion.HTTP_1_1,
+        // TrustedRouter's GET /models lists every kind of model, including image and audio ones,
+        // so the chat and embedding pickers each ask for the kind they need.
+        modelFetcher = { apiKey, baseUrl, httpVersion ->
+            ProviderModelUtils.fetchModels(apiKey, "${baseUrl.trimEnd('/')}/models?output_modalities=text", httpVersion)
+        },
+        embeddingModelFetcher = { apiKey, baseUrl, httpVersion ->
+            ProviderModelUtils.fetchModels(apiKey, "${baseUrl.trimEnd('/')}/models?output_modalities=embeddings", httpVersion)
+        },
+        requestHeaders = mapOf("X-Title" to "Askimo"),
     ),
 
     LLMTR(
