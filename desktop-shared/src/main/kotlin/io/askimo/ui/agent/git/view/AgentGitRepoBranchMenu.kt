@@ -6,6 +6,7 @@ package io.askimo.ui.agent.git.view
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AltRoute
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MoveUp
@@ -34,8 +35,8 @@ private const val GROUP_COPY = "copy"
 
 /**
  * What the Branches column's menus need besides the row (R20): the [summary], the [writes] that open the Pull, Push
- * and Rebase dialogs, the [switch] flow with the [uncommitted] count, the [block] of R11, and [onRunInTerminal], which
- * runs Interactive Rebase in a terminal and closes the dialog.
+ * and Rebase dialogs, the [switch] flow, which switches with the [uncommitted] count and asks for a new branch's name,
+ * the [block] of R11, and [onRunInTerminal], which runs Interactive Rebase in a terminal and closes the dialog.
  */
 internal class GitBranchMenuContext(
     val summary: VcsRepoSummary,
@@ -47,10 +48,11 @@ internal class GitBranchMenuContext(
 )
 
 /**
- * The menu of [branch]'s row (R20). The checked-out branch: Pull…, Push…, Rebase onto the target (hidden without
- * one) and Interactive Rebase in Terminal from the merge base with it. Another branch: Switch to it when [isSwitchable],
- * Rebase the checked-out branch onto it, for a local one Switch to it and Rebase It onto the checked-out branch, and
- * Interactive Rebase onto it in Terminal. Every branch: Copy Name. A disabled item says why in its description.
+ * The menu of [branch]'s row (R20). The checked-out branch: Pull…, Push…, New Branch from it, Rebase onto the target
+ * (hidden without one) and Interactive Rebase in Terminal from the merge base with it. Another branch: Switch to it
+ * when [isSwitchable], Rebase the checked-out branch onto it, for a local one Switch to it and Rebase It onto the
+ * checked-out branch, and Interactive Rebase onto it in Terminal. Every branch: Copy Name. A disabled item says why in
+ * its description.
  */
 @Composable
 internal fun gitBranchMenuEntries(branch: VcsBranch, isSwitchable: Boolean, context: GitBranchMenuContext): List<AppContextMenuItem> {
@@ -62,15 +64,23 @@ internal fun gitBranchMenuEntries(branch: VcsBranch, isSwitchable: Boolean, cont
     return entries + copyName
 }
 
-/** The menu of the detached `HEAD` row: Copy Commit ID. */
+/** The menu of the detached `HEAD` row: New Branch from its commit, and Copy Commit ID. */
 @Composable
-internal fun gitDetachedMenuEntries(headOid: String): List<AppContextMenuItem> {
+internal fun gitDetachedMenuEntries(headOid: String, context: GitBranchMenuContext): List<AppContextMenuItem> {
     val clipboard = LocalClipboardManager.current
     return listOf(
+        newBranchItem(headOid, context),
         menuItem(stringResource("agents.workspace.gitRepo.branchMenu.copyCommitId"), Icons.Default.ContentCopy, GROUP_COPY) {
             clipboard.setText(AnnotatedString(headOid))
         },
     )
+}
+
+/** New Branch from what is checked out, [headOid]; it creates the branch at HEAD and switches to it. */
+@Composable
+private fun newBranchItem(headOid: String, context: GitBranchMenuContext): AppContextMenuItem {
+    val label = stringResource("agents.workspace.gitRepo.branchMenu.newBranch", gitBranchLogLabel(context.summary))
+    return menuItem(label, Icons.Default.Add, GROUP_SWITCH, gitBranchMenuWriteReason(context)) { context.switch.startNewBranch(headOid) }
 }
 
 @Composable
@@ -91,6 +101,8 @@ private fun gitCurrentBranchEntries(context: GitBranchMenuContext): List<AppCont
                 writes.isPushDialogOpen = true
             },
         )
+        // Like the Branches header's +, there is nothing to branch from before the first commit.
+        summary.headOid?.let { add(newBranchItem(it, context)) }
         val target = summary.target
         if (target != null) {
             val name = target.ref.shortName

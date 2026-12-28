@@ -5,8 +5,10 @@
 package io.askimo.ui.common.preferences
 
 import io.askimo.core.util.AskimoHome
+import io.askimo.core.util.AskimoHomeBase
 import io.askimo.ui.common.theme.ThemePreferences
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Properties
 import kotlin.io.path.inputStream
 import kotlin.test.Test
@@ -64,6 +66,24 @@ class PreferencesStorageTest {
             assertEquals(20, ThemePreferences.getWindowX())
             assertEquals(30, ThemePreferences.getWindowY())
             assertFalse(ThemePreferences.isWindowMaximized())
+        }
+    }
+
+    @Test
+    fun `theme preferences work before an account is active`() {
+        val root = Files.createTempDirectory("askimo-theme-profile-prefs")
+        val signedOutHome = object : AskimoHomeBase {
+            override val profileDirName = "pro"
+            override fun rootBase(): Path = root
+            override fun base(): Path = error("no active account")
+        }
+
+        AskimoHome.withTestBase(signedOutHome).use {
+            ThemePreferences.saveWindowState(width = 1024, height = 768, x = 5, y = 6, isMaximized = true)
+
+            assertEquals("1024", load(root.resolve("pro/prefs/theme.properties")).getProperty("window_width"))
+            assertEquals(1024, ThemePreferences.getWindowWidth())
+            assertTrue(ThemePreferences.isWindowMaximized())
         }
     }
 

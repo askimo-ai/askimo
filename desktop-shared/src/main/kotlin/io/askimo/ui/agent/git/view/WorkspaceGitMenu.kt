@@ -12,6 +12,7 @@ import androidx.compose.material.icons.automirrored.filled.AltRoute
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDownload
@@ -134,6 +135,9 @@ internal fun workspaceGitMenuSection(
                     }
                     workspaceGitMenuItem("agents.workspace.git.menu.switchBranch", Icons.AutoMirrored.Filled.AltRoute) {
                         act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.SWITCH_BRANCH)) }
+                    }
+                    workspaceGitMenuItem("agents.workspace.git.menu.newBranch", Icons.Default.Add) {
+                        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.NEW_BRANCH)) }
                     }
                     workspaceGitMenuItem("agents.workspace.git.menu.stash", Icons.Default.Inventory2) {
                         act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.STASH)) }

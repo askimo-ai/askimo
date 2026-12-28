@@ -585,6 +585,10 @@ askimo:
     excludes:
       - '**/common/theme/**'
       - '**/src/test/**'
+  RawDialogButton:
+    active: true
+    excludes:
+      - '**/src/test/**'
   RememberCoroutineScopeInConditionalComposable:
     active: true
   UnsafeLaunchInStreamingCallback:

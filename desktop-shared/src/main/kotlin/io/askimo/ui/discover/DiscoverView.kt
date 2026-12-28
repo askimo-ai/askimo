@@ -97,6 +97,8 @@ import io.askimo.core.telemetry.TelemetryCollector
 import io.askimo.core.user.domain.UserProfile
 import io.askimo.core.util.TimeUtil
 import io.askimo.ui.common.components.clickableCard
+import io.askimo.ui.common.components.primaryButton
+import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.dialog.chooseWorkspaceDirectory
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.terminal.freezeTerminalWhileShown
@@ -799,19 +801,15 @@ fun tokenUsageCustomDateDialog(
         DatePickerDialog(
             onDismissRequest = onDismiss,
             confirmButton = {
-                TextButton(
+                primaryButton(
                     onClick = { if (fromState.selectedDateMillis != null) step = 2 },
                     enabled = fromState.selectedDateMillis != null,
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                 ) {
                     Text(stringResource("discover.tokens.custom.next"))
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                ) {
+                secondaryButton(onClick = onDismiss) {
                     Text(stringResource("discover.tokens.custom.cancel"))
                 }
             },
@@ -833,7 +831,7 @@ fun tokenUsageCustomDateDialog(
         DatePickerDialog(
             onDismissRequest = onDismiss,
             confirmButton = {
-                TextButton(
+                primaryButton(
                     onClick = {
                         val fromMillis = fromState.selectedDateMillis
                         val toMillis = toState.selectedDateMillis
@@ -846,16 +844,12 @@ fun tokenUsageCustomDateDialog(
                         }
                     },
                     enabled = toState.selectedDateMillis != null,
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                 ) {
                     Text(stringResource("discover.tokens.custom.apply"))
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = { step = 1 },
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                ) {
+                secondaryButton(onClick = { step = 1 }) {
                     Text(stringResource("discover.tokens.custom.back"))
                 }
             },

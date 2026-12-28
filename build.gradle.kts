@@ -514,6 +514,7 @@ tasks.register("detekt") {
             "UnsafeLaunchInStreamingCallback",
             "RememberCoroutineScopeInConditionalComposable",
             "HardcodedTypography",
+            "RawDialogButton",
             // coroutines
             "GlobalCoroutineUsage",
             "RedundantSuspendModifier", // (type resolution)

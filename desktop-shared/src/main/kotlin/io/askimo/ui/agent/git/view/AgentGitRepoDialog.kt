@@ -152,7 +152,7 @@ internal fun agentGitRepoDialog(
     val headOid = snapshot.repos[request.repoRoot]?.headOid
     LaunchedEffect(state, headOid) { state.onHeadChanged(headOid) }
     val loaded = (state.summary as? VcsRepoResult.Ok)?.value
-    gitRepoRequestedAction(request, loaded, writes, isAgentRunning)
+    gitRepoRequestedAction(request, loaded, writes, switch, isAgentRunning)
     AppComponents.scaffoldDialogFixedBody(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag(GIT_REPO_DIALOG_TEST_TAG),
@@ -441,6 +441,7 @@ internal fun VcsRepoOperation.messageKey(): String = when (this) {
 
 /**
  * Starts the [request]'s action once, when its first [summary] has loaded; Stash, Commit and Pull open their dialogs,
+ * New Branch asks for the name through [switch] (not before the first commit, which leaves nothing to branch from),
  * Push runs, and Switch Branch has already opened the dialog on the branches (see [GitRepoBrowserState]). It does not
  * wait: while an operation is in progress, the write guard disables it (R11), or Pull or Push can't run on this
  * branch, the dialog only opens and the button's tooltip says why.
@@ -450,6 +451,7 @@ private fun gitRepoRequestedAction(
     request: AgentGitRepoDialogRequest,
     summary: VcsRepoSummary?,
     writes: GitWriteCoordinator,
+    switch: GitSwitchFlow,
     isAgentRunning: Boolean,
 ) {
     var pendingAction by remember(request) { mutableStateOf(request.action) }
@@ -457,17 +459,18 @@ private fun gitRepoRequestedAction(
         val action = pendingAction
         if (action != null && summary != null) {
             pendingAction = null
-            if (summary.operation == null && writes.blockFor(isAgentRunning) == null) writes.startRequested(action, summary)
+            if (summary.operation == null && writes.blockFor(isAgentRunning) == null) writes.startRequested(action, summary, switch)
         }
     }
 }
 
-private fun GitWriteCoordinator.startRequested(action: AgentGitRepoAction, summary: VcsRepoSummary) {
+private fun GitWriteCoordinator.startRequested(action: AgentGitRepoAction, summary: VcsRepoSummary, switch: GitSwitchFlow) {
     when (action) {
         AgentGitRepoAction.FETCH -> fetch()
         AgentGitRepoAction.PULL -> if (gitCanPull(summary)) isPullDialogOpen = true
         AgentGitRepoAction.PUSH -> if (gitCanPush(summary)) push()
         AgentGitRepoAction.SWITCH_BRANCH -> Unit
+        AgentGitRepoAction.NEW_BRANCH -> summary.headOid?.let(switch::startNewBranch)
         AgentGitRepoAction.STASH -> isStashDialogOpen = true
         AgentGitRepoAction.COMMIT -> isCommitDialogOpen = true
     }

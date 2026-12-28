@@ -38,14 +38,16 @@ internal data class AgentGitRepoDialogRequest(
 )
 
 /**
- * The write actions the `Git ▸` menu opens the Repository dialog with. [SWITCH_BRANCH] opens its Branches column, [STASH]
- * the Stash dialog, [COMMIT] the Commit dialog, and [PULL] the Pull dialog. [FETCH] and [PUSH] run.
+ * The write actions the `Git ▸` menu opens the Repository dialog with. [SWITCH_BRANCH] opens its Branches column,
+ * [NEW_BRANCH] asks for the name of a branch to create from the checked-out one, [STASH] opens the Stash dialog,
+ * [COMMIT] the Commit dialog, and [PULL] the Pull dialog. [FETCH] and [PUSH] run.
  */
 internal enum class AgentGitRepoAction {
     FETCH,
     PULL,
     PUSH,
     SWITCH_BRANCH,
+    NEW_BRANCH,
     STASH,
     COMMIT,
 }

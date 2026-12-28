@@ -185,8 +185,8 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
     /** Holds each branch list and stash list load until it completes, while set. */
     @Volatile var listGate: CompletableDeferred<Unit>? = null
 
-    /** The branch the summary shows; a switch that succeeds moves it to the target's branch. */
-    @Volatile var branch: String = "feature"
+    /** The branch the summary shows, null while `HEAD` is detached; a switch that succeeds moves it to the target's branch. */
+    @Volatile var branch: String? = "feature"
 
     @Volatile var uncommitted: VcsRepoResult<Int> = VcsRepoResult.Ok(3)
 
