@@ -543,7 +543,7 @@ fun agentsView(
 
             LaunchedEffect(isQuickFileOpenVisible, isTabSwitcherVisible) {
                 if (!isQuickFileOpenVisible && !isTabSwitcherVisible && !hasAgentViewFocus) {
-                    runCatching { agentViewFocusRequester.requestFocus() }
+                    val _ = runCatching { agentViewFocusRequester.requestFocus() }
                 }
             }
 
@@ -791,7 +791,9 @@ fun agentsView(
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            if (!hasAgentViewFocus) runCatching { agentViewFocusRequester.requestFocus() }
+                            if (!hasAgentViewFocus) {
+                                val _ = runCatching { agentViewFocusRequester.requestFocus() }
+                            }
                         }
                     }
                     .onFocusChanged { hasAgentViewFocus = it.hasFocus }

@@ -402,7 +402,7 @@ internal fun agenticRunArea(
 
     LaunchedEffect(attachmentContext.focusInputRequestKey) {
         if (attachmentContext.focusInputRequestKey > 0) {
-            runCatching { inputFocusRequester.requestFocus() }
+            val _ = runCatching { inputFocusRequester.requestFocus() }
         }
     }
 
@@ -890,7 +890,7 @@ internal fun agenticRunArea(
                                     onSelect = { index, item ->
                                         mentionSelectedIndex = index
                                         selectMention(item)
-                                        runCatching { inputFocusRequester.requestFocus() }
+                                        val _ = runCatching { inputFocusRequester.requestFocus() }
                                     },
                                 )
                             }

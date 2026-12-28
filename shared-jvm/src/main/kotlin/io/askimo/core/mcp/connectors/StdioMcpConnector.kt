@@ -74,13 +74,13 @@ class StdioMcpConnector(
         val stdout = StringBuilder()
         val stderr = StringBuilder()
         val stdoutThread = Thread {
-            runCatching { process.inputStream.bufferedReader().forEachLine { stdout.appendLine(it) } }
+            val _ = runCatching { process.inputStream.bufferedReader().forEachLine { stdout.appendLine(it) } }
         }.apply {
             isDaemon = true
             start()
         }
         val stderrThread = Thread {
-            runCatching { process.errorStream.bufferedReader().forEachLine { stderr.appendLine(it) } }
+            val _ = runCatching { process.errorStream.bufferedReader().forEachLine { stderr.appendLine(it) } }
         }.apply {
             isDaemon = true
             start()

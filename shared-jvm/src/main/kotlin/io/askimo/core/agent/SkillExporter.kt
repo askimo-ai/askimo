@@ -70,7 +70,7 @@ object SkillExporter {
             ExportResult.Success(targetZip, skillCount)
         }.getOrElse { e ->
             log.error("Failed to export skills to {}: {}", targetZip, e.message, e)
-            runCatching { Files.deleteIfExists(targetZip) }
+            val _ = runCatching { Files.deleteIfExists(targetZip) }
             ExportResult.Failure("Export failed: ${e.message ?: "Unknown error"}")
         }
     }

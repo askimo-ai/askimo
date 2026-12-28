@@ -230,7 +230,7 @@ private fun localLlmBinaryCard() {
                         isEmbedding = AppConfig.localLlm.isLastSelectedModelEmbedding,
                     )
                 if (LlamaModelDownloader.isDownloaded(entry)) {
-                    suspendRunCatching { LlamaServerProcessManager.loadModel(entry) }
+                    val _ = suspendRunCatching { LlamaServerProcessManager.loadModel(entry) }
                 }
             }
         }
@@ -908,7 +908,7 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
                             entry.sourceRepoId?.let { repoId ->
                                 Modifier
                                     .clickable {
-                                        runCatching { Desktop.getDesktop().browse(URI("https://huggingface.co/$repoId")) }
+                                        val _ = runCatching { Desktop.getDesktop().browse(URI("https://huggingface.co/$repoId")) }
                                     }
                                     .pointerHoverIcon(PointerIcon.Hand)
                             } ?: Modifier

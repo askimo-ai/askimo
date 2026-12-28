@@ -544,7 +544,7 @@ open class WindowMenuBar(private val isMainWindow: Boolean = false) {
 
         val docsItem = MenuItem(menuLabel("menu.documentation"))
         docsItem.addActionListener {
-            runCatching {
+            val _ = runCatching {
                 if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/"))
             }
         }
@@ -569,7 +569,7 @@ open class WindowMenuBar(private val isMainWindow: Boolean = false) {
         // Release Notes
         val releaseNotesItem = MenuItem(menuLabel("menu.help.release.notes"))
         releaseNotesItem.addActionListener {
-            runCatching {
+            val _ = runCatching {
                 if (Desktop.isDesktopSupported()) {
                     Desktop.getDesktop()
                         .browse(URI("https://$DOMAIN/docs/changelogs/"))
@@ -581,7 +581,7 @@ open class WindowMenuBar(private val isMainWindow: Boolean = false) {
         // Forum & Help — community Q&A and help section
         val forumItem = MenuItem(menuLabel("menu.help.forum"))
         forumItem.addActionListener {
-            runCatching {
+            val _ = runCatching {
                 if (Desktop.isDesktopSupported()) {
                     Desktop.getDesktop().browse(URI("https://$DOMAIN/forum/section/?s=help"))
                 }
@@ -606,7 +606,7 @@ open class WindowMenuBar(private val isMainWindow: Boolean = false) {
         // Open Model Capabilities File
         val modelCapabilitiesItem = MenuItem(menuLabel("menu.help.model.capabilities"))
         modelCapabilitiesItem.addActionListener {
-            runCatching {
+            val _ = runCatching {
                 val file = AskimoHome.base().resolve("model-capabilities-cache.json").toFile()
                 if (file.exists() && Desktop.isDesktopSupported()) {
                     Desktop.getDesktop().open(file)

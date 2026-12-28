@@ -349,7 +349,9 @@ fun agentWindow(
 
         // Re-claims focus for the shortcut handler when the window comes back to front with nothing focused.
         LaunchedEffect(isWindowFocused) {
-            if (isWindowFocused && !hasFocus) runCatching { rootFocusRequester.requestFocus() }
+            if (isWindowFocused && !hasFocus) {
+                val _ = runCatching { rootFocusRequester.requestFocus() }
+            }
         }
     }
 }
@@ -365,8 +367,8 @@ fun agentWindowDockMenu(controller: AgentWindowController) {
             val item = MenuItem(LocalizationManager.getString("menu.new.agent.window"))
             item.addActionListener { controller.openInNewWindow(null) }
             menu.add(item)
-            runCatching { taskbar.menu = menu }
+            val _ = runCatching { taskbar.menu = menu }
         }
-        onDispose { runCatching { taskbar?.menu = null } }
+        onDispose { val _ = runCatching { taskbar?.menu = null } }
     }
 }

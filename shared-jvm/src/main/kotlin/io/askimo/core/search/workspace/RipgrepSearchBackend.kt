@@ -47,7 +47,7 @@ internal class RipgrepSearchBackend(
         } catch (e: IOException) {
             throw RipgrepUnavailableException("ripgrep could not be started: ${e.message ?: e.javaClass.simpleName}", e)
         }
-        runCatching { process.outputStream.close() }
+        val _ = runCatching { process.outputStream.close() }
         val stderr = StderrCollector(process.errorStream)
         val parser = RipgrepJsonParser(root, skipPaths, settings.maxMatchesPerFile, maxResults)
 

@@ -548,7 +548,7 @@ class PlansViewModel(
         scope.launch {
             suspendRunCatching {
                 withContext(Dispatchers.IO) { planService.deletePlan(planId) }
-            }
+            }.onFailure { log.warn("Failed to delete plan $planId", it) }
             onPlanChanged?.invoke(planId, true)
             planStateCache.remove(planId)
             loadPlans()
@@ -560,7 +560,7 @@ class PlansViewModel(
         scope.launch {
             suspendRunCatching {
                 withContext(Dispatchers.IO) { planService.deleteExecution(executionId) }
-            }
+            }.onFailure { log.warn("Failed to delete plan execution $executionId", it) }
             loadExecutionsForPlan(planId)
         }
     }

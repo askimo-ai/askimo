@@ -90,6 +90,7 @@ import io.askimo.core.agent.SkillImporter
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.SkillTreeNode
 import io.askimo.core.agent.repository.SkillRepository
+import io.askimo.core.logging.currentFileLogger
 import io.askimo.core.util.AskimoHome
 import io.askimo.ui.common.components.dangerButton
 import io.askimo.ui.common.components.inlineErrorMessage
@@ -115,6 +116,8 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.relativeTo
+
+private val log = currentFileLogger()
 
 @Composable
 fun agentsSettingsSection() {
@@ -495,7 +498,7 @@ private fun skillsMainContent(
                     }
                     themedTooltip(text = stringResource("agents.view.docs.tooltip")) {
                         IconButton(
-                            onClick = { runCatching { Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/desktop/skills/")) } },
+                            onClick = { val _ = runCatching { Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/desktop/skills/")) } },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         ) {
                             Icon(
@@ -1019,6 +1022,7 @@ private fun fileEditorContent(
 
     fun saveContent() {
         runCatching { Files.writeString(currentAbsolutePath, body) }
+            .onFailure { log.warn("Failed to save skill file $currentAbsolutePath", it) }
         onSave(currentAbsolutePath, body)
     }
 
@@ -1032,7 +1036,7 @@ private fun fileEditorContent(
                 currentName = newName
                 currentAbsolutePath = newAbsolute
                 onSave(newAbsolute, body)
-            }
+            }.onFailure { log.warn("Failed to rename skill file $currentAbsolutePath to $newName", it) }
         }
         isRenaming = false
     }
@@ -1467,7 +1471,7 @@ private fun skillTreeNodeItem(
                         }
                         IconButton(
                             onClick = {
-                                runCatching {
+                                val _ = runCatching {
                                     val absoluteDir = AskimoHome.skillsDir().resolve(node.path).toFile()
                                     Desktop.getDesktop().open(absoluteDir.apply { mkdirs() })
                                 }
@@ -1714,7 +1718,7 @@ private fun previewEditSegmentButton(
 }
 
 private fun openSkillsFolder(path: Path) {
-    runCatching { Desktop.getDesktop().open(path.toFile().apply { mkdirs() }) }
+    val _ = runCatching { Desktop.getDesktop().open(path.toFile().apply { mkdirs() }) }
 }
 
 // ── Dialogs ───────────────────────────────────────────────────────────────────

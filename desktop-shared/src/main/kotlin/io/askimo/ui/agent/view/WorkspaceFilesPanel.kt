@@ -261,7 +261,7 @@ internal fun workspaceFilesPanel(
                 runInterruptible(Dispatchers.IO) {
                     workspaceWatcher.run { paths -> changeEvents.trySend(paths) }
                 }
-            }
+            }.onFailure { log.warn("Workspace watcher stopped, the file tree no longer refreshes on its own", it) }
         }
         try {
             for (first in changeEvents) {
@@ -661,7 +661,7 @@ internal fun workspaceFilesPanel(
                     // ── Open workdir in Finder/Explorer ─────────────────────────
                     themedTooltip(text = stringResource("agents.view.workdir.open")) {
                         IconButton(
-                            onClick = { runCatching { Desktop.getDesktop().open(workDir.apply { mkdirs() }) } },
+                            onClick = { val _ = runCatching { Desktop.getDesktop().open(workDir.apply { mkdirs() }) } },
                             modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand),
                         ) {
                             Icon(
@@ -1155,7 +1155,7 @@ private fun workspaceNodeRow(
                             text = { Text(stringResource("agents.view.workdir.open")) },
                             leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp)) },
                             onClick = {
-                                runCatching { Desktop.getDesktop().open(node.file) }
+                                val _ = runCatching { Desktop.getDesktop().open(node.file) }
                                 isContextMenuVisible = false
                             },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1378,7 +1378,7 @@ private fun loadWorkspaceChildren(dir: File): List<WorkspaceNode> {
 }
 
 internal fun workspaceCopyToClipboard(text: String) {
-    runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) }
+    val _ = runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) }
 }
 
 /** The workspace root row also gets the branch chip of a repository that contains the workspace. */

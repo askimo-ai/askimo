@@ -45,6 +45,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
 import io.askimo.core.AppConstants.DOMAIN
+import io.askimo.core.logging.currentFileLogger
 import io.askimo.core.mcp.McpInstance
 import io.askimo.core.mcp.McpInstanceService
 import io.askimo.core.mcp.McpServerDefinition
@@ -69,6 +70,8 @@ import kotlinx.coroutines.launch
 import org.koin.java.KoinJavaComponent.get
 import java.awt.Desktop
 import java.net.URI
+
+private val log = currentFileLogger()
 
 @Composable
 fun mcpServerTemplatesSection() {
@@ -173,7 +176,7 @@ fun mcpServerTemplatesSection() {
                                                     mcpService.updateInstance(
                                                         instanceId = instance.id,
                                                         enabled = !instance.isEnabled,
-                                                    )
+                                                    ).onFailure { log.warn("Failed to toggle MCP server '${instance.name}'", it) }
                                                     mcpInstances = mcpService.getInstances()
                                                 }
                                             },
@@ -233,7 +236,7 @@ fun mcpServerTemplatesSection() {
                         serverId = serverId,
                         name = name,
                         parameterValues = parameters,
-                    )
+                    ).onFailure { log.warn("Failed to add MCP server '$name'", it) }
                     mcpInstances = mcpService.getInstances()
                 }
                 isAddMcpDialogVisible = false
@@ -253,7 +256,7 @@ fun mcpServerTemplatesSection() {
                         instanceId = instance.id,
                         name = name,
                         parameterValues = parameters,
-                    )
+                    ).onFailure { log.warn("Failed to update MCP server '${instance.name}'", it) }
                     mcpInstances = mcpService.getInstances()
                 }
                 editingMcpInstance = null
@@ -272,6 +275,7 @@ fun mcpServerTemplatesSection() {
                     onClick = {
                         scope.launch {
                             mcpService.deleteInstance(instance.id)
+                                .onFailure { log.warn("Failed to delete MCP server '${instance.name}'", it) }
                             mcpInstances = mcpService.getInstances()
                         }
                         deletingMcpInstance = null

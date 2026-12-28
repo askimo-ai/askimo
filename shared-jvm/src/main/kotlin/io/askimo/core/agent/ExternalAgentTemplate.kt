@@ -724,7 +724,7 @@ class AgentTurnChannel internal constructor(
         synchronized(lock) {
             if (isInputClosed) return
             isInputClosed = true
-            runCatching { writer.close() }
+            val _ = runCatching { writer.close() }
         }
     }
 

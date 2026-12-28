@@ -73,7 +73,7 @@ object LlamaModelDownloader {
     }.getOrNull()
 
     private fun deleteMetadata(fileName: String) {
-        runCatching { Files.deleteIfExists(metadataPath(fileName)) }
+        val _ = runCatching { Files.deleteIfExists(metadataPath(fileName)) }
     }
 
     /**

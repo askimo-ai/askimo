@@ -71,17 +71,17 @@ class SessionSearchServiceIT {
     @AfterEach
     fun tearDown() {
         // Clean up sessions - handle exceptions to ensure all cleanup happens
-        runCatching {
+        val _ = runCatching {
             if (::testSession1.isInitialized) {
                 sessionRepository.deleteSession(testSession1.id)
             }
         }
-        runCatching {
+        val _ = runCatching {
             if (::testSession2.isInitialized) {
                 sessionRepository.deleteSession(testSession2.id)
             }
         }
-        runCatching {
+        val _ = runCatching {
             if (::testProject.isInitialized) {
                 projectRepository.deleteProject(testProject.id)
             }

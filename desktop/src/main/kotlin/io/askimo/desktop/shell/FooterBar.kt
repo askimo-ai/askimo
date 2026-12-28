@@ -157,7 +157,7 @@ private fun localLlmEngineStatusPill() {
                 .pointerHoverIcon(PointerIcon.Hand)
                 .clickable {
                     scope.launch {
-                        suspendRunCatching {
+                        val _ = suspendRunCatching {
                             if (proxyStatus.isRunning) {
                                 LlamaServerProcessManager.stopProxy()
                             } else {
@@ -311,7 +311,7 @@ private fun aiConfigInfo(
                                     proxyRunning = proxyStatus.isRunning,
                                     modelLoaded = llmStatus.isRunning,
                                     port = llmStatus.port ?: proxyStatus.port,
-                                    onClick = { scope.launch { runCatching { LlamaServerProcessManager.startProxy() } } },
+                                    onClick = { scope.launch { val _ = runCatching { LlamaServerProcessManager.startProxy() } } },
                                 )
                             }
                         }

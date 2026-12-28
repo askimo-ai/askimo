@@ -271,7 +271,7 @@ fun planEditorView(
                         )
                         linkButton(
                             onClick = {
-                                runCatching {
+                                val _ = runCatching {
                                     Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/desktop/plans/"))
                                 }
                             },

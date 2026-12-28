@@ -79,6 +79,7 @@ object LlamaServerDownloader {
     private fun writeVersionMarker(platform: LlamaServerPlatform) {
         val marker = platformDir(platform).resolve(VERSION_MARKER_FILE_NAME)
         runCatching { marker.writeText(LlamaServerCatalog.releaseTag()) }
+            .onFailure { log.warn("Failed to write llama-server version marker $marker", it) }
     }
 
     /** Directory the current platform's `llama-server` + shared libs are extracted to. */
@@ -213,7 +214,9 @@ object LlamaServerDownloader {
         // Make every extracted shared library/executable in the directory executable too —
         // llama-server dlopen's sibling ggml backend libraries at runtime.
         Files.walk(destDir).use { paths ->
-            paths.filter { Files.isRegularFile(it) }.forEach { runCatching { makeExecutable(it) } }
+            paths.filter { Files.isRegularFile(it) }.forEach { path ->
+                runCatching { makeExecutable(path) }.onFailure { log.warn("Failed to make $path executable", it) }
+            }
         }
 
         log.info("Downloaded and extracted llama-server ({} bytes) to {}", downloadedBytes, destDir)
@@ -280,7 +283,7 @@ object LlamaServerDownloader {
     /** Recursively removes a partially-extracted install directory after an extraction failure. */
     private fun deletePartialInstall(dir: Path) {
         if (!Files.exists(dir)) return
-        runCatching {
+        val _ = runCatching {
             Files.walk(dir).use { paths ->
                 paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
             }

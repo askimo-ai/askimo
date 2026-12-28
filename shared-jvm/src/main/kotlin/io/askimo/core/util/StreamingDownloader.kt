@@ -89,12 +89,14 @@ object StreamingDownloader {
         } finally {
             // On any connect failure (cancellation included), clean up any leftover partial file
             // from a prior attempt reusing this destPath.
-            if (!wasConnected) runCatching { Files.deleteIfExists(destPath) }
+            if (!wasConnected) {
+                val _ = runCatching { Files.deleteIfExists(destPath) }
+            }
         }
 
         if (response.statusCode() !in 200..299) {
             response.body().close()
-            runCatching { Files.deleteIfExists(destPath) }
+            val _ = runCatching { Files.deleteIfExists(destPath) }
             throw DownloadException(httpErrorMessage(response.statusCode()))
         }
 

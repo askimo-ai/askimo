@@ -59,7 +59,7 @@ class AntigravityAgent : AcpExternalAgent() {
      */
     private fun resolveApiKey(): String? {
         // Try AppContext first (handles keychain placeholder + encrypted prefix)
-        runCatching {
+        val _ = runCatching {
             val ctx = AppContext.getInstance()
             val settings = ctx.getOrCreateProviderSettings(ModelProvider.GEMINI)
             if (settings is GeminiSettings) {
@@ -163,7 +163,7 @@ class AntigravityAgent : AcpExternalAgent() {
             if (settings is GeminiSettings) {
                 settings.apiKey = key
             }
-        }
+        }.onFailure { log.debug("Gemini key saved but not synced to the chat provider", it) }
         log.debug("Gemini API key saved and synced to provider settings")
     }
 

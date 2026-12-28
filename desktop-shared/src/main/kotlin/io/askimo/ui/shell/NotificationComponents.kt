@@ -960,7 +960,7 @@ fun notificationEventCard(
                     }
                     primaryButton(
                         onClick = {
-                            runCatching {
+                            val _ = runCatching {
                                 Desktop.getDesktop().browse(URI(event.downloadUrl))
                             }
                             onRemoveEvent()

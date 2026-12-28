@@ -92,6 +92,6 @@ class WorkspaceWatcher(root: File) {
 
     /** Closes the underlying watch service, unblocking any in-progress [run] call. Safe to call more than once. */
     fun close() {
-        runCatching { watchService.close() }
+        val _ = runCatching { watchService.close() }
     }
 }

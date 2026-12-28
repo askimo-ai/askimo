@@ -309,7 +309,7 @@ internal class GitCommandRunner(
         return try {
             feed(process, stdin, logTag)
             val stderrReader = thread(isDaemon = true, name = "$logTag-stderr") {
-                runCatching {
+                val _ = runCatching {
                     process.errorStream.use { input ->
                         stderr.drain(input) { buffer, length ->
                             lastActivity.set(System.nanoTime())
@@ -355,7 +355,7 @@ internal class GitCommandRunner(
         }
         thread(isDaemon = true, name = "$logTag-stdin") {
             // Git may exit before it reads, such as when a pre-commit hook fails; the broken pipe is not an error.
-            runCatching { process.outputStream.use { it.write(stdin) } }
+            val _ = runCatching { process.outputStream.use { it.write(stdin) } }
         }
     }
 
@@ -392,7 +392,7 @@ internal class GitCommandRunner(
 
         override fun invoke() {
             if (!isStopping.compareAndSet(false, true)) return
-            runCatching { process.descendants().forEach { it.destroyForcibly() } }
+            val _ = runCatching { process.descendants().forEach { it.destroyForcibly() } }
             timeoutScheduler.schedule({ if (process.isAlive) process.destroy() }, GRACEFUL_TERM_MILLIS, TimeUnit.MILLISECONDS)
             timeoutScheduler.schedule({ if (process.isAlive) process.destroyForcibly() }, GRACEFUL_KILL_MILLIS, TimeUnit.MILLISECONDS)
         }
@@ -519,7 +519,7 @@ internal class GitCommandRunner(
                 val stderr = ByteArrayOutputStream()
                 val stdinWriteFailure = AtomicReference<IOException?>()
                 val stderrReader = thread(isDaemon = true, name = "git-status-stderr") {
-                    runCatching { process.errorStream.use { it.copyTo(stderr) } }
+                    val _ = runCatching { process.errorStream.use { it.copyTo(stderr) } }
                 }
                 val stdinWriter = if (stdin == null) {
                     process.outputStream.close()
@@ -702,7 +702,7 @@ internal class GitCommandRunner(
 
         /** Destroys the process and its children, so a child holding stdout cannot keep the reader blocked. */
         fun Process.destroyTree() {
-            runCatching { descendants().forEach { it.destroyForcibly() } }
+            val _ = runCatching { descendants().forEach { it.destroyForcibly() } }
             destroyForcibly()
         }
 
