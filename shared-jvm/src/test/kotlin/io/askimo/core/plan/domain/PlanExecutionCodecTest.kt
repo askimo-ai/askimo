@@ -58,4 +58,9 @@ class PlanExecutionCodecTest {
     fun `encodeStepOutputs returns null for an empty list`() {
         assertEquals(null, PlanExecutionCodec.encodeStepOutputs(emptyList()))
     }
+
+    @Test
+    fun `decodeStepOutputs returns an empty list for unreadable data instead of throwing`() {
+        assertTrue(PlanExecutionCodec.decodeStepOutputs("research|Here is a comprehensive overview\nreport|Final").isEmpty())
+    }
 }

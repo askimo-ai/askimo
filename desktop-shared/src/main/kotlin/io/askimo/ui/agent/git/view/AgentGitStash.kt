@@ -92,6 +92,7 @@ internal fun gitStashButton(writes: GitWriteCoordinator, state: AgentGitRepoStat
     gitWriteButton(
         label = stringResource("agents.workspace.gitRepo.stash.action"),
         icon = Icons.Default.Inventory2,
+        hue = AppColors.CategoricalHue.OLIVE,
         isRunning = writes.running in STASH_ACTIONS,
         block = block,
         onClick = { writes.isStashDialogOpen = true },
@@ -231,28 +232,34 @@ private fun gitStashRow(stash: VcsStash, isEnabled: Boolean, onCommand: (VcsStas
             }
             Text(text = gitStashDetail(stash), style = AppTextStyles.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        gitStashRowButton(
-            label = stringResource("agents.workspace.gitRepo.stash.apply"),
-            tooltip = stringResource("agents.workspace.gitRepo.stash.apply.tooltip"),
-            testTag = "$GIT_STASH_APPLY_TEST_TAG-${stash.index}",
-            isEnabled = isEnabled,
-            onClick = { onCommand(VcsStashCommand.Apply(stash)) },
-        )
-        gitStashRowButton(
-            label = stringResource("agents.workspace.gitRepo.stash.pop"),
-            tooltip = stringResource("agents.workspace.gitRepo.stash.pop.tooltip"),
-            testTag = "$GIT_STASH_POP_TEST_TAG-${stash.index}",
-            isEnabled = isEnabled,
-            onClick = { onCommand(VcsStashCommand.Pop(stash)) },
-        )
-        gitStashRowButton(
-            label = stringResource("agents.workspace.gitRepo.stash.drop"),
-            tooltip = stringResource("agents.workspace.gitRepo.stash.drop.tooltip"),
-            testTag = "$GIT_STASH_DROP_TEST_TAG-${stash.index}",
-            isEnabled = isEnabled,
-            onClick = { onDrop(stash) },
-        )
+        gitStashCommandButtons(stash, isEnabled, onCommand, onDrop)
     }
+}
+
+/** Apply, Pop and Drop for [stash], side by side; Drop calls [onDrop], which asks first. */
+@Composable
+internal fun gitStashCommandButtons(stash: VcsStash, isEnabled: Boolean, onCommand: (VcsStashCommand) -> Unit, onDrop: (VcsStash) -> Unit) {
+    gitStashRowButton(
+        label = stringResource("agents.workspace.gitRepo.stash.apply"),
+        tooltip = stringResource("agents.workspace.gitRepo.stash.apply.tooltip"),
+        testTag = "$GIT_STASH_APPLY_TEST_TAG-${stash.index}",
+        isEnabled = isEnabled,
+        onClick = { onCommand(VcsStashCommand.Apply(stash)) },
+    )
+    gitStashRowButton(
+        label = stringResource("agents.workspace.gitRepo.stash.pop"),
+        tooltip = stringResource("agents.workspace.gitRepo.stash.pop.tooltip"),
+        testTag = "$GIT_STASH_POP_TEST_TAG-${stash.index}",
+        isEnabled = isEnabled,
+        onClick = { onCommand(VcsStashCommand.Pop(stash)) },
+    )
+    gitStashRowButton(
+        label = stringResource("agents.workspace.gitRepo.stash.drop"),
+        tooltip = stringResource("agents.workspace.gitRepo.stash.drop.tooltip"),
+        testTag = "$GIT_STASH_DROP_TEST_TAG-${stash.index}",
+        isEnabled = isEnabled,
+        onClick = { onDrop(stash) },
+    )
 }
 
 @Composable
@@ -268,7 +275,7 @@ private fun gitStashRowButton(label: String, tooltip: String, testTag: String, i
 
 /** Asks before [stash] is dropped, with its message, since its changes go with it. */
 @Composable
-private fun gitStashDropConfirmation(stash: VcsStash, isEnabled: Boolean, onDrop: () -> Unit, onDismiss: () -> Unit) {
+internal fun gitStashDropConfirmation(stash: VcsStash, isEnabled: Boolean, onDrop: () -> Unit, onDismiss: () -> Unit) {
     AppComponents.alertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource("agents.workspace.gitRepo.stash.drop.confirm", gitStashName(stash))) },
@@ -292,9 +299,9 @@ private fun gitStashDropConfirmation(stash: VcsStash, isEnabled: Boolean, onDrop
 }
 
 /** "stash@{1} · 2026-01-05 14:03": the name git and a terminal take, and when the stash was made. */
-private fun gitStashDetail(stash: VcsStash): String {
+internal fun gitStashDetail(stash: VcsStash): String {
     val time = stash.time.takeIf { it > 0 }?.let { historyDateTimeFormat.format(Instant.ofEpochSecond(it)) }
     return listOfNotNull(gitStashName(stash), time).joinToString(" · ")
 }
 
-private fun gitStashName(stash: VcsStash): String = "stash@{${stash.index}}"
+internal fun gitStashName(stash: VcsStash): String = "stash@{${stash.index}}"

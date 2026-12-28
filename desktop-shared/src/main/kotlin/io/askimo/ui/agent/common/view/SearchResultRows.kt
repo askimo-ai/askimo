@@ -57,6 +57,7 @@ import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.TooltipPlacement
+import io.askimo.ui.common.ui.overflowTooltipText
 import io.askimo.ui.common.ui.themedTooltip
 
 /** One line of the panel's notices, with an optional [tooltip] and link-style action. */
@@ -164,7 +165,7 @@ internal fun searchFileRow(
             }
         }
         fileTypeIcon(fileName = name, size = 14.dp)
-        Text(
+        overflowTooltipText(
             text = name,
             style = AppTextStyles.caption,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (replaceState?.isIncluded == false) 0.6f else 1f),
@@ -172,7 +173,7 @@ internal fun searchFileRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
-        Text(
+        overflowTooltipText(
             text = folder,
             style = AppTextStyles.caption,
             color = AppColors.tertiaryIconColor(),

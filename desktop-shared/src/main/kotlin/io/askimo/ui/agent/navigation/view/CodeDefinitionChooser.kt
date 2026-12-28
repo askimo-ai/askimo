@@ -39,6 +39,7 @@ import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.ui.overflowTooltipText
 import java.nio.file.Path
 import kotlin.math.roundToInt
 
@@ -127,7 +128,7 @@ private fun definitionCandidate(relativePath: String, location: CodeLocation) {
             modifier = Modifier.weight(1f, fill = false),
         )
         if (folder.isNotEmpty()) {
-            Text(
+            overflowTooltipText(
                 text = folder,
                 style = AppTextStyles.caption,
                 color = AppColors.tertiaryIconColor(),

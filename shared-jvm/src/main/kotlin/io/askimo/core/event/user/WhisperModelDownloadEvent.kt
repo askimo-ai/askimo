@@ -6,6 +6,7 @@ package io.askimo.core.event.user
 
 import io.askimo.core.event.Event
 import io.askimo.core.event.EventPresentation
+import io.askimo.core.event.EventScope
 import io.askimo.core.event.EventSeverity
 import io.askimo.core.event.EventSource
 import io.askimo.core.event.EventType
@@ -27,6 +28,7 @@ data class WhisperModelDownloadStartedEvent(
     override val source: EventSource = EventSource.SYSTEM,
 ) : Event {
     override val type = EventType.INTERNAL
+    override val scope = EventScope.GLOBAL
     override val presentation = EventPresentation.NOTIFICATION
     override fun getDetails(): String = "Downloading Whisper model '$tierLabel'…"
 }
@@ -43,6 +45,7 @@ data class WhisperModelDownloadCompletedEvent(
     override val source: EventSource = EventSource.SYSTEM,
 ) : Event {
     override val type = EventType.INTERNAL
+    override val scope = EventScope.GLOBAL
     override val presentation = EventPresentation.NOTIFICATION
     override val severity = EventSeverity.SUCCESS
     override fun getDetails(): String = "Whisper model '$tierLabel' downloaded successfully."
@@ -61,6 +64,7 @@ data class WhisperModelDownloadFailedEvent(
     override val source: EventSource = EventSource.SYSTEM,
 ) : Event {
     override val type = EventType.INTERNAL
+    override val scope = EventScope.GLOBAL
     override val presentation = EventPresentation.NOTIFICATION
     override val severity = EventSeverity.ERROR
     override fun getDetails(): String = "Failed to download Whisper model '$tierLabel': $errorMessage"

@@ -1131,6 +1131,7 @@ object AppComponents {
      * Like [scaffoldDialog], with a fixed size taken from the window and a body that does not
      * scroll. The body fills the rest of the dialog, so its own lazy lists can scroll. Small windows
      * get [widthFraction] and [heightFraction]; large ones stop at [maxWidthCap] and [maxHeightCap].
+     * [bodyBottomPadding] of 0 lets a body with split panes run its dividers to the dialog's bottom edge.
      */
     @Composable
     fun scaffoldDialogFixedBody(
@@ -1146,6 +1147,7 @@ object AppComponents {
         containerColor: Color = MaterialTheme.colorScheme.surface,
         tonalElevation: Dp = AppColors.popupSurfaceTonalElevation,
         contentPadding: Dp = dialogContentPadding,
+        bodyBottomPadding: Dp = contentPadding,
         sectionSpacing: Dp = dialogSectionSpacing,
         onCloseRequest: (() -> Unit)? = onDismissRequest,
         title: @Composable (() -> Unit)? = null,
@@ -1181,7 +1183,7 @@ object AppComponents {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(vertical = contentPadding),
+                                .padding(top = contentPadding, bottom = bodyBottomPadding),
                         ) {
                             Column(
                                 modifier = Modifier

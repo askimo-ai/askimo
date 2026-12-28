@@ -65,6 +65,7 @@ import io.askimo.ui.common.ui.panelHeader
 import io.askimo.ui.common.ui.panelTab
 import io.askimo.ui.common.ui.panelTabRow
 import io.askimo.ui.common.ui.themedTooltip
+import io.askimo.ui.common.window.LocalAskimoWindowId
 import java.awt.Color as AwtColor
 
 @Composable
@@ -77,6 +78,7 @@ internal fun quickRunsView(
 ) {
     val quickRuns = state.recentQuickRuns()
     val areQuickRunsReady by state.quickRunsReady.collectAsState()
+    val workspace by state.workspace.collectAsState()
     val selectedSession = state.selectedSession
     val backgroundComposeColor = Color(
         backgroundColor.red / 255f,
@@ -107,7 +109,7 @@ internal fun quickRunsView(
                 if (widget != null) {
                     androidx.compose.runtime.key(selectedSession.quickRun.id, selectedSession.runCount) {
                         freezableContent(
-                            frozen = TerminalFreeze.isActive,
+                            frozen = TerminalFreeze.isActive(LocalAskimoWindowId.current),
                             snapshot = { widget.component.snapshot() },
                             modifier = Modifier.fillMaxSize(),
                         ) {
@@ -132,6 +134,7 @@ internal fun quickRunsView(
             quickRunsEmptyState(
                 quickRuns = quickRuns,
                 isReady = areQuickRunsReady,
+                hasWorkspace = workspace != null,
                 onRun = { quickRun -> state.start(quickRun.id, backgroundColor, foregroundColor) },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -252,9 +255,12 @@ internal fun quickRunsEmptyState(
     isReady: Boolean,
     onRun: (QuickRun) -> Unit,
     modifier: Modifier = Modifier,
+    hasWorkspace: Boolean = true,
 ) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         when {
+            !hasWorkspace -> Text(stringResource("quickRun.noWorkspace"), style = AppTextStyles.bodySecondary)
+
             !isReady -> CircularProgressIndicator()
 
             quickRuns.isEmpty() -> Text(stringResource("quickRun.empty"), style = AppTextStyles.bodySecondary)

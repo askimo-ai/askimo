@@ -5,7 +5,10 @@
 package io.askimo.core.vcs.git
 
 import io.askimo.core.logging.logger
+import io.askimo.core.search.workspace.WorkspaceIgnoredDirectories
+import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.isDirectory
@@ -49,6 +52,51 @@ internal class GitRepoLocator(
         Files.exists(dir.resolve(GIT_DIR_NAME)).also { if (it) log.debug("[git-status] found repository at {}", dir) }
     }
 
+    /**
+     * The repositories of the workspace, sorted by path. When the workspace is a repository or sits inside one, that
+     * is the only entry. Otherwise the folders up to [maxDepth] levels below the workspace are searched, without
+     * entering a repository (so nested ones are left out), ignored folders or symbolic links. The search stops after
+     * [maxFolders] folders. `.git` entries are checked afresh, not through the lookup cache, so new repositories show.
+     */
+    fun repoRoots(maxDepth: Int = MAX_SCAN_DEPTH, maxFolders: Int = MAX_SCAN_FOLDERS): List<Path> {
+        if (hasGitEntry(workspaceRoot)) return listOf(workspaceRoot)
+        ancestorRepo()?.let { return listOf(it) }
+        val found = mutableListOf<Path>()
+        val pending = ArrayDeque(listOf(workspaceRoot to 0))
+        var visited = 0
+        while (pending.isNotEmpty()) {
+            val (dir, depth) = pending.removeFirst()
+            for (child in subfolders(dir)) {
+                if (++visited > maxFolders) {
+                    log.debug("[git-status] stopped looking for repositories in {} after {} folders", workspaceRoot, maxFolders)
+                    return found.sorted()
+                }
+                when {
+                    hasGitEntry(child) -> found.add(child)
+                    depth + 1 < maxDepth -> pending.add(child to depth + 1)
+                }
+            }
+        }
+        log.debug("[git-status] found {} repository(ies) in {} after {} folders", found.size, workspaceRoot, visited)
+        return found.sorted()
+    }
+
+    private fun subfolders(dir: Path): List<Path> = try {
+        Files.newDirectoryStream(dir).use { entries ->
+            entries.filter { entry ->
+                entry.fileName.toString() !in WorkspaceIgnoredDirectories.NAMES && Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)
+            }
+        }
+    } catch (e: IOException) {
+        log.debug("[git-status] cannot list {} while looking for repositories", dir, e)
+        emptyList()
+    } catch (e: SecurityException) {
+        log.debug("[git-status] cannot list {} while looking for repositories", dir, e)
+        emptyList()
+    }
+
+    private fun hasGitEntry(dir: Path): Boolean = Files.exists(dir.resolve(GIT_DIR_NAME), LinkOption.NOFOLLOW_LINKS)
+
     /** Forgets cached answers, e.g. after `git init` or when the window regains focus. */
     fun invalidate() {
         log.debug("[git-status] forgetting {} cached repository lookup(s)", repoRootCache.size)
@@ -87,6 +135,12 @@ internal class GitRepoLocator(
 
     companion object {
         const val GIT_DIR_NAME = ".git"
+
+        /** How many folder levels below the workspace [repoRoots] searches. */
+        const val MAX_SCAN_DEPTH = 3
+
+        /** How many folders [repoRoots] looks at before it stops, so a huge folder such as a home folder stays fast. */
+        const val MAX_SCAN_FOLDERS = 5_000
 
         /** The directory holding `index` and `HEAD` for [repoRoot], following `gitdir:` files. */
         fun gitDirOf(repoRoot: Path): Path? {

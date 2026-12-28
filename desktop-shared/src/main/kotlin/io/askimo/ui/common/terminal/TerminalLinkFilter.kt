@@ -44,6 +44,7 @@ private val log = currentFileLogger()
 internal class TerminalLinkFilter(
     private val initialDirectory: File,
     private val shellPid: Long?,
+    private val windowId: String?,
 ) : HyperlinkFilter {
     private val hint = TerminalLinkHint()
 
@@ -85,11 +86,11 @@ internal class TerminalLinkFilter(
         val builder = LinkInfoEx.Builder()
             .setNavigateCallback {
                 when (target) {
-                    is TerminalLinkTarget.Url -> openTarget(target)
+                    is TerminalLinkTarget.Url -> openTarget(target, windowId)
 
                     is TerminalLinkTarget.FilePath -> if (isModifierClick()) {
                         hint.hide()
-                        openTarget(target)
+                        openTarget(target, windowId)
                     }
                 }
             }
@@ -160,7 +161,7 @@ private fun isModifierClick(): Boolean {
     return event.modifiersEx.and(Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx) != 0
 }
 
-private fun openTarget(target: TerminalLinkTarget) {
+private fun openTarget(target: TerminalLinkTarget, windowId: String?) {
     when (target) {
         is TerminalLinkTarget.Url -> runCatching {
             if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
@@ -171,6 +172,6 @@ private fun openTarget(target: TerminalLinkTarget) {
             log.error("[terminal] failed to open URL {}", target.value, error)
         }
 
-        is TerminalLinkTarget.FilePath -> EventBus.post(OpenFileInEditorEvent(target.file.absolutePath))
+        is TerminalLinkTarget.FilePath -> EventBus.post(OpenFileInEditorEvent(target.file.absolutePath, windowId = windowId))
     }
 }

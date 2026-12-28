@@ -42,6 +42,7 @@ import io.askimo.ui.common.terminal.snapshot
 import io.askimo.ui.common.ui.panelAction
 import io.askimo.ui.common.ui.panelHeader
 import io.askimo.ui.common.ui.panelTabRow
+import io.askimo.ui.common.window.LocalAskimoWindowId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.Color
@@ -246,7 +247,7 @@ private fun terminalPanelContent(
                             // Use key() to force SwingPanel recreation when tab or workspace changes
                             key(state.generation, currentTab.id) {
                                 freezableContent(
-                                    frozen = TerminalFreeze.isActive,
+                                    frozen = TerminalFreeze.isActive(LocalAskimoWindowId.current),
                                     snapshot = { state.session(currentTab, terminalBackground, terminalForeground).component.snapshot() },
                                     modifier = Modifier.fillMaxSize(),
                                 ) {

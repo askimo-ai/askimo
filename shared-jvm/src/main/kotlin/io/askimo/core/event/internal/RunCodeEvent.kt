@@ -4,9 +4,9 @@
  */
 package io.askimo.core.event.internal
 
-import io.askimo.core.event.Event
 import io.askimo.core.event.EventSource
 import io.askimo.core.event.EventType
+import io.askimo.core.event.WindowTargetedEvent
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -18,6 +18,7 @@ import kotlin.time.Instant
  * @property canExecute  When true the terminal will submit the command immediately.
  *                         When false (default) the command is only pasted into the
  *                         terminal input so the user can review it before pressing Enter.
+ * @property windowId      The window whose terminal runs the code; null means the main window.
  * @property timestamp     When the event occurred.
  * @property source        Event source/category for filtering.
  */
@@ -25,9 +26,10 @@ data class RunCodeEvent(
     val code: String,
     val language: String,
     val canExecute: Boolean = false,
+    override val windowId: String? = null,
     override val timestamp: Instant = Clock.System.now(),
     override val source: EventSource = EventSource.SYSTEM,
-) : Event {
+) : WindowTargetedEvent {
     override val type = EventType.INTERNAL
 
     override fun getDetails() = "Run $language code (autoExecute=$canExecute)"

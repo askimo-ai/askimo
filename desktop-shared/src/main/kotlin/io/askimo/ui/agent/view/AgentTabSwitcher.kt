@@ -34,6 +34,7 @@ import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.ui.overflowTooltipText
 import java.io.File
 
 @Composable
@@ -84,14 +85,14 @@ internal fun agentTabSwitcher(
                 ) {
                     fileTypeIcon(fileName = file.name, size = 14.dp)
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
+                        overflowTooltipText(
                             text = file.name,
                             style = AppTextStyles.caption,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
+                        overflowTooltipText(
                             text = file.relativeTo(workDir).invariantSeparatorsPath,
                             style = AppTextStyles.hint,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

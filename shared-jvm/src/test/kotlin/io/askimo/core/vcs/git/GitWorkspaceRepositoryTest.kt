@@ -16,6 +16,9 @@ import io.askimo.core.vcs.VcsFileStatus
 import io.askimo.core.vcs.VcsHistoryEnd
 import io.askimo.core.vcs.VcsLogEvent
 import io.askimo.core.vcs.VcsLogQuery
+import io.askimo.core.vcs.VcsOperationStep
+import io.askimo.core.vcs.VcsOutputLine
+import io.askimo.core.vcs.VcsPullMode
 import io.askimo.core.vcs.VcsRepoOperation
 import io.askimo.core.vcs.VcsRepoResult
 import io.askimo.core.vcs.VcsRepoSummary
@@ -26,6 +29,7 @@ import io.askimo.core.vcs.VcsSwitchTarget
 import io.askimo.core.vcs.VcsWorktreeEntry
 import io.askimo.core.vcs.VcsWriteBlock
 import io.askimo.core.vcs.VcsWriteResult
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -38,9 +42,12 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.createDirectories
+import kotlin.io.path.createFile
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
@@ -297,6 +304,49 @@ class GitWorkspaceRepositoryTest {
     }
 
     @Test
+    fun `lists only the workspace's own repository when the workspace is or sits inside one`() = runBlocking {
+        work.resolve("libs/inner/.git").createDirectories()
+        val nested = work.resolve("src/main").createDirectories()
+
+        provider(work).use { assertEquals(listOf(work), it.repository.repoRoots()) }
+        provider(nested).use { assertEquals(listOf(work), it.repository.repoRoots()) }
+    }
+
+    @Test
+    fun `lists the repositories up to three folders down, sorted, skipping nested, ignored and linked ones`() = runBlocking {
+        val workspace = root.resolve("ws").createDirectories()
+        git(workspace.resolve("b").createDirectories(), "init", "-q")
+        workspace.resolve("a/c/d/.git").createDirectories()
+        workspace.resolve("a/x/.git").createDirectories()
+        workspace.resolve("e/f").createDirectories().resolve(".git").writeText("gitdir: ../../../work/.git\n")
+        workspace.resolve("b/nested/.git").createDirectories()
+        workspace.resolve("too/deep/down/here/.git").createDirectories()
+        workspace.resolve("node_modules/pkg/.git").createDirectories()
+        val outside = root.resolve("outside").createDirectories().also { it.resolve(".git").createDirectories() }
+        Files.createSymbolicLink(workspace.resolve("link"), outside)
+
+        provider(workspace).use { provider ->
+            assertEquals(
+                listOf("a/c/d", "a/x", "b", "e/f").map(workspace::resolve),
+                provider.repository.repoRoots(),
+            )
+        }
+    }
+
+    @Test
+    fun `stops looking for repositories after the folder limit`() {
+        val workspace = root.resolve("ws").createDirectories()
+        listOf("a", "b", "c").forEach { workspace.resolve("$it/.git").createDirectories() }
+
+        val locator = GitRepoLocator(workspace) { null }
+
+        val found = locator.repoRoots(maxFolders = 2)
+        assertEquals(2, found.size)
+        assertEquals(found.sorted(), found)
+        assertEquals(emptyList(), GitRepoLocator(root.resolve("seed/missing")) { null }.repoRoots())
+    }
+
+    @Test
     fun `lists the commits since the base newest first, merges included`() = runBlocking {
         git(work, "switch", "-q", "-c", "feature")
         commit(work, "feature 0", "f0.txt")
@@ -415,10 +465,10 @@ class GitWorkspaceRepositoryTest {
     fun `lists the files of a range, and of the working tree when the new side is open`() = runBlocking {
         write(work, "old-name.txt", "line 1\nline 2\nline 3\n")
         commit(work, "setup", "edit.txt", "1\n2\n3\n")
-        val from = head(work)
+        val from = VcsDiffSide.Commit(head(work))
         git(work, "mv", "old-name.txt", "new-name.txt")
         commit(work, "changes", "edit.txt", "1\nTWO\n3\n")
-        val to = head(work)
+        val to = VcsDiffSide.Commit(head(work))
         write(work, "edit.txt", "1\nTWO\n3\nuncommitted\n")
         write(work, "untracked.txt", "new\n")
         // Only the timestamp changes: the working tree still matches the commit.
@@ -426,10 +476,38 @@ class GitWorkspaceRepositoryTest {
         val renamed = VcsChangedFile("new-name.txt", "old-name.txt", 'R', 0, 0)
 
         assertEquals(mapOf("edit.txt" to VcsChangedFile("edit.txt", null, 'M', 1, 1), "new-name.txt" to renamed), rangeFiles(from, to))
-        assertEquals(mapOf("edit.txt" to VcsChangedFile("edit.txt", null, 'M', 2, 1), "new-name.txt" to renamed), rangeFiles(from, null))
+        assertEquals(mapOf("edit.txt" to VcsChangedFile("edit.txt", null, 'M', 2, 1), "new-name.txt" to renamed), rangeFiles(from, VcsDiffSide.WorkingTree))
         provider().use { provider ->
-            assertEquals(VcsRepoResult.Unavailable, provider.repository.rangeFiles(work, "main", null))
+            assertEquals(VcsRepoResult.Unavailable, provider.repository.rangeFiles(work, VcsDiffSide.Commit("main"), VcsDiffSide.WorkingTree))
+            assertEquals(VcsRepoResult.Unavailable, provider.repository.rangeFiles(work, VcsDiffSide.WorkingTree, VcsDiffSide.Index))
         }
+    }
+
+    @Test
+    fun `counts the staged and the unstaged lines apart, also before the first commit`() = runBlocking {
+        write(work, "old-name.txt", "line 1\nline 2\nline 3\n")
+        commit(work, "setup", "edit.txt", "1\n2\n3\n")
+        val setup = VcsDiffSide.Commit(head(work))
+        git(work, "mv", "old-name.txt", "new-name.txt")
+        write(work, "edit.txt", "1\nTWO\n3\n")
+        git(work, "add", "edit.txt")
+        write(work, "edit.txt", "1\nTWO\n3\nunstaged\nlines\n")
+        write(work, "untracked.txt", "new\n")
+
+        assertEquals(
+            mapOf("edit.txt" to VcsChangedFile("edit.txt", null, 'M', 1, 1), "new-name.txt" to VcsChangedFile("new-name.txt", "old-name.txt", 'R', 0, 0)),
+            rangeFiles(setup, VcsDiffSide.Index),
+        )
+        assertEquals(mapOf("edit.txt" to VcsChangedFile("edit.txt", null, 'M', 2, 0)), rangeFiles(VcsDiffSide.Index, VcsDiffSide.WorkingTree))
+
+        val empty = root.resolve("empty").createDirectories()
+        git(empty, "init", "-q", "-b", "main")
+        write(empty, "first.txt", "first\nsecond\n")
+        git(empty, "add", "first.txt")
+        write(empty, "first.txt", "first\n")
+
+        assertEquals(mapOf("first.txt" to VcsChangedFile("first.txt", null, 'A', 2, 0)), rangeFiles(VcsDiffSide.Empty, VcsDiffSide.Index, repo = empty))
+        assertEquals(mapOf("first.txt" to VcsChangedFile("first.txt", null, 'M', 0, 1)), rangeFiles(VcsDiffSide.Index, VcsDiffSide.WorkingTree, repo = empty))
     }
 
     @Test
@@ -522,8 +600,10 @@ class GitWorkspaceRepositoryTest {
         git(root.resolve("other"), "push", "-q", "origin", "--delete", "old")
         assertEquals(0, summary().behindUpstream)
 
-        val done = assertIs<VcsWriteResult.Done>(provider().use { it.repository.fetch(work) })
+        val output = CopyOnWriteArrayList<VcsOutputLine>()
+        val done = assertIs<VcsWriteResult.Done>(provider().use { it.repository.fetch(work, output::add) })
 
+        assertTrue(output.any { "-> origin/main" in it.text && !it.isRedrawn }, output.toString())
         val summary = summary()
         assertEquals(1, summary.behindUpstream)
         assertNotNull(summary.lastFetchMillis)
@@ -536,10 +616,13 @@ class GitWorkspaceRepositoryTest {
     fun `fetch from a missing remote fails with git's message and the terminal command`() = runBlocking {
         git(work, "remote", "set-url", "origin", root.resolve("missing.git").toString())
 
-        val failed = assertIs<VcsWriteResult.Failed>(provider().use { it.repository.fetch(work) })
+        val output = CopyOnWriteArrayList<VcsOutputLine>()
+        val failed = assertIs<VcsWriteResult.Failed>(provider().use { it.repository.fetch(work, output::add) })
 
         assertEquals("git fetch --prune --no-recurse-submodules", failed.terminalCommand)
         assertTrue("does not appear to be a git repository" in failed.message, failed.message)
+        assertTrue(output.any { "does not appear to be a git repository" in it.text }, output.toString())
+        assertNull(failed.stopReason)
     }
 
     @Test
@@ -552,16 +635,413 @@ class GitWorkspaceRepositoryTest {
     }
 
     @Test
-    fun `fetch runs ssh in batch mode unless the user chose an ssh command`() {
+    fun `fetch and push run ssh in batch mode unless the user chose an ssh command`() {
         assumeTrue(git(work, "config", "--get", "core.sshCommand", allowFailure = true).isBlank(), "core.sshCommand is set outside the test")
         val runner = GitCommandRunner(5_000, isInteractive = true)
-        fun environment(vararg variables: Pair<String, String>) = GitRepoWriter(runner, Dispatchers.IO, { false }, mapOf(*variables)::get).fetchEnvironment(work)
+        fun environment(vararg variables: Pair<String, String>) = GitRepoWriter(runner, Dispatchers.IO, { false }, mapOf(*variables)::get).remoteEnvironment(work)
 
         assertEquals(mapOf("GIT_SSH_COMMAND" to "ssh -o BatchMode=yes"), environment())
         assertEquals(emptyMap(), environment("GIT_SSH_COMMAND" to "ssh -i key"))
         assertEquals(emptyMap(), environment("GIT_SSH" to "plink"))
         git(work, "config", "core.sshCommand", "ssh -i key")
         assertEquals(emptyMap(), environment())
+    }
+
+    @Test
+    fun `push sends the new commits to the upstream`() = runBlocking {
+        git(work, "config", "push.default", "simple")
+        commit(work, "local work", "l.txt")
+
+        val output = CopyOnWriteArrayList<VcsOutputLine>()
+        val done = assertIs<VcsWriteResult.Done>(provider().use { it.repository.push(work, onOutput = output::add) })
+
+        assertEquals(head(work), remoteHead("main"))
+        assertEquals(0, summary().aheadOfUpstream)
+        assertTrue(output.any { "main -> main" in it.text }, output.toString())
+        val message = assertNotNull(done.message)
+        assertTrue("main -> main" in message && "%" !in message, message)
+    }
+
+    @Test
+    fun `push of a branch without an upstream publishes it on origin and tracks it`() = runBlocking {
+        git(work, "switch", "-q", "-c", "feature")
+        commit(work, "feature work", "f.txt")
+
+        assertIs<VcsWriteResult.Done>(provider().use { it.repository.push(work) })
+
+        assertEquals(head(work), remoteHead("feature"))
+        assertEquals("origin/feature", summary().upstream?.shortName)
+    }
+
+    @Test
+    fun `push that the remote rejects fails with git's message and the terminal command`() = runBlocking {
+        git(work, "config", "push.default", "simple")
+        pushToMainFromOtherClone()
+        commit(work, "diverged", "d.txt")
+
+        val output = CopyOnWriteArrayList<VcsOutputLine>()
+        val failed = assertIs<VcsWriteResult.Failed>(provider().use { it.repository.push(work, onOutput = output::add) })
+
+        assertEquals("git push", failed.terminalCommand)
+        assertTrue("rejected" in failed.message, failed.message)
+        assertTrue(output.any { "rejected" in it.text }, output.toString())
+        assertNull(failed.stopReason)
+    }
+
+    @Test
+    fun `push without an upstream to a missing origin gives the command that sets the upstream`() = runBlocking {
+        git(work, "switch", "-q", "-c", "feature")
+        git(work, "remote", "set-url", "origin", root.resolve("missing.git").toString())
+
+        val failed = assertIs<VcsWriteResult.Failed>(provider().use { it.repository.push(work) })
+
+        assertEquals("git push --set-upstream origin HEAD", failed.terminalCommand)
+        assertTrue("does not appear to be a git repository" in failed.message, failed.message)
+    }
+
+    @Test
+    fun `pull fast-forward only brings the upstream's commits`() = runBlocking {
+        pushToMainFromOtherClone()
+
+        val output = CopyOnWriteArrayList<VcsOutputLine>()
+        assertIs<VcsWriteResult.Done>(pull(VcsPullMode.FAST_FORWARD_ONLY, output::add))
+
+        assertEquals(remoteHead("main"), head(work))
+        assertTrue(work.resolve("u.txt").exists())
+        assertTrue(output.any { "u.txt" in it.text }, output.toString())
+    }
+
+    @Test
+    fun `pull fast-forward only on diverged branches fails with the terminal command and changes nothing`() = runBlocking {
+        pushToMainFromOtherClone()
+        commit(work, "local work", "l.txt")
+        val local = head(work)
+
+        val failed = assertIs<VcsWriteResult.Failed>(pull(VcsPullMode.FAST_FORWARD_ONLY))
+
+        assertEquals("git pull --no-recurse-submodules --no-rebase --ff-only", failed.terminalCommand)
+        assertTrue("fast-forward" in failed.message, failed.message)
+        assertEquals(local, head(work))
+        assertNull(summary().operation)
+    }
+
+    @Test
+    fun `pull merge makes a merge commit without an editor, whatever pull ff says`() = runBlocking {
+        setIdentity()
+        git(work, "config", "core.editor", "false")
+        git(work, "config", "pull.ff", "only")
+        pushToMainFromOtherClone()
+        commit(work, "local work", "l.txt")
+        val local = head(work)
+
+        assertIs<VcsWriteResult.Done>(pull(VcsPullMode.MERGE))
+
+        val parents = git(work, "rev-list", "--parents", "-n", "1", "HEAD").trim().split(" ").drop(1)
+        assertEquals(listOf(local, remoteHead("main")), parents)
+        assertNull(summary().operation)
+    }
+
+    @Test
+    fun `pull merge that conflicts leaves the merge in progress`() = runBlocking {
+        setIdentity()
+        pushToMainFromOtherClone("a.txt", "theirs\n")
+        commit(work, "ours", "a.txt", "ours\n")
+
+        val output = CopyOnWriteArrayList<VcsOutputLine>()
+        val failed = assertIs<VcsWriteResult.Failed>(pull(VcsPullMode.MERGE, output::add))
+
+        assertEquals("git pull --no-recurse-submodules --no-rebase --ff --no-edit", failed.terminalCommand)
+        assertTrue(output.any { "CONFLICT" in it.text }, output.toString())
+        assertEquals(VcsRepoOperation.MERGE, summary().operation)
+    }
+
+    @Test
+    fun `pull rebase moves the branch's own commits on top of the upstream's`() = runBlocking {
+        setIdentity()
+        pushToMainFromOtherClone()
+        commit(work, "local work", "l.txt")
+
+        assertIs<VcsWriteResult.Done>(pull(VcsPullMode.REBASE))
+
+        assertEquals(remoteHead("main"), git(work, "rev-parse", "HEAD~1").trim())
+        assertEquals("local work", git(work, "log", "-1", "--format=%s").trim())
+        val summary = summary()
+        assertEquals(1, summary.aheadOfUpstream)
+        assertEquals(0, summary.behindUpstream)
+    }
+
+    @Test
+    fun `pull mode is what a plain git pull would do`() = runBlocking {
+        listOf("pull.ff", "pull.rebase", "branch.main.rebase").forEach { key ->
+            assumeTrue(git(work, "config", "--get", key, allowFailure = true).isBlank(), "$key is set outside the test")
+        }
+        assertNull(pullMode())
+
+        git(work, "config", "pull.ff", "true")
+        assertEquals(VcsPullMode.MERGE, pullMode())
+        git(work, "config", "pull.rebase", "merges")
+        assertEquals(VcsPullMode.REBASE, pullMode())
+        git(work, "config", "branch.main.rebase", "false")
+        assertEquals(VcsPullMode.MERGE, pullMode())
+        git(work, "config", "pull.ff", "only")
+        assertEquals(VcsPullMode.FAST_FORWARD_ONLY, pullMode())
+    }
+
+    @Test
+    fun `pull rebase with autostash keeps the uncommitted changes`() = runBlocking {
+        setIdentity()
+        pushToMainFromOtherClone()
+        commit(work, "local work", "l.txt")
+        write(work, "a.txt", "dirty\n")
+
+        assertIs<VcsWriteResult.Failed>(pull(VcsPullMode.REBASE))
+        val output = CopyOnWriteArrayList<VcsOutputLine>()
+        val done = pull(VcsPullMode.REBASE, output::add, autostash = true)
+
+        assertIs<VcsWriteResult.Done>(done, output.toString())
+        assertEquals(remoteHead("main"), git(work, "rev-parse", "HEAD~1").trim())
+        assertEquals("dirty\n", work.resolve("a.txt").readText())
+        assertEquals(emptyList(), stashes())
+    }
+
+    @Test
+    fun `rebase moves the current branch onto a commit and keeps the uncommitted changes`() = runBlocking {
+        setIdentity()
+        git(work, "switch", "-q", "-c", "feature")
+        commit(work, "feature work", "f.txt")
+        git(work, "switch", "-q", "main")
+        commit(work, "main work", "m.txt")
+        val main = head(work)
+        git(work, "switch", "-q", "feature")
+        write(work, "a.txt", "dirty\n")
+
+        assertIs<VcsWriteResult.Done>(rebase(main))
+
+        assertEquals(main, git(work, "rev-parse", "HEAD~1").trim())
+        assertEquals("feature work", git(work, "log", "-1", "--format=%s").trim())
+        assertEquals("dirty\n", work.resolve("a.txt").readText())
+        assertEquals(emptyList(), stashes())
+        assertNull(summary().operation)
+    }
+
+    @Test
+    fun `rebase of another branch checks it out first and brings the uncommitted changes`() = runBlocking {
+        setIdentity()
+        git(work, "switch", "-q", "-c", "feature")
+        commit(work, "feature work", "f.txt")
+        git(work, "switch", "-q", "main")
+        commit(work, "main work", "m.txt")
+        val main = head(work)
+        write(work, "a.txt", "dirty\n")
+
+        assertIs<VcsWriteResult.Done>(rebase(main, "feature"))
+
+        assertEquals("feature", summary().branch)
+        assertEquals(main, git(work, "rev-parse", "HEAD~1").trim())
+        assertEquals("dirty\n", work.resolve("a.txt").readText())
+    }
+
+    @Test
+    fun `rebase onto a commit already in the branch changes nothing`() = runBlocking {
+        setIdentity()
+        commit(work, "main work", "m.txt")
+        val before = head(work)
+
+        assertIs<VcsWriteResult.Done>(rebase(base))
+
+        assertEquals(before, head(work))
+    }
+
+    @Test
+    fun `rebase runs only for a commit id and an existing local branch`() = runBlocking {
+        assertEquals(VcsWriteBlock.INVALID_NAME, assertIs<VcsWriteResult.Blocked>(rebase(base, "missing")).reason)
+        assertEquals(VcsWriteBlock.INVALID_NAME, assertIs<VcsWriteResult.Blocked>(rebase(base, "-x")).reason)
+        assertEquals(VcsWriteBlock.INVALID_NAME, assertIs<VcsWriteResult.Blocked>(rebase(base, "@{-1}")).reason)
+        assertEquals(VcsWriteBlock.UNAVAILABLE, assertIs<VcsWriteResult.Blocked>(rebase("main")).reason)
+    }
+
+    @Test
+    fun `rebase that conflicts stops with its progress, and mark resolved and continue finish it`() = runBlocking {
+        val main = conflictingFeature()
+        write(work, "f2.txt", "dirty\n")
+
+        val output = CopyOnWriteArrayList<VcsOutputLine>()
+        val failed = assertIs<VcsWriteResult.Failed>(rebase(main, onOutput = output::add))
+
+        assertEquals("git rebase --autostash $main", failed.terminalCommand)
+        assertTrue(output.any { "CONFLICT" in it.text }, output.toString())
+        val stopped = summary()
+        assertEquals(VcsRepoOperation.REBASE, stopped.operation)
+        val progress = assertNotNull(stopped.rebase)
+        assertEquals(1, progress.step)
+        assertEquals(2, progress.total)
+        assertEquals("feature", progress.branch)
+        assertEquals("feature change", progress.subject)
+        assertNotNull(progress.stoppedOid)
+        assertTrue(progress.hasAutostash)
+        assertTrue("UU a.txt" in statusLines(), statusLines().toString())
+
+        write(work, "a.txt", "resolved\n")
+        assertIs<VcsWriteResult.Done>(markResolved("a.txt"))
+        assertIs<VcsWriteResult.Done>(operationStep(VcsOperationStep.CONTINUE))
+
+        val done = summary()
+        assertNull(done.operation)
+        assertNull(done.rebase)
+        assertEquals(main, git(work, "rev-parse", "HEAD~2").trim())
+        assertEquals(listOf("second change", "feature change"), git(work, "log", "-2", "--format=%s").lines().filter(String::isNotBlank))
+        assertEquals("resolved\n", work.resolve("a.txt").readText())
+        assertEquals("dirty\n", work.resolve("f2.txt").readText())
+    }
+
+    @Test
+    fun `skip leaves the stopped commit out`() = runBlocking {
+        val main = conflictingFeature()
+        assertIs<VcsWriteResult.Failed>(rebase(main))
+
+        assertIs<VcsWriteResult.Done>(operationStep(VcsOperationStep.SKIP))
+
+        assertNull(summary().operation)
+        assertEquals(main, git(work, "rev-parse", "HEAD~1").trim())
+        assertEquals("second change", git(work, "log", "-1", "--format=%s").trim())
+    }
+
+    @Test
+    fun `abort puts the branch back`() = runBlocking {
+        val main = conflictingFeature()
+        val before = head(work)
+        assertIs<VcsWriteResult.Failed>(rebase(main))
+
+        assertIs<VcsWriteResult.Done>(operationStep(VcsOperationStep.ABORT))
+
+        assertNull(summary().operation)
+        assertEquals(before, head(work))
+        assertEquals("feature", summary().branch)
+    }
+
+    @Test
+    fun `uncommitted changes that do not apply after the rebase stay in the stash list`() = runBlocking {
+        setIdentity()
+        git(work, "switch", "-q", "-c", "feature")
+        commit(work, "feature work", "f.txt")
+        git(work, "switch", "-q", "main")
+        commit(work, "main change", "a.txt", "main\n")
+        val main = head(work)
+        git(work, "switch", "-q", "feature")
+        write(work, "a.txt", "dirty\n")
+
+        assertIs<VcsWriteResult.Done>(rebase(main))
+
+        assertEquals(main, git(work, "rev-parse", "HEAD~1").trim())
+        assertEquals(1, summary().stashCount)
+        assertTrue("UU a.txt" in statusLines(), statusLines().toString())
+    }
+
+    @Test
+    fun `merge continue commits the resolved merge, abort puts it back, and a merge has no skip`() = runBlocking {
+        setIdentity()
+        git(work, "switch", "-q", "-c", "feature")
+        commit(work, "feature change", "a.txt", "feature\n")
+        git(work, "switch", "-q", "main")
+        commit(work, "main change", "a.txt", "main\n")
+        val before = head(work)
+        git(work, "merge", "feature", allowFailure = true)
+        assertEquals(VcsRepoOperation.MERGE, summary().operation)
+
+        assertEquals(VcsWriteBlock.NO_OPERATION, assertIs<VcsWriteResult.Blocked>(operationStep(VcsOperationStep.SKIP)).reason)
+        assertIs<VcsWriteResult.Done>(operationStep(VcsOperationStep.ABORT))
+        assertNull(summary().operation)
+        assertEquals(before, head(work))
+
+        git(work, "merge", "feature", allowFailure = true)
+        write(work, "a.txt", "both\n")
+        assertIs<VcsWriteResult.Done>(markResolved("a.txt"))
+        assertIs<VcsWriteResult.Done>(operationStep(VcsOperationStep.CONTINUE))
+
+        assertNull(summary().operation)
+        assertEquals(git(work, "rev-parse", "feature").trim(), git(work, "rev-parse", "HEAD^2").trim())
+        val subject = git(work, "log", "-1", "--format=%s").trim()
+        assertTrue(subject.startsWith("Merge branch 'feature'"), subject)
+    }
+
+    @Test
+    fun `an operation step without a rebase or merge in progress does not run git`() = runBlocking {
+        assertEquals(VcsWriteBlock.NO_OPERATION, assertIs<VcsWriteResult.Blocked>(operationStep(VcsOperationStep.CONTINUE)).reason)
+    }
+
+    @Test
+    fun `mark resolved records a deleted file`() = runBlocking {
+        setIdentity()
+        git(work, "switch", "-q", "-c", "feature")
+        commit(work, "feature change", "a.txt", "feature\n")
+        git(work, "switch", "-q", "main")
+        git(work, "rm", "-q", "a.txt")
+        git(work, "commit", "-q", "-m", "delete", env = identity())
+        git(work, "merge", "feature", allowFailure = true)
+        assertTrue("DU a.txt" in statusLines(), statusLines().toString())
+
+        work.resolve("a.txt").deleteExisting()
+        assertIs<VcsWriteResult.Done>(markResolved("a.txt"))
+
+        assertEquals("", git(work, "ls-files", "--unmerged"))
+        assertEquals(emptyList(), statusLines())
+    }
+
+    @Test
+    fun `force push replaces a rewritten branch, which a plain push cannot`() = runBlocking {
+        git(work, "config", "push.default", "simple")
+        commit(work, "local work", "l.txt")
+        git(work, "push", "-q", env = identity())
+        git(work, "commit", "-q", "--amend", "-m", "amended", env = identity())
+
+        assertIs<VcsWriteResult.Failed>(provider().use { it.repository.push(work) })
+        assertIs<VcsWriteResult.Done>(provider().use { it.repository.push(work, force = true) })
+
+        assertEquals(head(work), remoteHead("main"))
+    }
+
+    @Test
+    fun `force push refuses when someone else pushed since the last fetch`() = runBlocking {
+        git(work, "config", "push.default", "simple")
+        commit(work, "local work", "l.txt")
+        git(work, "push", "-q", env = identity())
+        pushToMainFromOtherClone()
+        val theirs = remoteHead("main")
+        git(work, "commit", "-q", "--amend", "-m", "amended", env = identity())
+
+        val failed = assertIs<VcsWriteResult.Failed>(provider().use { it.repository.push(work, force = true) })
+
+        assertTrue(failed.terminalCommand?.startsWith("git push --force-with-lease") == true, failed.terminalCommand)
+        assertTrue("stale info" in failed.message, failed.message)
+        assertEquals(theirs, remoteHead("main"))
+    }
+
+    @Test
+    fun `force push refuses commits that were fetched but are not in the branch`() = runBlocking {
+        assumeTrue(GitRepoWriter.isAtLeast(git(work, "version"), 2, 30) == true, "git older than 2.30")
+        git(work, "config", "push.default", "simple")
+        commit(work, "local work", "l.txt")
+        git(work, "push", "-q", env = identity())
+        pushToMainFromOtherClone()
+        val theirs = remoteHead("main")
+        git(work, "commit", "-q", "--amend", "-m", "amended", env = identity())
+        git(work, "fetch", "-q", env = identity())
+
+        val failed = assertIs<VcsWriteResult.Failed>(provider().use { it.repository.push(work, force = true) })
+
+        assertEquals("git push --force-with-lease --force-if-includes", failed.terminalCommand)
+        assertEquals(theirs, remoteHead("main"))
+    }
+
+    @Test
+    fun `force push of a branch without an upstream publishes it`() = runBlocking {
+        git(work, "switch", "-q", "-c", "feature")
+        commit(work, "feature work", "f.txt")
+
+        assertIs<VcsWriteResult.Done>(provider().use { it.repository.push(work, force = true) })
+
+        assertEquals(head(work), remoteHead("feature"))
+        assertEquals("origin/feature", summary().upstream?.shortName)
     }
 
     @Test
@@ -664,18 +1144,21 @@ class GitWorkspaceRepositoryTest {
     }
 
     @Test
-    fun `stash list has each stash's object id, time and description, newest first`() = runBlocking {
+    fun `stash list has each stash's object id, parent, time and description, newest first`() = runBlocking {
         assertEquals(emptyList(), stashes())
         write(work, "a.txt", "first\n")
         val firstEnv = identity()
         git(work, "stash", "push", "-q", "-m", "first change", env = firstEnv)
         write(work, "a.txt", "second\n")
-        git(work, "stash", "push", "-q", env = identity())
+        git(work, "stash", "push", "-q", "--include-untracked", env = identity())
 
         val stashes = stashes()
 
         assertEquals(listOf(0, 1), stashes.map { it.index })
         assertEquals(listOf(git(work, "rev-parse", "stash@{0}").trim(), git(work, "rev-parse", "stash@{1}").trim()), stashes.map { it.oid })
+        // The commit each was saved on, not its index or untracked-files commit.
+        val head = git(work, "rev-parse", "HEAD").trim()
+        assertEquals(listOf(head, head), stashes.map { it.parentOid })
         assertTrue(stashes[0].message.startsWith("WIP on main: "), stashes[0].message)
         assertEquals("On main: first change", stashes[1].message)
         assertEquals(firstEnv.getValue("GIT_COMMITTER_DATE").substringBefore(' ').toLong(), stashes[1].time)
@@ -814,13 +1297,41 @@ class GitWorkspaceRepositoryTest {
         write(work, "new.txt", "new\n")
         val before = head(work)
 
-        val failed = assertIs<VcsWriteResult.Failed>(commitWith("Add new", listOf("new.txt"), addFirst = listOf("new.txt")))
+        val output = CopyOnWriteArrayList<VcsOutputLine>()
+        val failed = assertIs<VcsWriteResult.Failed>(commitWith("Add new", listOf("new.txt"), addFirst = listOf("new.txt"), onOutput = output::add))
 
         assertTrue("lint: new.txt is not formatted" in failed.message, failed.message)
+        assertEquals(listOf("lint: new.txt is not formatted"), output.map { it.text })
+        assertNull(failed.stopReason)
         assertEquals("git --literal-pathspecs commit --only -m 'Add new' -- new.txt", failed.terminalCommand)
         assertEquals(before, head(work))
         assertEquals(listOf("A  new.txt"), statusLines())
         assertEquals(emptyList(), work.resolve(".git").listDirectoryEntries("*.lock"))
+    }
+
+    @Test
+    fun `commit passes on the hooks' output while they run, then git's own`() = runBlocking {
+        setIdentity()
+        val go = root.resolve("go")
+        hook("pre-commit", "echo 'lint: checking new.txt'\nwhile [ ! -e '$go' ]; do sleep 0.05; done\necho 'lint: done' >&2")
+        write(work, "new.txt", "new\n")
+        val output = CopyOnWriteArrayList<VcsOutputLine>()
+        val firstLine = CompletableDeferred<String>()
+
+        val commit = async(Dispatchers.Default) {
+            commitWith("Add new", listOf("new.txt"), addFirst = listOf("new.txt")) { line ->
+                output += line
+                firstLine.complete(line.text)
+            }
+        }
+        // The hook still waits, so its first line arrived before git ended.
+        assertEquals("lint: checking new.txt", withTimeout(10_000) { firstLine.await() })
+        go.createFile()
+
+        assertIs<VcsWriteResult.Done>(commit.await())
+        val texts = output.map { it.text }
+        assertEquals(listOf("lint: checking new.txt", "lint: done"), texts.take(2))
+        assertTrue(texts.any { "Add new" in it }, texts.toString())
     }
 
     @Test
@@ -945,6 +1456,9 @@ class GitWorkspaceRepositoryTest {
         assertEquals(true, GitRepoWriter.hasSwitch("git version 3.0.0"))
         assertEquals(false, GitRepoWriter.hasSwitch("git version 1.8.3.1"))
         assertNull(GitRepoWriter.hasSwitch("not git"))
+        assertEquals(true, GitRepoWriter.isAtLeast("git version 2.30.0", 2, 30))
+        assertEquals(false, GitRepoWriter.isAtLeast("git version 2.29.2", 2, 30))
+        assertNull(GitRepoWriter.isAtLeast("not git", 2, 30))
     }
 
     @Test
@@ -979,8 +1493,8 @@ class GitWorkspaceRepositoryTest {
         assertIs<VcsRepoResult.Ok<List<VcsChangedFile>>>(provider.repository.commitFiles(work, id, parent, folder)).value
     }
 
-    private suspend fun rangeFiles(fromId: String, toId: String?): Map<String, VcsChangedFile> = provider().use { provider ->
-        assertIs<VcsRepoResult.Ok<List<VcsChangedFile>>>(provider.repository.rangeFiles(work, fromId, toId)).value.associateBy { it.path }
+    private suspend fun rangeFiles(from: VcsDiffSide, to: VcsDiffSide, repo: Path = work): Map<String, VcsChangedFile> = provider(repo).use { provider ->
+        assertIs<VcsRepoResult.Ok<List<VcsChangedFile>>>(provider.repository.rangeFiles(repo, from, to)).value.associateBy { it.path }
     }
 
     private suspend fun rangePatch(
@@ -1011,9 +1525,46 @@ class GitWorkspaceRepositoryTest {
 
     private suspend fun switchBranch(target: VcsSwitchTarget): VcsWriteResult = provider().use { it.repository.switchBranch(work, target) }
 
+    private suspend fun pull(mode: VcsPullMode, onOutput: (VcsOutputLine) -> Unit = {}, autostash: Boolean = false): VcsWriteResult = provider().use {
+        it.repository.pull(work, mode, autostash, onOutput)
+    }
+
+    private suspend fun rebase(onto: String, branch: String? = null, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = provider().use {
+        it.repository.rebase(work, onto, branch, onOutput)
+    }
+
+    private suspend fun operationStep(step: VcsOperationStep): VcsWriteResult = provider().use { it.repository.operationStep(work, step) }
+
+    private suspend fun markResolved(vararg paths: String): VcsWriteResult = provider().use { it.repository.markResolved(work, paths.toList()) }
+
+    /**
+     * `feature` with two commits on [base]: "feature change" to `a.txt`, which conflicts with `main`'s, then "second
+     * change". Checks `feature` out and returns `main`'s commit.
+     */
+    private fun conflictingFeature(): String {
+        setIdentity()
+        git(work, "switch", "-q", "-c", "feature")
+        commit(work, "feature change", "a.txt", "feature\n")
+        commit(work, "second change", "f2.txt", "f2\n")
+        git(work, "switch", "-q", "main")
+        commit(work, "main change", "a.txt", "main\n")
+        val main = head(work)
+        git(work, "switch", "-q", "feature")
+        return main
+    }
+
+    private suspend fun pullMode(): VcsPullMode? = provider().use { provider ->
+        assertIs<VcsRepoResult.Ok<VcsPullMode?>>(provider.repository.pullMode(work)).value
+    }
+
     private suspend fun stash(command: VcsStashCommand): VcsWriteResult = provider().use { it.repository.stash(work, command) }
 
-    private suspend fun commitWith(message: String, paths: List<String>, addFirst: List<String> = emptyList()): VcsWriteResult = provider().use { it.repository.commit(work, message, paths, addFirst) }
+    private suspend fun commitWith(
+        message: String,
+        paths: List<String>,
+        addFirst: List<String> = emptyList(),
+        onOutput: (VcsOutputLine) -> Unit = {},
+    ): VcsWriteResult = provider().use { it.repository.commit(work, message, paths, addFirst, onOutput) }
 
     /** The files the last commit changed, in git's order. */
     private fun committedFiles(): List<String> = git(work, "show", "--name-only", "--format=", "HEAD").lines().filter(String::isNotBlank)
@@ -1062,14 +1613,17 @@ class GitWorkspaceRepositoryTest {
 
     private fun provider(workspace: Path = work) = GitWorkspaceStatusProvider(workspace, GitStatusConfig())
 
-    private fun pushToMainFromOtherClone() {
+    private fun pushToMainFromOtherClone(file: String = "u.txt", text: String = "upstream change\n") {
         git(root, "clone", "-q", "remote.git", "other")
         val other = root.resolve("other")
-        commit(other, "upstream change", "u.txt")
+        commit(other, "upstream change", file, text)
         git(other, "push", "-q", "origin", "main")
     }
 
     private fun head(repo: Path) = git(repo, "rev-parse", "HEAD").trim()
+
+    /** The commit of [branch] on `origin`, read without opening the bare repository, which `safe.bareRepository` may refuse. */
+    private fun remoteHead(branch: String) = git(work, "ls-remote", "origin", "refs/heads/$branch").substringBefore('\t').trim()
 
     private fun write(repo: Path, file: String, text: String) = repo.resolve(file).writeText(text)
 

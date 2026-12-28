@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,14 +58,22 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.window.rememberPopupPositionProviderAtPosition
 import io.askimo.ui.common.terminal.freezeTerminalWhileShown
 
+/**
+ * A context menu item with an optional [icon], [shortcut] and [group] (a divider separates groups). [description] is a
+ * second, dimmer line under the label; a disabled item uses it for its reason, since a menu has no tooltips.
+ */
 open class AppContextMenuItem(
     label: String,
     val icon: ImageVector? = null,
     val shortcut: String? = null,
     val group: String? = null,
     enabled: Boolean = true,
+    val description: String? = null,
     onClick: () -> Unit,
 ) : ContextMenuItem(label, enabled, onClick)
+
+/** How much a description dims the label's color, which is itself dimmer when the item is disabled. */
+private const val DESCRIPTION_ALPHA = 0.7f
 
 class AppContextSubmenuItem(
     label: String,
@@ -148,8 +157,22 @@ private fun contextMenuEntries(
                         openSubmenuIndex = index.takeIf { submenu?.enabled == true }
                     },
             ) {
+                val description = appItem?.description
                 AppComponents.menuItem(
-                    text = { Text(item.label) },
+                    text = {
+                        if (description == null) {
+                            Text(item.label)
+                        } else {
+                            Column {
+                                Text(item.label)
+                                Text(
+                                    text = description,
+                                    style = AppTextStyles.caption,
+                                    color = LocalContentColor.current.copy(alpha = DESCRIPTION_ALPHA),
+                                )
+                            }
+                        }
+                    },
                     onClick = {
                         if (submenu != null) {
                             openSubmenuIndex = index

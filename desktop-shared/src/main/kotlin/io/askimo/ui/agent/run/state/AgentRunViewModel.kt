@@ -423,6 +423,7 @@ internal class AgentRunViewModel(
                 isAuthenticationRequired = isAuthRequired,
                 configurationHint = agent.configurationHint.takeIf { isAuthRequired },
                 configurationCommand = agent.configurationCommand.takeIf { isAuthRequired },
+                workspaceId = workspace.id,
             ),
         )
     }

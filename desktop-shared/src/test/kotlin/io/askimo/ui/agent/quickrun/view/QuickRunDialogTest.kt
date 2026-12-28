@@ -22,6 +22,7 @@ import io.askimo.ui.common.terminal.TerminalFreeze
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
+import io.askimo.ui.common.window.AskimoWindowId
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -197,11 +198,11 @@ class QuickRunDialogTest {
                 }
 
                 onNodeWithTag("quick-run-name").assertExists()
-                assertTrue(TerminalFreeze.isActive, "the Swing terminal would paint over the dialog")
+                assertTrue(TerminalFreeze.isActive(AskimoWindowId.Main), "the Swing terminal would paint over the dialog")
 
                 onNodeWithTag("quick-run-cancel").performClick()
                 waitForIdle()
-                assertFalse(TerminalFreeze.isActive)
+                assertFalse(TerminalFreeze.isActive(AskimoWindowId.Main))
             }
         } finally {
             closeQuickRunHarness(harness)

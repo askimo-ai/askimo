@@ -75,6 +75,7 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
+import io.askimo.ui.common.ui.overflowTooltipText
 import io.askimo.ui.common.ui.themedTooltip
 import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
@@ -512,7 +513,7 @@ private fun knowledgeSourceItemForCollection(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(text = "•", style = AppTextStyles.caption)
-                Text(
+                overflowTooltipText(
                     text = source.resourceIdentifier,
                     style = AppTextStyles.caption,
                     color = MaterialTheme.colorScheme.onSurface,

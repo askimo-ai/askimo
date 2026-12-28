@@ -90,6 +90,7 @@ import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.common.ui.clickableCard
+import io.askimo.ui.common.ui.overflowTooltipText
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.session.SessionActionMenu
 import io.askimo.ui.session.SessionActionMenu.projectViewMenu
@@ -642,7 +643,7 @@ private fun knowledgeSourceItem(
                     text = "•",
                     style = AppTextStyles.caption,
                 )
-                Text(
+                overflowTooltipText(
                     text = source.resourceIdentifier,
                     style = AppTextStyles.caption,
                     color = MaterialTheme.colorScheme.onSurface,

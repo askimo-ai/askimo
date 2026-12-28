@@ -23,25 +23,30 @@ import kotlinx.coroutines.cancel
  * can complete in the background. One instance per application lifetime.
  *
  * Run completion is published via [EventBus] to prevent stale callback issues when ViewModels
- * persist while observers change. Cache is bounded to [MAX_CACHED_VIEWMODELS]; inactive ViewModels
- * are cleaned up on capacity, preventing unbounded memory growth.
+ * persist while observers change. Cache is bounded to [MAX_CACHED_VIEWMODELS]; ViewModels that no host
+ * shows ([markOpen]/[markClosed]) and that are not running are cleaned up on capacity. Open or running
+ * ViewModels are never evicted, so the cache may exceed the bound while many workspaces are in use.
+ *
+ * Accessed from the UI thread only.
  */
 internal object AgentRunManager {
     private val log = logger<AgentRunManager>()
 
     private const val MAX_CACHED_VIEWMODELS = 10
 
-    // Cache of AgentRunViewModel instances by workspace ID
-    private val agentRunViewModels = mutableMapOf<String, AgentRunViewModel>()
+    // AgentRunViewModel instances by workspace ID, with the hosts showing each workspace
+    private val agentRunViewModels = AgentRunCache<AgentRunViewModel>(
+        maxSize = MAX_CACHED_VIEWMODELS,
+        isRunning = { it.isRunning },
+        cancelRun = { it.cancelRun() },
+        close = { it.close() },
+    )
 
     // Shared coroutine scope for all agent runs (not tied to any UI context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     // Repository for saving agent run history
     private val historyRepo: AgentRunHistoryRepository = DatabaseManager.getInstance().getAgentRunHistoryRepository()
-
-    // Track the currently active workspace to avoid removing it from cache
-    private var activeWorkspaceId: String? = null
 
     init {
         Runtime.getRuntime().addShutdownHook(
@@ -63,13 +68,12 @@ internal object AgentRunManager {
     ): AgentRunViewModel {
         agentRunViewModels[workspace.id]?.let { runViewModel ->
             if (skillsLoaded) runViewModel.updateSkills(skills)
-            activeWorkspaceId = workspace.id
             return runViewModel
         }
 
         // Clean up inactive ViewModels before creating a new one (mirrors SessionManager pattern)
-        if (agentRunViewModels.size >= MAX_CACHED_VIEWMODELS) {
-            cleanupInactiveViewModels()
+        agentRunViewModels.evictOneIfFull()?.let { workspaceId ->
+            log.debug("Removed inactive ViewModel: $workspaceId (total cached: ${agentRunViewModels.size})")
         }
 
         val viewModel = AgentRunViewModel(
@@ -81,7 +85,6 @@ internal object AgentRunManager {
         )
 
         agentRunViewModels[workspace.id] = viewModel
-        activeWorkspaceId = workspace.id
         log.debug("Created AgentRunViewModel for workspace: ${workspace.id} (total cached: ${agentRunViewModels.size})")
         return viewModel
     }
@@ -103,42 +106,26 @@ internal object AgentRunManager {
     internal fun closeAgentRun(workspaceId: String) {
         agentRunViewModels.remove(workspaceId)?.let { viewModel ->
             viewModel.close()
-            if (activeWorkspaceId == workspaceId) {
-                activeWorkspaceId = null
-            }
             log.debug("Closed AgentRunViewModel for workspace: $workspaceId (total cached: ${agentRunViewModels.size})")
         }
     }
 
-    internal fun isWorkspaceRunning(workspaceId: String): Boolean = agentRunViewModels[workspaceId]?.isRunning == true
+    internal fun isWorkspaceRunning(workspaceId: String): Boolean = agentRunViewModels.isWorkspaceRunning(workspaceId)
 
-    /**
-     * Remove inactive ViewModels (not active, not running) at capacity.
-     * If none are inactive, remove oldest to make room. Mirrors SessionManager.
-     */
-    private fun cleanupInactiveViewModels() {
-        val inactiveViewModels = agentRunViewModels.filter { (workspaceId, viewModel) ->
-            workspaceId != activeWorkspaceId && !viewModel.isRunning
-        }
+    /** Workspaces with a run in progress, whether or not a host shows them. */
+    internal fun runningCount(): Int = agentRunViewModels.runningCount()
 
-        if (inactiveViewModels.isEmpty()) {
-            // All ViewModels are either active or running. Remove the oldest one.
-            val oldestWorkspace = agentRunViewModels.keys
-                .firstOrNull { it != activeWorkspaceId }
+    /** Records that one more host shows [workspaceId]; pair every call with [markClosed]. */
+    internal fun markOpen(workspaceId: String) = agentRunViewModels.markOpen(workspaceId)
 
-            if (oldestWorkspace != null) {
-                agentRunViewModels[oldestWorkspace]?.close()
-                agentRunViewModels.remove(oldestWorkspace)
-                log.warn("Removed oldest ViewModel (at capacity): $oldestWorkspace")
-            }
-        } else {
-            // Remove one inactive ViewModel
-            val (workspaceId, viewModel) = inactiveViewModels.entries.first()
-            viewModel.close()
-            agentRunViewModels.remove(workspaceId)
-            log.debug("Removed inactive ViewModel: $workspaceId (total cached: ${agentRunViewModels.size})")
-        }
-    }
+    /** Records that a host stopped showing [workspaceId]. Its ViewModel stays cached until evicted. */
+    internal fun markClosed(workspaceId: String) = agentRunViewModels.markClosed(workspaceId)
+
+    /** Cancels the in-flight run of [workspaceId], if any; the ViewModel and its history stay. */
+    internal fun cancelRuns(workspaceId: String) = agentRunViewModels.cancelRuns(workspaceId)
+
+    /** Cancels every in-flight run; ViewModels and their history stay. */
+    internal fun cancelAllRuns() = agentRunViewModels.cancelAllRuns()
 
     /**
      * Shutdown hook — cancels all in-flight agent runs and cleans up resources.
@@ -146,9 +133,7 @@ internal object AgentRunManager {
      */
     private fun shutdown() {
         log.info("Shutting down AgentRunManager. Closing ${agentRunViewModels.size} agent run ViewModels.")
-        agentRunViewModels.values.forEach { it.close() }
         agentRunViewModels.clear()
-        activeWorkspaceId = null
         scope.cancel()
     }
 }

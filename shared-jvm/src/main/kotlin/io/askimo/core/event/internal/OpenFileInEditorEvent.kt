@@ -4,9 +4,9 @@
  */
 package io.askimo.core.event.internal
 
-import io.askimo.core.event.Event
 import io.askimo.core.event.EventSource
 import io.askimo.core.event.EventType
+import io.askimo.core.event.WindowTargetedEvent
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -21,9 +21,10 @@ data class OpenFileInEditorEvent(
     val line: Int? = null,
     val endLine: Int? = null,
     val shouldShowChanges: Boolean = false,
+    override val windowId: String? = null,
     override val timestamp: Instant = Clock.System.now(),
     override val source: EventSource = EventSource.SYSTEM,
-) : Event {
+) : WindowTargetedEvent {
     override val type = EventType.INTERNAL
 
     override fun getDetails() = "Open file in editor: $filePath${line?.let { ":$it" }.orEmpty()}${endLine?.let { "-$it" }.orEmpty()}${if (shouldShowChanges) " (changes)" else ""}"

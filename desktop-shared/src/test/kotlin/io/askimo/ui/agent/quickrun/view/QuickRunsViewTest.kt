@@ -92,6 +92,29 @@ class QuickRunsViewTest {
     }
 
     @Test
+    fun `without a workspace the view asks to open one instead of loading forever`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newQuickRunHarness(tempDir, this@QuickRunsViewTest, withWorkspace = false)
+        try {
+            runComposeUiTest {
+                setContent {
+                    askimoTheme(lightColorScheme(), FontSettings()) {
+                        quickRunsView(
+                            state = harness.panel,
+                            backgroundColor = Color.BLACK,
+                            foregroundColor = Color.WHITE,
+                            onClose = {},
+                        )
+                    }
+                }
+                onNodeWithText("Open a workspace to use Quick Runs").assertExists()
+                onNodeWithTag("quick-run-run-menu").assertIsNotEnabled()
+            }
+        } finally {
+            closeQuickRunHarness(harness)
+        }
+    }
+
+    @Test
     fun `header tabs hold the sessions and the plus menu only runs saved quick runs`(@TempDir tempDir: Path) = runBlocking {
         val harness = newQuickRunHarness(tempDir, this@QuickRunsViewTest)
         try {

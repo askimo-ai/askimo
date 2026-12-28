@@ -18,17 +18,23 @@ import io.askimo.core.analytics.Analytics
 import io.askimo.core.analytics.AnalyticsEvent
 import io.askimo.core.logging.logger
 import io.askimo.ui.agent.quickrun.model.QuickRun
+import io.askimo.ui.agent.quickrun.model.QuickRunMenuItem
+import io.askimo.ui.agent.quickrun.model.QuickRunMenuState
 import io.askimo.ui.agent.quickrun.model.QuickRunState
 import io.askimo.ui.agent.quickrun.model.sortedByLastRun
+import io.askimo.ui.common.window.LocalAskimoWindowId
 import io.askimo.ui.common.workspace.ActiveWorkspace
 import io.askimo.ui.common.workspace.WorkspaceStateContext
+import io.askimo.ui.common.workspace.WorkspaceStateStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +56,7 @@ class QuickRunPanelState internal constructor(
     private val quickRunStore: QuickRunStore,
     private val activeWorkspace: StateFlow<Workspace?>,
     scope: CoroutineScope? = null,
+    windowId: String? = null,
     private val sessionFactory: (QuickRun, File, CoroutineScope, Color, Color) -> QuickRunSession =
         { quickRun, root, sessionScope, background, foreground ->
             QuickRunSession(
@@ -58,6 +65,7 @@ class QuickRunPanelState internal constructor(
                 terminalBackground = background,
                 terminalForeground = foreground,
                 scope = sessionScope,
+                windowId = windowId,
             )
         },
     installShutdownHook: Boolean = true,
@@ -89,12 +97,19 @@ class QuickRunPanelState internal constructor(
 
     internal val quickRuns: StateFlow<QuickRunState> get() = quickRunStore.state
     internal val quickRunsReady: StateFlow<Boolean> get() = quickRunStore.isReady
+
+    /** The host's workspace; null until one is chosen, and Quick Runs never become ready without one. */
+    internal val workspace: StateFlow<Workspace?> get() = activeWorkspace
     internal val lastRunAt: StateFlow<Map<String, Long>> get() = quickRunStore.lastRunAt
     internal val sessions: List<QuickRunSession> get() = mutableSessions
     internal val activeWorkspaceContext: WorkspaceStateContext? get() = workspaceContext
     internal val workspaceRoot: File? get() = workspaceContext?.root
 
     internal var dialogRequest by mutableStateOf<QuickRunDialogRequest?>(null)
+        private set
+
+    /** A Quick Run the Run menu asked to start; the header starts it, since it holds the terminal colors. */
+    internal var startRequest by mutableStateOf<QuickRunStartRequest?>(null)
         private set
 
     internal var selectedSessionId by mutableStateOf<String?>(null)
@@ -181,6 +196,18 @@ class QuickRunPanelState internal constructor(
         dialogRequest = QuickRunDialogRequest.Add
     }
 
+    internal fun requestStart(quickRunId: String) {
+        startRequest = QuickRunStartRequest(quickRunId)
+    }
+
+    internal fun consumeStartRequest(request: QuickRunStartRequest) {
+        if (startRequest === request) startRequest = null
+    }
+
+    internal fun dismissStartRequest() {
+        startRequest = null
+    }
+
     internal fun requestEditQuickRun(quickRunId: String) {
         if (quickRunStore.state.value.items.any { it.id == quickRunId }) {
             dialogRequest = QuickRunDialogRequest.Edit(quickRunId)
@@ -262,6 +289,17 @@ class QuickRunPanelState internal constructor(
         onLaunch(QuickRunLaunch.RESTART)
     }
 
+    /** Stops every starting or running process. The sessions stay open with their output, as after Stop. */
+    internal fun stopRunning(): Job = stateScope.launch { stopRunningAndJoin() }
+
+    internal suspend fun stopRunningAndJoin() {
+        sessionMutex.withLock {
+            coroutineScope {
+                sessionsById.values.filter { it.isActive }.forEach { session -> launch { session.stopAndJoin() } }
+            }
+        }
+    }
+
     /** Stops and closes all sessions. The sessions list is cleared after cleanup completes. */
     internal fun stopAll(): Job = stateScope.launch { stopAllAndJoin() }
 
@@ -288,6 +326,7 @@ class QuickRunPanelState internal constructor(
             if (workspaceContext == next) return
             closeSessionsLocked()
             dialogRequest = null
+            startRequest = null
             workspaceContext = next
         }
     }
@@ -364,6 +403,9 @@ internal sealed interface QuickRunDialogRequest {
     data class Delete(val quickRunId: String) : QuickRunDialogRequest
 }
 
+/** A Run menu request to start [quickRunId]. Each request is a new instance, so picking the same item twice counts. */
+internal class QuickRunStartRequest(val quickRunId: String)
+
 internal enum class QuickRunLaunch(val analyticsAction: String) {
     START("start"),
     RESTART("restart"),
@@ -385,13 +427,35 @@ internal fun QuickRunPanelState.recentQuickRuns(): List<QuickRun> {
     return remember(quickRunState.items, runTimes) { quickRunState.items.sortedByLastRun(runTimes) }
 }
 
+/** What the Run menu shows for these Quick Runs. */
 @Composable
-fun rememberQuickRunPanelState(): QuickRunPanelState {
-    val state = remember {
-        QuickRunPanelState(QuickRunStore.shared, ActiveWorkspace.workspace)
+internal fun QuickRunPanelState.quickRunMenuState(): QuickRunMenuState {
+    val isReady by quickRunsReady.collectAsState()
+    val quickRuns = recentQuickRuns()
+    val runningIds = sessions.filter { it.isActive }.mapTo(HashSet()) { it.quickRun.id }
+    return QuickRunMenuState(
+        isReady = isReady,
+        items = quickRuns.map { QuickRunMenuItem(it.id, it.name, isRunning = it.id in runningIds) },
+    )
+}
+
+/** Quick Runs of one Agent host, following [activeWorkspace]; sessions stop when the host leaves the composition. */
+@Composable
+fun rememberQuickRunPanelState(activeWorkspace: ActiveWorkspace): QuickRunPanelState {
+    val windowId = LocalAskimoWindowId.current.value
+    val storeScope = remember(activeWorkspace) { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
+    val state = remember(activeWorkspace, windowId) {
+        QuickRunPanelState(
+            quickRunStore = QuickRunStore(WorkspaceStateStore.shared, activeWorkspace.workspace, storeScope),
+            activeWorkspace = activeWorkspace.workspace,
+            windowId = windowId,
+        )
     }
     DisposableEffect(state) {
-        onDispose { state.dispose() }
+        onDispose {
+            state.dispose()
+            storeScope.cancel()
+        }
     }
     return state
 }

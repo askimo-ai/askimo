@@ -388,7 +388,7 @@ class PlansViewModel(
                             onSuccess = { planResult ->
                                 runResult = planResult
                                 val saved = withContext(Dispatchers.IO) {
-                                    planService.getExecutions(plan.id).firstOrNull { it.id == planResult.executionId }
+                                    planService.getExecution(planResult.executionId)
                                 }
                                 planTotalInputTokens = saved?.totalInputTokens
                                 planTotalOutputTokens = saved?.totalOutputTokens
@@ -749,6 +749,7 @@ class PlansViewModel(
             suspendRunCatching {
                 withContext(Dispatchers.IO) { planService.getExecutions(planId) }
             }.onSuccess { executions = it }
+                .onFailure { log.warn("Failed to load executions for plan '$planId'", it) }
         }
     }
 

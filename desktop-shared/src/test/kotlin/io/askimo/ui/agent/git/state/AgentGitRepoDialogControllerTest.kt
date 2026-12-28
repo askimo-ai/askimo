@@ -39,6 +39,23 @@ class AgentGitRepoDialogControllerTest {
     }
 
     @Test
+    fun `the last repository the dialog opened on is remembered per workspace`(@TempDir tempDir: Path) {
+        val first = tempDir.resolve("first")
+        val second = tempDir.resolve("second")
+        val controller = AgentGitRepoDialogController()
+
+        controller.open(AgentGitRepoDialogRequest(first.resolve("app")), workspaceRoot = first)
+        controller.open(AgentGitRepoDialogRequest(first.resolve("lib"), view = AgentGitRepoView.HISTORY), workspaceRoot = first)
+        controller.close()
+        controller.open(AgentGitRepoDialogRequest(second.resolve("api")), workspaceRoot = second.resolve("."))
+        controller.onWorkspaceChanged(first)
+
+        assertEquals(first.resolve("lib"), controller.lastOpenedRepo(first))
+        assertEquals(second.resolve("api"), controller.lastOpenedRepo(second))
+        assertNull(controller.lastOpenedRepo(tempDir))
+    }
+
+    @Test
     fun `Show Branch Log runs git log from the merge base, and opens the dialog without one`(@TempDir tempDir: Path) = runBlocking {
         val repository = FakeRepository(tempDir)
         val controller = AgentGitRepoDialogController()

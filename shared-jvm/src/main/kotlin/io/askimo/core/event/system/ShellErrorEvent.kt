@@ -5,6 +5,7 @@
 package io.askimo.core.event.system
 
 import io.askimo.core.event.Event
+import io.askimo.core.event.EventScope
 import io.askimo.core.event.EventSeverity
 import io.askimo.core.event.EventSource
 import io.askimo.core.event.EventType
@@ -37,6 +38,7 @@ class ShellErrorEvent(
 ) : Event {
     override val source: EventSource = EventSource.SYSTEM
     override val type: EventType = EventType.USER
+    override val scope = EventScope.GLOBAL
     override val severity: EventSeverity = EventSeverity.ERROR
 
     override fun getDetails(): String = errorMessage ?: cause.message ?: "Error"

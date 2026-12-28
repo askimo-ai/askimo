@@ -43,6 +43,18 @@ enum class EventPresentation {
         get() = this == TOAST || this == BOTH
 }
 
+/**
+ * Where an event's toasts and notifications are shown when the app has several windows.
+ * Data listeners are not affected: every window still receives every event.
+ */
+enum class EventScope {
+    /** App-wide; shown only in the main window. */
+    GLOBAL,
+
+    /** Shown in the window it targets ([WindowTargetedEvent], [WorkspaceTargetedEvent]), else the main window. */
+    WINDOW,
+}
+
 enum class EventSeverity {
     INFO,
     SUCCESS,
@@ -86,6 +98,9 @@ interface Event {
     val presentation: EventPresentation
         get() = if (type == EventType.USER) EventPresentation.NOTIFICATION else EventPresentation.NONE
 
+    /** Which window presents this event; see [EventScope]. */
+    val scope: EventScope get() = EventScope.WINDOW
+
     /** Semantic importance shared by every surface that presents this event. */
     val severity: EventSeverity
         get() = EventSeverity.INFO
@@ -108,4 +123,14 @@ interface Event {
  */
 enum class EventSource {
     SYSTEM,
+}
+
+/** An event posted from a UI action, tagged with the ID of the window it came from (`null` when unknown). */
+interface WindowTargetedEvent : Event {
+    val windowId: String?
+}
+
+/** An event about one workspace; shown in every window that shows that workspace (`null` when unknown). */
+interface WorkspaceTargetedEvent : Event {
+    val workspaceId: String?
 }

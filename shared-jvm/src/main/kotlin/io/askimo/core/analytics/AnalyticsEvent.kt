@@ -265,6 +265,18 @@ enum class AnalyticsEvent(
         "Quick Run process started. Properties: action.",
     ),
 
+    // ── Agent windows ────────────────────────────────────────────────────────
+
+    /**
+     * User opened an Agent workspace in its own window (header button, switcher, menu or Dock).
+     * Properties: `open_windows=1|2|3+` (Agent windows open, this one included).
+     * Pair with [SKILL_AGENT_RUN] for adoption; never includes the workspace name or path.
+     */
+    AGENT_WINDOW_OPENED(
+        "agent_window_opened",
+        "Agent window opened. Properties: open_windows.",
+    ),
+
     // ── Other features ───────────────────────────────────────────────────────
 
     /**

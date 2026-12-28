@@ -17,13 +17,11 @@ import io.askimo.ui.agent.quickrun.model.QuickRun
 import io.askimo.ui.agent.quickrun.model.QuickRunState
 import io.askimo.ui.agent.quickrun.model.normalizeQuickRunWorkingDirectory
 import io.askimo.ui.agent.quickrun.model.validateQuickRunState
-import io.askimo.ui.common.workspace.ActiveWorkspace
 import io.askimo.ui.common.workspace.WorkspaceStateContext
 import io.askimo.ui.common.workspace.WorkspaceStateSection
 import io.askimo.ui.common.workspace.WorkspaceStateStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -260,14 +258,6 @@ internal class QuickRunStore(
             if (pruned.size == current.size) return
             mutableLastRunAt.value = pruned
             workspaceStateStore.set(QuickRunUsageSection, context, pruned)
-        }
-    }
-
-    companion object {
-        private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-        val shared: QuickRunStore by lazy {
-            QuickRunStore(WorkspaceStateStore.shared, ActiveWorkspace.workspace, applicationScope)
         }
     }
 }

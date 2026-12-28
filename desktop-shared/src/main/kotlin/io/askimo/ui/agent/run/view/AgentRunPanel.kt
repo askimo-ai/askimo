@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -161,19 +164,16 @@ private fun agentRunPanelHeader(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        themedTooltip(text = stringResource("chat.new"), placement = TooltipPlacement.LEFT) {
-            IconButton(
-                onClick = onNewChat,
-                enabled = hasActiveConversation,
-                modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
-            ) {
-                Icon(
-                    Icons.Default.Add,
-                    contentDescription = stringResource("chat.new"),
-                    modifier = Modifier.size(16.dp),
-                    tint = if (hasActiveConversation) MaterialTheme.colorScheme.primary else AppColors.tertiaryIconColor(),
-                )
-            }
+        TextButton(
+            onClick = onNewChat,
+            enabled = hasActiveConversation,
+            colors = AppColors.primaryTextButtonColors(),
+            contentPadding = PaddingValues(horizontal = Spacing.small),
+            modifier = Modifier.height(28.dp).pointerHoverIcon(PointerIcon.Hand),
+        ) {
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(Spacing.extraSmall))
+            Text(text = stringResource("chat.new"), style = AppTextStyles.fieldLabel, maxLines = 1)
         }
         themedTooltip(text = stringResource("agents.view.panel.collapse"), placement = TooltipPlacement.LEFT) {
             IconButton(

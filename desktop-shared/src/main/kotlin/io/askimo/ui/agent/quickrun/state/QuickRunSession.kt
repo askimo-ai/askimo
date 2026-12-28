@@ -54,6 +54,7 @@ internal class QuickRunSession(
     private val terminalBackground: Color = Color.BLACK,
     private val terminalForeground: Color = Color.WHITE,
     private val scope: CoroutineScope = applicationScope,
+    private val windowId: String? = null,
 ) {
     private val log = logger<QuickRunSession>()
     private val operationMutex = Mutex()
@@ -181,6 +182,7 @@ internal class QuickRunSession(
                 foregroundColor = terminalForeground,
                 workDir = workingDirectory.absolutePath,
                 connector = startedConnector,
+                windowId = windowId,
             ).apply { start() }
 
             val generation = ++runGeneration

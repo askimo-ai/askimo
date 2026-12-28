@@ -122,6 +122,7 @@ import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.ui.overflowTooltipText
 import io.askimo.ui.common.ui.themedTooltip
 import kotlinx.coroutines.launch
 import java.io.File
@@ -153,6 +154,9 @@ internal fun agentWorkspaceEditor(
     searchCommand: AgentEditorSearchCommand? = null,
     onSearchCommandHandled: (Long) -> Unit = {},
     onFindAvailabilityChange: (Boolean) -> Unit = {},
+    markdownPreviewToggleRequest: Long? = null,
+    onMarkdownPreviewToggleHandled: (Long) -> Unit = {},
+    onMarkdownPreviewAvailabilityChange: (Boolean) -> Unit = {},
     navigationCommand: AgentEditorNavigationCommand? = null,
     onNavigationCommandHandled: (Long) -> Unit = {},
     onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)? = null,
@@ -203,6 +207,27 @@ internal fun agentWorkspaceEditor(
     val currentOnFindAvailabilityChange by rememberUpdatedState(onFindAvailabilityChange)
     DisposableEffect(Unit) {
         onDispose { currentOnFindAvailabilityChange(false) }
+    }
+
+    /** Switches the active editor to its next mode (Markdown source ↔ preview); false when it has only one. */
+    fun toggleActiveEditorMode(): Boolean {
+        val path = activePath ?: return false
+        val currentMode = activeEditorMode
+        val nextMode = activeEditor?.run { modes.firstOrNull { it != currentMode } } ?: return false
+        editorModes = editorModes + (path to nextMode)
+        return true
+    }
+    val canToggleEditorMode = activeEditor != null && activeEditor.modes.size > 1
+    val currentOnMarkdownPreviewAvailabilityChange by rememberUpdatedState(onMarkdownPreviewAvailabilityChange)
+    LaunchedEffect(canToggleEditorMode) { currentOnMarkdownPreviewAvailabilityChange(canToggleEditorMode) }
+    DisposableEffect(Unit) {
+        onDispose { currentOnMarkdownPreviewAvailabilityChange(false) }
+    }
+    LaunchedEffect(markdownPreviewToggleRequest) {
+        if (markdownPreviewToggleRequest != null) {
+            onMarkdownPreviewToggleHandled(markdownPreviewToggleRequest)
+            toggleActiveEditorMode()
+        }
     }
     LaunchedEffect(activePath, activeEditorMode) {
         if (activeEditorMode != AgentDocumentEditorMode.EDIT) onCursorChange(null)
@@ -293,23 +318,9 @@ internal fun agentWorkspaceEditor(
             .fillMaxSize()
             .background(AppColors.contentSurfaceColor())
             .onPreviewKeyEvent { event ->
-                if (
-                    event.type == KeyEventType.KeyDown &&
-                    KeyMapManager.handleKeyEvent(event) == AppShortcut.TOGGLE_MARKDOWN_PREVIEW
-                ) {
-                    val path = activePath
-                    val editor = activeEditor
-                    val currentMode = activeEditorMode
-                    val nextMode = editor?.run { modes.firstOrNull { it != currentMode } }
-                    if (path != null && nextMode != null) {
-                        editorModes = editorModes + (path to nextMode)
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                }
+                event.type == KeyEventType.KeyDown &&
+                    KeyMapManager.handleKeyEvent(event) == AppShortcut.TOGGLE_MARKDOWN_PREVIEW &&
+                    toggleActiveEditorMode()
             },
     ) {
         if (tabs.paths.isNotEmpty()) {
@@ -630,7 +641,7 @@ internal fun agentWorkspaceEditor(
                                                     ) {
                                                         fileTypeIcon(fileName = file.name, size = 14.dp)
                                                         Column(modifier = Modifier.weight(1f)) {
-                                                            Text(
+                                                            overflowTooltipText(
                                                                 text = file.name,
                                                                 style = AppTextStyles.caption,
                                                                 color = gitStatusColor(gitStatus) ?: MaterialTheme.colorScheme.onSurface,
@@ -638,7 +649,7 @@ internal fun agentWorkspaceEditor(
                                                                 maxLines = 1,
                                                                 overflow = TextOverflow.Ellipsis,
                                                             )
-                                                            Text(
+                                                            overflowTooltipText(
                                                                 text = file.relativeTo(workDir).invariantSeparatorsPath,
                                                                 style = AppTextStyles.hint,
                                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -14,6 +14,9 @@ import io.askimo.core.vcs.VcsDiffSide
 import io.askimo.core.vcs.VcsHistoryEnd
 import io.askimo.core.vcs.VcsLogEvent
 import io.askimo.core.vcs.VcsLogQuery
+import io.askimo.core.vcs.VcsOperationStep
+import io.askimo.core.vcs.VcsOutputLine
+import io.askimo.core.vcs.VcsPullMode
 import io.askimo.core.vcs.VcsRef
 import io.askimo.core.vcs.VcsRepoOperation
 import io.askimo.core.vcs.VcsRepoResult
@@ -33,7 +36,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runInterruptible
 import java.nio.file.Path
 import java.util.concurrent.RejectedExecutionException
-import kotlin.io.path.exists
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.isRegularFile
 
@@ -66,6 +68,16 @@ internal class GitWorkspaceRepository(
         }
     }
 
+    override suspend fun repoRoots(): List<Path> {
+        if (isClosed()) return emptyList()
+        return try {
+            runInterruptible(dispatcher) { locator.repoRoots() }
+        } catch (e: RejectedExecutionException) {
+            log.debug("[git-repo] repository scan rejected; provider closed", e)
+            emptyList()
+        }
+    }
+
     override suspend fun summary(repoRoot: Path, savedBase: String?): VcsRepoResult<VcsRepoSummary> = onThread {
         loadSummary(repoRoot.toAbsolutePath().normalize(), savedBase)
     }
@@ -95,15 +107,15 @@ internal class GitWorkspaceRepository(
         loadCommitFiles(repoRoot.toAbsolutePath().normalize(), commitId, parentId, folder?.takeIf { it.isNotEmpty() })
     }
 
-    override suspend fun rangeFiles(repoRoot: Path, fromId: String, toId: String?): VcsRepoResult<List<VcsChangedFile>> = onThread {
-        loadRangeFiles(repoRoot.toAbsolutePath().normalize(), fromId, toId)
+    override suspend fun rangeFiles(repoRoot: Path, from: VcsDiffSide, to: VcsDiffSide): VcsRepoResult<List<VcsChangedFile>> = onThread {
+        loadRangeFiles(repoRoot.toAbsolutePath().normalize(), from, to)
     }
 
     override suspend fun rangePatch(repoRoot: Path, from: VcsDiffSide, to: VcsDiffSide, paths: List<String>, limits: GitDiffConfig): VcsCommitPatch = onThreadOr(VcsCommitPatch.Unavailable) {
         loadRangePatch(repoRoot.toAbsolutePath().normalize(), from, to, paths, limits)
     }
 
-    override suspend fun fetch(repoRoot: Path): VcsWriteResult = writer.fetch(repoRoot)
+    override suspend fun fetch(repoRoot: Path, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.fetch(repoRoot, onOutput)
 
     override suspend fun switchBranch(repoRoot: Path, target: VcsSwitchTarget): VcsWriteResult = writer.switchBranch(repoRoot, target)
 
@@ -113,7 +125,21 @@ internal class GitWorkspaceRepository(
 
     override suspend fun stash(repoRoot: Path, command: VcsStashCommand): VcsWriteResult = writer.stash(repoRoot, command)
 
-    override suspend fun commit(repoRoot: Path, message: String, paths: List<String>, addFirst: List<String>): VcsWriteResult = writer.commit(repoRoot, message, paths, addFirst)
+    override suspend fun commit(repoRoot: Path, message: String, paths: List<String>, addFirst: List<String>, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.commit(repoRoot, message, paths, addFirst, onOutput)
+
+    override suspend fun push(repoRoot: Path, force: Boolean, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.push(repoRoot, force, onOutput)
+
+    override suspend fun pullMode(repoRoot: Path): VcsRepoResult<VcsPullMode?> = onThread {
+        loadPullMode(repoRoot.toAbsolutePath().normalize())
+    }
+
+    override suspend fun pull(repoRoot: Path, mode: VcsPullMode, autostash: Boolean, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.pull(repoRoot, mode, autostash, onOutput)
+
+    override suspend fun rebase(repoRoot: Path, ontoOid: String, branch: String?, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.rebase(repoRoot, ontoOid, branch, onOutput)
+
+    override suspend fun operationStep(repoRoot: Path, step: VcsOperationStep, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.operationStep(repoRoot, step, onOutput)
+
+    override suspend fun markResolved(repoRoot: Path, paths: List<String>): VcsWriteResult = writer.markResolved(repoRoot, paths)
 
     private suspend fun <T> onThread(block: () -> VcsRepoResult<T>): VcsRepoResult<T> = onThreadOr(VcsRepoResult.Unavailable, block)
 
@@ -154,6 +180,7 @@ internal class GitWorkspaceRepository(
         }
         val gitDir = GitRepoLocator.gitDirOf(repoRoot)
         val upstreamTracking = tracking?.takeIf { upstream != null }
+        val operation = gitDir?.let(GitOperationFiles::operationIn)
         val summary = VcsRepoSummary(
             repoRoot = repoRoot,
             branch = headRef?.removePrefix(LOCAL_PREFIX),
@@ -162,11 +189,12 @@ internal class GitWorkspaceRepository(
             aheadOfUpstream = upstreamTracking?.ahead,
             behindUpstream = upstreamTracking?.behind,
             target = target,
-            operation = gitDir?.let(::operationIn),
+            operation = operation,
             lastFetchMillis = gitDir?.let(::lastFetchMillis),
             stashCount = stashCount(repoRoot),
             notes = notes,
             detectedBase = detected?.first,
+            rebase = gitDir?.takeIf { operation == VcsRepoOperation.REBASE }?.let(GitOperationFiles::rebaseProgress),
         )
         log.debug(
             "[git-repo] summary for {} in {} ms: branch={}, upstream={}, target={} ({}), ahead={}, behind={}, notes={}",
@@ -187,6 +215,19 @@ internal class GitWorkspaceRepository(
     private fun lineOrNull(repoRoot: Path, args: List<String>): VcsRepoResult<String?> = when (val result = git(repoRoot, args, failureExpected = true)) {
         is GitOutcome.Success -> VcsRepoResult.Ok(result.output.trim().takeIf(String::isNotEmpty))
         is GitOutcome.Failure -> if (result.failure.isExit(1)) VcsRepoResult.Ok(null) else failed(result.failure)
+    }
+
+    /**
+     * What a plain `git pull` would do, as git 2.54 decides it: `pull.ff=only` wins over any rebase setting, then the
+     * branch's `rebase`, then `pull.rebase`, then any other `pull.ff`. `config --get` exits 1 for a key that is not set.
+     */
+    private fun loadPullMode(repoRoot: Path): VcsRepoResult<VcsPullMode?> {
+        val fastForward = lineOrNull(repoRoot, listOf("config", "--get", "pull.ff")).valueOr { return it }
+        if (fastForward.equals("only", ignoreCase = true)) return VcsRepoResult.Ok(VcsPullMode.FAST_FORWARD_ONLY)
+        val branch = lineOrNull(repoRoot, listOf("symbolic-ref", "-q", "--short", "HEAD")).valueOr { return it }
+        val branchRebase = branch?.let { lineOrNull(repoRoot, listOf("config", "--get", "branch.$it.rebase")).valueOr { failure -> return failure } }
+        val rebase = branchRebase ?: lineOrNull(repoRoot, listOf("config", "--get", "pull.rebase")).valueOr { return it }
+        return VcsRepoResult.Ok(rebaseMode(rebase) ?: VcsPullMode.MERGE.takeIf { fastForward != null })
     }
 
     private fun loadTracking(repoRoot: Path, headRef: String): VcsRepoResult<Tracking?> {
@@ -331,7 +372,13 @@ internal class GitWorkspaceRepository(
             result.output.split('\u0000').dropLastWhile { it.isEmpty() }.mapIndexedNotNull { index, record ->
                 val fields = record.split(FIELD, limit = STASH_FIELDS)
                 if (fields.size == STASH_FIELDS && fields[0].isObjectId()) {
-                    VcsStash(index = index, oid = fields[0], message = fields[2], time = fields[1].toLongOrNull() ?: 0L)
+                    VcsStash(
+                        index = index,
+                        oid = fields[0],
+                        message = fields[3],
+                        time = fields[2].toLongOrNull() ?: 0L,
+                        parentOid = fields[1].substringBefore(' ').takeIf { it.isObjectId() },
+                    )
                 } else {
                     null
                 }
@@ -358,15 +405,16 @@ internal class GitWorkspaceRepository(
         }
     }
 
-    private fun loadRangeFiles(repoRoot: Path, fromId: String, toId: String?): VcsRepoResult<List<VcsChangedFile>> {
-        if (!fromId.isObjectId() || toId?.isObjectId() == false) {
-            log.warn("[git-repo] ignoring changed files for a range whose ends are not object ids")
+    private fun loadRangeFiles(repoRoot: Path, from: VcsDiffSide, to: VcsDiffSide): VcsRepoResult<List<VcsChangedFile>> {
+        val revisions = revisionsOf(from, to) { emptyTreeOf(repoRoot) }
+        if (revisions == null) {
+            log.warn("[git-repo] ignoring changed files from {} to {}: git cannot compare these sides", from.describe(), to.describe())
             return VcsRepoResult.Unavailable
         }
         val args = buildList {
             addAll(DIFF)
             addAll(listOf("-z", "-M", "--raw", "--numstat"))
-            addAll(listOfNotNull(fromId, toId))
+            addAll(revisions)
             add("--")
         }
         return when (val result = git(repoRoot, args)) {
@@ -473,31 +521,26 @@ internal class GitWorkspaceRepository(
         private const val FETCH_HEAD = "FETCH_HEAD"
         private const val FIELD = "\u001f"
         private const val BRANCH_FIELDS = 8
-        private const val STASH_FIELDS = 3
+        private const val STASH_FIELDS = 4
 
         /** Object id, time saved (seconds) and description. Signatures are not checked: they would print before a record. */
-        private val STASH_LIST = listOf("-c", "log.showSignature=false", "stash", "list", "-z", "--format=%H%x1f%ct%x1f%gs")
+        private val STASH_LIST = listOf("-c", "log.showSignature=false", "stash", "list", "-z", "--format=%H%x1f%P%x1f%ct%x1f%gs")
         private const val TRACKING_FIELDS = 4
         private val UNAVAILABLE_KINDS = setOf(GitFailure.Kind.CANCELLED, GitFailure.Kind.GIT_NOT_FOUND)
         private const val NANOS_PER_MILLI = 1_000_000L
         private val AHEAD = Regex("""ahead (\d+)""")
         private val BEHIND = Regex("""behind (\d+)""")
 
-        /** `HEAD` is in the middle of one of these when its marker exists in the git dir. Rebase comes first: it may leave other markers. */
-        private val OPERATION_MARKERS = listOf(
-            "rebase-merge" to VcsRepoOperation.REBASE,
-            "rebase-apply" to VcsRepoOperation.REBASE,
-            "MERGE_HEAD" to VcsRepoOperation.MERGE,
-            "CHERRY_PICK_HEAD" to VcsRepoOperation.CHERRY_PICK,
-            "REVERT_HEAD" to VcsRepoOperation.REVERT,
-            "BISECT_LOG" to VcsRepoOperation.BISECT,
-        )
-
         private fun lastFetchMillis(gitDir: Path): Long? = gitDir.resolve(FETCH_HEAD)
             .takeIf { it.isRegularFile() }
             ?.let { runCatching { it.getLastModifiedTime().toMillis() }.getOrNull() }
 
-        private fun operationIn(gitDir: Path): VcsRepoOperation? = OPERATION_MARKERS.firstOrNull { (marker, _) -> gitDir.resolve(marker).exists() }?.second
+        /** A `pull.rebase` or `branch.<name>.rebase` value as git reads it; null when it is not set or not one git knows. */
+        private fun rebaseMode(value: String?): VcsPullMode? = when (value?.lowercase()) {
+            "true", "yes", "on", "1", "merges", "m", "interactive", "i" -> VcsPullMode.REBASE
+            "false", "no", "off", "0" -> VcsPullMode.MERGE
+            else -> null
+        }
 
         /** `%(upstream:track,nobracket)`: empty when in sync, else `ahead N`, `behind M`, both, or `gone`. */
         private fun parseTrack(text: String): Track = Track(

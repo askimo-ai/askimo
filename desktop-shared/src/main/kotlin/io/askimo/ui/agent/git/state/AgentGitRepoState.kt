@@ -44,7 +44,7 @@ import kotlinx.coroutines.launch
 import java.nio.file.Path
 
 /**
- * The Repository dialog's summary, uncommitted count and branch list for [repoRoot]. Plain class with
+ * The Repository dialog's summary, uncommitted count, branch list and stash list for [repoRoot]. Plain class with
  * Compose state, like [GitHistoryState]. The summary and the count load in parallel, because counting
  * can take seconds in a large repository. Loads run in [scope]; when the dialog closes, the scope is
  * cancelled, which stops git.
@@ -69,8 +69,12 @@ internal class AgentGitRepoState(
     var uncommitted by mutableStateOf<VcsRepoResult<Int>?>(null)
         private set
 
-    /** The branches for the base picker; null until the picker first opens, and while they load. */
+    /** The branches for the base picker and the Branches column; null until one first needs them, and while they load. */
     var branches by mutableStateOf<VcsRepoResult<List<VcsBranch>>?>(null)
+        private set
+
+    /** The stashes for the Branches column, newest first; null until it first needs them, and while they load. */
+    var stashes by mutableStateOf<VcsRepoResult<List<VcsStash>>?>(null)
         private set
 
     /** The saved base, a full ref; null when the base is detected. */
@@ -86,6 +90,7 @@ internal class AgentGitRepoState(
     private var summaryJob: Job? = null
     private var countJob: Job? = null
     private var branchesJob: Job? = null
+    private var stashesJob: Job? = null
 
     /** The jobs [refresh] returned; the next summary load that ends completes them. */
     private val summaryWaiters = mutableListOf<CompletableJob>()
@@ -103,14 +108,22 @@ internal class AgentGitRepoState(
     }
 
     /**
-     * Reloads the summary and the count, and drops the branch list; the picker loads it again when it is open. Returns
-     * a job that completes when a summary load ends, so a write action can show its result with the new summary. A
-     * load started later, such as the one after `HEAD` moved, cancels this one; the job then waits for that load.
+     * Reloads the summary and the count, and drops the branch and stash lists; whatever shows them loads them again. A
+     * list that was loading loads again here: it is null already, so dropping it changes no state and its view would not
+     * ask again, as when a write's reload and the one after `HEAD` moved follow each other. Returns a job that completes
+     * when a summary load ends, so a write action can show its result with the new summary. A load started later, such
+     * as the one after `HEAD` moved, cancels this one; the job then waits for that load.
      */
     fun refresh(): Job {
         isStarted = true
+        val wasLoadingBranches = branchesJob?.isActive == true
         branchesJob?.cancel()
         branches = null
+        if (wasLoadingBranches) loadBranches()
+        val wasLoadingStashes = stashesJob?.isActive == true
+        stashesJob?.cancel()
+        stashes = null
+        if (wasLoadingStashes) loadStashList()
         val loaded = Job(scope.coroutineContext[Job])
         synchronized(summaryWaiters) { summaryWaiters += loaded }
         loadSummary()
@@ -125,15 +138,22 @@ internal class AgentGitRepoState(
         branchesJob = scope.launch { branches = repository.branches(repoRoot) }
     }
 
+    /** Loads the stash list unless it is loaded or loading; after a failure, loads it again. */
+    fun loadStashList() {
+        if (stashes is VcsRepoResult.Ok || stashesJob?.isActive == true) return
+        stashes = null
+        stashesJob = scope.launch { stashes = repository.stashes(repoRoot) }
+    }
+
     /**
-     * Reads the stash list, newest first. The Stash dialog reads it each time it opens and drops it when it closes, so
-     * it is not kept here: a stash made or used in a terminal shows the next time.
+     * Reads the stash list, newest first, for the Stash dialog, which reads it each time it opens and drops it when it
+     * closes, so a stash made or used in a terminal shows the next time.
      */
     suspend fun loadStashes(): VcsRepoResult<List<VcsStash>> = repository.stashes(repoRoot)
 
     /**
      * Reads the uncommitted changes for the Commit dialog, which reads them when it opens and after each summary load,
-     * like the stash list, instead of taking the Changes view's rows, which load only while that view shows.
+     * like the stash list, so its list is fresh whatever the dialog behind it shows.
      */
     suspend fun loadWorktree(): VcsRepoResult<List<VcsWorktreeEntry>> = repository.worktreeStatus(repoRoot)
 
@@ -233,13 +253,20 @@ internal class GitRepoLogState(
     /**
      * Shows the commits of [query]. The dialog calls it after every summary load with the summary's [version], so the
      * list reloads on Refresh and when `HEAD` moves, but not when the view is shown again. A selected commit stays
-     * selected when the reloaded list still has it.
+     * selected when the reloaded list still has it; a new folder lists its files again, only those in the folder.
      */
     fun show(query: VcsLogQuery, version: Int) {
         if (query == this.query && version == this.version) return
+        val isNewFolder = this.query != null && query.folder != this.query?.folder
         this.query = query
         this.version = version
         refresh()
+        val commit = selected
+        if (isNewFolder && commit != null) {
+            isShowingAllFiles = false
+            selectedFile?.let { preferredPath = it.path }
+            loadFiles(commit)
+        }
     }
 
     fun refresh() = load(skip = 0)
@@ -590,7 +617,8 @@ internal class GitRepoCompareState(
         }
         files = null
         filesJob = scope.launch {
-            val result = repository.rangeFiles(repoRoot, range.mergeBase, range.head.takeUnless { isIncludingUncommitted })
+            val to = if (isIncludingUncommitted) VcsDiffSide.WorkingTree else VcsDiffSide.Commit(range.head)
+            val result = repository.rangeFiles(repoRoot, VcsDiffSide.Commit(range.mergeBase), to)
             if (current == generation) {
                 if (result is VcsRepoResult.Ok) fileLists[isIncludingUncommitted] = result.value
                 showFiles(result)
@@ -672,6 +700,9 @@ internal class GitRepoChangesState(
     var patch by mutableStateOf<VcsCommitPatch?>(null)
         private set
 
+    /** The changed files of each of [LINE_COUNT_GROUPS], by path; a group is missing while it loads, or after git failed. */
+    private var countsByGroup by mutableStateOf<Map<GitChangeGroup, Map<String, VcsChangedFile>>>(emptyMap())
+
     /** The number of paths in the last list that loaded, and the summary version it loaded for. */
     private var pathCount by mutableStateOf<Int?>(null)
     private var loadedVersion by mutableStateOf<Int?>(null)
@@ -685,6 +716,7 @@ internal class GitRepoChangesState(
     private var preferred: GitChangeRow? = null
     private var rowsJob: Job? = null
     private var patchJob: Job? = null
+    private var lineCountsJob: Job? = null
     private val patches = LruCache<VcsCommitPatch.Text>(PATCH_CACHE_SIZE)
 
     /**
@@ -708,7 +740,22 @@ internal class GitRepoChangesState(
         return if (count != null && loadedVersion == version) VcsRepoResult.Ok(count) else null
     }
 
+    /**
+     * The number of conflicted paths in the list loaded for the summary [version], or null before it loads and after it
+     * failed. The banner's Continue waits for it to reach 0 (R18).
+     */
+    fun conflictCount(version: Int): Int? {
+        val list = (rows as? VcsRepoResult.Ok)?.value ?: return null
+        return if (loadedVersion == version) list.count { it.group == GitChangeGroup.CONFLICTS } else null
+    }
+
     fun retry() = load()
+
+    /**
+     * The lines [row] adds and removes, from the same sides as its diff: null while they load, for Conflicts and
+     * Untracked rows, and when git fails. The counts load after the rows, so the list never waits for them.
+     */
+    fun lineCounts(row: GitChangeRow): VcsChangedFile? = countsByGroup[row.group]?.get(row.path)
 
     /** Shows the diff of [row]; choosing it again after a failure loads it again. */
     fun select(row: GitChangeRow) {
@@ -736,9 +783,11 @@ internal class GitRepoChangesState(
         val current = ++generation
         rowsJob?.cancel()
         patchJob?.cancel()
+        lineCountsJob?.cancel()
         rows = null
         selected = null
         patch = null
+        countsByGroup = emptyMap()
         rowsJob = scope.launch {
             val result = repository.worktreeStatus(repoRoot)
             if (current == generation) {
@@ -752,6 +801,21 @@ internal class GitRepoChangesState(
                     VcsRepoResult.Unavailable -> VcsRepoResult.Unavailable
                 }
                 selectPreferred()
+                loadLineCounts(current)
+            }
+        }
+    }
+
+    /** Loads the line counts of each group in [LINE_COUNT_GROUPS] that has rows, one `git diff --numstat` per group. */
+    private fun loadLineCounts(current: Int) {
+        val list = (rows as? VcsRepoResult.Ok)?.value.orEmpty()
+        val groups = LINE_COUNT_GROUPS.filter { group -> list.any { it.group == group } }
+        if (groups.isEmpty()) return
+        lineCountsJob = scope.launch {
+            for (group in groups) {
+                val (from, to) = diffSides(group) ?: continue
+                val files = (repository.rangeFiles(repoRoot, from, to) as? VcsRepoResult.Ok)?.value ?: continue
+                if (current == generation) countsByGroup = countsByGroup + (group to files.associateBy { it.path })
             }
         }
     }
@@ -804,6 +868,12 @@ private class LruCache<V>(private val capacity: Int) : LinkedHashMap<String, V>(
 
 private const val LRU_LOAD_FACTOR = 0.75f
 private const val PATCH_CACHE_SIZE = 20
+
+/**
+ * The Changes groups that show added and removed lines. A conflict's diff mixes both sides, and an untracked file has
+ * no diff, so neither has counts.
+ */
+private val LINE_COUNT_GROUPS = listOf(GitChangeGroup.STAGED, GitChangeGroup.UNSTAGED)
 
 /** Joins the parts of a cache key; git ids and paths never contain it. */
 private const val KEY_SEPARATOR = "\u0000"

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.runComposeUiTest
 import io.askimo.ui.common.terminal.TerminalFreeze
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
+import io.askimo.ui.common.window.AskimoWindowId
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -27,12 +28,12 @@ class NotificationComponentsTest {
                 }
             }
 
-            assertFalse(TerminalFreeze.isActive)
+            assertFalse(TerminalFreeze.isActive(AskimoWindowId.Main))
             onNodeWithContentDescription("Events").performClick()
             waitForIdle()
-            assertTrue(TerminalFreeze.isActive)
+            assertTrue(TerminalFreeze.isActive(AskimoWindowId.Main))
         }
 
-        assertFalse(TerminalFreeze.isActive)
+        assertFalse(TerminalFreeze.isActive(AskimoWindowId.Main))
     }
 }
