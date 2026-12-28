@@ -60,7 +60,28 @@ internal data class GitChangeRow(val group: GitChangeGroup, val entry: VcsWorktr
             group == GitChangeGroup.CONFLICTS -> !(entry.index == 'D' && entry.worktree == 'D')
             else -> entry.index != 'D' && entry.worktree != 'D'
         }
+
+    /**
+     * The paths that Discard Changes puts back as they are in `HEAD` (R22): the file, and the path before a rename,
+     * from either of its rows. Null for a file `HEAD` does not have (a new file, a copy, or one added with
+     * `git add -N`), for an untracked path, and for a conflict, which Mark Resolved handles.
+     */
+    val discardPaths: List<String>?
+        get() = when {
+            group == GitChangeGroup.CONFLICTS || group == GitChangeGroup.UNTRACKED -> null
+            entry.index == 'A' || entry.index == 'C' || entry.worktree == 'A' -> null
+            else -> listOfNotNull(entry.previousPath, entry.path).distinct()
+        }
+
+    /**
+     * Whether the index has [path] and `HEAD` does not: a staged new file, or the new name of a rename or copy, from
+     * either of its rows. Remove then also takes it out of the index (R22), even when the file is already gone.
+     */
+    val isStagedNew: Boolean
+        get() = group != GitChangeGroup.CONFLICTS && group != GitChangeGroup.UNTRACKED && entry.index in STAGED_NEW_CHANGES
 }
+
+private const val STAGED_NEW_CHANGES = "ARC"
 
 /** The Changes view's rows for [entries]: Conflicts, Staged, Not staged, then Untracked, each in git's path order. */
 internal fun gitChangeRows(entries: List<VcsWorktreeEntry>): List<GitChangeRow> = entries.flatMap { entry ->

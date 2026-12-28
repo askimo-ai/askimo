@@ -70,9 +70,11 @@ import io.askimo.ui.agent.git.state.GitRepoCompareState
 import io.askimo.ui.agent.git.state.GitRepoLogState
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppComponents
+import io.askimo.ui.common.theme.AppContextMenuItem
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.overflowTooltipText
+import java.io.File
 import java.nio.file.Path
 import java.text.NumberFormat
 
@@ -109,10 +111,15 @@ internal fun gitRepoEmptyCommitList(state: GitRepoLogState, emptyText: String) {
 
 /**
  * The Files column for the commit [state] selected: [header], the number of files it changed, the folder toggle and
- * the files. Choosing a file, or Right in the list, calls [onShowDiff].
+ * the files. Choosing a file, or Right in the list, calls [onShowDiff]; a file's menu opens it on disk with [onOpenFile].
  */
 @Composable
-internal fun ColumnScope.gitRepoCommitFiles(state: GitRepoLogState, onShowDiff: () -> Unit, header: @Composable ColumnScope.() -> Unit) {
+internal fun ColumnScope.gitRepoCommitFiles(
+    state: GitRepoLogState,
+    onShowDiff: () -> Unit,
+    onOpenFile: (Path) -> Unit,
+    header: @Composable ColumnScope.() -> Unit,
+) {
     if (state.selected == null) return
     header()
     val folderToggle = gitRepoFolderToggle(state)
@@ -153,6 +160,8 @@ internal fun ColumnScope.gitRepoCommitFiles(state: GitRepoLogState, onShowDiff: 
                 },
                 onMoveSelection = state::moveFileSelection,
                 onRight = onShowDiff,
+                repoRoot = state.repoRoot,
+                onOpenFile = onOpenFile,
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 testTag = GIT_REPO_COMMIT_FILES_TEST_TAG,
             )
@@ -175,7 +184,10 @@ private fun gitRepoFolderToggle(state: GitRepoLogState): Pair<String, () -> Unit
     }
 }
 
-/** A list of changed files for the keyboard too: Up and Down move the selection, and Right calls [onRight]. */
+/**
+ * A list of changed files for the keyboard too: Up and Down move the selection, and Right calls [onRight]. A row's
+ * right-click menu has the file's actions on disk under [repoRoot], where Open File calls [onOpenFile].
+ */
 @Composable
 private fun gitRepoFileList(
     files: List<VcsChangedFile>,
@@ -183,6 +195,8 @@ private fun gitRepoFileList(
     onSelect: (VcsChangedFile) -> Unit,
     onMoveSelection: (Int) -> Unit,
     onRight: () -> Unit,
+    repoRoot: Path,
+    onOpenFile: (Path) -> Unit,
     modifier: Modifier,
     testTag: String,
 ) {
@@ -195,6 +209,7 @@ private fun gitRepoFileList(
         testTag = testTag,
     ) { focusRequester ->
         items(files) { file ->
+            val path = repoRoot.resolve(file.path)
             gitRepoFileRow(
                 file = file,
                 selected = file == selected,
@@ -202,6 +217,7 @@ private fun gitRepoFileList(
                     focusRequester.requestFocus()
                     onSelect(file)
                 },
+                menuEntries = { gitFileMenuEntries(path.toFile(), onOpenFile = { onOpenFile(path) }) },
             )
         }
     }
@@ -249,27 +265,35 @@ private fun gitKeyboardList(
 }
 
 @Composable
-private fun gitRepoFileRow(file: VcsChangedFile, selected: Boolean, onClick: () -> Unit) {
+private fun gitRepoFileRow(
+    file: VcsChangedFile,
+    selected: Boolean,
+    onClick: () -> Unit,
+    menuEntries: @Composable () -> List<AppContextMenuItem>,
+) {
     val background = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(background)
-            .clickable(onClick = onClick)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .padding(horizontal = Spacing.small, vertical = Spacing.micro),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-    ) {
-        overflowTooltipText(
-            text = file.previousPath?.let { "$it → ${file.path}" } ?: file.path,
-            style = AppTextStyles.body,
-            maxLines = 1,
-            overflow = TextOverflow.MiddleEllipsis,
-            modifier = Modifier.weight(1f),
-        )
-        gitFileLineCounts(file)
-        workspaceGitStatusBadge(file.status())
+    val menu = remember { GitRowMenu() }
+    gitRowWithMenu(menu, entries = menuEntries, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(background)
+                .clickable(onClick = onClick)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .padding(horizontal = Spacing.small, vertical = Spacing.micro),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+        ) {
+            overflowTooltipText(
+                text = file.previousPath?.let { "$it → ${file.path}" } ?: file.path,
+                style = AppTextStyles.body,
+                maxLines = 1,
+                overflow = TextOverflow.MiddleEllipsis,
+                modifier = Modifier.weight(1f),
+            )
+            gitFileLineCounts(file)
+            workspaceGitStatusBadge(file.status())
+        }
     }
 }
 
@@ -383,10 +407,16 @@ private fun ColumnScope.gitRepoPatch(
 /**
  * The Files column for Changes since the base: the totals of [state]'s range, the Include uncommitted changes toggle
  * and Add Branch Diff to Agent, stacked for the narrow column, then the changed files. Choosing a file, or Right in the
- * list, calls [onShowDiff].
+ * list, calls [onShowDiff]; a file's menu opens it on disk with [onOpenFile].
  */
 @Composable
-internal fun ColumnScope.gitRepoCompareFiles(state: GitRepoCompareState, targetName: String, onAddToAgent: () -> Unit, onShowDiff: () -> Unit) {
+internal fun ColumnScope.gitRepoCompareFiles(
+    state: GitRepoCompareState,
+    targetName: String,
+    onAddToAgent: () -> Unit,
+    onShowDiff: () -> Unit,
+    onOpenFile: (Path) -> Unit,
+) {
     gitRepoCompareHeader(state, onAddToAgent)
     val retry = stringResource("action.retry") to state::retryFiles
     when (val files = state.files) {
@@ -408,6 +438,8 @@ internal fun ColumnScope.gitRepoCompareFiles(state: GitRepoCompareState, targetN
                 },
                 onMoveSelection = state::moveFileSelection,
                 onRight = onShowDiff,
+                repoRoot = state.repoRoot,
+                onOpenFile = onOpenFile,
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 testTag = GIT_REPO_COMPARE_FILES_TEST_TAG,
             )
@@ -500,8 +532,9 @@ internal fun ColumnScope.gitRepoCompareDiff(state: GitRepoCompareState, onOpenFi
 
 /**
  * The Files column for the uncommitted changes of [state], in groups (§4.5). Double-clicking a row whose file is on
- * disk calls [onOpen]; choosing a row, or Right in the list, calls [onShowDiff]. With [markResolved], the Conflicts
- * rows get Mark Resolved (R18).
+ * disk, or its menu's Open File, calls [onOpen]; choosing a row, or Right in the list, calls [onShowDiff]. With
+ * [markResolved], the Conflicts rows get Mark Resolved (R18); with [discard], every row's menu gets Remove, and the
+ * Staged and Not staged rows of a file `HEAD` has Discard Changes (R22).
  */
 @Composable
 internal fun ColumnScope.gitRepoChangeRows(
@@ -509,6 +542,7 @@ internal fun ColumnScope.gitRepoChangeRows(
     onOpen: (GitChangeRow) -> Unit,
     onShowDiff: () -> Unit,
     markResolved: GitMarkResolvedFlow? = null,
+    discard: GitDiscardFlow? = null,
 ) {
     val retry = stringResource("action.retry") to state::retry
     when (val rows = state.rows) {
@@ -532,7 +566,9 @@ internal fun ColumnScope.gitRepoChangeRows(
                 onMoveSelection = state::moveSelection,
                 onRight = onShowDiff,
                 onOpen = onOpen,
+                repoRoot = state.repoRoot,
                 markResolved = markResolved,
+                discard = discard,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }
@@ -541,7 +577,9 @@ internal fun ColumnScope.gitRepoChangeRows(
 
 /**
  * The rows under a header per group, each with the lines it adds and removes once [lineCounts] knows them.
- * Double-clicking a row whose file is on disk opens it. A Conflicts row gets [markResolved]'s ✓ and right-click menu.
+ * Double-clicking a row whose file is on disk opens it. Each row's right-click menu has the file's actions on disk under
+ * [repoRoot]; a Conflicts row also gets [markResolved]'s ✓, and Mark Resolved first in its menu. Every row's menu ends
+ * with [discard]'s Discard Changes, where the row has it, and Remove.
  */
 @Composable
 private fun gitChangeList(
@@ -552,7 +590,9 @@ private fun gitChangeList(
     onMoveSelection: (Int) -> Unit,
     onRight: () -> Unit,
     onOpen: (GitChangeRow) -> Unit,
+    repoRoot: Path,
     markResolved: GitMarkResolvedFlow?,
+    discard: GitDiscardFlow?,
     modifier: Modifier,
 ) {
     val groups = remember(rows) { rows.groupBy { it.group } }
@@ -579,7 +619,10 @@ private fun gitChangeList(
                         onSelect(row)
                     },
                     onDoubleClick = { if (row.canOpen) onOpen(row) },
+                    onOpenFile = { onOpen(row) }.takeIf { row.canOpen },
+                    file = repoRoot.resolve(row.path).toFile(),
                     markResolved = markResolved.takeIf { row.group == GitChangeGroup.CONFLICTS },
+                    discard = discard,
                 )
             }
         }
@@ -613,11 +656,18 @@ private fun gitChangeRow(
     selected: Boolean,
     onClick: () -> Unit,
     onDoubleClick: () -> Unit,
+    onOpenFile: (() -> Unit)?,
+    file: File,
     markResolved: GitMarkResolvedFlow?,
+    discard: GitDiscardFlow?,
 ) {
-    val rowMenu = remember { GitRowMenu() }
-    val menu = rowMenu.takeIf { markResolved != null }
-    gitRowWithMenu(menu, entries = { markResolved?.let { gitMarkResolvedMenuEntries(it, row.path) }.orEmpty() }, modifier = Modifier.fillMaxWidth()) {
+    val menu = remember { GitRowMenu() }
+    val entries: @Composable () -> List<AppContextMenuItem> = {
+        markResolved?.let { gitMarkResolvedMenuEntries(it, row.path) }.orEmpty() +
+            gitFileMenuEntries(file, onOpenFile) +
+            discard?.let { gitDiscardMenuEntries(it, row, file) }.orEmpty()
+    }
+    gitRowWithMenu(menu, entries = entries, modifier = Modifier.fillMaxWidth()) {
         gitChangeRowContent(row, lineCounts, selected, onClick, onDoubleClick, markResolved)
     }
 }

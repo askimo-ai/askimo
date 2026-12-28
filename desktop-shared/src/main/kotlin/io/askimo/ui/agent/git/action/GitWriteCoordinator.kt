@@ -58,6 +58,8 @@ internal enum class GitWriteAction(val labelKey: String, val canChangeWorkingTre
     SKIP("agents.workspace.gitRepo.operation.skip", canChangeWorkingTree = true),
     ABORT("agents.workspace.gitRepo.operation.abort", canChangeWorkingTree = true),
     MARK_RESOLVED("agents.workspace.gitRepo.markResolved.action", canChangeWorkingTree = false),
+    DISCARD("agents.workspace.gitRepo.discard.title", canChangeWorkingTree = true),
+    REMOVE("agents.workspace.gitRepo.remove.title", canChangeWorkingTree = true),
 }
 
 /** The actions that move the branch, so that one that leaves `HEAD` where it was is up to date. */
@@ -378,6 +380,23 @@ internal class GitWriteCoordinator(
         vcs.repository.markResolved(repoRoot, listOf(path))
     }
 
+    /**
+     * Puts the file at [paths] (repository-relative; both paths of a rename, the new one last) back as it is in `HEAD`
+     * (R22), after saving the open documents so that the editor reloads it without asking.
+     */
+    fun discardChanges(paths: List<String>): Job? = start(GitWriteAction.DISCARD, saveFirst = true) {
+        path = paths.last()
+        log.debug("[git-write] {} in {}: {} path(s)", GitWriteAction.DISCARD, repoRoot, paths.size)
+        vcs.repository.discardChanges(repoRoot, paths)
+    }
+
+    /** Deletes the file or folder at [path] (repository-relative) from the disk (R22); the editor then closes its tabs. */
+    fun remove(path: String): Job? = start(GitWriteAction.REMOVE, saveFirst = true) {
+        this.path = path
+        log.debug("[git-write] {} in {}: 1 path", GitWriteAction.REMOVE, repoRoot)
+        vcs.repository.removePath(repoRoot, path)
+    }
+
     /** Saves the open documents, then tells whether the file at [path] still has conflict markers (R18). */
     suspend fun hasConflictMarkers(path: String): Boolean {
         withContext(NonCancellable) { documents.saveDirty(repoRoot) }
@@ -660,7 +679,7 @@ internal class GitWriteCoordinator(
 
             GitWriteAction.FETCH, GitWriteAction.SWITCH, GitWriteAction.STASH, GitWriteAction.APPLY_STASH, GitWriteAction.POP_STASH,
             GitWriteAction.DROP_STASH, GitWriteAction.COMMIT, GitWriteAction.PUSH, GitWriteAction.FORCE_PUSH, GitWriteAction.ABORT,
-            GitWriteAction.MARK_RESOLVED,
+            GitWriteAction.MARK_RESOLVED, GitWriteAction.DISCARD, GitWriteAction.REMOVE,
             -> false
         }
         return progress.takeIf { hasStopped }

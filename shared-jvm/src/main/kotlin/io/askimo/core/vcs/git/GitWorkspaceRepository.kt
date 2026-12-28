@@ -141,6 +141,10 @@ internal class GitWorkspaceRepository(
 
     override suspend fun markResolved(repoRoot: Path, paths: List<String>): VcsWriteResult = writer.markResolved(repoRoot, paths)
 
+    override suspend fun discardChanges(repoRoot: Path, paths: List<String>): VcsWriteResult = writer.discardChanges(repoRoot, paths)
+
+    override suspend fun removePath(repoRoot: Path, path: String): VcsWriteResult = writer.removePath(repoRoot, path)
+
     private suspend fun <T> onThread(block: () -> VcsRepoResult<T>): VcsRepoResult<T> = onThreadOr(VcsRepoResult.Unavailable, block)
 
     /** Runs [block] on the history thread pool, or returns [unavailable] when the provider closed or git is missing. */

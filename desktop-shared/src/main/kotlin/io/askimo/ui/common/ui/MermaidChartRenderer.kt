@@ -188,6 +188,14 @@ fun mermaidChart(
     // always carries the full failure history and cannot cycle back to a version it already tried
     var previousAttempts by remember(data.diagram) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
 
+    // A manual retry starts over: the AI fix counter and history reset, so all three attempts are available again.
+    fun retryManually() {
+        fixedDiagram = null
+        retryCount = 0
+        previousAttempts = emptyList()
+        manualRetryTrigger++
+    }
+
     // Detect if we're in dark mode based on background luminance
     val isDarkMode = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
@@ -202,11 +210,6 @@ fun mermaidChart(
 
     // Re-run when diagram changes, when a fixed diagram arrives from AI retry, or on manual retry
     LaunchedEffect(data.diagram, isDarkMode, backgroundColor, fixedDiagram, manualRetryTrigger) {
-        // On manual retry reset the AI-fix counter so all three attempts are available again
-        if (manualRetryTrigger > 0 && fixedDiagram == null) {
-            retryCount = 0
-            previousAttempts = emptyList()
-        }
         isLoading = true
         error = null
         var pendingFixedDiagram: String? = null
@@ -405,7 +408,7 @@ fun mermaidChart(
                         mermaidService.resetAvailabilityCache()
                         isMermaidCliAvailable = null
                         error = null
-                        manualRetryTrigger++
+                        retryManually()
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -463,10 +466,7 @@ fun mermaidChart(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             primaryButton(
-                                onClick = {
-                                    fixedDiagram = null
-                                    manualRetryTrigger++
-                                },
+                                onClick = ::retryManually,
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Refresh,

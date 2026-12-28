@@ -262,6 +262,9 @@ enum class VcsWriteBlock {
     /** Git is older than 2.23, which added `git switch`. */
     GIT_TOO_OLD,
 
+    /** Git is older than 2.23, which added `git restore`, so Discard Changes cannot run. */
+    GIT_TOO_OLD_FOR_RESTORE,
+
     /** There were no local changes to stash; git ran and saved nothing. */
     NOTHING_TO_STASH,
 
@@ -476,6 +479,22 @@ interface WorkspaceVcsRepository {
      * tree, or its deletion when it is gone (R18).
      */
     suspend fun markResolved(repoRoot: Path, paths: List<String>): VcsWriteResult
+
+    /**
+     * Puts the file at [paths] (repository-relative; give both paths of a rename) back as it is in `HEAD`, in the index
+     * and in the working tree: `git restore --source=HEAD --staged --worktree`, so its staged and unstaged changes are
+     * both lost (R22). A path that `HEAD` does not have, such as the new name of a rename, is removed from both. Needs
+     * git 2.23 ([VcsWriteBlock.GIT_TOO_OLD_FOR_RESTORE]).
+     */
+    suspend fun discardChanges(repoRoot: Path, paths: List<String>): VcsWriteResult
+
+    /**
+     * Deletes [path] (repository-relative) from the disk, a folder with everything in it, without following symbolic
+     * links (R22). When the index has the file but `HEAD` does not, as for a staged new file or the new name of a
+     * rename, `git add` then drops it from the index, so that the next commit does not add it back. A file that `HEAD`
+     * has stays in the index, and its deletion shows as an unstaged change.
+     */
+    suspend fun removePath(repoRoot: Path, path: String): VcsWriteResult
 }
 
 /** Used when Git integration is off. */
@@ -521,4 +540,8 @@ object NoOpWorkspaceVcsRepository : WorkspaceVcsRepository {
     override suspend fun operationStep(repoRoot: Path, step: VcsOperationStep, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
 
     override suspend fun markResolved(repoRoot: Path, paths: List<String>): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
+    override suspend fun discardChanges(repoRoot: Path, paths: List<String>): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
+    override suspend fun removePath(repoRoot: Path, path: String): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
 }

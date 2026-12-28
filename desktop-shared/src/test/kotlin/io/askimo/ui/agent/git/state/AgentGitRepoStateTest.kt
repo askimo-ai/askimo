@@ -70,4 +70,44 @@ class AgentGitRepoStateTest {
             assertEquals(2, repository.stashLoads.get())
         }
     }
+
+    @Test
+    fun `a refresh after the lists loaded loads them again without a view asking, so they do not stay loading`(@TempDir tempDir: Path) = runBlocking {
+        val repository = FakeRepository(tempDir)
+
+        coroutineScope {
+            val state = AgentGitRepoState(repository, tempDir, scope = this)
+            state.loadBranches()
+            state.loadStashList()
+            awaitLists(state)
+            // A pull: the write's reload, then the one after HEAD moved. A view keyed on the lists would see null both
+            // times and ask only once, so the state reloads them itself.
+            state.refresh().join()
+            awaitLists(state)
+            state.refresh().join()
+            awaitLists(state)
+            assertTrue(state.branches is VcsRepoResult.Ok)
+            assertTrue(state.stashes is VcsRepoResult.Ok)
+            assertEquals(3, repository.branchLoads.get())
+            assertEquals(3, repository.stashLoads.get())
+        }
+    }
+
+    @Test
+    fun `a refresh does not load lists that nothing asked for`(@TempDir tempDir: Path) = runBlocking {
+        val repository = FakeRepository(tempDir)
+
+        coroutineScope {
+            val state = AgentGitRepoState(repository, tempDir, scope = this)
+            state.refresh().join()
+            assertEquals(null, state.branches)
+            assertEquals(null, state.stashes)
+            assertEquals(0, repository.branchLoads.get())
+            assertEquals(0, repository.stashLoads.get())
+        }
+    }
+
+    private suspend fun awaitLists(state: AgentGitRepoState) = withTimeout(5_000) {
+        while (state.branches == null || state.stashes == null) delay(10)
+    }
 }

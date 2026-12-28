@@ -17,8 +17,12 @@ import io.askimo.core.vcs.git.GitFileHistory.Companion.isObjectId
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.runInterruptible
 import java.io.IOException
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
@@ -139,6 +143,65 @@ internal class GitRepoWriter(
     }
 
     /**
+     * `git restore --source HEAD --staged --worktree` for [paths] (R22): the index and the working tree go back to `HEAD`,
+     * and a path that `HEAD` does not have leaves both. Git 2.23 added `restore`.
+     */
+    suspend fun discardChanges(repoRoot: Path, paths: List<String>): VcsWriteResult = onWriteThread("discard changes", repoRoot) { root ->
+        when {
+            paths.isEmpty() -> {
+                log.warn("[git-write] discard changes: no paths")
+                UNAVAILABLE
+            }
+
+            !supportsSwitchAndRestore(root) -> VcsWriteResult.Blocked(VcsWriteBlock.GIT_TOO_OLD_FOR_RESTORE)
+
+            else -> {
+                val args = LITERAL_PATHSPECS + RESTORE_ARGS + "--" + paths
+                log.debug("[git-write] discard changes in {}: {} path(s)", root, paths.size)
+                val outcome = runner.write(root, args, RESTORE_TIMEOUT_MILLIS, idle = false)
+                resultOf(outcome, terminalCommand(listOf("git") + args), RESTORE_TIMEOUT_MILLIS, idle = false)
+            }
+        }
+    }
+
+    /**
+     * Deletes [path] from the disk (R22), a folder with everything in it, without following symbolic links. When the
+     * index had the file and `HEAD` did not, `git add` then drops it from the index. A path outside the repository, the
+     * repository itself and its `.git` are refused.
+     */
+    suspend fun removePath(repoRoot: Path, path: String): VcsWriteResult = onWriteThread("remove", repoRoot) { root ->
+        val target = root.resolve(path).normalize()
+        if (path.isBlank() || target == root || !target.startsWith(root) || root.relativize(target).first().toString().equals(GIT_DIR, ignoreCase = true)) {
+            log.warn("[git-write] remove: {} is not a path inside {}", path, root)
+            UNAVAILABLE
+        } else {
+            val isOnlyInIndex = isOnlyInIndex(root, path)
+            log.debug("[git-write] remove in {}: 1 path, dropping it from the index: {}", root, isOnlyInIndex)
+            val failure = deleteTree(target)
+            when {
+                failure != null -> failure
+                isOnlyInIndex -> addPaths(root, listOf(path)) {} ?: VcsWriteResult.Done()
+                else -> VcsWriteResult.Done()
+            }
+        }
+    }
+
+    /** Whether the index has a file at [path] that `HEAD` does not: a staged new file, or the new name of a rename. */
+    private fun isOnlyInIndex(root: Path, path: String): Boolean {
+        val indexed = check(root, LITERAL_PATHSPECS + listOf("ls-files", "--cached", "-z", "--", path))?.split('\u0000').orEmpty()
+        return path in indexed && check(root, listOf("cat-file", "-e", "HEAD:$path")) == null
+    }
+
+    /** Deletes [target], and everything in it when it is a folder, without following symbolic links; the failure, or null. */
+    private fun deleteTree(target: Path): VcsWriteResult? = try {
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) Files.walkFileTree(target, DeletingVisitor)
+        null
+    } catch (e: IOException) {
+        log.warn("[git-write] remove: could not delete {}", target, e)
+        VcsWriteResult.Failed("Could not delete ${target.fileName}: ${e.message ?: e.javaClass.simpleName}", terminalCommand = null)
+    }
+
+    /**
      * `git switch` to [target] once git accepts its branch names. `--progress` keeps git printing while it updates many
      * files, so only [SWITCH_IDLE_TIMEOUT_MILLIS] of silence stops it: a checkout stopped halfway is worse than a wait.
      */
@@ -147,7 +210,7 @@ internal class GitRepoWriter(
         when {
             args == null -> UNAVAILABLE
 
-            !supportsSwitch(root) -> VcsWriteResult.Blocked(VcsWriteBlock.GIT_TOO_OLD)
+            !supportsSwitchAndRestore(root) -> VcsWriteResult.Blocked(VcsWriteBlock.GIT_TOO_OLD)
 
             !hasValidNames(root, target) -> VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
 
@@ -302,8 +365,8 @@ internal class GitRepoWriter(
     /** What `git version` prints, read once; null while it cannot be read. */
     private fun gitVersion(root: Path): String? = versionOutput ?: check(root, VERSION_ARGS)?.also { versionOutput = it }
 
-    /** Whether git is 2.23 or newer. When the version cannot be read, git is let try. */
-    private fun supportsSwitch(root: Path): Boolean = gitVersion(root)?.let(::hasSwitch) != false
+    /** Whether git is 2.23 or newer, which added `switch` and `restore`. When the version cannot be read, git is let try. */
+    private fun supportsSwitchAndRestore(root: Path): Boolean = gitVersion(root)?.let(::hasSwitch) != false
 
     /** Whether git is 2.30 or newer. When the version cannot be read, the option is left out: an older git would refuse it. */
     private fun supportsForceIfIncludes(root: Path): Boolean = gitVersion(root)?.let { isAtLeast(it, FORCE_IF_INCLUDES_MAJOR, FORCE_IF_INCLUDES_MINOR) } == true
@@ -379,6 +442,13 @@ internal class GitRepoWriter(
         /** The hooks run inside the commit, and some run a whole test suite. */
         private const val COMMIT_TIMEOUT_MILLIS = 600_000L
         private val LITERAL_PATHSPECS = listOf("--literal-pathspecs")
+
+        /** `--source HEAD` in two words, which the terminal's shells take unquoted. */
+        private val RESTORE_ARGS = listOf("restore", "--source", "HEAD", "--staged", "--worktree")
+
+        /** Filters such as Git LFS may run while git writes the files back. */
+        private const val RESTORE_TIMEOUT_MILLIS = 300_000L
+        private const val GIT_DIR = ".git"
         private const val REMOTES_PREFIX = "refs/remotes/"
         private val NEWEST_STASH_ARGS = listOf("rev-parse", "-q", "--verify", "refs/stash")
         private val NO_STATUS_HINTS = listOf("-c", "advice.statusHints=false")
@@ -512,5 +582,22 @@ internal class GitRepoWriter(
             val quoted = words.map(::shellWord)
             return if (null in quoted) null else quoted.joinToString(" ")
         }
+    }
+}
+
+/**
+ * Deletes what it walks, files before their folder. Without `FOLLOW_LINKS` a symbolic link is visited as a file, so the
+ * link goes and its target stays.
+ */
+private object DeletingVisitor : SimpleFileVisitor<Path>() {
+    override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+        Files.delete(file)
+        return FileVisitResult.CONTINUE
+    }
+
+    override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
+        if (exc != null) throw exc
+        Files.delete(dir)
+        return FileVisitResult.CONTINUE
     }
 }

@@ -22,6 +22,9 @@ class AskimoRuleSetProvider : RuleSetProvider {
             RuleName("NestedScrollInScrollingWrapper") to { config: Config ->
                 NestedScrollInScrollingWrapper(config)
             },
+            RuleName("NullKeyTriggeredEffect") to { config: Config ->
+                NullKeyTriggeredEffect(config)
+            },
             RuleName("RawDialogButton") to { config: Config ->
                 RawDialogButton(config)
             },

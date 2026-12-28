@@ -319,6 +319,10 @@ private fun gitWriteDoneText(success: GitWriteSuccess, summary: VcsRepoSummary):
     }
 
     GitWriteAction.MARK_RESOLVED -> stringResource("agents.workspace.gitRepo.markResolved.done", success.path.orEmpty())
+
+    GitWriteAction.DISCARD -> stringResource("agents.workspace.gitRepo.discard.done", success.path.orEmpty())
+
+    GitWriteAction.REMOVE -> stringResource("agents.workspace.gitRepo.remove.done", success.path.orEmpty())
 }
 
 /**
@@ -468,6 +472,7 @@ private fun gitWriteFailureTitle(failure: GitWriteFailure): String = when (failu
         VcsWriteBlock.UNAVAILABLE -> stringResource("agents.workspace.gitRepo.unavailable")
         VcsWriteBlock.INVALID_NAME -> stringResource("agents.workspace.gitRepo.switch.invalidName")
         VcsWriteBlock.GIT_TOO_OLD -> stringResource("agents.workspace.gitRepo.switch.tooOld")
+        VcsWriteBlock.GIT_TOO_OLD_FOR_RESTORE -> stringResource("agents.workspace.gitRepo.discard.tooOld")
         VcsWriteBlock.NOTHING_TO_STASH -> stringResource("agents.workspace.gitRepo.stash.nothing")
         VcsWriteBlock.STASH_MOVED -> stringResource("agents.workspace.gitRepo.stash.moved")
         VcsWriteBlock.NO_OPERATION -> stringResource("agents.workspace.gitRepo.operation.none")

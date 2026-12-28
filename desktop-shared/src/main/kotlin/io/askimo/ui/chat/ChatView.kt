@@ -310,6 +310,7 @@ fun chatView(
 
     // When there is no project (e.g. user clicked "New Chat"), drop any pending
     // attachments that were added from the project side panel.
+    @Suppress("NullKeyTriggeredEffect") // Clears on leaving a project; a skipped null → project → null had nothing to clear.
     LaunchedEffect(project) {
         if (project == null) attachments = emptyList()
     }

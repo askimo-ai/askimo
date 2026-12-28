@@ -28,6 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
+import io.askimo.core.event.EventBus
+import io.askimo.core.event.user.LlamaBinaryDownloadCompletedEvent
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.providers.llama.HuggingFaceGgufBrowser
 import io.askimo.core.providers.llama.LlamaDownloadManager
@@ -46,6 +48,8 @@ import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withContext
 
 /**
@@ -87,11 +91,15 @@ fun localLlmQuickSetupDialog(onDismiss: () -> Unit, onOpenFullSettings: () -> Un
     }
 
     // Refreshes isBinaryDownloaded once the download finishes — downloads run app-scoped, not
-    // tied to this dialog's lifecycle (see LlamaDownloadManager).
-    LaunchedEffect(binaryDownloadState, platform) {
-        if (platform != null && binaryDownloadState == null) {
-            val isNowDownloaded = LlamaServerDownloader.isDownloaded(platform)
-            if (isNowDownloaded != isBinaryDownloaded) isBinaryDownloaded = isNowDownloaded
+    // tied to this dialog's lifecycle (see LlamaDownloadManager). Listens for the completion event
+    // rather than binaryDownloadState going back to null, which a fast download would not show.
+    LaunchedEffect(platform) {
+        if (platform != null) {
+            val refresh = { isBinaryDownloaded = LlamaServerDownloader.isDownloaded(platform) }
+            EventBus.internalEvents
+                .onSubscription { refresh() }
+                .filterIsInstance<LlamaBinaryDownloadCompletedEvent>()
+                .collect { refresh() }
         }
     }
 

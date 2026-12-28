@@ -53,6 +53,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.askimo.core.config.AppConfig
+import io.askimo.core.event.EventBus
+import io.askimo.core.event.user.LlamaBinaryDownloadCompletedEvent
+import io.askimo.core.event.user.LlamaModelDownloadCompletedEvent
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.providers.ModelProvider
 import io.askimo.core.providers.ProviderInstanceService
@@ -82,6 +85,9 @@ import io.askimo.ui.util.Platform
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.core.context.GlobalContext
@@ -185,14 +191,22 @@ private fun localLlmBinaryCard() {
     }
 
     // Refreshes isDownloaded/installedVersion once a download finishes, since downloads run
-    // app-scoped rather than tied to this Composable's lifecycle (see LlamaDownloadManager).
-    LaunchedEffect(binaryDownloadState, platform) {
-        if (platform != null && binaryDownloadState == null) {
-            val isNowDownloaded = LlamaServerDownloader.isDownloaded(platform)
-            if (isNowDownloaded != isDownloaded) {
-                isDownloaded = isNowDownloaded
-                installedVersion = if (isNowDownloaded) LlamaServerDownloader.installedVersion(platform) else null
+    // app-scoped rather than tied to this Composable's lifecycle (see LlamaDownloadManager). Listens
+    // for the completion event rather than binaryDownloadState going back to null, which a download
+    // that starts and ends between two frames would not show; checks once on subscribing too.
+    LaunchedEffect(platform) {
+        if (platform != null) {
+            val refresh = {
+                val isNowDownloaded = LlamaServerDownloader.isDownloaded(platform)
+                if (isNowDownloaded != isDownloaded) {
+                    isDownloaded = isNowDownloaded
+                    installedVersion = if (isNowDownloaded) LlamaServerDownloader.installedVersion(platform) else null
+                }
             }
+            EventBus.internalEvents
+                .onSubscription { refresh() }
+                .filterIsInstance<LlamaBinaryDownloadCompletedEvent>()
+                .collect { refresh() }
         }
     }
 
@@ -854,12 +868,15 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
     var deleteError by remember(entry.fileName) { mutableStateOf<String?>(null) }
 
     // Refreshes isDownloaded once this entry's download (from here or a previous visit) finishes,
-    // since downloads run app-scoped rather than tied to this row's lifecycle.
-    LaunchedEffect(downloadState, entry.fileName) {
-        if (downloadState == null) {
-            val isNowDownloaded = LlamaModelDownloader.isDownloaded(entry)
-            if (isNowDownloaded != isDownloaded) isDownloaded = isNowDownloaded
-        }
+    // since downloads run app-scoped rather than tied to this row's lifecycle. Listens for the
+    // completion event rather than downloadState going back to null (see localLlmBinaryCard).
+    LaunchedEffect(entry) {
+        val refresh = { isDownloaded = LlamaModelDownloader.isDownloaded(entry) }
+        EventBus.internalEvents
+            .onSubscription { refresh() }
+            .filterIsInstance<LlamaModelDownloadCompletedEvent>()
+            .filter { it.fileName == entry.fileName }
+            .collect { refresh() }
     }
 
     val ramFit = remember(entry.approxSizeBytes) { LlamaCapabilityChecker.classify(entry.approxSizeBytes) }

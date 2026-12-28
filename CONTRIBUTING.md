@@ -53,6 +53,12 @@ sh tools/git/pre-commit
 
 This installs the hook into `.git/hooks/pre-commit`. You only need to run it once per clone.
 
+### Custom Detekt rules
+
+Askimo's own rules live in the `:detekt-rules` module. For example, `NullKeyTriggeredEffect` flags a `LaunchedEffect` that does its work when one of its keys is null: if the value goes null → loaded → null between two frames, Compose sees no change and the work never runs. Let the owner of the state reload it, or key the effect on a counter that only goes up.
+
+After changing a rule, run `./gradlew --stop` before `./gradlew detekt`. The Gradle daemon keeps the rules it loaded first, so otherwise the old rules still run.
+
 Key style rules enforced by ktlint:
 - 4-space indentation
 - No wildcard imports
