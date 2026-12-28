@@ -97,6 +97,9 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.linkifyUrls
+import io.askimo.ui.common.window.LocalAskimoWindowId
+import io.askimo.ui.shell.state.LocalAgentWindowController
+import kotlinx.coroutines.flow.filter
 import java.awt.Desktop
 import java.net.URI
 
@@ -129,6 +132,8 @@ fun notificationIcon(onShowUpdateDetails: () -> Unit) {
     val events = remember { mutableStateListOf<NotificationEventItem>() }
     var unreadCount by remember { mutableStateOf(0) }
     var eventCounter by remember { mutableStateOf(0) }
+    val windowId = LocalAskimoWindowId.current
+    val windowController = LocalAgentWindowController.current
 
     // Single enforcement point for the 100-item cap — called after every mutation.
     fun trimEvents() {
@@ -161,7 +166,7 @@ fun notificationIcon(onShowUpdateDetails: () -> Unit) {
     // User-facing events (UpdateAvailableEvent, ShellErrorEvent, …)
     LaunchedEffect(Unit) {
         EventBus.userEvents.collect { event ->
-            if (event.presentation.shouldShowNotification) {
+            if (event.presentation.shouldShowNotification && windowController?.presents(windowId, event) != false) {
                 if (event is AgentFailureEvent) {
                     upsertEvent(NotificationEventItem(event.notificationId, event))
                 } else {
@@ -185,7 +190,7 @@ fun notificationIcon(onShowUpdateDetails: () -> Unit) {
 
     // Indexing events — deduplicated by the stable indexing id (containerId + containerType).
     LaunchedEffect(Unit) {
-        EventBus.internalEvents.collect { event ->
+        EventBus.internalEvents.filter { windowController?.presents(windowId, it) != false }.collect { event ->
             if (event.presentation.shouldShowNotification ||
                 event is LlamaBinaryDownloadCancelledEvent ||
                 event is LlamaModelDownloadCancelledEvent
@@ -601,6 +606,7 @@ fun notificationEventCard(
     onDismissPopup: () -> Unit,
     onRemoveEvent: () -> Unit,
 ) {
+    val windowId = LocalAskimoWindowId.current.value
     val isUpdateEvent = event is UpdateAvailableEvent
     val isShellError = event is ShellErrorEvent
     val agentFailure = event as? AgentFailureEvent
@@ -917,6 +923,7 @@ fun notificationEventCard(
                                 RunCodeEvent(
                                     code = configurationCommand,
                                     language = "bash",
+                                    windowId = windowId,
                                 ),
                             )
                             onDismissPopup()

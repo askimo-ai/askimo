@@ -62,7 +62,7 @@ class EditorGitWriteDocumentsTest {
                     documents = EditorGitWriteDocuments,
                     onWorkingTreeChanged = { changed.add(it) },
                 )
-                assertTrue(coordinator.needsSwitchConfirmation(VcsRepoResult.Ok(0)))
+                assertTrue(coordinator.mayHaveChanges(VcsRepoResult.Ok(0)))
                 coordinator.switchBranch(VcsSwitchTarget.Local("other"), stashFirst = true)?.join()
                 assertNull(coordinator.failure)
                 assertEquals(true, coordinator.done?.hasStashedChanges)

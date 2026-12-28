@@ -27,6 +27,40 @@ enum class AgentShellCommand {
 
     /** List the usages of the symbol at the editor caret. */
     FIND_USAGES,
+
+    /** Pick a folder and open it as this host's workspace. */
+    OPEN_WORKSPACE,
+
+    /** Show every workspace in the switcher's gallery. */
+    SHOW_ALL_WORKSPACES,
+    CLOSE_TAB,
+    REOPEN_CLOSED_TAB,
+
+    /** Select the next tab in recently used order, as a quick press of Ctrl+Tab does. */
+    NEXT_TAB,
+    PREVIOUS_TAB,
+    REVEAL_ACTIVE_FILE,
+    TOGGLE_FILES_PANEL,
+    TOGGLE_AGENT_PANEL,
+
+    /** Switch the active editor between its modes, e.g. Markdown source and preview. */
+    TOGGLE_MARKDOWN_PREVIEW,
+
+    /** Attach the editor's selection to the agent input. */
+    ADD_SELECTION_TO_AGENT,
+
+    /** The Git menu's items: each opens the Repository dialog on the menu's repository, on a view or with an action. */
+    GIT_REPOSITORY,
+    GIT_BRANCH_COMMITS,
+    GIT_COMPARE,
+    GIT_UNCOMMITTED,
+    GIT_HISTORY,
+    GIT_FETCH,
+    GIT_PULL,
+    GIT_PUSH,
+    GIT_SWITCH_BRANCH,
+    GIT_STASH,
+    GIT_COMMIT,
 }
 
 /** [id] increases with every request, so a repeated command is delivered again. */

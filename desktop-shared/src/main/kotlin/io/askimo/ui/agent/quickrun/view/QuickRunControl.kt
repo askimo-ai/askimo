@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,7 +60,10 @@ internal fun quickRunControl(
 ) {
     // The header hosts the dialog; drop a pending request when it leaves, so it does not reappear later.
     DisposableEffect(state) {
-        onDispose { state.dismissQuickRunDialog() }
+        onDispose {
+            state.dismissQuickRunDialog()
+            state.dismissStartRequest()
+        }
     }
 
     val isReady by state.quickRunsReady.collectAsState()
@@ -72,6 +76,18 @@ internal fun quickRunControl(
     val foreground = MaterialTheme.colorScheme.onSurface.toAwtColor()
     val activeColor = MaterialTheme.colorScheme.primary
     var isMenuExpanded by remember { mutableStateOf(false) }
+
+    // Run menu picks land here, so they start with the same terminal colors and show the panel, as the dropdown does.
+    val startRequest = state.startRequest
+    LaunchedEffect(startRequest, isReady) {
+        if (startRequest != null && isReady) {
+            state.consumeStartRequest(startRequest)
+            if (quickRuns.any { it.id == startRequest.quickRunId }) {
+                state.start(startRequest.quickRunId, background, foreground)
+                onShowQuickRuns()
+            }
+        }
+    }
 
     Row(
         modifier = modifier,

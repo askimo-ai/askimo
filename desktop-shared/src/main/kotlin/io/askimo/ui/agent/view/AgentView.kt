@@ -23,12 +23,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +38,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +68,7 @@ import io.askimo.core.event.internal.OpenFileInEditorEvent
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.navigation.CodeLocation
 import io.askimo.core.search.workspace.SearchMatch
+import io.askimo.core.util.AskimoHome
 import io.askimo.core.vcs.WorkspaceVcsStatus
 import io.askimo.ui.agent.common.model.AgentEditorRevealOrigin
 import io.askimo.ui.agent.common.model.AgentEditorRevealRequest
@@ -77,12 +78,14 @@ import io.askimo.ui.agent.common.state.AgentWorkspaceSaveResult
 import io.askimo.ui.agent.common.view.AGENT_COLUMN_HEADER_HEIGHT
 import io.askimo.ui.agent.git.model.AgentEditorChangesRequest
 import io.askimo.ui.agent.git.model.gitBranchLogLabel
+import io.askimo.ui.agent.git.model.gitMenuRepo
 import io.askimo.ui.agent.git.model.gitShowCommand
 import io.askimo.ui.agent.git.state.AgentGitRepoDialogController
 import io.askimo.ui.agent.git.view.agentGitRepoDialog
 import io.askimo.ui.agent.model.AgentEditorCursor
 import io.askimo.ui.agent.model.AgentEditorSearchCommand
 import io.askimo.ui.agent.model.AgentEditorSearchRequest
+import io.askimo.ui.agent.model.AgentMenuState
 import io.askimo.ui.agent.model.AgentOpenRequest
 import io.askimo.ui.agent.model.AgentShellCommand
 import io.askimo.ui.agent.model.AgentShellCommandRequest
@@ -93,33 +96,44 @@ import io.askimo.ui.agent.navigation.model.AgentEditorNavigationCommand
 import io.askimo.ui.agent.navigation.model.AgentEditorNavigationTarget
 import io.askimo.ui.agent.navigation.state.CodeNavigationController
 import io.askimo.ui.agent.navigation.view.definitionChooserPopup
+import io.askimo.ui.agent.quickrun.model.QuickRunMenuState
 import io.askimo.ui.agent.quickrun.state.QuickRunPanelState
+import io.askimo.ui.agent.quickrun.state.quickRunMenuState
 import io.askimo.ui.agent.quickrun.view.quickRunControl
 import io.askimo.ui.agent.run.model.AgentAttachmentContext
 import io.askimo.ui.agent.run.model.AgentAttachmentSet
+import io.askimo.ui.agent.run.model.AgentEditorSelection
 import io.askimo.ui.agent.run.model.toAgentAttachment
 import io.askimo.ui.agent.run.state.AgentRunManager
 import io.askimo.ui.agent.run.view.agentRunPanel
 import io.askimo.ui.agent.search.state.WorkspaceSearchController
+import io.askimo.ui.agent.state.AgentHostStart
 import io.askimo.ui.agent.state.AgentWorkspaceTabSessions
 import io.askimo.ui.agent.state.AgentsViewModel
 import io.askimo.ui.agent.state.EditorGitWriteDocuments
+import io.askimo.ui.agent.state.gitMenuRequest
+import io.askimo.ui.common.dialog.chooseWorkspaceDirectory
 import io.askimo.ui.common.footer.provideFooterContent
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.preferences.ApplicationPreferences
 import io.askimo.ui.common.theme.AppColors
-import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.appShellHeaderHeight
 import io.askimo.ui.common.ui.focusRequesterAutoFocus
 import io.askimo.ui.common.ui.themedTooltip
+import io.askimo.ui.common.window.AskimoWindowId
+import io.askimo.ui.common.window.LocalAgentWindowLauncher
+import io.askimo.ui.common.window.LocalAskimoWindowId
+import io.askimo.ui.common.workspace.ActiveWorkspace
 import io.askimo.ui.util.Platform
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import javax.swing.SwingUtilities
 
 private val MIN_WORKSPACE_PANEL_WIDTH = ApplicationPreferences.MIN_AGENT_WORKSPACE_PANEL_WIDTH.dp
 private val MIN_CHAT_PANEL_WIDTH = ApplicationPreferences.MIN_AGENT_CHAT_PANEL_WIDTH.dp
@@ -144,6 +158,8 @@ private fun maxPanelWidth(totalWidth: Dp, otherPanelsWidth: Dp, minWidth: Dp): D
 
 @Composable
 fun agentsView(
+    activeWorkspace: ActiveWorkspace,
+    start: AgentHostStart = AgentHostStart.LastUsed,
     onNavigateToSkillsSettings: () -> Unit = {},
     onOpenTerminal: (File) -> Unit = {},
     onRunInTerminal: (directory: File, command: String, title: String) -> Unit = { _, _, _ -> },
@@ -155,11 +171,14 @@ fun agentsView(
     consumeExternalOpenRequest: (AgentOpenRequest) -> Boolean = { true },
     quickRunPanelState: QuickRunPanelState? = null,
     onShowQuickRuns: () -> Unit = {},
-    onEditorFindAvailabilityChange: (Boolean) -> Unit = {},
+    onMenuStateChange: (AgentMenuState) -> Unit = {},
 ) {
     val skillRepository = remember { SkillRepository() }
+    val hostWindowId = LocalAskimoWindowId.current
+    val windowLauncher = LocalAgentWindowLauncher.current
+    val windowId = hostWindowId.value
     val scope = rememberCoroutineScope()
-    val viewModel = remember { AgentsViewModel(scope) }
+    val viewModel = remember(activeWorkspace) { AgentsViewModel(scope, activeWorkspace, start) }
     val repoDialog = remember { AgentGitRepoDialogController() }
     var skills by remember { mutableStateOf<List<SkillDefinition>>(emptyList()) }
     var areSkillsLoaded by remember { mutableStateOf(false) }
@@ -181,6 +200,28 @@ fun agentsView(
         mutableStateOf(ApplicationPreferences.getAgentChatPanelWidth().dp)
     }
 
+    fun setWorkspacePanelExpanded(expanded: Boolean) {
+        isWorkspaceExpanded = expanded
+        ApplicationPreferences.setAgentWorkspacePanelExpanded(expanded)
+    }
+
+    // Bumped when the header switcher adds, renames, pins or removes a workspace.
+    var recentMenuWorkspacesRefreshKey by remember { mutableIntStateOf(0) }
+    val recentMenuWorkspaces = rememberRecentAgentMenuWorkspaces(currentWorkspace?.id, recentMenuWorkspacesRefreshKey)
+    val quickRunMenu = quickRunPanelState?.quickRunMenuState() ?: QuickRunMenuState()
+
+    val chooseFolderTitle = stringResource("agents.view.empty.choose.folder")
+
+    // Deferred so the modal chooser doesn't run inside the effect that handled the menu command.
+    fun openWorkspaceFromPicker() {
+        val startFolder = currentWorkspace?.path
+            ?: recentMenuWorkspaces.firstOrNull { !it.isMissing }?.path
+            ?: AskimoHome.skillsWorkspaceDir().toString()
+        SwingUtilities.invokeLater {
+            chooseWorkspaceDirectory(startFolder, chooseFolderTitle)?.let(viewModel::selectWorkspace)
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         // Side panels may grow until the editor hits its minimum; the workspace keeps priority on shrink.
         val chatReservedWidth = if (isChatPanelExpanded) MIN_CHAT_PANEL_WIDTH + PANEL_RESIZE_HANDLE_WIDTH else COLLAPSED_PANEL_WIDTH
@@ -198,20 +239,50 @@ fun agentsView(
         val chatOccupiedWidth = if (isChatPanelExpanded) visibleChatWidth + PANEL_RESIZE_HANDLE_WIDTH else COLLAPSED_PANEL_WIDTH
         val maxWorkspaceDragWidth = maxPanelWidth(maxWidth, chatOccupiedWidth, MIN_WORKSPACE_PANEL_WIDTH)
 
-        if (currentWorkspace == null) {
+        if (currentWorkspace == null && viewModel.isResolving) {
+            // Commands stay pending until the workspace resolves, then the workspace branch handles them.
+            publishMenuState(AgentMenuState(recentWorkspaces = recentMenuWorkspaces, quickRuns = quickRunMenu), onMenuStateChange)
             agentViewLoadingSkeleton(
                 workspacePanelWidth = visibleWorkspaceWidth,
                 chatPanelWidth = visibleChatWidth,
                 isWorkspaceExpanded = isWorkspaceExpanded,
                 isChatPanelExpanded = isChatPanelExpanded,
             )
+        } else if (currentWorkspace == null) {
+            publishMenuState(AgentMenuState(recentWorkspaces = recentMenuWorkspaces, quickRuns = quickRunMenu), onMenuStateChange)
+            // Without a workspace only Open Workspace applies; other commands are dropped so they don't
+            // run later against a workspace picked meanwhile.
+            LaunchedEffect(externalCommandRequest) {
+                val request = externalCommandRequest
+                if (request != null &&
+                    consumeExternalCommandRequest(request) &&
+                    request.command == AgentShellCommand.OPEN_WORKSPACE
+                ) {
+                    openWorkspaceFromPicker()
+                }
+            }
+            // Opens the requested workspace; the workspace branch then consumes the request and opens
+            // the conversation, if any.
+            LaunchedEffect(externalOpenRequest) {
+                externalOpenRequest?.workspacePath
+                    ?.let { File(it).absoluteFile.normalize() }
+                    ?.takeIf { it.isDirectory }
+                    ?.let(viewModel::selectWorkspace)
+            }
+            agentWorkspaceEmptyState(onSelectWorkspace = viewModel::selectWorkspace)
         } else {
+            DisposableEffect(currentWorkspace.id) {
+                AgentRunManager.markOpen(currentWorkspace.id)
+                onDispose { AgentRunManager.markClosed(currentWorkspace.id) }
+            }
             val workDir = remember(currentWorkspace.path) { File(currentWorkspace.path) }
             val isGitStatusEnabled by WorkspaceVcsStatus.enabled.collectAsState()
             val vcs = remember(workDir, isGitStatusEnabled) { WorkspaceVcsStatus.create(workDir.toPath()) }
             DisposableEffect(vcs) {
                 onDispose { vcs.close() }
             }
+            // Listed again when the Repository dialog opens, so its picker is current.
+            val gitRepoRoots = rememberWorkspaceGitRepoRoots(vcs.repository, refreshKey = repoDialog.request)
             val runViewModel = remember(currentWorkspace.id) {
                 AgentRunManager.getOrCreateAgentRunViewModel(currentWorkspace, skills, areSkillsLoaded)
             }
@@ -243,6 +314,7 @@ fun agentsView(
             LaunchedEffect(currentWorkspace.id, workDir) {
                 EventBus.internalEvents
                     .filterIsInstance<OpenFileInEditorEvent>()
+                    .filter { hostWindowId.owns(it.windowId) }
                     .collect { event ->
                         val workspaceFile = withContext(Dispatchers.IO) {
                             workspaceFileFor(workDir, event.filePath)
@@ -324,6 +396,39 @@ fun agentsView(
                 return true
             }
 
+            fun addSelectionToAgent(selection: AgentEditorSelection) {
+                toAgentAttachment(workDir, File(selection.path))?.let { file ->
+                    attachments = attachments.addSelection(selection.toAttachment(file))
+                    setChatPanelExpanded(true)
+                    focusAgentInputRequestKey++
+                }
+            }
+
+            val activeSelection = editorCursor?.takeIf { it.path == tabs.activePath }?.selection
+            // Not keyed by workspace: the editor stays composed across a switch and only reports changes.
+            var isEditorFindAvailable by remember { mutableStateOf(false) }
+            var canToggleMarkdownPreview by remember { mutableStateOf(false) }
+            var markdownPreviewToggleRequest by remember { mutableStateOf<Long?>(null) }
+            var lastMarkdownPreviewToggleRequestId by remember { mutableLongStateOf(0L) }
+            var showAllWorkspacesRequestKey by remember { mutableIntStateOf(0) }
+            publishMenuState(
+                AgentMenuState(
+                    hasWorkspace = true,
+                    recentWorkspaces = recentMenuWorkspaces,
+                    hasActiveTab = tabs.activePath != null,
+                    hasClosedTab = tabs.closedPaths.isNotEmpty(),
+                    canSwitchTab = tabs.recentFirstPaths().size >= 2,
+                    isEditorFindAvailable = isEditorFindAvailable,
+                    hasEditorSelection = activeSelection != null,
+                    canToggleMarkdownPreview = canToggleMarkdownPreview,
+                    isFilesPanelVisible = isWorkspaceExpanded,
+                    isAgentPanelVisible = isChatPanelExpanded,
+                    hasGitRepository = gitRepoRoots.isNotEmpty(),
+                    quickRuns = quickRunMenu,
+                ),
+                onMenuStateChange,
+            )
+
             LaunchedEffect(externalNewConversationRequestKey) {
                 if (consumeExternalNewConversationRequest(externalNewConversationRequestKey)) {
                     setChatPanelExpanded(true)
@@ -366,52 +471,7 @@ fun agentsView(
             }
 
             fun expandWorkspacePanel() {
-                if (!isWorkspaceExpanded) {
-                    isWorkspaceExpanded = true
-                    ApplicationPreferences.setAgentWorkspacePanelExpanded(true)
-                }
-            }
-
-            LaunchedEffect(externalCommandRequest) {
-                val request = externalCommandRequest
-                if (request != null && consumeExternalCommandRequest(request)) {
-                    when (request.command) {
-                        AgentShellCommand.FIND,
-                        AgentShellCommand.REPLACE,
-                        -> editorSearchCommand = AgentEditorSearchCommand(
-                            id = ++lastEditorSearchCommandId,
-                            request = if (request.command == AgentShellCommand.REPLACE) {
-                                AgentEditorSearchRequest.REPLACE
-                            } else {
-                                AgentEditorSearchRequest.FIND
-                            },
-                        )
-
-                        AgentShellCommand.GO_TO_FILE -> showQuickFileOpen()
-
-                        AgentShellCommand.GO_TO_DEFINITION,
-                        AgentShellCommand.FIND_USAGES,
-                        -> editorNavigationCommand = AgentEditorNavigationCommand(
-                            id = ++lastEditorNavigationCommandId,
-                            action = if (request.command == AgentShellCommand.GO_TO_DEFINITION) {
-                                AgentEditorNavigationAction.GO_TO_DEFINITION
-                            } else {
-                                AgentEditorNavigationAction.FIND_USAGES
-                            },
-                        )
-
-                        AgentShellCommand.FIND_IN_FILES,
-                        AgentShellCommand.REPLACE_IN_FILES,
-                        -> {
-                            expandWorkspacePanel()
-                            navigationController.hideUsages()
-                            searchController.show(
-                                prefill = editorCursor?.takeIf { it.path == tabs.activePath }?.selection?.text,
-                                replace = request.command == AgentShellCommand.REPLACE_IN_FILES,
-                            )
-                        }
-                    }
-                }
+                if (!isWorkspaceExpanded) setWorkspacePanelExpanded(true)
             }
 
             fun openMatch(path: String, match: SearchMatch, origin: AgentEditorRevealOrigin) {
@@ -619,6 +679,91 @@ fun agentsView(
                 return false
             }
 
+            // Menu commands call the same functions as the shortcuts above.
+            LaunchedEffect(externalCommandRequest) {
+                val request = externalCommandRequest
+                if (request != null && consumeExternalCommandRequest(request)) {
+                    when (request.command) {
+                        AgentShellCommand.FIND,
+                        AgentShellCommand.REPLACE,
+                        -> editorSearchCommand = AgentEditorSearchCommand(
+                            id = ++lastEditorSearchCommandId,
+                            request = if (request.command == AgentShellCommand.REPLACE) {
+                                AgentEditorSearchRequest.REPLACE
+                            } else {
+                                AgentEditorSearchRequest.FIND
+                            },
+                        )
+
+                        AgentShellCommand.GO_TO_FILE -> showQuickFileOpen()
+
+                        AgentShellCommand.GO_TO_DEFINITION,
+                        AgentShellCommand.FIND_USAGES,
+                        -> editorNavigationCommand = AgentEditorNavigationCommand(
+                            id = ++lastEditorNavigationCommandId,
+                            action = if (request.command == AgentShellCommand.GO_TO_DEFINITION) {
+                                AgentEditorNavigationAction.GO_TO_DEFINITION
+                            } else {
+                                AgentEditorNavigationAction.FIND_USAGES
+                            },
+                        )
+
+                        AgentShellCommand.FIND_IN_FILES,
+                        AgentShellCommand.REPLACE_IN_FILES,
+                        -> {
+                            expandWorkspacePanel()
+                            navigationController.hideUsages()
+                            searchController.show(
+                                prefill = activeSelection?.text,
+                                replace = request.command == AgentShellCommand.REPLACE_IN_FILES,
+                            )
+                        }
+
+                        AgentShellCommand.OPEN_WORKSPACE -> openWorkspaceFromPicker()
+
+                        AgentShellCommand.SHOW_ALL_WORKSPACES -> showAllWorkspacesRequestKey++
+
+                        AgentShellCommand.CLOSE_TAB -> closeActiveAgentTab()
+
+                        AgentShellCommand.REOPEN_CLOSED_TAB -> reopenClosedAgentTab()
+
+                        // A press and release of Ctrl+Tab: open the switcher one step along, then commit.
+                        AgentShellCommand.NEXT_TAB,
+                        AgentShellCommand.PREVIOUS_TAB,
+                        -> if (moveTabSwitcher(if (request.command == AgentShellCommand.NEXT_TAB) 1 else -1)) commitTabSwitcher()
+
+                        AgentShellCommand.REVEAL_ACTIVE_FILE -> revealActiveAgentFile()
+
+                        AgentShellCommand.TOGGLE_FILES_PANEL -> setWorkspacePanelExpanded(!isWorkspaceExpanded)
+
+                        AgentShellCommand.TOGGLE_AGENT_PANEL -> setChatPanelExpanded(!isChatPanelExpanded)
+
+                        AgentShellCommand.TOGGLE_MARKDOWN_PREVIEW -> markdownPreviewToggleRequest = ++lastMarkdownPreviewToggleRequestId
+
+                        AgentShellCommand.ADD_SELECTION_TO_AGENT -> activeSelection?.let(::addSelectionToAgent)
+
+                        AgentShellCommand.GIT_REPOSITORY,
+                        AgentShellCommand.GIT_BRANCH_COMMITS,
+                        AgentShellCommand.GIT_COMPARE,
+                        AgentShellCommand.GIT_UNCOMMITTED,
+                        AgentShellCommand.GIT_HISTORY,
+                        AgentShellCommand.GIT_FETCH,
+                        AgentShellCommand.GIT_PULL,
+                        AgentShellCommand.GIT_PUSH,
+                        AgentShellCommand.GIT_SWITCH_BRANCH,
+                        AgentShellCommand.GIT_STASH,
+                        AgentShellCommand.GIT_COMMIT,
+                        -> {
+                            val workspaceRoot = workDir.toPath()
+                            val activeFile = tabs.activePath?.let { File(it).toPath() }
+                            val repoRoot = gitMenuRepo(gitRepoRoots, activeFile, repoDialog.lastOpenedRepo(workspaceRoot))
+                            val gitRequest = repoRoot?.let { gitMenuRequest(request.command, it) }
+                            if (gitRequest != null) repoDialog.open(gitRequest, workspaceRoot)
+                        }
+                    }
+                }
+            }
+
             LaunchedEffect(viewModel.historyRefreshKey) {
                 if (viewModel.historyRefreshKey > 0) {
                     isWorkspaceExpanded = true
@@ -661,9 +806,19 @@ fun agentsView(
                     agentsPageHeader(
                         currentWorkspace = currentWorkspace,
                         onSelectWorkspace = viewModel::selectWorkspace,
-                        onNavigateToSkillsSettings = onNavigateToSkillsSettings,
+                        showAllWorkspacesRequestKey = showAllWorkspacesRequestKey,
+                        onWorkspacesChanged = { recentMenuWorkspacesRefreshKey++ },
                         quickRunPanelState = quickRunPanelState,
                         onShowQuickRuns = onShowQuickRuns,
+                        // Only the main window's inline host moves its workspace out; Agent windows keep theirs.
+                        onOpenInNewWindow = windowLauncher
+                            ?.takeIf { hostWindowId == AskimoWindowId.Main }
+                            ?.let { launcher ->
+                                {
+                                    launcher.openInNewWindow(currentWorkspace)
+                                    viewModel.clearWorkspace()
+                                }
+                            },
                     )
                     HorizontalDivider(color = AppColors.codeBlockBorderColor())
 
@@ -677,10 +832,7 @@ fun agentsView(
                             activePath = tabs.activePath,
                             revealOpenFileRequestKey = revealOpenFileRequestKey,
                             onRevealOpenFile = ::revealActiveAgentFile,
-                            onExpandedChange = { expanded ->
-                                isWorkspaceExpanded = expanded
-                                ApplicationPreferences.setAgentWorkspacePanelExpanded(expanded)
-                            },
+                            onExpandedChange = ::setWorkspacePanelExpanded,
                             onPanelWidthChange = { delta ->
                                 workspacePanelWidth = (workspacePanelWidth.coerceAtMost(maxWorkspaceDragWidth) + delta)
                                     .coerceIn(MIN_WORKSPACE_PANEL_WIDTH, maxWorkspaceDragWidth)
@@ -745,13 +897,7 @@ fun agentsView(
                                 onChangesRequestHandled = { id ->
                                     if (editorChangesRequest?.id == id) editorChangesRequest = null
                                 },
-                                onAddSelectionToAgent = { selection ->
-                                    toAgentAttachment(workDir, File(selection.path))?.let { file ->
-                                        attachments = attachments.addSelection(selection.toAttachment(file))
-                                        setChatPanelExpanded(true)
-                                        focusAgentInputRequestKey++
-                                    }
-                                },
+                                onAddSelectionToAgent = ::addSelectionToAgent,
                                 onAddFileToAgent = { file ->
                                     if ((!attachments.isFull || attachments.contains(file)) && toAgentAttachment(workDir, file) != null) {
                                         attachments = attachments.addAll(listOf(file))
@@ -773,7 +919,12 @@ fun agentsView(
                                 onSearchCommandHandled = { id ->
                                     if (editorSearchCommand?.id == id) editorSearchCommand = null
                                 },
-                                onFindAvailabilityChange = onEditorFindAvailabilityChange,
+                                onFindAvailabilityChange = { isEditorFindAvailable = it },
+                                markdownPreviewToggleRequest = markdownPreviewToggleRequest,
+                                onMarkdownPreviewToggleHandled = { id ->
+                                    if (markdownPreviewToggleRequest == id) markdownPreviewToggleRequest = null
+                                },
+                                onMarkdownPreviewAvailabilityChange = { canToggleMarkdownPreview = it },
                                 navigationCommand = editorNavigationCommand,
                                 onNavigationCommandHandled = { id ->
                                     if (editorNavigationCommand?.id == id) editorNavigationCommand = null
@@ -873,6 +1024,8 @@ fun agentsView(
                         request = request,
                         workspaceRoot = workDir.toPath(),
                         vcs = vcs,
+                        repoRoots = gitRepoRoots,
+                        onSelectRepo = { picked -> repoDialog.open(picked, workDir.toPath()) },
                         documents = EditorGitWriteDocuments,
                         isAgentRunning = runViewModel.isRunning,
                         onOpenTerminal = { repoRoot ->
@@ -893,7 +1046,7 @@ fun agentsView(
                         },
                         onOpenFile = { path, line ->
                             repoDialog.close()
-                            EventBus.post(OpenFileInEditorEvent(path.toString(), line))
+                            EventBus.post(OpenFileInEditorEvent(path.toString(), line, windowId = windowId))
                         },
                         onAddToAgent = { patch -> addPatchToAgent(patch).also { isAdded -> if (isAdded) repoDialog.close() } },
                         onDismiss = repoDialog::close,
@@ -1131,9 +1284,11 @@ private fun agentSkeletonLine(modifier: Modifier) {
 private fun agentsPageHeader(
     currentWorkspace: Workspace,
     onSelectWorkspace: (File) -> Unit,
-    onNavigateToSkillsSettings: () -> Unit,
+    showAllWorkspacesRequestKey: Int,
+    onWorkspacesChanged: () -> Unit,
     quickRunPanelState: QuickRunPanelState?,
     onShowQuickRuns: () -> Unit,
+    onOpenInNewWindow: (() -> Unit)?,
 ) {
     Row(
         modifier = Modifier
@@ -1148,6 +1303,8 @@ private fun agentsPageHeader(
             currentWorkspace = currentWorkspace,
             onSelectWorkspace = onSelectWorkspace,
             modifier = Modifier.weight(1f),
+            showAllRequestKey = showAllWorkspacesRequestKey,
+            onWorkspacesChanged = onWorkspacesChanged,
         )
         if (quickRunPanelState != null) {
             quickRunControl(
@@ -1155,33 +1312,27 @@ private fun agentsPageHeader(
                 onShowQuickRuns = onShowQuickRuns,
             )
         }
-        var isSettingsMenuExpanded by remember { mutableStateOf(false) }
-        Box {
-            themedTooltip(text = stringResource("settings.title")) {
+        if (onOpenInNewWindow != null) {
+            val label = stringResource("agents.view.new.window")
+            themedTooltip(text = label) {
                 IconButton(
-                    onClick = { isSettingsMenuExpanded = true },
+                    onClick = onOpenInNewWindow,
                     modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand),
                 ) {
                     Icon(
-                        Icons.Default.Settings,
-                        contentDescription = stringResource("settings.title"),
+                        Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = label,
                         tint = AppColors.sidebarHeaderContentColor(),
                     )
                 }
             }
-            AppComponents.dropdownMenu(
-                expanded = isSettingsMenuExpanded,
-                onDismissRequest = { isSettingsMenuExpanded = false },
-            ) {
-                AppComponents.menuItem(
-                    text = { Text(stringResource("agents.view.manage")) },
-                    onClick = {
-                        isSettingsMenuExpanded = false
-                        onNavigateToSkillsSettings()
-                    },
-                    colors = AppColors.menuItemColors(),
-                )
-            }
         }
     }
+}
+
+/** Publishes [state] to the window's menu bar whenever it changes. */
+@Composable
+private fun publishMenuState(state: AgentMenuState, onMenuStateChange: (AgentMenuState) -> Unit) {
+    val currentOnMenuStateChange by rememberUpdatedState(onMenuStateChange)
+    LaunchedEffect(state) { currentOnMenuStateChange(state) }
 }

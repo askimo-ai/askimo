@@ -9,7 +9,9 @@ import io.askimo.test.extensions.AskimoTestHome
 import io.askimo.ui.agent.git.model.FakeRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -40,6 +42,32 @@ class AgentGitRepoStateTest {
             assertTrue(state.summary is VcsRepoResult.Ok)
             assertEquals(1, state.summaryVersion)
             moved.join()
+        }
+    }
+
+    @Test
+    fun `a refresh while the branch and stash lists load loads them again, so they do not stay loading`(@TempDir tempDir: Path) = runBlocking {
+        val repository = FakeRepository(tempDir)
+        val gate = CompletableDeferred<Unit>()
+        repository.listGate = gate
+
+        coroutineScope {
+            val state = AgentGitRepoState(repository, tempDir, scope = this)
+            // A commit's reload drops the lists, and the Branches column asks for them again.
+            state.refresh()
+            state.loadBranches()
+            state.loadStashList()
+            yield()
+            // HEAD moved meanwhile: this refresh cancels those loads while the lists are still null.
+            state.refresh().join()
+            gate.complete(Unit)
+            withTimeout(5_000) {
+                while (state.branches == null || state.stashes == null) delay(10)
+            }
+            assertTrue(state.branches is VcsRepoResult.Ok)
+            assertTrue(state.stashes is VcsRepoResult.Ok)
+            assertEquals(2, repository.branchLoads.get())
+            assertEquals(2, repository.stashLoads.get())
         }
     }
 }

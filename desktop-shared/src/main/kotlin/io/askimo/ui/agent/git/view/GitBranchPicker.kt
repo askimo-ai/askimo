@@ -47,6 +47,8 @@ import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.ui.TooltipPlacement
+import io.askimo.ui.common.ui.themedTooltip
 
 internal const val GIT_BRANCH_FILTER_TEST_TAG = "gitBranchFilter"
 
@@ -58,8 +60,8 @@ private val GIT_BRANCH_PICKER_WIDTH = 360.dp
 /**
  * A dropdown of [branches] in Local and Remote sections, in the order given (newest commit first),
  * with a filter field that has focus while it is open. Each section shows its first
- * [GIT_BRANCH_SECTION_LIMIT] matches, and Enter picks the first match. Plain menu items, not a lazy
- * list: the menu content already scrolls.
+ * [GIT_BRANCH_SECTION_LIMIT] matches, and Enter picks the first match. A name too long for its row shows whole in a
+ * tooltip to the right of the menu. Plain menu items, not a lazy list: the menu content already scrolls.
  *
  * @param expanded Whether the dropdown is open.
  * @param branches The branches; null while they load.
@@ -69,7 +71,7 @@ private val GIT_BRANCH_PICKER_WIDTH = 360.dp
  * @param onRetry Loads the branches again after a failure.
  * @param onDismiss Called when the dropdown closes without a pick.
  * @param topItems Items above the filter field, such as "Reset to detected".
- * @param branchDetail A short text at the end of a branch's row, such as its last commit's time; null for none.
+ * @param branchDetail A short text at the end of a branch's row, such as its ↑/↓; null for none.
  * @param bottomItems Items below the branches, such as "New branch from…"; they show while the branches load too.
  */
 @Composable
@@ -163,13 +165,30 @@ private fun gitBranchSection(
         modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.extraSmall),
     )
     branches.take(GIT_BRANCH_SECTION_LIMIT).forEach { branch ->
+        gitBranchItem(branch, selectedRef, detectedRef, branchDetail?.invoke(branch), onPick)
+    }
+    if (branches.size > GIT_BRANCH_SECTION_LIMIT) {
+        gitBranchPickerMessage(stringResource("agents.workspace.gitRepo.branches.more"))
+    }
+}
+
+/**
+ * A branch's row. While its name is cut, hovering the row shows the whole name to the right of the menu, where it
+ * covers no other branch and not the row's [detail].
+ */
+@Composable
+private fun gitBranchItem(branch: VcsBranch, selectedRef: String?, detectedRef: String?, detail: String?, onPick: (VcsBranch) -> Unit) {
+    val name = branch.ref.shortName
+    var isNameCut by remember(name) { mutableStateOf(false) }
+    themedTooltip(text = if (isNameCut) name else "", placement = TooltipPlacement.RIGHT) {
         AppComponents.menuItem(
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
                     Text(
-                        text = branch.ref.shortName,
+                        text = name,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { isNameCut = it.hasVisualOverflow },
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     if (branch.ref.fullName == detectedRef) {
@@ -189,10 +208,10 @@ private fun gitBranchSection(
                     Spacer(modifier = Modifier.size(16.dp))
                 }
             },
-            trailingIcon = branchDetail?.invoke(branch)?.let { detail ->
+            trailingIcon = detail?.let { text ->
                 {
                     Text(
-                        text = detail,
+                        text = text,
                         style = AppTextStyles.hint,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -201,9 +220,6 @@ private fun gitBranchSection(
             },
             onClick = { onPick(branch) },
         )
-    }
-    if (branches.size > GIT_BRANCH_SECTION_LIMIT) {
-        gitBranchPickerMessage(stringResource("agents.workspace.gitRepo.branches.more"))
     }
 }
 

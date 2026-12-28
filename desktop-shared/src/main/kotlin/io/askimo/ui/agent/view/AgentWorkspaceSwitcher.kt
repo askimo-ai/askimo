@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -56,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.db.DatabaseManager
+import io.askimo.ui.agent.model.MAX_RECENT_WORKSPACES
 import io.askimo.ui.agent.model.WorkspaceEntry
 import io.askimo.ui.agent.run.state.AgentRunManager
 import io.askimo.ui.common.components.dangerButton
@@ -87,6 +90,7 @@ import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.TooltipPlacement
 import io.askimo.ui.common.ui.themedTooltip
+import io.askimo.ui.common.window.LocalAgentWindowLauncher
 import io.askimo.ui.common.workspace.WorkspaceStateStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -94,13 +98,18 @@ import kotlinx.coroutines.withContext
 import java.awt.Desktop
 import java.io.File
 
-private const val MAX_RECENT_WORKSPACES = 5
-
+/**
+ * The workspace picker in the Agent header. A [showAllRequestKey] above zero that changes opens the gallery,
+ * as File > Switch Workspace > All Workspaces… does. [onWorkspacesChanged] runs after a workspace is added,
+ * renamed, pinned or removed here.
+ */
 @Composable
 internal fun agentWorkspaceSwitcher(
     currentWorkspace: Workspace,
     onSelectWorkspace: (File) -> Unit,
     modifier: Modifier = Modifier,
+    showAllRequestKey: Int = 0,
+    onWorkspacesChanged: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val workspaceRepository = remember { DatabaseManager.getInstance().getWorkspaceRepository() }
@@ -117,12 +126,14 @@ internal fun agentWorkspaceSwitcher(
     var isSortedByName by remember { mutableStateOf(false) }
     var isSortMenuExpanded by remember { mutableStateOf(false) }
 
+    val currentOnWorkspacesChanged by rememberUpdatedState(onWorkspacesChanged)
     LaunchedEffect(refreshKey, currentWorkspace.id) {
         workspaces = withContext(Dispatchers.IO) {
             workspaceRepository.findAll().map { workspace ->
                 WorkspaceEntry(workspace, File(workspace.path).isDirectory)
             }
         }
+        if (refreshKey > 0) currentOnWorkspacesChanged()
     }
 
     fun selectWorkspace(workspace: Workspace) {
@@ -136,6 +147,10 @@ internal fun agentWorkspaceSwitcher(
         searchText = ""
         isShowingPinnedOnly = false
         isGalleryVisible = true
+    }
+
+    LaunchedEffect(showAllRequestKey) {
+        if (showAllRequestKey > 0) openGallery()
     }
 
     fun addWorkspace() {
@@ -861,6 +876,7 @@ private fun workspaceOverflowMenu(
     removeDisabledReason: String,
 ) {
     var isExpanded by remember { mutableStateOf(false) }
+    val windowLauncher = LocalAgentWindowLauncher.current
     Box {
         IconButton(
             onClick = { isExpanded = true },
@@ -916,6 +932,18 @@ private fun workspaceOverflowMenu(
                 enabled = File(workspace.path).isDirectory,
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
             )
+            windowLauncher?.let { launcher ->
+                DropdownMenuItem(
+                    text = { Text(stringResource("agents.view.new.window")) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) },
+                    onClick = {
+                        isExpanded = false
+                        launcher.openInNewWindow(workspace)
+                    },
+                    enabled = File(workspace.path).isDirectory,
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                )
+            }
             themedTooltip(text = removeDisabledReason) {
                 DropdownMenuItem(
                     text = { Text(stringResource("action.remove")) },

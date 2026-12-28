@@ -15,6 +15,38 @@ data class VcsRef(val shortName: String, val fullName: String, val oid: String)
 /** A multi-step Git operation waiting for the user. Write actions stay disabled while one is in progress. */
 enum class VcsRepoOperation { MERGE, REBASE, CHERRY_PICK, REVERT, BISECT }
 
+/**
+ * Where a rebase in progress stands, read from the files git keeps in the git dir. A field is null when its file is
+ * missing or cannot be read.
+ */
+data class VcsRebaseProgress(
+    /** The step git stopped at, from 1. */
+    val step: Int?,
+    val total: Int?,
+    /** Short name of the branch being rebased; null when the rebase started on a detached `HEAD`. */
+    val branch: String?,
+    /** The commit git was replaying when it stopped. */
+    val stoppedOid: String?,
+    /** The first line of that commit's message. */
+    val subject: String?,
+    /** Git put the uncommitted changes aside (`--autostash`) and restores them when the rebase ends. */
+    val hasAutostash: Boolean,
+    /** `git am` is applying patches, which uses the same folder; its steps are not a rebase's. */
+    val isApplyingPatches: Boolean = false,
+)
+
+/** A step that finishes or leaves a rebase or a merge in progress (R18). */
+enum class VcsOperationStep {
+    /** Commits the resolved changes and goes on; no editor opens, so each commit keeps its message. */
+    CONTINUE,
+
+    /** Leaves the commit that stopped the rebase out. A merge has no such step. */
+    SKIP,
+
+    /** Puts the branch back where it was before the operation started. */
+    ABORT,
+}
+
 /** Something the summary could not do as asked; shown next to it. */
 enum class VcsSummaryNote {
     /** The saved base branch no longer exists, so the detected one is used. */
@@ -80,6 +112,8 @@ data class VcsRepoSummary(
     val notes: Set<VcsSummaryNote> = emptySet(),
     /** The base branch detection finds when no base is saved; null when none of the candidates exists. */
     val detectedBase: VcsRef? = null,
+    /** Where the rebase stands when [operation] is [VcsRepoOperation.REBASE] and git's files could be found. */
+    val rebase: VcsRebaseProgress? = null,
 ) {
     val isOnBase: Boolean get() = target?.source == VcsCompareTarget.Source.UPSTREAM
 }
@@ -109,6 +143,11 @@ data class VcsStash(
     val message: String,
     /** When it was saved, in seconds since the epoch. */
     val time: Long,
+    /**
+     * The commit the stash was saved on, its first parent; the stash's tracked changes are its diff against it. Null when
+     * git did not report a well-formed id.
+     */
+    val parentOid: String? = null,
 )
 
 /**
@@ -194,16 +233,23 @@ sealed interface VcsWriteResult {
     data class Done(val message: String? = null) : VcsWriteResult
 
     /**
-     * Git ran and failed, or was stopped. [message] is the end of git's error output without progress lines.
-     * [terminalCommand] runs the same command in a terminal opened at the repository root. It is made of fixed
-     * arguments, object ids and checked names, quoted for POSIX shells, fish and PowerShell; null when a name has a
-     * character that one of the terminal's shells, `cmd.exe` included, could read as syntax.
+     * Git ran and failed, or was stopped. [message] is the end of git's error output without progress lines, then
+     * [stopReason]. [terminalCommand] runs the same command in a terminal opened at the repository root. It is made of
+     * fixed arguments, object ids and checked names, quoted for POSIX shells, fish and PowerShell; null when a name has
+     * a character that one of the terminal's shells, `cmd.exe` included, could read as syntax. [stopReason] says why
+     * git was stopped or could not run, such as a timeout; null when git exited by itself with an error.
      */
-    data class Failed(val message: String, val terminalCommand: String?) : VcsWriteResult
+    data class Failed(val message: String, val terminalCommand: String?, val stopReason: String? = null) : VcsWriteResult
 
     /** Nothing changed, for [reason]. */
     data class Blocked(val reason: VcsWriteBlock) : VcsWriteResult
 }
+
+/**
+ * A line that git printed while a write ran, on stdout or stderr, as it arrived. [isRedrawn] when git ended it with a
+ * `\r` alone to draw it again, as its progress lines do (`Receiving objects:  45% (9/20)`): the next line replaces it.
+ */
+data class VcsOutputLine(val text: String, val isRedrawn: Boolean = false)
 
 /** Why a write changed nothing. */
 enum class VcsWriteBlock {
@@ -221,6 +267,24 @@ enum class VcsWriteBlock {
 
     /** `stash@{n}` is no longer the stash that was listed: another stash was saved or dropped since. Git did not run. */
     STASH_MOVED,
+
+    /**
+     * No rebase or merge that has this step is in progress: it was finished in a terminal meanwhile, or a merge was
+     * asked to skip. Git did not run.
+     */
+    NO_OPERATION,
+}
+
+/** How [WorkspaceVcsRepository.pull] brings in the upstream's commits (R15). */
+enum class VcsPullMode {
+    /** Only when the branch has no commits of its own; never makes a commit or a conflict. */
+    FAST_FORWARD_ONLY,
+
+    /** A merge commit, with git's message, when both sides have new commits; a fast-forward otherwise. */
+    MERGE,
+
+    /** The branch's own commits move on top of the upstream's. */
+    REBASE,
 }
 
 /** Where Switch Branch goes. */
@@ -265,6 +329,13 @@ interface WorkspaceVcsRepository {
     suspend fun repoRootFor(path: Path): Path?
 
     /**
+     * The workspace's repositories, sorted by path, in file-tree form: the one the workspace is or sits inside, else
+     * those up to three folders below it. Repositories inside another one, ignored folders such as `node_modules` and
+     * symbolic links are left out.
+     */
+    suspend fun repoRoots(): List<Path>
+
+    /**
      * Branch, upstream, base branch and counts for [repoRoot]. [savedBase] is a full ref name
      * (`refs/heads/…` or `refs/remotes/…`) chosen by the user; when it no longer exists the base is detected again
      * and [VcsSummaryNote.SAVED_BASE_MISSING] is set.
@@ -300,10 +371,11 @@ interface WorkspaceVcsRepository {
     suspend fun commitFiles(repoRoot: Path, commitId: String, parentId: String?, folder: String? = null): VcsRepoResult<List<VcsChangedFile>>
 
     /**
-     * The files that differ between commit [fromId] and commit [toId], or the working tree when [toId] is null, in
-     * git's order and with renames detected. Untracked files are left out.
+     * The files that differ between [from] and [to], in git's order and with renames detected, each with its added and
+     * removed lines. The pairs git compares are [rangePatch]'s; any other pair is [VcsRepoResult.Unavailable].
+     * Untracked files are left out.
      */
-    suspend fun rangeFiles(repoRoot: Path, fromId: String, toId: String?): VcsRepoResult<List<VcsChangedFile>>
+    suspend fun rangeFiles(repoRoot: Path, from: VcsDiffSide, to: VcsDiffSide): VcsRepoResult<List<VcsChangedFile>>
 
     /**
      * The unified patch from [from] to [to] for [paths] (repository-relative; give both paths of a rename), or for
@@ -318,9 +390,10 @@ interface WorkspaceVcsRepository {
      * `git fetch --prune` from the remote the current branch tracks (`origin` when it tracks none), without
      * submodules. It changes only remote-tracking branches and `FETCH_HEAD`, never the working tree. Nothing prompts:
      * SSH runs in batch mode unless the user set their own SSH command. Writes run one at a time; cancelling the
-     * caller stops git.
+     * caller stops git. [onOutput] gets each line that git prints, its progress included, as it arrives, on git's
+     * reading threads.
      */
-    suspend fun fetch(repoRoot: Path): VcsWriteResult
+    suspend fun fetch(repoRoot: Path, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult
 
     /**
      * `git switch` to [target]. Uncommitted changes go along; when one would be overwritten, git refuses and changes
@@ -344,14 +417,72 @@ interface WorkspaceVcsRepository {
      * else: `git commit --only`, so other staged changes stay staged. [addFirst], the untracked paths among [paths],
      * are added first, and stay staged when the commit then fails. [message] is used as written, `#` lines included.
      * No editor opens, and the commit hooks run; cancelling the caller stops them, and git then removes its lock
-     * files and commits nothing. More paths than fit one command line need git 2.25.
+     * files and commits nothing. More paths than fit one command line need git 2.25. [onOutput] gets each line that
+     * `git add` and `git commit` print, the hooks' output included, as it arrives, on git's reading threads.
      */
-    suspend fun commit(repoRoot: Path, message: String, paths: List<String>, addFirst: List<String>): VcsWriteResult
+    suspend fun commit(repoRoot: Path, message: String, paths: List<String>, addFirst: List<String>, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult
+
+    /**
+     * Pushes the current branch: `git push` when it has an upstream, which follows the user's push settings; else
+     * `git push --set-upstream origin HEAD`, which publishes it on `origin` under the same name and tracks it. On a
+     * detached `HEAD`, git refuses. Nothing prompts, as for [fetch], and the `pre-push` hook runs; cancelling the
+     * caller stops git. [onOutput] gets each line that git prints, its progress included, as it arrives, on git's
+     * reading threads.
+     *
+     * With [force] and an upstream, `--force-with-lease`, plus `--force-if-includes` on git 2.30 and later (R19): the
+     * remote branch is replaced, unless it has commits the remote-tracking branch does not know, or that were fetched
+     * but are not in the local branch. Never a plain `--force`. [force] without an upstream is ignored.
+     */
+    suspend fun push(repoRoot: Path, force: Boolean = false, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult
+
+    /**
+     * What a plain `git pull` would do on the current branch, from the user's Git settings: `pull.ff=only` is
+     * [VcsPullMode.FAST_FORWARD_ONLY] whatever the rebase settings say; then `branch.<name>.rebase`, else `pull.rebase`,
+     * where `true`, `merges` or `interactive` is [VcsPullMode.REBASE] and `false` is [VcsPullMode.MERGE]; then any other
+     * `pull.ff` is [VcsPullMode.MERGE]. Null when none of them is set.
+     */
+    suspend fun pullMode(repoRoot: Path): VcsRepoResult<VcsPullMode?>
+
+    /**
+     * `git pull` from the current branch's upstream in [mode], without submodules. The mode is always given, so the
+     * user's own pull settings cannot change it. Uncommitted changes stay in place, and git refuses and changes nothing
+     * when one would be overwritten; a rebase refuses with any, unless [autostash] (Rebase only) puts them aside first
+     * and restores them when the rebase ends, even after it stopped and was continued. Merge and Rebase may stop on a
+     * conflict, which leaves the operation in progress. No editor opens and nothing prompts, as for [fetch]; cancelling
+     * the caller stops git. [onOutput] gets each line that git prints, its progress included, as it arrives, on git's
+     * reading threads.
+     */
+    suspend fun pull(repoRoot: Path, mode: VcsPullMode, autostash: Boolean = false, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult
+
+    /**
+     * Rebases [branch], or the current branch when it is null, onto the commit [ontoOid]: `git rebase --autostash` (R17).
+     * With [branch], git checks it out first. The uncommitted changes are put aside and restored when the rebase ends;
+     * when they do not restore cleanly, git keeps them in the stash list and leaves the conflicts. No editor opens, so
+     * commits keep their messages. A conflict stops the rebase, which stays in progress, and the result is a failure.
+     * [branch] must be a local branch that `git check-ref-format --branch` accepts ([VcsWriteBlock.INVALID_NAME]).
+     * [onOutput] gets each line that git prints as it arrives, on git's reading threads.
+     */
+    suspend fun rebase(repoRoot: Path, ontoOid: String, branch: String? = null, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult
+
+    /**
+     * Runs [step] on the rebase or merge in progress (R18): `git rebase --continue`, `--skip` or `--abort`, or
+     * `git merge --continue` or `--abort`. Continue opens no editor, so the commit keeps its message. Without a rebase or
+     * merge in progress, or for a merge's skip, git does not run ([VcsWriteBlock.NO_OPERATION]).
+     */
+    suspend fun operationStep(repoRoot: Path, step: VcsOperationStep, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult
+
+    /**
+     * Marks conflicted [paths] (repository-relative) resolved: `git add`, which records the file as it is in the working
+     * tree, or its deletion when it is gone (R18).
+     */
+    suspend fun markResolved(repoRoot: Path, paths: List<String>): VcsWriteResult
 }
 
 /** Used when Git integration is off. */
 object NoOpWorkspaceVcsRepository : WorkspaceVcsRepository {
     override suspend fun repoRootFor(path: Path): Path? = null
+
+    override suspend fun repoRoots(): List<Path> = emptyList()
 
     override suspend fun summary(repoRoot: Path, savedBase: String?): VcsRepoResult<VcsRepoSummary> = VcsRepoResult.Unavailable
 
@@ -365,11 +496,11 @@ object NoOpWorkspaceVcsRepository : WorkspaceVcsRepository {
 
     override suspend fun commitFiles(repoRoot: Path, commitId: String, parentId: String?, folder: String?): VcsRepoResult<List<VcsChangedFile>> = VcsRepoResult.Unavailable
 
-    override suspend fun rangeFiles(repoRoot: Path, fromId: String, toId: String?): VcsRepoResult<List<VcsChangedFile>> = VcsRepoResult.Unavailable
+    override suspend fun rangeFiles(repoRoot: Path, from: VcsDiffSide, to: VcsDiffSide): VcsRepoResult<List<VcsChangedFile>> = VcsRepoResult.Unavailable
 
     override suspend fun rangePatch(repoRoot: Path, from: VcsDiffSide, to: VcsDiffSide, paths: List<String>, limits: GitDiffConfig): VcsCommitPatch = VcsCommitPatch.Unavailable
 
-    override suspend fun fetch(repoRoot: Path): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+    override suspend fun fetch(repoRoot: Path, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
 
     override suspend fun switchBranch(repoRoot: Path, target: VcsSwitchTarget): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
 
@@ -377,5 +508,17 @@ object NoOpWorkspaceVcsRepository : WorkspaceVcsRepository {
 
     override suspend fun stash(repoRoot: Path, command: VcsStashCommand): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
 
-    override suspend fun commit(repoRoot: Path, message: String, paths: List<String>, addFirst: List<String>): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+    override suspend fun commit(repoRoot: Path, message: String, paths: List<String>, addFirst: List<String>, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
+    override suspend fun push(repoRoot: Path, force: Boolean, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
+    override suspend fun pullMode(repoRoot: Path): VcsRepoResult<VcsPullMode?> = VcsRepoResult.Unavailable
+
+    override suspend fun pull(repoRoot: Path, mode: VcsPullMode, autostash: Boolean, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
+    override suspend fun rebase(repoRoot: Path, ontoOid: String, branch: String?, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
+    override suspend fun operationStep(repoRoot: Path, step: VcsOperationStep, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
+    override suspend fun markResolved(repoRoot: Path, paths: List<String>): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
 }

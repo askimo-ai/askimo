@@ -195,6 +195,18 @@ class WorkspaceFilesPanelTest {
             assertEquals(AgentGitRepoDialogRequest(repoRoot, action = AgentGitRepoAction.FETCH), opened.last())
             waitUntil(timeoutMillis = 5_000) { !hasText("Git") }
 
+            onNodeWithTag(tag(repoRoot.toFile())).performMouseInput { rightClick() }
+            onNodeWithText("Git").performClick()
+            onNodeWithText("Pull…").performClick()
+            assertEquals(AgentGitRepoDialogRequest(repoRoot, action = AgentGitRepoAction.PULL), opened.last())
+            waitUntil(timeoutMillis = 5_000) { !hasText("Git") }
+
+            onNodeWithTag(tag(repoRoot.toFile())).performMouseInput { rightClick() }
+            onNodeWithText("Git").performClick()
+            onNodeWithText("Push").performClick()
+            assertEquals(AgentGitRepoDialogRequest(repoRoot, action = AgentGitRepoAction.PUSH), opened.last())
+            waitUntil(timeoutMillis = 5_000) { !hasText("Git") }
+
             onNodeWithTag(tag(outside.toFile())).performMouseInput { rightClick() }
             waitUntil(timeoutMillis = 5_000) { outside in vcs.repository.lookups }
             waitForIdle()

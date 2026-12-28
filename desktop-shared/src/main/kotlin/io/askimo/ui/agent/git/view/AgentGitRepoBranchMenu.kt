@@ -1,0 +1,198 @@
+/* SPDX-License-Identifier: AGPLv3
+ *
+ * Copyright (c) 2026 Askimo
+ */
+package io.askimo.ui.agent.git.view
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AltRoute
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.MoveUp
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import io.askimo.core.vcs.VcsBranch
+import io.askimo.core.vcs.VcsRef
+import io.askimo.core.vcs.VcsRepoResult
+import io.askimo.core.vcs.VcsRepoSummary
+import io.askimo.ui.agent.git.action.GitRebaseRequest
+import io.askimo.ui.agent.git.action.GitWriteBlock
+import io.askimo.ui.agent.git.action.GitWriteCoordinator
+import io.askimo.ui.agent.git.model.gitBranchLogLabel
+import io.askimo.ui.agent.git.model.gitInteractiveRebaseCommand
+import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.theme.AppContextMenuItem
+
+private const val GROUP_REMOTE = "remote"
+private const val GROUP_SWITCH = "switch"
+private const val GROUP_REBASE = "rebase"
+private const val GROUP_COPY = "copy"
+
+/**
+ * What the Branches column's menus need besides the row (R20): the [summary], the [writes] that open the Pull, Push
+ * and Rebase dialogs, the [switch] flow with the [uncommitted] count, the [block] of R11, and [onRunInTerminal], which
+ * runs Interactive Rebase in a terminal and closes the dialog.
+ */
+internal class GitBranchMenuContext(
+    val summary: VcsRepoSummary,
+    val writes: GitWriteCoordinator,
+    val switch: GitSwitchFlow,
+    val uncommitted: VcsRepoResult<Int>?,
+    val block: GitWriteBlock?,
+    val onRunInTerminal: (command: String, title: String) -> Unit,
+)
+
+/**
+ * The menu of [branch]'s row (R20). The checked-out branch: Pull…, Push…, Rebase onto the target (hidden without
+ * one) and Interactive Rebase in Terminal from the merge base with it. Another branch: Switch to it when [isSwitchable],
+ * Rebase the checked-out branch onto it, for a local one Switch to it and Rebase It onto the checked-out branch, and
+ * Interactive Rebase onto it in Terminal. Every branch: Copy Name. A disabled item says why in its description.
+ */
+@Composable
+internal fun gitBranchMenuEntries(branch: VcsBranch, isSwitchable: Boolean, context: GitBranchMenuContext): List<AppContextMenuItem> {
+    val clipboard = LocalClipboardManager.current
+    val copyName = menuItem(stringResource("agents.workspace.gitRepo.branchMenu.copyName"), Icons.Default.ContentCopy, GROUP_COPY) {
+        clipboard.setText(AnnotatedString(branch.ref.shortName))
+    }
+    val entries = if (branch.isCurrent) gitCurrentBranchEntries(context) else gitOtherBranchEntries(branch, isSwitchable, context)
+    return entries + copyName
+}
+
+/** The menu of the detached `HEAD` row: Copy Commit ID. */
+@Composable
+internal fun gitDetachedMenuEntries(headOid: String): List<AppContextMenuItem> {
+    val clipboard = LocalClipboardManager.current
+    return listOf(
+        menuItem(stringResource("agents.workspace.gitRepo.branchMenu.copyCommitId"), Icons.Default.ContentCopy, GROUP_COPY) {
+            clipboard.setText(AnnotatedString(headOid))
+        },
+    )
+}
+
+@Composable
+private fun gitCurrentBranchEntries(context: GitBranchMenuContext): List<AppContextMenuItem> {
+    val summary = context.summary
+    val writes = context.writes
+    val writeReason = gitBranchMenuWriteReason(context)
+    val rebaseReason = writeReason ?: gitRebaseReason(summary)
+    val current = gitBranchLogLabel(summary)
+    return buildList {
+        add(
+            menuItem(stringResource("agents.workspace.git.menu.pull"), Icons.Default.Download, GROUP_REMOTE, writeReason ?: gitPullDisabledReason(summary)) {
+                writes.isPullDialogOpen = true
+            },
+        )
+        add(
+            menuItem(stringResource("agents.workspace.gitRepo.branchMenu.push"), Icons.Default.Upload, GROUP_REMOTE, writeReason ?: gitPushDialogReason(summary)) {
+                writes.isPushDialogOpen = true
+            },
+        )
+        val target = summary.target
+        if (target != null) {
+            val name = target.ref.shortName
+            val ontoReason = rebaseReason ?: stringResource("agents.workspace.gitRepo.branchMenu.hasEveryCommit", current, name).takeIf { target.behind == 0 }
+            add(
+                menuItem(stringResource("agents.workspace.gitRepo.branchMenu.rebaseOntoTarget", name), Icons.Default.MoveUp, GROUP_REBASE, ontoReason) {
+                    writes.rebaseRequest = GitRebaseRequest(target.ref)
+                },
+            )
+            // From the merge base, so it edits the branch's own commits without moving it onto newer ones.
+            val command = target.mergeBase?.let(::gitInteractiveRebaseCommand)
+            val interactiveReason = rebaseReason ?: when {
+                target.ahead == 0 -> stringResource("agents.workspace.gitRepo.branchMenu.noOwnCommits", current, name)
+                command == null -> stringResource("agents.workspace.gitRepo.branchMenu.noCommonHistory", name)
+                else -> null
+            }
+            add(interactiveRebaseItem(stringResource("agents.workspace.gitRepo.branchMenu.interactive"), command, current, interactiveReason, context))
+        }
+    }
+}
+
+@Composable
+private fun gitOtherBranchEntries(branch: VcsBranch, isSwitchable: Boolean, context: GitBranchMenuContext): List<AppContextMenuItem> {
+    val summary = context.summary
+    val writes = context.writes
+    val writeReason = gitBranchMenuWriteReason(context)
+    val rebaseReason = writeReason ?: gitRebaseReason(summary)
+    val current = gitBranchLogLabel(summary)
+    val name = branch.ref.shortName
+    return buildList {
+        if (isSwitchable) {
+            add(
+                menuItem(stringResource("agents.workspace.gitRepo.branches.switch", name), Icons.AutoMirrored.Filled.AltRoute, GROUP_SWITCH, writeReason) {
+                    context.switch.switchTo(branch, context.uncommitted)
+                },
+            )
+        }
+        add(
+            menuItem(stringResource("agents.workspace.gitRepo.branchMenu.rebaseOnto", current, name), Icons.Default.MoveUp, GROUP_REBASE, rebaseReason) {
+                writes.rebaseRequest = GitRebaseRequest(branch.ref)
+            },
+        )
+        // A remote branch is not checked out locally, so it has no "rebase it onto the current one".
+        val currentRef = summary.branch?.let { local -> summary.headOid?.let { VcsRef(local, "refs/heads/$local", it) } }
+        if (!branch.isRemote) {
+            add(
+                menuItem(stringResource("agents.workspace.gitRepo.branchMenu.switchAndRebase", name, current), Icons.Default.MoveUp, GROUP_REBASE, rebaseReason) {
+                    if (currentRef != null) writes.rebaseRequest = GitRebaseRequest(currentRef, branch)
+                },
+            )
+        }
+        val label = stringResource("agents.workspace.gitRepo.branchMenu.interactiveOnto", current, name)
+        add(interactiveRebaseItem(label, gitInteractiveRebaseCommand(branch.ref.oid), current, rebaseReason, context))
+    }
+}
+
+/**
+ * Interactive Rebase in Terminal: [command] in a terminal titled with the [branch] it rebases. Without a [command],
+ * only for an id that is not a commit's (R7), it is disabled.
+ */
+@Composable
+private fun interactiveRebaseItem(label: String, command: String?, branch: String, reason: String?, context: GitBranchMenuContext): AppContextMenuItem {
+    val title = stringResource("agents.workspace.gitRepo.branchMenu.interactiveTitle", branch)
+    return menuItem(label, Icons.Default.Terminal, GROUP_REBASE, reason, isAvailable = command != null) {
+        if (command != null) context.onRunInTerminal(command, title)
+    }
+}
+
+/** Why no write can start from the menu (R11): an agent run, another write, or the operation in progress. */
+@Composable
+private fun gitBranchMenuWriteReason(context: GitBranchMenuContext): String? = context.block?.let { stringResource(it.messageKey) }
+    ?: context.summary.operation?.let { stringResource(it.messageKey()) }
+
+/** Why the checked-out branch can't be rebased: no commits yet, or no branch checked out. */
+@Composable
+private fun gitRebaseReason(summary: VcsRepoSummary): String? = when {
+    summary.headOid == null -> stringResource("agents.workspace.gitRepo.noCommits")
+    summary.branch == null -> stringResource("agents.workspace.gitRepo.branchMenu.detached")
+    else -> null
+}
+
+/** Why Push… can't open: no branch checked out, or no commits yet. Nothing to push is the dialog's to say. */
+@Composable
+private fun gitPushDialogReason(summary: VcsRepoSummary): String? = when {
+    summary.branch == null -> stringResource("agents.workspace.gitRepo.push.detached")
+    summary.headOid == null -> stringResource("agents.workspace.gitRepo.noCommits")
+    else -> null
+}
+
+/** An item that is disabled, with [reason] as its description, while there is one, and while it is not [isAvailable]. */
+private fun menuItem(
+    label: String,
+    icon: ImageVector,
+    group: String,
+    reason: String? = null,
+    isAvailable: Boolean = true,
+    onClick: () -> Unit,
+) = AppContextMenuItem(
+    label = label,
+    icon = icon,
+    group = group,
+    enabled = reason == null && isAvailable,
+    description = reason,
+    onClick = onClick,
+)

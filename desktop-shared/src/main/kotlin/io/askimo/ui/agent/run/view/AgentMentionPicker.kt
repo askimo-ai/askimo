@@ -41,6 +41,7 @@ import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.ui.overflowTooltipText
 
 /** Rows for the inline mention popup opened by a trigger such as `#`. */
 @Composable
@@ -111,7 +112,7 @@ private fun agentMentionRow(
             AgentMentionKind.ALL_OPEN_FILES -> stringResource("agents.mention.openFiles.all", item.count)
             AgentMentionKind.FILE -> item.label
         }
-        Text(
+        overflowTooltipText(
             text = label,
             style = AppTextStyles.body,
             color = contentColor,
@@ -119,7 +120,7 @@ private fun agentMentionRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.widthIn(max = 200.dp),
         )
-        Text(
+        overflowTooltipText(
             text = item.detail,
             style = AppTextStyles.hint,
             color = supportingColor,

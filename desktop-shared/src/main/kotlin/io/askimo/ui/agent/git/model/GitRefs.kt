@@ -8,7 +8,6 @@ import io.askimo.core.vcs.VcsBranch
 import io.askimo.core.vcs.VcsRepoSummary
 import io.askimo.ui.util.Platform
 import java.nio.file.Path
-import java.time.Instant
 
 internal val GIT_COMMIT_ID = Regex("(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
@@ -51,6 +50,12 @@ internal fun gitBranchLogCommand(summary: VcsRepoSummary): String? {
     return "git log --oneline --decorate $mergeBase..HEAD"
 }
 
+/**
+ * `git rebase -i` of the checked-out branch onto the commit [id] (R17), putting uncommitted changes aside until it
+ * ends; null unless [id] is a well-formed commit id, so the command has no name in it to quote (R7).
+ */
+internal fun gitInteractiveRebaseCommand(id: String): String? = if (GIT_COMMIT_ID.matches(id)) "git rebase -i --autostash $id" else null
+
 /** The title of the terminal that shows the branch log of [summary]: its branch, or its short `HEAD` id when detached. */
 internal fun gitBranchLogLabel(summary: VcsRepoSummary): String = summary.branch ?: summary.headOid.orEmpty().take(GIT_SHORT_ID_LENGTH)
 
@@ -75,15 +80,11 @@ internal fun gitSwitchBranches(branches: List<VcsBranch>): List<VcsBranch> {
 /** The local branch `switch --track` creates for the remote branch [fullName]: `refs/remotes/origin/a/b` → `a/b`. */
 internal fun gitTrackingBranchName(fullName: String): String = fullName.removePrefix(GIT_REMOTE_REF_PREFIX).substringAfter('/')
 
-/** "2026-01-05 14:03 · ↑2 ↓1": the last commit's time and the counts against the upstream that are not zero. */
-internal fun gitSwitchBranchDetail(branch: VcsBranch): String? {
-    val time = branch.committerTime.takeIf { it > 0 }?.let { historyDateTimeFormat.format(Instant.ofEpochSecond(it)) }
-    val counts = listOfNotNull(
-        branch.ahead?.takeIf { it > 0 }?.let { "↑$it" },
-        branch.behind?.takeIf { it > 0 }?.let { "↓$it" },
-    ).joinToString(" ").ifEmpty { null }
-    return listOfNotNull(time, counts).joinToString(" · ").ifEmpty { null }
-}
+/** "↑2 ↓1": the counts against the upstream that are not zero; null when both are zero or unknown. */
+internal fun gitSwitchBranchDetail(branch: VcsBranch): String? = listOfNotNull(
+    branch.ahead?.takeIf { it > 0 }?.let { "↑$it" },
+    branch.behind?.takeIf { it > 0 }?.let { "↓$it" },
+).joinToString(" ").ifEmpty { null }
 
 /**
  * Whether [name] is a valid new branch name, by the rules of `git check-ref-format --branch`, and not `@`, which git

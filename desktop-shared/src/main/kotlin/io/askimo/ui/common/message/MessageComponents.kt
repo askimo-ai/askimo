@@ -114,6 +114,7 @@ import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.common.ui.util.FileDialogUtils
 import io.askimo.ui.common.ui.util.highlightSearchText
 import io.askimo.ui.common.ui.util.markdownToPlainText
+import io.askimo.ui.common.window.LocalAskimoWindowId
 import io.askimo.ui.service.MarkdownExportService
 import io.askimo.ui.voice.VoicePlaybackController
 import kotlinx.coroutines.Dispatchers
@@ -508,6 +509,7 @@ private fun aiMessageBubble(
     var isCopyFeedbackVisible by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     var pendingRunRequest by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val windowId = LocalAskimoWindowId.current.value
     var isExporting by remember { mutableStateOf(false) }
     var isHovered by remember { mutableStateOf(false) }
     val currentMessageId = message.id
@@ -1050,7 +1052,7 @@ private fun aiMessageBubble(
             dismissButton = {
                 secondaryButton(onClick = {
                     pendingRunRequest = null
-                    EventBus.post(RunCodeEvent(code = runRequest.first, language = runRequest.second, canExecute = false))
+                    EventBus.post(RunCodeEvent(code = runRequest.first, language = runRequest.second, canExecute = false, windowId = windowId))
                 }) {
                     Text(stringResource("code.run.dialog.paste"))
                 }
@@ -1058,7 +1060,7 @@ private fun aiMessageBubble(
             confirmButton = {
                 primaryButton(onClick = {
                     pendingRunRequest = null
-                    EventBus.post(RunCodeEvent(code = runRequest.first, language = runRequest.second, canExecute = true))
+                    EventBus.post(RunCodeEvent(code = runRequest.first, language = runRequest.second, canExecute = true, windowId = windowId))
                 }) {
                     Text(stringResource("code.run.dialog.execute"))
                 }

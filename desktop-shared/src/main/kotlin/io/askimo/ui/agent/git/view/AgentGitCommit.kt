@@ -57,16 +57,20 @@ import io.askimo.ui.agent.git.action.GitWriteBlock
 import io.askimo.ui.agent.git.action.GitWriteCoordinator
 import io.askimo.ui.agent.git.model.gitBranchLogLabel
 import io.askimo.ui.agent.git.state.AgentGitRepoState
+import io.askimo.ui.common.components.primaryButton
+import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.ui.overflowTooltipText
 
 internal const val GIT_COMMIT_DIALOG_TEST_TAG = "gitCommitDialog"
 internal const val GIT_COMMIT_MESSAGE_TEST_TAG = "gitCommitMessage"
 internal const val GIT_COMMIT_CONFIRM_TEST_TAG = "gitCommitConfirm"
 internal const val GIT_COMMIT_CANCEL_TEST_TAG = "gitCommitCancel"
+internal const val GIT_COMMIT_PUSH_TEST_TAG = "gitCommitPush"
 
 /** The tag of a file's row ends with `-<path>`, as in `gitCommitFile-src/Main.kt`. */
 internal const val GIT_COMMIT_FILE_TEST_TAG = "gitCommitFile"
@@ -95,6 +99,7 @@ internal fun gitCommitButton(
     gitWriteButton(
         label = stringResource("agents.workspace.git.menu.commit"),
         icon = Icons.Default.Check,
+        hue = AppColors.CategoricalHue.GREEN,
         isRunning = writes.running == GitWriteAction.COMMIT,
         block = block,
         onClick = { writes.isCommitDialogOpen = true },
@@ -107,7 +112,9 @@ internal fun gitCommitButton(
  * load, all checked, and a file unchecked stays unchecked. A conflicted file cannot be checked, and a file with staged
  * and unstaged changes says that its working-tree version is committed. Commit, or Ctrl+Enter (⌘↩) in the message,
  * needs a message that is not blank and a checked file. While git runs, the dialog says so, and Cancel stops git
- * instead of closing; a failure shows below the files, and the message and the checks are kept.
+ * instead of closing; a failure shows below the files, and the message and the checks are kept. On a branch, a
+ * checkbox pushes after the commit, and Commit reads Commit and Push; the dialog closes once the commit is made, so a
+ * push that fails shows beside the write actions.
  */
 @Composable
 private fun gitCommitDialog(
@@ -130,10 +137,18 @@ private fun gitCommitDialog(
     val isRunning = writes.running == GitWriteAction.COMMIT
     val checked = (files as? VcsRepoResult.Ok)?.value.orEmpty().filter { it.isCommittable && it.path !in unchecked }
     val canCommit = isEnabled && message.isNotBlank() && checked.isNotEmpty()
+    // The branch's upstream, or the one the push sets; null on a detached HEAD, which has no branch to push.
+    val pushTarget = summary.branch?.let { summary.upstream?.shortName ?: "origin/$it" }
+    val shouldPush = pushTarget != null && writes.shouldPushAfterCommit
     val commit = {
         if (canCommit) {
             hasCommitted = true
-            writes.commit(message, paths = checked.flatMap { it.commitPaths }, addFirst = checked.filter { it.status == VcsFileStatus.UNTRACKED }.map { it.path })
+            writes.commit(
+                message,
+                paths = checked.flatMap { it.commitPaths },
+                addFirst = checked.filter { it.status == VcsFileStatus.UNTRACKED }.map { it.path },
+                shouldPush = shouldPush,
+            )
         }
     }
     val close = { writes.isCommitDialogOpen = false }
@@ -161,21 +176,26 @@ private fun gitCommitDialog(
                     onCheckedChange = { path, isChecked -> unchecked = unchecked.withChecked(path, isChecked) },
                     onRetry = { loads++ },
                 )
+                if (pushTarget != null) {
+                    gitCommitPushRow(
+                        target = pushTarget,
+                        isChecked = writes.shouldPushAfterCommit,
+                        isEnabled = !isRunning,
+                        onCheckedChange = { writes.shouldPushAfterCommit = it },
+                    )
+                }
                 gitCommitStatus(writes, hasCommitted, onRunInTerminal)
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = commit,
-                enabled = canCommit,
-                modifier = Modifier.pointerHoverIcon(if (canCommit) PointerIcon.Hand else PointerIcon.Default).testTag(GIT_COMMIT_CONFIRM_TEST_TAG),
-            ) { Text(stringResource("agents.workspace.gitRepo.commit.commit")) }
+            primaryButton(onClick = commit, enabled = canCommit, modifier = Modifier.testTag(GIT_COMMIT_CONFIRM_TEST_TAG)) {
+                Text(stringResource(if (shouldPush) "agents.workspace.gitRepo.commit.commitAndPush" else "agents.workspace.gitRepo.commit.commit"))
+            }
         },
         dismissButton = {
-            TextButton(
-                onClick = { if (isRunning) writes.cancel() else close() },
-                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).testTag(GIT_COMMIT_CANCEL_TEST_TAG),
-            ) { Text(stringResource("action.cancel")) }
+            secondaryButton(onClick = { if (isRunning) writes.cancel() else close() }, modifier = Modifier.testTag(GIT_COMMIT_CANCEL_TEST_TAG)) {
+                Text(stringResource("action.cancel"))
+            }
         },
     )
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
@@ -211,14 +231,41 @@ private fun gitCommitMessageField(
     )
 }
 
-/** While git runs, that it runs; once this dialog has committed, why the commit failed or was canceled. */
+/**
+ * While git runs, that it runs and what `git add`, `git commit`, `git push` and the hooks printed so far; once this
+ * dialog has committed, why the commit failed or was canceled.
+ */
 @Composable
 private fun gitCommitStatus(writes: GitWriteCoordinator, hasCommitted: Boolean, onRunInTerminal: (command: String, title: String) -> Unit) {
     val failure = writes.failure
     if (writes.running == GitWriteAction.COMMIT) {
-        gitCommitNote(stringResource("agents.workspace.gitRepo.commit.running"), isLoading = true)
+        val note = if (writes.isPushing) "agents.workspace.gitRepo.commit.pushing" else "agents.workspace.gitRepo.commit.running"
+        gitCommitNote(stringResource(note), isLoading = true)
+        if (writes.output.isNotEmpty()) gitWriteOutput(writes.output)
     } else if (hasCommitted && failure != null) {
         gitWriteFailurePanel(failure, onRunInTerminal, onDismiss = writes::dismissFailure)
+    }
+}
+
+/** Push after the commit, to [target]: the branch's upstream, or `origin/<branch>`, which the push sets as it. */
+@Composable
+private fun gitCommitPushRow(target: String, isChecked: Boolean, isEnabled: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(value = isChecked, enabled = isEnabled, role = Role.Checkbox, onValueChange = onCheckedChange)
+            .pointerHoverIcon(if (isEnabled) PointerIcon.Hand else PointerIcon.Default)
+            .padding(vertical = Spacing.micro)
+            .testTag(GIT_COMMIT_PUSH_TEST_TAG),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+    ) {
+        Checkbox(checked = isChecked, onCheckedChange = null, enabled = isEnabled)
+        overflowTooltipText(
+            text = stringResource("agents.workspace.gitRepo.commit.push", target),
+            style = AppTextStyles.body,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -274,7 +321,7 @@ private fun gitCommitFileRow(entry: VcsWorktreeEntry, isChecked: Boolean, isEnab
         Checkbox(checked = isChecked, onCheckedChange = null, enabled = isEnabled)
         workspaceGitStatusBadge(entry.status)
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = entry.shownPath, style = AppTextStyles.body, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            overflowTooltipText(text = entry.shownPath, style = AppTextStyles.body, overflow = TextOverflow.MiddleEllipsis)
             if (entry.isPartlyStaged) {
                 Text(
                     text = stringResource("agents.workspace.gitRepo.commit.partlyStaged"),

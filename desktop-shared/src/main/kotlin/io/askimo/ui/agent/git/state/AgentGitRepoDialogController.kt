@@ -16,7 +16,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.nio.file.Path
 
-/** The views of the Repository dialog, in the order of its chips. */
+/** What the Repository dialog opens on, from the `Git ▸` menu; see [GitRepoBrowserState]. */
 internal enum class AgentGitRepoView {
     COMMITS,
     COMPARE,
@@ -25,24 +25,26 @@ internal enum class AgentGitRepoView {
 }
 
 /**
- * What the Repository dialog shows: the repository at [repoRoot], on [view]. [folder] scopes the
- * History view to a folder in the repository; null, or the root itself, shows the whole repository.
- * [action] starts once the summary has loaded, unless the write guard (R11) disables it.
+ * What the Repository dialog shows: the repository at [repoRoot], on [view], or on what it picks itself when null.
+ * [folder] filters the commits to those that changed a folder in the repository; null, or the root itself, shows them
+ * all. [action] starts once the summary has loaded, unless the write guard (R11) disables it.
  * Opening it again replaces the request.
  */
 internal data class AgentGitRepoDialogRequest(
     val repoRoot: Path,
     val folder: Path? = null,
-    val view: AgentGitRepoView = AgentGitRepoView.COMMITS,
+    val view: AgentGitRepoView? = null,
     val action: AgentGitRepoAction? = null,
 )
 
 /**
- * The write actions the `Git ▸` menu opens the Repository dialog with. [SWITCH_BRANCH] opens its dropdown, [STASH] the
- * Stash dialog, and [COMMIT] the Commit dialog.
+ * The write actions the `Git ▸` menu opens the Repository dialog with. [SWITCH_BRANCH] opens its Branches column, [STASH]
+ * the Stash dialog, [COMMIT] the Commit dialog, and [PULL] the Pull dialog. [FETCH] and [PUSH] run.
  */
 internal enum class AgentGitRepoAction {
     FETCH,
+    PULL,
+    PUSH,
     SWITCH_BRANCH,
     STASH,
     COMMIT,
@@ -50,7 +52,8 @@ internal enum class AgentGitRepoAction {
 
 /**
  * The Repository dialog request, and the summary load behind Show Branch Log in Terminal. Both
- * belong to the workspace they started in, and end when another workspace opens.
+ * belong to the workspace they started in, and end when another workspace opens. It also
+ * remembers, per workspace and in memory, the repository the dialog last opened on.
  */
 internal class AgentGitRepoDialogController {
     var request by mutableStateOf<AgentGitRepoDialogRequest?>(null)
@@ -58,11 +61,17 @@ internal class AgentGitRepoDialogController {
 
     private var workspaceRoot: Path? = null
     private var branchLogJob: Job? = null
+    private val lastOpenedRepos = mutableMapOf<Path, Path>()
 
     fun open(request: AgentGitRepoDialogRequest, workspaceRoot: Path) {
-        this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize()
+        val root = workspaceRoot.toAbsolutePath().normalize()
+        this.workspaceRoot = root
         this.request = request
+        lastOpenedRepos[root] = request.repoRoot
     }
+
+    /** The repository the dialog last opened on in the workspace at [workspaceRoot], from any entry point. */
+    fun lastOpenedRepo(workspaceRoot: Path): Path? = lastOpenedRepos[workspaceRoot.toAbsolutePath().normalize()]
 
     fun close() {
         request = null

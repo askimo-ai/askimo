@@ -85,6 +85,9 @@ class PlanService(
     /** Returns all execution records for a specific plan, newest first. */
     fun getExecutions(planId: String): List<PlanExecution> = planExecutionRepository.findByPlanId(planId)
 
+    /** Returns a single execution record, or `null` if it doesn't exist. */
+    fun getExecution(executionId: String): PlanExecution? = planExecutionRepository.findById(executionId)
+
     /**
      * Runs a plan synchronously and returns the final AI result.
      *

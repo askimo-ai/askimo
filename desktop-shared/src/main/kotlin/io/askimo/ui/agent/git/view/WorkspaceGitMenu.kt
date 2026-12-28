@@ -18,9 +18,11 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Commit
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Difference
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -123,6 +125,12 @@ internal fun workspaceGitMenuSection(
                     HorizontalDivider()
                     workspaceGitMenuItem("agents.workspace.git.menu.fetch", Icons.Default.CloudDownload) {
                         act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.FETCH)) }
+                    }
+                    workspaceGitMenuItem("agents.workspace.git.menu.pull", Icons.Default.Download) {
+                        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.PULL)) }
+                    }
+                    workspaceGitMenuItem("agents.workspace.git.menu.push", Icons.Default.Upload) {
+                        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.PUSH)) }
                     }
                     workspaceGitMenuItem("agents.workspace.git.menu.switchBranch", Icons.AutoMirrored.Filled.AltRoute) {
                         act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.SWITCH_BRANCH)) }

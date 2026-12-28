@@ -11,16 +11,17 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -42,11 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -58,7 +55,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.askimo.core.vcs.VcsChangedFile
-import io.askimo.core.vcs.VcsCommit
 import io.askimo.core.vcs.VcsCommitPatch
 import io.askimo.core.vcs.VcsFileStatus
 import io.askimo.core.vcs.VcsRepoResult
@@ -76,83 +72,22 @@ import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.ui.overflowTooltipText
 import java.nio.file.Path
 import java.text.NumberFormat
 
 internal const val GIT_REPO_COMMITS_LIST_TEST_TAG = "agentGitRepoCommitsList"
-internal const val GIT_REPO_COMMIT_DETAILS_TEST_TAG = "agentGitRepoCommitDetails"
 internal const val GIT_REPO_COMMIT_FILES_TEST_TAG = "agentGitRepoCommitFiles"
 internal const val GIT_REPO_COMPARE_FILES_TEST_TAG = "agentGitRepoCompareFiles"
-internal const val GIT_REPO_COMPARE_DETAILS_TEST_TAG = "agentGitRepoCompareDetails"
 internal const val GIT_REPO_COMPARE_UNCOMMITTED_TEST_TAG = "agentGitRepoCompareUncommitted"
 internal const val GIT_REPO_CHANGES_LIST_TEST_TAG = "agentGitRepoChangesList"
-internal const val GIT_REPO_CHANGES_DETAILS_TEST_TAG = "agentGitRepoChangesDetails"
 
 /** Shown for an empty diff outside a single commit, where "this commit" would not fit. */
 private const val NO_DIFF_KEY = "agents.workspace.gitRepo.changes.noDiff"
 
-private val FILE_LIST_MAX_HEIGHT = 160.dp
-
-/**
- * The commits of [state] on the left; on the right, the selected commit's header, its changed files, and the selected
- * file's diff. The diff's line numbers belong to the commit, not to the file on disk, so double-clicking a line does
- * nothing. [emptyText] is shown when the list is complete and empty. [onOpenCommitInTerminal] closes the dialog and
- * shows the commit in the terminal.
- */
+/** The message in place of an empty commit list of [state]: loading, [emptyText] once complete, or why it stopped. */
 @Composable
-internal fun gitRepoCommitsPane(
-    state: GitRepoLogState,
-    emptyText: String,
-    onOpenCommitInTerminal: (VcsCommit) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    gitSplitPane(
-        modifier = modifier,
-        list = { listModifier ->
-            Column(modifier = listModifier.padding(end = Spacing.small)) {
-                if (state.commits.isEmpty()) {
-                    gitRepoEmptyCommitList(state, emptyText)
-                } else {
-                    gitCommitList(
-                        commits = state.commits,
-                        selectedId = state.selected?.id,
-                        onSelect = state::select,
-                        onMoveSelection = state::moveSelection,
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        testTag = GIT_REPO_COMMITS_LIST_TEST_TAG,
-                        footer = {
-                            gitHistoryStatusRow(
-                                status = state.status,
-                                found = state.commits.size,
-                                isShallow = false,
-                                onStop = state::stop,
-                                onLoadMore = state::loadMore,
-                            )
-                        },
-                    )
-                }
-            }
-        },
-        details = { detailsModifier ->
-            Column(
-                modifier = detailsModifier.testTag(GIT_REPO_COMMIT_DETAILS_TEST_TAG),
-                verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-            ) {
-                val commit = state.selected
-                if (commit != null) {
-                    gitCommitHeader(commit, onOpenInTerminal = { onOpenCommitInTerminal(commit) })
-                    gitRepoCommitFiles(state)
-                    gitRepoFileDiff(state, onOpenInTerminal = { onOpenCommitInTerminal(commit) })
-                } else if (state.commits.isNotEmpty()) {
-                    gitHistoryMessage(stringResource("agents.editor.gitHistory.selectCommit"))
-                }
-            }
-        },
-    )
-}
-
-@Composable
-private fun gitRepoEmptyCommitList(state: GitRepoLogState, emptyText: String) {
+internal fun gitRepoEmptyCommitList(state: GitRepoLogState, emptyText: String) {
     val retry = stringResource("agents.editor.gitHistory.retry") to state::loadMore
     when (state.status) {
         GitHistoryStatus.IDLE, GitHistoryStatus.SEARCHING -> gitHistoryMessage(
@@ -172,8 +107,14 @@ private fun gitRepoEmptyCommitList(state: GitRepoLogState, emptyText: String) {
     }
 }
 
+/**
+ * The Files column for the commit [state] selected: [header], the number of files it changed, the folder toggle and
+ * the files. Choosing a file, or Right in the list, calls [onShowDiff].
+ */
 @Composable
-private fun gitRepoCommitFiles(state: GitRepoLogState) {
+internal fun ColumnScope.gitRepoCommitFiles(state: GitRepoLogState, onShowDiff: () -> Unit, header: @Composable ColumnScope.() -> Unit) {
+    if (state.selected == null) return
+    header()
     val folderToggle = gitRepoFolderToggle(state)
     when (val files = state.files) {
         null -> Box(modifier = Modifier.fillMaxWidth().padding(Spacing.small), contentAlignment = Alignment.Center) {
@@ -191,31 +132,28 @@ private fun gitRepoCommitFiles(state: GitRepoLogState) {
             gitHistoryMessage(stringResource("agents.workspace.gitRepo.files.empty"), action = folderToggle)
         } else {
             val format = remember { NumberFormat.getIntegerInstance() }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = Spacing.small),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource("agents.workspace.gitRepo.files.count", format.format(files.value.size)),
-                    style = AppTextStyles.caption,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                folderToggle?.let { (label, onClick) ->
-                    TextButton(
-                        onClick = onClick,
-                        modifier = Modifier.weight(1f, fill = false).pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Text(text = label, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                    }
+            Text(
+                text = stringResource("agents.workspace.gitRepo.files.count", format.format(files.value.size)),
+                style = AppTextStyles.caption,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+            )
+            // Under the count, not beside it: the column is narrow and the label would be cut.
+            folderToggle?.let { (label, onClick) ->
+                TextButton(onClick = onClick, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
+                    Text(text = label, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 }
             }
             gitRepoFileList(
                 files = files.value,
                 selected = state.selectedFile,
-                onSelect = state::selectFile,
+                onSelect = { file ->
+                    state.selectFile(file)
+                    onShowDiff()
+                },
                 onMoveSelection = state::moveFileSelection,
-                modifier = Modifier.fillMaxWidth().heightIn(max = FILE_LIST_MAX_HEIGHT),
+                onRight = onShowDiff,
+                modifier = Modifier.fillMaxWidth().weight(1f),
                 testTag = GIT_REPO_COMMIT_FILES_TEST_TAG,
             )
         }
@@ -237,13 +175,14 @@ private fun gitRepoFolderToggle(state: GitRepoLogState): Pair<String, () -> Unit
     }
 }
 
-/** A list of changed files for the keyboard too: Up and Down move the selection. */
+/** A list of changed files for the keyboard too: Up and Down move the selection, and Right calls [onRight]. */
 @Composable
 private fun gitRepoFileList(
     files: List<VcsChangedFile>,
     selected: VcsChangedFile?,
     onSelect: (VcsChangedFile) -> Unit,
     onMoveSelection: (Int) -> Unit,
+    onRight: () -> Unit,
     modifier: Modifier,
     testTag: String,
 ) {
@@ -251,6 +190,7 @@ private fun gitRepoFileList(
         items = files,
         selectedIndex = files.indexOf(selected),
         onMoveSelection = onMoveSelection,
+        onRight = onRight,
         modifier = modifier,
         testTag = testTag,
     ) { focusRequester ->
@@ -268,15 +208,16 @@ private fun gitRepoFileList(
 }
 
 /**
- * A lazy list for the keyboard too: Up and Down call [onMoveSelection], and the list scrolls to the item at
- * [selectedIndex] when the selection or [items] change. A row's click must request focus with the [FocusRequester]
- * that [content] gets, so the keys work after a click.
+ * A lazy list for the keyboard too: Up and Down call [onMoveSelection], Right calls [onRight], and the list scrolls to
+ * the item at [selectedIndex] when the selection or [items] change. A row's click must request focus with the
+ * [FocusRequester] that [content] gets, so the keys work after a click.
  */
 @Composable
 private fun gitKeyboardList(
     items: List<*>,
     selectedIndex: Int,
     onMoveSelection: (Int) -> Unit,
+    onRight: () -> Unit,
     modifier: Modifier,
     testTag: String,
     content: LazyListScope.(FocusRequester) -> Unit,
@@ -291,15 +232,7 @@ private fun gitKeyboardList(
                 .fillMaxWidth()
                 .testTag(testTag)
                 .focusRequester(focusRequester)
-                .onPreviewKeyEvent { event ->
-                    val delta = when (event.key) {
-                        Key.DirectionUp -> -1
-                        Key.DirectionDown -> 1
-                        else -> 0
-                    }
-                    if (event.type == KeyEventType.KeyDown && delta != 0) onMoveSelection(delta)
-                    delta != 0
-                }
+                .gitListKeys(onMoveSelection, onRight = onRight)
                 .focusable(),
         ) {
             content(focusRequester)
@@ -328,25 +261,31 @@ private fun gitRepoFileRow(file: VcsChangedFile, selected: Boolean, onClick: () 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.small),
     ) {
-        workspaceGitStatusBadge(file.status())
-        Text(
+        overflowTooltipText(
             text = file.previousPath?.let { "$it → ${file.path}" } ?: file.path,
             style = AppTextStyles.body,
             maxLines = 1,
             overflow = TextOverflow.MiddleEllipsis,
             modifier = Modifier.weight(1f),
         )
-        val added = file.added
-        val removed = file.removed
-        if (added != null && removed != null) {
-            gitChangeCounts(added, removed)
-        } else {
-            Text(
-                text = stringResource("agents.workspace.gitRepo.files.binary"),
-                style = AppTextStyles.caption,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        gitFileLineCounts(file)
+        workspaceGitStatusBadge(file.status())
+    }
+}
+
+/** [file]'s added and removed lines, or Binary when git counts none. */
+@Composable
+private fun gitFileLineCounts(file: VcsChangedFile) {
+    val added = file.added
+    val removed = file.removed
+    if (added != null && removed != null) {
+        gitChangeCounts(added, removed)
+    } else {
+        Text(
+            text = stringResource("agents.workspace.gitRepo.files.binary"),
+            style = AppTextStyles.caption,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -358,10 +297,38 @@ private fun VcsChangedFile.status(): VcsFileStatus = when (change) {
     else -> VcsFileStatus.MODIFIED
 }
 
+/**
+ * The Diff column for the file [state] selected in its commit. The line numbers belong to the commit, not to the file
+ * on disk, so double-clicking a line does nothing. [onOpenInTerminal] is null for a commit git cannot show by itself.
+ */
 @Composable
-private fun ColumnScope.gitRepoFileDiff(state: GitRepoLogState, onOpenInTerminal: () -> Unit) {
+internal fun ColumnScope.gitRepoCommitDiff(state: GitRepoLogState, onOpenInTerminal: (() -> Unit)?) {
     val file = state.selectedFile ?: return
+    gitRepoDiffTitle(text = file.previousPath?.let { "$it → ${file.path}" } ?: file.path)
     gitRepoPatch(filePath = file.path, patch = state.patch, onRetry = state::retryPatch, onOpenInTerminal = onOpenInTerminal)
+}
+
+/** The path above a diff, with [onOpenFile] as Open File when the file is on disk. */
+@Composable
+private fun gitRepoDiffTitle(text: String, onOpenFile: (() -> Unit)? = null) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+    ) {
+        overflowTooltipText(
+            text = text,
+            style = AppTextStyles.itemTitle,
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (onOpenFile != null) {
+            TextButton(onClick = onOpenFile, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
+                Text(stringResource("agents.workspace.gitRepo.openFile"))
+            }
+        }
+    }
 }
 
 /**
@@ -414,30 +381,37 @@ private fun ColumnScope.gitRepoPatch(
 }
 
 /**
- * The Compare view's pane: a header with the totals of [state]'s range, the Include uncommitted changes toggle and Add
- * Branch Diff to Agent; below it, the changed files on the left and the selected file's diff on the right.
- * Double-clicking a diff line opens it in the editor only when the new side is the working tree; otherwise the line
- * numbers belong to `HEAD`, not to the file on disk. [onOpenFile] closes the dialog and opens a working-tree file.
+ * The Files column for Changes since the base: the totals of [state]'s range, the Include uncommitted changes toggle
+ * and Add Branch Diff to Agent, stacked for the narrow column, then the changed files. Choosing a file, or Right in the
+ * list, calls [onShowDiff].
  */
 @Composable
-internal fun gitRepoComparePane(
-    state: GitRepoCompareState,
-    targetName: String,
-    onOpenFile: (Path, line: Int?) -> Unit,
-    onAddToAgent: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-        gitRepoCompareHeader(state, onAddToAgent)
-        gitSplitPane(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            list = { listModifier ->
-                Column(modifier = listModifier.padding(end = Spacing.small)) { gitRepoCompareFiles(state, targetName) }
-            },
-            details = { detailsModifier ->
-                Column(modifier = detailsModifier.testTag(GIT_REPO_COMPARE_DETAILS_TEST_TAG)) { gitRepoCompareDiff(state, onOpenFile) }
-            },
-        )
+internal fun ColumnScope.gitRepoCompareFiles(state: GitRepoCompareState, targetName: String, onAddToAgent: () -> Unit, onShowDiff: () -> Unit) {
+    gitRepoCompareHeader(state, onAddToAgent)
+    val retry = stringResource("action.retry") to state::retryFiles
+    when (val files = state.files) {
+        null -> gitHistoryMessage(text = stringResource("agents.editor.gitHistory.loading"), loading = true)
+
+        is VcsRepoResult.Failed -> gitHistoryMessage(stringResource("agents.workspace.gitRepo.failed", files.message), action = retry)
+
+        VcsRepoResult.Unavailable -> gitHistoryMessage(stringResource("agents.workspace.gitRepo.unavailable"), action = retry)
+
+        is VcsRepoResult.Ok -> if (files.value.isEmpty()) {
+            gitHistoryMessage(stringResource("agents.workspace.gitRepo.empty.compare", targetName))
+        } else {
+            gitRepoFileList(
+                files = files.value,
+                selected = state.selectedFile,
+                onSelect = { file ->
+                    state.selectFile(file)
+                    onShowDiff()
+                },
+                onMoveSelection = state::moveFileSelection,
+                onRight = onShowDiff,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                testTag = GIT_REPO_COMPARE_FILES_TEST_TAG,
+            )
+        }
     }
 }
 
@@ -445,39 +419,35 @@ internal fun gitRepoComparePane(
 private fun gitRepoCompareHeader(state: GitRepoCompareState, onAddToAgent: () -> Unit) {
     val files = (state.files as? VcsRepoResult.Ok)?.value
     val canAdd = !files.isNullOrEmpty() && !state.isPreparingAttachment
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-    ) {
-        Text(
-            text = files?.let { gitRepoCompareSummary(it, state.range?.mergeBase.orEmpty()) }.orEmpty(),
+    files?.let { list ->
+        overflowTooltipText(
+            text = gitRepoCompareSummary(list, state.range?.mergeBase.orEmpty()),
             style = AppTextStyles.body,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.padding(horizontal = Spacing.small),
         )
-        Row(
-            modifier = Modifier
-                .toggleable(value = state.isIncludingUncommitted, role = Role.Checkbox, onValueChange = state::includeUncommitted)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .testTag(GIT_REPO_COMPARE_UNCOMMITTED_TEST_TAG),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(checked = state.isIncludingUncommitted, onCheckedChange = null)
-            Text(text = stringResource("agents.workspace.gitRepo.compare.includeUncommitted"), style = AppTextStyles.body)
+    }
+    Row(
+        modifier = Modifier
+            .toggleable(value = state.isIncludingUncommitted, role = Role.Checkbox, onValueChange = state::includeUncommitted)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .testTag(GIT_REPO_COMPARE_UNCOMMITTED_TEST_TAG),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = state.isIncludingUncommitted, onCheckedChange = null)
+        Text(text = stringResource("agents.workspace.gitRepo.compare.includeUncommitted"), style = AppTextStyles.body)
+    }
+    TextButton(
+        onClick = onAddToAgent,
+        enabled = canAdd,
+        modifier = Modifier.pointerHoverIcon(if (canAdd) PointerIcon.Hand else PointerIcon.Default),
+    ) {
+        if (state.isPreparingAttachment) {
+            AppComponents.loadingSpinner(size = 16.dp)
+            Spacer(modifier = Modifier.width(Spacing.small))
         }
-        TextButton(
-            onClick = onAddToAgent,
-            enabled = canAdd,
-            modifier = Modifier.pointerHoverIcon(if (canAdd) PointerIcon.Hand else PointerIcon.Default),
-        ) {
-            if (state.isPreparingAttachment) {
-                AppComponents.loadingSpinner(size = 16.dp)
-                Spacer(modifier = Modifier.width(Spacing.small))
-            }
-            Text(stringResource("agents.workspace.gitRepo.compare.addToAgent"))
-        }
+        Text(stringResource("agents.workspace.gitRepo.compare.addToAgent"))
     }
     state.attachmentProblem?.let { problem ->
         Text(
@@ -489,6 +459,7 @@ private fun gitRepoCompareHeader(state: GitRepoCompareState, onAddToAgent: () ->
             ),
             style = AppTextStyles.caption,
             color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(horizontal = Spacing.small),
         )
     }
 }
@@ -507,54 +478,17 @@ private fun gitRepoCompareSummary(files: List<VcsChangedFile>, mergeBase: String
     }
 }
 
+/**
+ * The Diff column for Changes since the base. Double-clicking a diff line opens it in the editor only when the new side
+ * is the working tree; otherwise the line numbers belong to `HEAD`, not to the file on disk. [onOpenFile] closes the
+ * dialog and opens a working-tree file.
+ */
 @Composable
-private fun ColumnScope.gitRepoCompareFiles(state: GitRepoCompareState, targetName: String) {
-    val retry = stringResource("action.retry") to state::retryFiles
-    when (val files = state.files) {
-        null -> gitHistoryMessage(text = stringResource("agents.editor.gitHistory.loading"), loading = true)
-
-        is VcsRepoResult.Failed -> gitHistoryMessage(stringResource("agents.workspace.gitRepo.failed", files.message), action = retry)
-
-        VcsRepoResult.Unavailable -> gitHistoryMessage(stringResource("agents.workspace.gitRepo.unavailable"), action = retry)
-
-        is VcsRepoResult.Ok -> if (files.value.isEmpty()) {
-            gitHistoryMessage(stringResource("agents.workspace.gitRepo.empty.compare", targetName))
-        } else {
-            gitRepoFileList(
-                files = files.value,
-                selected = state.selectedFile,
-                onSelect = state::selectFile,
-                onMoveSelection = state::moveFileSelection,
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                testTag = GIT_REPO_COMPARE_FILES_TEST_TAG,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ColumnScope.gitRepoCompareDiff(state: GitRepoCompareState, onOpenFile: (Path, line: Int?) -> Unit) {
+internal fun ColumnScope.gitRepoCompareDiff(state: GitRepoCompareState, onOpenFile: (Path, line: Int?) -> Unit) {
     val file = state.selectedFile ?: return
     val path = state.repoRoot.resolve(file.path)
     val isDeleted = file.change == 'D'
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-    ) {
-        Text(
-            text = file.path,
-            style = AppTextStyles.itemTitle,
-            maxLines = 1,
-            overflow = TextOverflow.MiddleEllipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (!isDeleted) {
-            TextButton(onClick = { onOpenFile(path, null) }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                Text(stringResource("agents.workspace.gitRepo.openFile"))
-            }
-        }
-    }
+    gitRepoDiffTitle(text = file.path, onOpenFile = { onOpenFile(path, null) }.takeUnless { isDeleted })
     gitRepoPatch(
         filePath = file.path,
         patch = state.patch,
@@ -565,32 +499,17 @@ private fun ColumnScope.gitRepoCompareDiff(state: GitRepoCompareState, onOpenFil
 }
 
 /**
- * The Changes view's pane: the uncommitted changes of [state] in groups on the left, and the selected row's diff on the
- * right (§4.5). Double-clicking a row or Open File opens the file. Double-clicking a diff line opens the file at that
- * line only when the diff's new side is the working tree: Not staged and Conflicts, not Staged. [onOpenFile] closes the
- * dialog and opens a working-tree file.
+ * The Files column for the uncommitted changes of [state], in groups (§4.5). Double-clicking a row whose file is on
+ * disk calls [onOpen]; choosing a row, or Right in the list, calls [onShowDiff]. With [markResolved], the Conflicts
+ * rows get Mark Resolved (R18).
  */
 @Composable
-internal fun gitRepoChangesPane(
+internal fun ColumnScope.gitRepoChangeRows(
     state: GitRepoChangesState,
-    onOpenFile: (Path, line: Int?) -> Unit,
-    modifier: Modifier = Modifier,
+    onOpen: (GitChangeRow) -> Unit,
+    onShowDiff: () -> Unit,
+    markResolved: GitMarkResolvedFlow? = null,
 ) {
-    gitSplitPane(
-        modifier = modifier,
-        list = { listModifier ->
-            Column(modifier = listModifier.padding(end = Spacing.small)) {
-                gitRepoChangeRows(state, onOpen = { row -> onOpenFile(state.repoRoot.resolve(row.path), null) })
-            }
-        },
-        details = { detailsModifier ->
-            Column(modifier = detailsModifier.testTag(GIT_REPO_CHANGES_DETAILS_TEST_TAG)) { gitRepoChangeDiff(state, onOpenFile) }
-        },
-    )
-}
-
-@Composable
-private fun ColumnScope.gitRepoChangeRows(state: GitRepoChangesState, onOpen: (GitChangeRow) -> Unit) {
     val retry = stringResource("action.retry") to state::retry
     when (val rows = state.rows) {
         null -> gitHistoryMessage(text = stringResource("agents.editor.gitHistory.loading"), loading = true)
@@ -605,23 +524,35 @@ private fun ColumnScope.gitRepoChangeRows(state: GitRepoChangesState, onOpen: (G
             gitChangeList(
                 rows = rows.value,
                 selected = state.selected,
-                onSelect = state::select,
+                lineCounts = state::lineCounts,
+                onSelect = { row ->
+                    state.select(row)
+                    onShowDiff()
+                },
                 onMoveSelection = state::moveSelection,
+                onRight = onShowDiff,
                 onOpen = onOpen,
+                markResolved = markResolved,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }
     }
 }
 
-/** The rows under a header per group. Double-clicking a row whose file is on disk opens it. */
+/**
+ * The rows under a header per group, each with the lines it adds and removes once [lineCounts] knows them.
+ * Double-clicking a row whose file is on disk opens it. A Conflicts row gets [markResolved]'s ✓ and right-click menu.
+ */
 @Composable
 private fun gitChangeList(
     rows: List<GitChangeRow>,
     selected: GitChangeRow?,
+    lineCounts: (GitChangeRow) -> VcsChangedFile?,
     onSelect: (GitChangeRow) -> Unit,
     onMoveSelection: (Int) -> Unit,
+    onRight: () -> Unit,
     onOpen: (GitChangeRow) -> Unit,
+    markResolved: GitMarkResolvedFlow?,
     modifier: Modifier,
 ) {
     val groups = remember(rows) { rows.groupBy { it.group } }
@@ -632,6 +563,7 @@ private fun gitChangeList(
         items = rows,
         selectedIndex = selectedIndex,
         onMoveSelection = onMoveSelection,
+        onRight = onRight,
         modifier = modifier,
         testTag = GIT_REPO_CHANGES_LIST_TEST_TAG,
     ) { focusRequester ->
@@ -640,12 +572,14 @@ private fun gitChangeList(
             items(groupRows) { row ->
                 gitChangeRow(
                     row = row,
+                    lineCounts = lineCounts(row),
                     selected = row == selected,
                     onClick = {
                         focusRequester.requestFocus()
                         onSelect(row)
                     },
                     onDoubleClick = { if (row.canOpen) onOpen(row) },
+                    markResolved = markResolved.takeIf { row.group == GitChangeGroup.CONFLICTS },
                 )
             }
         }
@@ -673,7 +607,32 @@ private fun GitChangeGroup.labelKey(): String = when (this) {
 }
 
 @Composable
-private fun gitChangeRow(row: GitChangeRow, selected: Boolean, onClick: () -> Unit, onDoubleClick: () -> Unit) {
+private fun gitChangeRow(
+    row: GitChangeRow,
+    lineCounts: VcsChangedFile?,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onDoubleClick: () -> Unit,
+    markResolved: GitMarkResolvedFlow?,
+) {
+    val rowMenu = remember { GitRowMenu() }
+    val menu = rowMenu.takeIf { markResolved != null }
+    gitRowWithMenu(menu, entries = { markResolved?.let { gitMarkResolvedMenuEntries(it, row.path) }.orEmpty() }, modifier = Modifier.fillMaxWidth()) {
+        gitChangeRowContent(row, lineCounts, selected, onClick, onDoubleClick, markResolved)
+    }
+}
+
+@Composable
+private fun gitChangeRowContent(
+    row: GitChangeRow,
+    lineCounts: VcsChangedFile?,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onDoubleClick: () -> Unit,
+    markResolved: GitMarkResolvedFlow?,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val isHovered by interaction.collectIsHoveredAsState()
     val background = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
     // Read when the second press comes, so the detector keeps running while the first click recomposes the row.
     val currentOnDoubleClick by rememberUpdatedState(onDoubleClick)
@@ -681,6 +640,7 @@ private fun gitChangeRow(row: GitChangeRow, selected: Boolean, onClick: () -> Un
         modifier = Modifier
             .fillMaxWidth()
             .background(background)
+            .hoverable(interaction)
             .pointerInput(Unit) { detectDoubleClick { currentOnDoubleClick() } }
             .clickable(onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand)
@@ -688,14 +648,16 @@ private fun gitChangeRow(row: GitChangeRow, selected: Boolean, onClick: () -> Un
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.small),
     ) {
-        workspaceGitStatusBadge(row.status)
-        Text(
+        overflowTooltipText(
             text = row.previousPath?.let { "$it → ${row.shownPath}" } ?: row.shownPath,
             style = AppTextStyles.body,
             maxLines = 1,
             overflow = TextOverflow.MiddleEllipsis,
             modifier = Modifier.weight(1f),
         )
+        lineCounts?.let { gitFileLineCounts(it) }
+        if (markResolved != null && (selected || isHovered)) gitMarkResolvedButton(markResolved, row.path)
+        workspaceGitStatusBadge(row.status)
     }
 }
 
@@ -708,7 +670,7 @@ private val GitChangeRow.shownPath: String
  * the events, so a click handler on the same element still runs at once on the first click, instead of waiting to see
  * whether a second one follows.
  */
-private suspend fun PointerInputScope.detectDoubleClick(onDoubleClick: () -> Unit) = awaitEachGesture {
+internal suspend fun PointerInputScope.detectDoubleClick(onDoubleClick: () -> Unit) = awaitEachGesture {
     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
     if (currentEvent.buttons.isPrimaryPressed && waitForUpOrCancellation(PointerEventPass.Initial) != null) {
         val second = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) {
@@ -718,28 +680,16 @@ private suspend fun PointerInputScope.detectDoubleClick(onDoubleClick: () -> Uni
     }
 }
 
+/**
+ * The Diff column for the uncommitted change [state] selected. Double-clicking a diff line opens the file at that line
+ * only when the diff's new side is the working tree: Not staged and Conflicts, not Staged. [onOpenFile] closes the
+ * dialog and opens a working-tree file.
+ */
 @Composable
-private fun ColumnScope.gitRepoChangeDiff(state: GitRepoChangesState, onOpenFile: (Path, line: Int?) -> Unit) {
+internal fun ColumnScope.gitRepoChangeDiff(state: GitRepoChangesState, onOpenFile: (Path, line: Int?) -> Unit) {
     val row = state.selected ?: return
     val path = state.repoRoot.resolve(row.path)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-    ) {
-        Text(
-            text = row.shownPath,
-            style = AppTextStyles.itemTitle,
-            maxLines = 1,
-            overflow = TextOverflow.MiddleEllipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (row.canOpen) {
-            TextButton(onClick = { onOpenFile(path, null) }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                Text(stringResource("agents.workspace.gitRepo.openFile"))
-            }
-        }
-    }
+    gitRepoDiffTitle(text = row.shownPath, onOpenFile = { onOpenFile(path, null) }.takeIf { row.canOpen })
     if (row.group == GitChangeGroup.UNTRACKED) {
         val key = if (row.entry.isDirectory) "agents.workspace.gitRepo.changes.newFolder" else "agents.workspace.gitRepo.changes.newFile"
         gitHistoryMessage(stringResource(key))

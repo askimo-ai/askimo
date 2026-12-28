@@ -4,7 +4,6 @@
  */
 package io.askimo.core.event.user
 
-import io.askimo.core.event.Event
 import io.askimo.core.event.EventPresentation
 import io.askimo.core.event.EventSeverity
 import io.askimo.core.event.EventSource
@@ -12,6 +11,7 @@ import io.askimo.core.event.EventText
 import io.askimo.core.event.EventToastAction
 import io.askimo.core.event.EventToastContent
 import io.askimo.core.event.EventType
+import io.askimo.core.event.WorkspaceTargetedEvent
 import io.askimo.core.event.internal.RunCodeEvent
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -33,8 +33,9 @@ data class AgentFailureEvent(
     val isAuthenticationRequired: Boolean,
     val configurationHint: String? = null,
     val configurationCommand: String? = null,
+    override val workspaceId: String? = null,
     override val timestamp: Instant = Clock.System.now(),
-) : Event {
+) : WorkspaceTargetedEvent {
     override val source: EventSource = EventSource.SYSTEM
     override val type: EventType = EventType.USER
     override val presentation: EventPresentation = EventPresentation.BOTH

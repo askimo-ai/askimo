@@ -34,6 +34,7 @@ import io.askimo.ui.common.footer.rememberFooterSlot
 import io.askimo.ui.common.terminal.TerminalFreeze
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
+import io.askimo.ui.common.window.AskimoWindowId
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -155,14 +156,14 @@ class AgentWorkspaceBreadcrumbTest {
                 }
             }
 
-            assertFalse(TerminalFreeze.isActive)
+            assertFalse(TerminalFreeze.isActive(AskimoWindowId.Main))
             onNodeWithText("src").performClick()
             waitForIdle()
-            assertTrue(TerminalFreeze.isActive)
+            assertTrue(TerminalFreeze.isActive(AskimoWindowId.Main))
 
             onNodeWithText("Other.kt").performClick()
             waitForIdle()
-            assertFalse(TerminalFreeze.isActive)
+            assertFalse(TerminalFreeze.isActive(AskimoWindowId.Main))
         }
     }
 }

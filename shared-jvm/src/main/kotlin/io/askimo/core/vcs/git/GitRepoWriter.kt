@@ -5,6 +5,9 @@
 package io.askimo.core.vcs.git
 
 import io.askimo.core.logging.logger
+import io.askimo.core.vcs.VcsOperationStep
+import io.askimo.core.vcs.VcsOutputLine
+import io.askimo.core.vcs.VcsPullMode
 import io.askimo.core.vcs.VcsStash
 import io.askimo.core.vcs.VcsStashCommand
 import io.askimo.core.vcs.VcsSwitchTarget
@@ -32,13 +35,107 @@ internal class GitRepoWriter(
 ) {
     private val log = logger<GitRepoWriter>()
 
-    /** Whether git has `switch`, once `git version` could be read. */
+    /** What `git version` printed, once it could be read. */
     @Volatile
-    private var canSwitch: Boolean? = null
+    private var versionOutput: String? = null
 
-    suspend fun fetch(repoRoot: Path): VcsWriteResult = onWriteThread("fetch", repoRoot) { root ->
-        val outcome = runner.write(root, FETCH_ARGS, FETCH_IDLE_TIMEOUT_MILLIS, idle = true, env = fetchEnvironment(root))
+    /** `git fetch --progress`; [onOutput] gets its lines, progress included, as they arrive. */
+    suspend fun fetch(repoRoot: Path, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = onWriteThread("fetch", repoRoot) { root ->
+        val outcome = runner.write(root, FETCH_ARGS, FETCH_IDLE_TIMEOUT_MILLIS, idle = true, env = remoteEnvironment(root), onOutput = onOutput)
         resultOf(outcome, FETCH_TERMINAL_COMMAND, FETCH_IDLE_TIMEOUT_MILLIS, idle = true)
+    }
+
+    /**
+     * `git push --progress`, with `--set-upstream origin HEAD` when the branch has no upstream yet. The upstream is
+     * `branch.<name>.merge` in git's config, so a branch whose remote branch was deleted is pushed there again. On a
+     * detached `HEAD` plain `git push` runs, and git says why it refuses. The `pre-push` hook may stay silent for long,
+     * hence [PUSH_IDLE_TIMEOUT_MILLIS].
+     *
+     * With [force] and an upstream, `--force-with-lease`, which refuses when the remote branch is not where the
+     * remote-tracking branch says, plus `--force-if-includes` (git 2.30), which also refuses when a fetch brought commits
+     * the local branch does not have. Without an upstream there is nothing to replace, and [force] is ignored.
+     */
+    suspend fun push(repoRoot: Path, force: Boolean = false, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = onWriteThread("push", repoRoot) { root ->
+        val branch = check(root, CURRENT_BRANCH_ARGS)?.trim().orEmpty().ifEmpty { null }
+        val hasUpstream = branch == null || check(root, listOf("config", "--get", "branch.$branch.merge")) != null
+        if (force && !hasUpstream) log.warn("[git-write] push in {}: force asked for branch {} without an upstream; pushing plainly", root, branch)
+        val args = when {
+            !hasUpstream -> SET_UPSTREAM_ARGS
+            force && supportsForceIfIncludes(root) -> FORCE_WITH_LEASE_ARGS + FORCE_IF_INCLUDES
+            force -> FORCE_WITH_LEASE_ARGS
+            else -> emptyList()
+        }
+        log.debug("[git-write] push in {}: branch {}, upstream {}, args {}", root, branch, if (hasUpstream) "set" else "not set; setting origin", args)
+        val outcome = runner.write(root, listOf("push", "--progress") + args, PUSH_IDLE_TIMEOUT_MILLIS, idle = true, env = remoteEnvironment(root), onOutput = onOutput)
+        resultOf(outcome, terminalCommand(listOf("git", "push") + args), PUSH_IDLE_TIMEOUT_MILLIS, idle = true)
+    }
+
+    /**
+     * `git pull --progress` in [mode], given on the command line so that `pull.rebase`, `pull.ff` and `merge.ff` cannot
+     * change it. A merge or a rebase rewrites files and hooks may run, hence [PULL_IDLE_TIMEOUT_MILLIS] of silence, as
+     * for a switch: a pull stopped halfway is worse than a wait. [autostash] adds `--autostash` to a rebase only.
+     */
+    suspend fun pull(repoRoot: Path, mode: VcsPullMode, autostash: Boolean = false, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = onWriteThread("pull", repoRoot) { root ->
+        val args = PULL_ARGS + pullModeArgs(mode) + listOfNotNull(AUTOSTASH.takeIf { autostash && mode == VcsPullMode.REBASE })
+        log.debug("[git-write] pull in {}: {}, autostash {}", root, mode, autostash)
+        val outcome = runner.write(root, listOf("pull", "--progress") + args, PULL_IDLE_TIMEOUT_MILLIS, idle = true, env = remoteEnvironment(root), onOutput = onOutput)
+        resultOf(outcome, terminalCommand(listOf("git", "pull") + args), PULL_IDLE_TIMEOUT_MILLIS, idle = true)
+    }
+
+    /**
+     * `git rebase --autostash <ontoOid> [branch]`: git checks [branch] out first when it is given, and the uncommitted
+     * changes come along. No editor opens ([NO_EDITOR]). Commits are replayed and hooks may run, so only
+     * [PULL_IDLE_TIMEOUT_MILLIS] of silence stops git, as for a pull.
+     */
+    suspend fun rebase(repoRoot: Path, ontoOid: String, branch: String? = null, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = onWriteThread("rebase", repoRoot) { root ->
+        when {
+            !ontoOid.isObjectId() -> {
+                log.warn("[git-write] rebase in {}: onto {} is not an object id", root, ontoOid)
+                UNAVAILABLE
+            }
+
+            branch != null && !isLocalBranch(root, branch) -> VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
+
+            else -> {
+                val args = listOf("rebase") + AUTOSTASH + ontoOid + listOfNotNull(branch)
+                log.debug("[git-write] rebase in {}: {} onto {}", root, branch ?: "current branch", ontoOid)
+                val outcome = runner.write(root, args, PULL_IDLE_TIMEOUT_MILLIS, idle = true, env = NO_EDITOR, onOutput = onOutput)
+                resultOf(outcome, terminalCommand(listOf("git") + args), PULL_IDLE_TIMEOUT_MILLIS, idle = true)
+            }
+        }
+    }
+
+    /**
+     * `git rebase` or `git merge` with `--continue`, `--skip` or `--abort`, chosen by the files in the git dir: a rebase
+     * comes first, as for the summary. `git am` uses the rebase folder too and is left to the terminal.
+     */
+    suspend fun operationStep(repoRoot: Path, step: VcsOperationStep, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = onWriteThread("operation step", repoRoot) { root ->
+        val gitDir = GitRepoLocator.gitDirOf(root)
+        val command = when {
+            gitDir == null -> null
+            GitOperationFiles.isRebasing(gitDir) -> "rebase"
+            GitOperationFiles.isMerging(gitDir) && step != VcsOperationStep.SKIP -> "merge"
+            else -> null
+        }
+        if (command == null) {
+            log.info("[git-write] {} in {}: no rebase or merge with that step in progress", step, root)
+            VcsWriteResult.Blocked(VcsWriteBlock.NO_OPERATION)
+        } else {
+            val args = listOf(command, "--" + step.name.lowercase())
+            log.debug("[git-write] {} in {}", args, root)
+            val outcome = runner.write(root, args, PULL_IDLE_TIMEOUT_MILLIS, idle = true, env = NO_EDITOR, onOutput = onOutput)
+            resultOf(outcome, terminalCommand(listOf("git") + args), PULL_IDLE_TIMEOUT_MILLIS, idle = true)
+        }
+    }
+
+    /** `git add` for conflicted [paths]: it records each file as it is, or its deletion when it is gone. */
+    suspend fun markResolved(repoRoot: Path, paths: List<String>): VcsWriteResult = onWriteThread("mark resolved", repoRoot) { root ->
+        if (paths.isEmpty()) {
+            log.warn("[git-write] mark resolved: no paths")
+            UNAVAILABLE
+        } else {
+            addPaths(root, paths) {} ?: VcsWriteResult.Done()
+        }
     }
 
     /**
@@ -111,21 +208,28 @@ internal class GitRepoWriter(
      * `git commit --only` for [paths], after `git add` for [addFirst]. The message goes on stdin, so git opens no
      * editor and keeps it as written; the hooks run, which is why the limit is [COMMIT_TIMEOUT_MILLIS] in total. When
      * the paths do not fit one command line, git reads them from a file instead (`--pathspec-from-file`, git 2.25),
-     * and there is no command to run again in a terminal.
+     * and there is no command to run again in a terminal. [onOutput] gets the lines of `git add` and `git commit`, the
+     * hooks' output included, as they arrive.
      */
-    suspend fun commit(repoRoot: Path, message: String, paths: List<String>, addFirst: List<String>): VcsWriteResult = onWriteThread("commit", repoRoot) { root ->
+    suspend fun commit(
+        repoRoot: Path,
+        message: String,
+        paths: List<String>,
+        addFirst: List<String>,
+        onOutput: (VcsOutputLine) -> Unit = {},
+    ): VcsWriteResult = onWriteThread("commit", repoRoot) { root ->
         if (paths.isEmpty()) {
             log.warn("[git-write] commit: no paths to commit")
             UNAVAILABLE
         } else {
-            addPaths(root, addFirst) ?: commitPaths(root, message, paths)
+            addPaths(root, addFirst, onOutput) ?: commitPaths(root, message, paths, onOutput)
         }
     }
 
     /** `git add` for [paths], a command line at a time: the first failure, or null when every path was added. */
-    private fun addPaths(root: Path, paths: List<String>): VcsWriteResult? {
+    private fun addPaths(root: Path, paths: List<String>, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult? {
         for (chunk in runner.chunk(paths).filter(List<String>::isNotEmpty)) {
-            val outcome = runner.write(root, LITERAL_PATHSPECS + "add" + "--" + chunk, COMMIT_TIMEOUT_MILLIS, idle = false)
+            val outcome = runner.write(root, LITERAL_PATHSPECS + "add" + "--" + chunk, COMMIT_TIMEOUT_MILLIS, idle = false, onOutput = onOutput)
             if (outcome is GitWriteOutcome.Failed) {
                 return resultOf(outcome, terminalCommand(listOf("git") + LITERAL_PATHSPECS + "add" + "--" + paths), COMMIT_TIMEOUT_MILLIS, idle = false)
             }
@@ -133,10 +237,10 @@ internal class GitRepoWriter(
         return null
     }
 
-    private fun commitPaths(root: Path, message: String, paths: List<String>): VcsWriteResult {
+    private fun commitPaths(root: Path, message: String, paths: List<String>, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult {
         val stdin = message.toByteArray(Charsets.UTF_8)
         if (runner.chunk(paths).size == 1) {
-            val outcome = runner.write(root, COMMIT_ARGS + "--" + paths, COMMIT_TIMEOUT_MILLIS, idle = false, stdin = stdin)
+            val outcome = runner.write(root, COMMIT_ARGS + "--" + paths, COMMIT_TIMEOUT_MILLIS, idle = false, stdin = stdin, onOutput = onOutput)
             return resultOf(outcome, commitCommand(message, paths), COMMIT_TIMEOUT_MILLIS, idle = false)
         }
         val pathFile = try {
@@ -146,7 +250,14 @@ internal class GitRepoWriter(
             return VcsWriteResult.Failed("Could not write the list of files to commit: ${e.message ?: e.javaClass.simpleName}", null)
         }
         return try {
-            val outcome = runner.write(root, COMMIT_ARGS + "--pathspec-from-file=$pathFile" + "--pathspec-file-nul", COMMIT_TIMEOUT_MILLIS, idle = false, stdin = stdin)
+            val outcome = runner.write(
+                root,
+                COMMIT_ARGS + "--pathspec-from-file=$pathFile" + "--pathspec-file-nul",
+                COMMIT_TIMEOUT_MILLIS,
+                idle = false,
+                stdin = stdin,
+                onOutput = onOutput,
+            )
             resultOf(outcome, null, COMMIT_TIMEOUT_MILLIS, idle = false)
         } finally {
             runCatching { Files.deleteIfExists(pathFile) }
@@ -185,12 +296,17 @@ internal class GitRepoWriter(
      */
     private fun isBranchName(root: Path, name: String): Boolean = check(root, listOf("check-ref-format", "--branch", name))?.trimEnd('\r', '\n') == name
 
-    /** Whether git is 2.23 or newer. `git version` is read once; when it cannot be read, git is let try. */
-    private fun supportsSwitch(root: Path): Boolean {
-        val isSupported = canSwitch ?: check(root, VERSION_ARGS)?.let(::hasSwitch)
-        canSwitch = isSupported
-        return isSupported != false
-    }
+    /** Whether [name] is a branch name and `refs/heads/<name>` exists. */
+    private fun isLocalBranch(root: Path, name: String): Boolean = isBranchName(root, name) && check(root, listOf("rev-parse", "-q", "--verify", "$LOCAL_PREFIX$name")) != null
+
+    /** What `git version` prints, read once; null while it cannot be read. */
+    private fun gitVersion(root: Path): String? = versionOutput ?: check(root, VERSION_ARGS)?.also { versionOutput = it }
+
+    /** Whether git is 2.23 or newer. When the version cannot be read, git is let try. */
+    private fun supportsSwitch(root: Path): Boolean = gitVersion(root)?.let(::hasSwitch) != false
+
+    /** Whether git is 2.30 or newer. When the version cannot be read, the option is left out: an older git would refuse it. */
+    private fun supportsForceIfIncludes(root: Path): Boolean = gitVersion(root)?.let { isAtLeast(it, FORCE_IF_INCLUDES_MAJOR, FORCE_IF_INCLUDES_MINOR) } == true
 
     /** The output of a quick read-only git command, or null when it failed. */
     private fun check(root: Path, args: List<String>): String? = (runner.output(root, args, CHECK_TIMEOUT_MILLIS, failureExpected = true) as? GitOutcome.Success)?.output
@@ -198,9 +314,9 @@ internal class GitRepoWriter(
     /**
      * `GIT_SSH_COMMAND=ssh -o BatchMode=yes`, so SSH fails at once instead of waiting for a passphrase nobody can type.
      * Empty when the user chose their own SSH command: `GIT_SSH_COMMAND` or `GIT_SSH` in the environment (the first
-     * would override the second), or `core.sshCommand` in git's config.
+     * would override the second), or `core.sshCommand` in git's config. For the commands that reach a remote.
      */
-    fun fetchEnvironment(repoRoot: Path): Map<String, String> {
+    fun remoteEnvironment(repoRoot: Path): Map<String, String> {
         if (SSH_VARIABLES.any { environment(it) != null }) return emptyMap()
         val configured = runner.output(repoRoot, SSH_COMMAND_CONFIG, CHECK_TIMEOUT_MILLIS, failureExpected = true)
         return if (configured is GitOutcome.Success && configured.output.isNotBlank()) emptyMap() else BATCH_SSH
@@ -229,6 +345,33 @@ internal class GitRepoWriter(
         private val FETCH_ARGS = listOf("fetch", "--progress", "--prune", "--no-recurse-submodules")
         private const val FETCH_TERMINAL_COMMAND = "git fetch --prune --no-recurse-submodules"
         private const val FETCH_IDLE_TIMEOUT_MILLIS = 120_000L
+
+        /** A `pre-push` hook may run a whole test suite and print nothing until it ends. */
+        private const val PUSH_IDLE_TIMEOUT_MILLIS = 600_000L
+        private val CURRENT_BRANCH_ARGS = listOf("symbolic-ref", "-q", "--short", "HEAD")
+        private val SET_UPSTREAM_ARGS = listOf("--set-upstream", "origin", "HEAD")
+        private val FORCE_WITH_LEASE_ARGS = listOf("--force-with-lease")
+        private const val FORCE_IF_INCLUDES = "--force-if-includes"
+        private const val FORCE_IF_INCLUDES_MAJOR = 2
+        private const val FORCE_IF_INCLUDES_MINOR = 30
+        private const val AUTOSTASH = "--autostash"
+
+        /** Continue keeps each commit's message; `true` also runs in the shell that Git for Windows uses for editors. */
+        private val NO_EDITOR = mapOf("GIT_EDITOR" to "true")
+        private const val LOCAL_PREFIX = "refs/heads/"
+
+        private val PULL_ARGS = listOf("--no-recurse-submodules")
+        private const val PULL_IDLE_TIMEOUT_MILLIS = 300_000L
+
+        /**
+         * `--no-rebase` and `--rebase` override `pull.rebase`; `--ff` overrides `pull.ff=only` and `merge.ff=false`, and
+         * `--no-edit` takes git's merge message without an editor.
+         */
+        private fun pullModeArgs(mode: VcsPullMode): List<String> = when (mode) {
+            VcsPullMode.FAST_FORWARD_ONLY -> listOf("--no-rebase", "--ff-only")
+            VcsPullMode.MERGE -> listOf("--no-rebase", "--ff", "--no-edit")
+            VcsPullMode.REBASE -> listOf("--rebase")
+        }
 
         private const val SWITCH_IDLE_TIMEOUT_MILLIS = 300_000L
         private const val STASH_TIMEOUT_MILLIS = 300_000L
@@ -286,18 +429,15 @@ internal class GitRepoWriter(
             is GitWriteOutcome.Failed -> if (outcome.failure.kind in UNAVAILABLE_KINDS) {
                 UNAVAILABLE
             } else {
-                VcsWriteResult.Failed(failureMessage(outcome, timeoutMillis, idle), terminalCommand)
+                val reason = stopReason(outcome.failure, timeoutMillis, idle)
+                VcsWriteResult.Failed(failureMessage(outcome, reason), terminalCommand, reason)
             }
         }
 
-        /**
-         * Git's own message, then why the command was stopped when git did not exit by itself. Git's message is its
-         * output, then its errors: a stash that conflicts is reported on stdout, most errors on stderr.
-         */
-        private fun failureMessage(outcome: GitWriteOutcome.Failed, timeoutMillis: Long, idle: Boolean): String {
-            val failure = outcome.failure
+        /** Why git was stopped or could not run; null when it exited by itself with an error. */
+        private fun stopReason(failure: GitFailure, timeoutMillis: Long, idle: Boolean): String? {
             val seconds = TimeUnit.MILLISECONDS.toSeconds(timeoutMillis)
-            val reason = when (failure.kind) {
+            return when (failure.kind) {
                 GitFailure.Kind.EXIT_NONZERO -> null
 
                 GitFailure.Kind.TIMEOUT -> if (idle) "Git sent nothing for $seconds seconds and was stopped." else "Git did not finish within $seconds seconds and was stopped."
@@ -310,8 +450,15 @@ internal class GitRepoWriter(
                 GitFailure.Kind.CANCELLED,
                 -> listOf(failure.kind.hint, failure.detail).filter(String::isNotBlank).joinToString(" ")
             }
+        }
+
+        /**
+         * Git's own message, then the [reason] it was stopped. Git's message is its output, then its errors: a stash
+         * that conflicts is reported on stdout, most errors on stderr.
+         */
+        private fun failureMessage(outcome: GitWriteOutcome.Failed, reason: String?): String {
             val output = listOf(outcome.stdout, outcome.stderr).map(String::trimEnd).filter(String::isNotEmpty).joinToString("\n")
-            return listOfNotNull(cleanOutput(output).ifEmpty { null }, reason).joinToString("\n").ifEmpty { failure.detail }
+            return listOfNotNull(cleanOutput(output).ifEmpty { null }, reason).joinToString("\n").ifEmpty { outcome.failure.detail }
         }
 
         /**
@@ -330,11 +477,14 @@ internal class GitRepoWriter(
         }
 
         /** Whether `git version` printed 2.23 or newer, which has `switch`; null when [versionOutput] names no version. */
-        fun hasSwitch(versionOutput: String): Boolean? {
+        fun hasSwitch(versionOutput: String): Boolean? = isAtLeast(versionOutput, SWITCH_MAJOR, SWITCH_MINOR)
+
+        /** Whether `git version` printed [major].[minor] or newer; null when [versionOutput] names no version. */
+        fun isAtLeast(versionOutput: String, major: Int, minor: Int): Boolean? {
             val match = GIT_VERSION.find(versionOutput) ?: return null
-            val major = match.groupValues[1].toIntOrNull() ?: return null
-            val minor = match.groupValues[2].toIntOrNull() ?: return null
-            return major > SWITCH_MAJOR || (major == SWITCH_MAJOR && minor >= SWITCH_MINOR)
+            val found = match.groupValues[1].toIntOrNull() ?: return null
+            val foundMinor = match.groupValues[2].toIntOrNull() ?: return null
+            return found > major || (found == major && foundMinor >= minor)
         }
 
         /**

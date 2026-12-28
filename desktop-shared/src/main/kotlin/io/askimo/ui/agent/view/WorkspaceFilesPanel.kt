@@ -116,6 +116,7 @@ import io.askimo.ui.common.theme.AppComponents.dropdownMenu
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.filePreviewPane
+import io.askimo.ui.common.ui.overflowTooltipText
 import io.askimo.ui.common.ui.themedTooltip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -1086,7 +1087,7 @@ private fun workspaceNodeRow(
                     modifier = Modifier.weight(1f),
                     onBranchClick = onBranchClick,
                 ) {
-                    Text(
+                    overflowTooltipText(
                         text = node.displayName,
                         style = AppTextStyles.caption,
                         fontWeight = if (node is WorkspaceFolderNode) FontWeight.SemiBold else FontWeight.Normal,

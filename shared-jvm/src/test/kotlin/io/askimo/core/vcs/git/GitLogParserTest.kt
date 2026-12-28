@@ -4,6 +4,7 @@
  */
 package io.askimo.core.vcs.git
 
+import io.askimo.core.vcs.VcsOutputLine
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -115,5 +116,42 @@ class GitLogParserTest {
         assertEquals("line 1\nlin", head.text())
         assertEquals("line 10\n", tail.text())
         assertEquals(String(text), fits.text())
+    }
+
+    @Test
+    fun `output splitter ends a line at a line feed and a redrawn line at a lone carriage return, across reads`() {
+        val text = "Receiving:  50%\rReceiving: 100%, done.\r\nFrom ../remote\nüñí\r\rlast".toByteArray()
+        val lines = mutableListOf<VcsOutputLine>()
+        val splitter = GitOutputLineSplitter(lines::add)
+
+        // Three bytes a read split the CR LF and the two-byte characters.
+        for (start in text.indices step 3) {
+            val chunk = text.copyOfRange(start, minOf(start + 3, text.size))
+            splitter.accept(chunk, chunk.size)
+        }
+        splitter.finish()
+
+        assertEquals(
+            listOf(
+                VcsOutputLine("Receiving:  50%", isRedrawn = true),
+                VcsOutputLine("Receiving: 100%, done."),
+                VcsOutputLine("From ../remote"),
+                VcsOutputLine("üñí", isRedrawn = true),
+                VcsOutputLine("", isRedrawn = true),
+                VcsOutputLine("last"),
+            ),
+            lines,
+        )
+    }
+
+    @Test
+    fun `output splitter cuts a long line`() {
+        val lines = mutableListOf<VcsOutputLine>()
+        val splitter = GitOutputLineSplitter(lines::add)
+        val long = "a".repeat(GitOutputLineSplitter.MAX_LINE_BYTES + 10).toByteArray() + "\nnext\n".toByteArray()
+
+        splitter.accept(long, long.size)
+
+        assertEquals(listOf("a".repeat(GitOutputLineSplitter.MAX_LINE_BYTES) + "…", "next"), lines.map { it.text })
     }
 }

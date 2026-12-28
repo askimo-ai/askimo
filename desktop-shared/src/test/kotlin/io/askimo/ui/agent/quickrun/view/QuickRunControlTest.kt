@@ -21,6 +21,7 @@ import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -129,6 +130,40 @@ class QuickRunControlTest {
                 onNodeWithTag("quick-run-confirm-delete").performClick()
                 waitUntil(timeoutMillis = 20_000) { harness.quickRunStore.state.value.items.isEmpty() }
                 assertEquals(null, harness.panel.dialogRequest)
+            }
+        } finally {
+            closeQuickRunHarness(harness)
+        }
+    }
+
+    @Test
+    fun `run menu picks start through the header and unknown ids are dropped`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newQuickRunHarness(tempDir, this@QuickRunControlTest)
+        try {
+            awaitCondition { harness.quickRunStore.isReady.value && harness.panel.activeWorkspaceContext != null }
+            val quickRun = QuickRun("server", "Server", longRunningCommand())
+            harness.quickRunStore.save(listOf(quickRun))
+            awaitCondition { harness.quickRunStore.state.value.items == listOf(quickRun) }
+            var showPanelCalls = 0
+
+            runComposeUiTest {
+                setContent {
+                    askimoTheme(lightColorScheme(), FontSettings()) {
+                        quickRunControl(harness.panel, onShowQuickRuns = { showPanelCalls++ })
+                    }
+                }
+
+                harness.panel.requestStart("missing")
+                waitForIdle()
+                assertEquals(null, harness.panel.startRequest)
+                assertEquals(0, showPanelCalls)
+                assertTrue(harness.panel.sessions.isEmpty())
+
+                harness.panel.requestStart("server")
+                waitUntil(timeoutMillis = 20_000) { harness.panel.sessions.singleOrNull()?.quickRun?.id == "server" }
+                assertEquals(null, harness.panel.startRequest)
+                assertEquals("server", harness.panel.selectedSessionId)
+                assertEquals(1, showPanelCalls)
             }
         } finally {
             closeQuickRunHarness(harness)

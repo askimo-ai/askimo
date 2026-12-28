@@ -30,6 +30,8 @@ import java.io.File
  */
 internal class AgentsViewModel(
     private val scope: CoroutineScope,
+    private val activeWorkspace: ActiveWorkspace,
+    start: AgentHostStart = AgentHostStart.LastUsed,
     private val workspaceService: WorkspaceService = GlobalContext.get().get(),
     private val historyRepo: AgentRunHistoryRepository = DatabaseManager.getInstance().getAgentRunHistoryRepository(),
 ) {
@@ -39,6 +41,10 @@ internal class AgentsViewModel(
     // enforces a NOT NULL foreign key on workspace_id, so a real, persisted Workspace row
     // must exist first.
     var workspace by mutableStateOf<Workspace?>(null)
+        private set
+
+    /** True until the start workspace is known; afterwards a null [workspace] means "no workspace open". */
+    var isResolving by mutableStateOf(start == AgentHostStart.LastUsed)
         private set
 
     // One row per conversation — the latest turn represents the whole thread in the list;
@@ -55,7 +61,11 @@ internal class AgentsViewModel(
         private set
 
     init {
-        resolveWorkspace()
+        when (start) {
+            AgentHostStart.LastUsed -> resolveWorkspace()
+            AgentHostStart.Empty -> activeWorkspace.update(null)
+            is AgentHostStart.Open -> showWorkspace(start.workspace, isSwitch = false)
+        }
         observeTitleEvents()
         observeRunCompletionEvents()
     }
@@ -63,10 +73,16 @@ internal class AgentsViewModel(
     private fun resolveWorkspace() {
         scope.launch {
             val resolved = withContext(Dispatchers.IO) { workspaceService.resolveCurrent() }
-            workspace = resolved
-            ActiveWorkspace.update(resolved)
-            refreshHistory()
+            isResolving = false
+            showWorkspace(resolved, isSwitch = false)
         }
+    }
+
+    private fun showWorkspace(selected: Workspace, isSwitch: Boolean) {
+        workspace = selected
+        activeWorkspace.update(selected)
+        if (isSwitch) historyRefreshKey++
+        refreshHistory()
     }
 
     /** Live-patches a conversation's title the moment the async AI-generated title lands. */
@@ -118,11 +134,16 @@ internal class AgentsViewModel(
     fun selectWorkspace(dir: File) {
         // Old ViewModel stays cached so in-flight runs complete. Manager evicts inactive
         // ViewModels when capacity is reached.
-        val selected = workspaceService.select(dir)
-        workspace = selected
-        ActiveWorkspace.update(selected)
-        historyRefreshKey++
-        refreshHistory()
+        isResolving = false
+        showWorkspace(workspaceService.select(dir), isSwitch = true)
+    }
+
+    /** Leaves the host with no workspace (the empty state); runs keep going in the background. */
+    fun clearWorkspace() {
+        isResolving = false
+        workspace = null
+        runHistory = emptyList()
+        activeWorkspace.update(null)
     }
 
     fun selectHistoryRecord(record: AgentRunRecord) {

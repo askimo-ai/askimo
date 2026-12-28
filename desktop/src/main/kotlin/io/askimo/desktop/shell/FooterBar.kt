@@ -60,6 +60,7 @@ import io.askimo.core.providers.llama.LlamaServerProcessManager
 import io.askimo.core.providers.openaicompatible.OpenAiCompatibleSettings
 import io.askimo.core.providers.openaicompatible.OpenAiCompatibleTemplate
 import io.askimo.core.util.suspendRunCatching
+import io.askimo.ui.common.AppMode
 import io.askimo.ui.common.footer.FooterContent
 import io.askimo.ui.common.footer.LocalFooterSlot
 import io.askimo.ui.common.footer.footerContentLayout
@@ -373,16 +374,25 @@ private fun aiConfigInfo(
 
 // ── Footer bar ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * The window footer. Content comes from [LocalFooterSlot] when a view fills it, otherwise from [mode]:
+ * the Chat footer (provider/model badge and Local LLM pill) or an empty Agent footer. The bell is always last.
+ */
 @Composable
 fun footerBar(
+    mode: AppMode,
     onShowUpdateDetails: () -> Unit = {},
     onAddProvider: () -> Unit = {},
 ) {
     val content = LocalFooterSlot.current?.content
-        ?: FooterContent(
-            center = { chatFooterContent(onAddProvider) },
-            end = { localLlmEngineStatusPill() },
-        )
+        ?: when (mode) {
+            AppMode.CHAT -> FooterContent(
+                center = { chatFooterContent(onAddProvider) },
+                end = { localLlmEngineStatusPill() },
+            )
+
+            AppMode.AGENT -> FooterContent()
+        }
 
     Column(
         modifier = Modifier

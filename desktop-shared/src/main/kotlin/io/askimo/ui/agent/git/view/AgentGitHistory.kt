@@ -50,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -70,7 +71,6 @@ import androidx.compose.ui.unit.dp
 import io.askimo.core.vcs.VcsCommit
 import io.askimo.core.vcs.VcsCommitPatch
 import io.askimo.core.vcs.diff.GitDiffTruncation
-import io.askimo.ui.agent.git.model.historyDateFormat
 import io.askimo.ui.agent.git.model.historyDateTimeFormat
 import io.askimo.ui.agent.git.model.isBinaryGitPatch
 import io.askimo.ui.agent.git.state.GitHistoryState
@@ -87,6 +87,7 @@ import java.time.Instant
 
 internal const val GIT_HISTORY_LIST_TEST_TAG = "agentGitHistoryList"
 internal const val GIT_HISTORY_DETAILS_TEST_TAG = "agentGitHistoryDetails"
+internal const val GIT_COMMIT_UNPUSHED_TEST_TAG = "agentGitCommitUnpushed"
 
 private val HISTORY_LIST_MIN_WIDTH = 220.dp
 private val HISTORY_DETAILS_MIN_WIDTH = 320.dp
@@ -94,6 +95,8 @@ private val HISTORY_LIST_DEFAULT_WIDTH = 340.dp
 private val HISTORY_DIVIDER_WIDTH = 4.dp
 private val HISTORY_BODY_MAX_HEIGHT = 160.dp
 private const val SHORT_HASH_LENGTH = 7
+private const val UNPUSHED_MARK = "↑"
+private const val DIMMED_ALPHA = 0.6f
 
 /**
  * The commit list on the left and the selected commit's details and diff on the right, split by a
@@ -114,17 +117,25 @@ internal fun gitHistoryPane(
     )
 }
 
-/** [list] on the left and [details] on the right, split by a draggable divider. Each gets the modifier that sizes it. */
+/**
+ * [list] on the left and [details] on the right, split by a draggable divider. Each gets the modifier that sizes it. The
+ * list starts at [listDefaultWidth] and stays between [listMinWidth] and the width that leaves [detailsMinWidth].
+ */
 @Composable
 internal fun gitSplitPane(
     modifier: Modifier = Modifier,
+    listDefaultWidth: Dp = HISTORY_LIST_DEFAULT_WIDTH,
+    listMinWidth: Dp = HISTORY_LIST_MIN_WIDTH,
+    detailsMinWidth: Dp = HISTORY_DETAILS_MIN_WIDTH,
+    dividerTestTag: String? = null,
     list: @Composable (Modifier) -> Unit,
     details: @Composable (Modifier) -> Unit,
 ) {
-    var listWidth by rememberSaveable(stateSaver = DpSaver) { mutableStateOf(HISTORY_LIST_DEFAULT_WIDTH) }
+    var listWidth by rememberSaveable(stateSaver = DpSaver) { mutableStateOf(listDefaultWidth) }
     BoxWithConstraints(modifier = modifier) {
-        val maxList = (maxWidth - HISTORY_DETAILS_MIN_WIDTH - HISTORY_DIVIDER_WIDTH).coerceAtLeast(0.dp)
-        val shownListWidth = listWidth.coerceIn(minOf(HISTORY_LIST_MIN_WIDTH, maxList), maxList)
+        val maxList = (maxWidth - detailsMinWidth - HISTORY_DIVIDER_WIDTH).coerceAtLeast(0.dp)
+        val minList = minOf(listMinWidth, maxList)
+        val shownListWidth = listWidth.coerceIn(minList, maxList)
         Row(modifier = Modifier.fillMaxSize()) {
             list(Modifier.width(shownListWidth).fillMaxHeight())
             Box(
@@ -133,10 +144,12 @@ internal fun gitSplitPane(
                     .fillMaxHeight()
                     .background(MaterialTheme.colorScheme.outlineVariant)
                     .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR)))
-                    .pointerInput(maxList) {
+                    .then(if (dividerTestTag != null) Modifier.testTag(dividerTestTag) else Modifier)
+                    .pointerInput(minList, maxList) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
-                            listWidth = (shownListWidth + dragAmount.x.toDp()).coerceIn(minOf(HISTORY_LIST_MIN_WIDTH, maxList), maxList)
+                            // Reads the width each time: this handler outlives the composition that started it.
+                            listWidth = (listWidth.coerceIn(minList, maxList) + dragAmount.x.toDp()).coerceIn(minList, maxList)
                         }
                     },
             )
@@ -145,7 +158,7 @@ internal fun gitSplitPane(
     }
 }
 
-private val DpSaver = Saver<Dp, Float>(save = { it.value }, restore = { it.dp })
+internal val DpSaver = Saver<Dp, Float>(save = { it.value }, restore = { it.dp })
 
 @Composable
 private fun gitHistoryList(
@@ -219,7 +232,24 @@ private fun gitHistoryList(
     }
 }
 
-/** A commit list for the keyboard too: Up and Down move the selection. [footer] follows the last commit. */
+/**
+ * Commits listed above a list's own, under [header]: the "Only on <upstream>" group. They are dimmed, since the list's
+ * branch does not have them; [commits] is empty while the group is closed. [footer] follows the last of them.
+ */
+internal class GitCommitGroup(
+    val key: String,
+    val commits: List<VcsCommit>,
+    val selectedId: String?,
+    val onSelect: (VcsCommit) -> Unit,
+    val header: @Composable () -> Unit,
+    val footer: @Composable () -> Unit,
+)
+
+/**
+ * A commit list for the keyboard too: Up and Down move the selection, and Left calls [onLeft] when set. [leading]
+ * lists a group first; [unpushedHint] gives the tooltip of a commit's ↑ mark, or null for none. [footer] follows the
+ * last commit.
+ */
 @Composable
 internal fun gitCommitList(
     commits: List<VcsCommit>,
@@ -228,11 +258,22 @@ internal fun gitCommitList(
     onMoveSelection: (Int) -> Unit,
     modifier: Modifier,
     testTag: String,
+    onLeft: (() -> Unit)? = null,
+    leading: GitCommitGroup? = null,
+    unpushedHint: (VcsCommit) -> String? = { null },
     footer: @Composable () -> Unit,
 ) {
     val listState = rememberLazyListState()
     val focusRequester = remember { FocusRequester() }
-    val selectedIndex = commits.indexOfFirst { it.id == selectedId }
+    // The group's header, commits and footer come first.
+    val leadingCount = if (leading != null) leading.commits.size + 2 else 0
+    val leadingIndex = if (leading != null) leading.commits.indexOfFirst { it.id == leading.selectedId } else -1
+    val ownIndex = commits.indexOfFirst { it.id == selectedId }
+    val selectedIndex = when {
+        leadingIndex >= 0 -> leadingIndex + 1
+        ownIndex >= 0 -> ownIndex + leadingCount
+        else -> -1
+    }
     LaunchedEffect(selectedIndex) { listState.reveal(selectedIndex) }
     Box(modifier = modifier) {
         LazyColumn(
@@ -241,21 +282,30 @@ internal fun gitCommitList(
                 .fillMaxSize()
                 .testTag(testTag)
                 .focusRequester(focusRequester)
-                .onPreviewKeyEvent { event ->
-                    val delta = when (event.key) {
-                        Key.DirectionUp -> -1
-                        Key.DirectionDown -> 1
-                        else -> 0
-                    }
-                    if (event.type == KeyEventType.KeyDown && delta != 0) onMoveSelection(delta)
-                    delta != 0
-                }
+                .gitListKeys(onMoveSelection, onLeft = onLeft)
                 .focusable(),
         ) {
+            if (leading != null) {
+                // Keys apart from the list's own, which can have the same commits while either reloads.
+                item(key = "${leading.key}:header") { leading.header() }
+                items(leading.commits, key = { "${leading.key}:${it.id}" }) { commit ->
+                    gitCommitRow(
+                        commit = commit,
+                        selected = commit.id == leading.selectedId,
+                        isDimmed = true,
+                        onClick = {
+                            focusRequester.requestFocus()
+                            leading.onSelect(commit)
+                        },
+                    )
+                }
+                item(key = "${leading.key}:footer") { leading.footer() }
+            }
             items(commits, key = { it.id }) { commit ->
                 gitCommitRow(
                     commit = commit,
                     selected = commit.id == selectedId,
+                    unpushedHint = unpushedHint(commit),
                     onClick = {
                         focusRequester.requestFocus()
                         onSelect(commit)
@@ -272,6 +322,34 @@ internal fun gitCommitList(
     }
 }
 
+/**
+ * The keys of a list: Up and Down call [onMoveSelection] with -1 and 1, and Left and Right call [onLeft] and [onRight]
+ * when they are set. A key the list does not handle goes on to the next handler.
+ */
+internal fun Modifier.gitListKeys(
+    onMoveSelection: (Int) -> Unit,
+    onLeft: (() -> Unit)? = null,
+    onRight: (() -> Unit)? = null,
+): Modifier = onPreviewKeyEvent { event ->
+    val action: (() -> Unit)? = when (event.key) {
+        Key.DirectionUp -> {
+            { onMoveSelection(-1) }
+        }
+
+        Key.DirectionDown -> {
+            { onMoveSelection(1) }
+        }
+
+        Key.DirectionLeft -> onLeft
+
+        Key.DirectionRight -> onRight
+
+        else -> null
+    }
+    if (action != null && event.type == KeyEventType.KeyDown) action()
+    action != null
+}
+
 internal suspend fun LazyListState.reveal(index: Int) {
     if (index < 0) return
     val visible = layoutInfo.visibleItemsInfo
@@ -279,8 +357,18 @@ internal suspend fun LazyListState.reveal(index: Int) {
     if (!isFullyVisible) scrollToItem(index)
 }
 
+/**
+ * A commit's row: its short id, a ↑ mark with [unpushedHint] as its tooltip when it is not pushed yet, the merge badge,
+ * the subject, the author and time. [isDimmed] fades it, for a commit the listed branch does not have.
+ */
 @Composable
-private fun gitCommitRow(commit: VcsCommit, selected: Boolean, onClick: () -> Unit) {
+private fun gitCommitRow(
+    commit: VcsCommit,
+    selected: Boolean,
+    onClick: () -> Unit,
+    unpushedHint: String? = null,
+    isDimmed: Boolean = false,
+) {
     val background = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
     Column(
         modifier = Modifier
@@ -288,7 +376,8 @@ private fun gitCommitRow(commit: VcsCommit, selected: Boolean, onClick: () -> Un
             .background(background)
             .clickable(onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand)
-            .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+            .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall)
+            .alpha(if (isDimmed) DIMMED_ALPHA else 1f),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
             Text(
@@ -296,6 +385,17 @@ private fun gitCommitRow(commit: VcsCommit, selected: Boolean, onClick: () -> Un
                 style = AppTextStyles.codeStyle(AppTextStyles.caption),
                 color = MaterialTheme.colorScheme.primary,
             )
+            unpushedHint?.let { hint ->
+                themedTooltip(text = hint) {
+                    Text(
+                        text = UNPUSHED_MARK,
+                        style = AppTextStyles.caption,
+                        fontWeight = FontWeight.Bold,
+                        color = AppColors.categoricalColors(AppColors.CategoricalHue.GREEN).fill,
+                        modifier = Modifier.testTag(GIT_COMMIT_UNPUSHED_TEST_TAG),
+                    )
+                }
+            }
             if (commit.parentIds.size > 1) {
                 Text(
                     text = stringResource("agents.editor.gitHistory.merge"),
@@ -314,7 +414,7 @@ private fun gitCommitRow(commit: VcsCommit, selected: Boolean, onClick: () -> Un
             )
         }
         Text(
-            text = "${commit.author} · ${historyDateFormat.format(Instant.ofEpochSecond(commit.authorTime))}",
+            text = "${commit.author} · ${historyDateTimeFormat.format(Instant.ofEpochSecond(commit.authorTime))}",
             style = AppTextStyles.caption,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -460,9 +560,12 @@ private fun ColumnScope.gitCommitDetails(state: GitHistoryState, commit: VcsComm
     }
 }
 
-/** The commit's subject, id with Copy, author, date and parent, the full message on demand, and Open in Terminal. */
+/**
+ * The commit's subject, id with Copy, author, date and parent, the full message on demand, and Open in Terminal. When
+ * [isCompact], for a narrow column, the id is shortened; Copy still copies all of it.
+ */
 @Composable
-internal fun gitCommitHeader(commit: VcsCommit, onOpenInTerminal: () -> Unit) {
+internal fun gitCommitHeader(commit: VcsCommit, onOpenInTerminal: () -> Unit, isCompact: Boolean = false) {
     val clipboard = LocalClipboardManager.current
     var isBodyVisible by remember(commit.id) { mutableStateOf(false) }
     val meta = AppTextStyles.caption
@@ -472,7 +575,7 @@ internal fun gitCommitHeader(commit: VcsCommit, onOpenInTerminal: () -> Unit) {
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         SelectionContainer {
-            Text(text = commit.id, style = AppTextStyles.codeStyle(meta), color = metaColor)
+            Text(text = if (isCompact) commit.id.take(SHORT_HASH_LENGTH) else commit.id, style = AppTextStyles.codeStyle(meta), color = metaColor)
         }
         val copy = stringResource("agents.editor.gitHistory.copyHash")
         themedTooltip(text = copy) {

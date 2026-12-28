@@ -10,9 +10,18 @@ import io.askimo.core.config.AppConfig
 import io.askimo.core.config.FeatureFlags
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.util.AskimoHome
+import io.askimo.ui.agent.model.AgentMenuState
 import io.askimo.ui.common.AppMode
 import io.askimo.ui.common.theme.ThemeMode
 import io.askimo.ui.common.theme.ThemePreferences
+import io.askimo.ui.shell.menu.AgentMenuActions
+import io.askimo.ui.shell.menu.AwtMenuSection
+import io.askimo.ui.shell.menu.MenuEntry
+import io.askimo.ui.shell.menu.agentEditMenuEntries
+import io.askimo.ui.shell.menu.agentFileMenuEntries
+import io.askimo.ui.shell.menu.agentGitMenuEntries
+import io.askimo.ui.shell.menu.agentRunMenuEntries
+import io.askimo.ui.shell.menu.agentViewMenuEntries
 import io.askimo.ui.util.Platform
 import java.awt.Desktop
 import java.awt.Frame
@@ -31,11 +40,18 @@ internal val AppMode.newConversationMenuKey: String
     }
 
 /**
- * Native menu bar handler that provides OS-specific menu implementations.
- * - macOS: Uses system/native menu bar at the top of screen
- * - Windows/Linux: Native AWT menu bar is disabled (Compose UI handles actions)
+ * The main window's menu bar. Agent windows create their own [WindowMenuBar].
  */
-object NativeMenuBar {
+object NativeMenuBar : WindowMenuBar(isMainWindow = true)
+
+/**
+ * Native menu bar for one window, with its own item-update state so windows never overwrite each other.
+ * - macOS: each window's frame carries its own menu bar; the system shows the active window's one.
+ * - Windows/Linux: Native AWT menu bar is disabled (Compose UI handles actions)
+ *
+ * Only the main window ([isMainWindow]) installs the macOS About and Quit handlers, which are app-wide.
+ */
+open class WindowMenuBar(private val isMainWindow: Boolean = false) {
     private var updateSidebarMenuItem: ((Boolean) -> Unit)? = null
 
     private fun menuLabel(key: String, vararg args: Any): String = LocalizationManager.getString(key, *args)
@@ -65,14 +81,15 @@ object NativeMenuBar {
         updateResourceCollectionsMenuItem?.invoke(isVisible)
     }
 
-    // Kept across menu rebuilds so a new Edit menu starts with the current state.
-    private var isEditorFindEnabled = false
-    private var editorFindMenuItems: List<MenuItem> = emptyList()
+    // Kept across menu rebuilds so new Agent items start with the current state.
+    private var agentMenuState = AgentMenuState()
+    private var agentMenuSections: List<AwtMenuSection> = emptyList()
+    private val agentMenuLabel: (String) -> String = { key -> menuLabel(key) }
 
-    /** Enables Find and Replace only while the Agent editor shows a file they can search. */
-    fun updateEditorFindMenuItems(enabled: Boolean) {
-        isEditorFindEnabled = enabled
-        editorFindMenuItems.forEach { it.isEnabled = enabled }
+    /** Refreshes the Agent items (enabled and checked states, Switch Workspace) from the window's Agent view. */
+    fun updateAgentMenu(state: AgentMenuState) {
+        agentMenuState = state
+        agentMenuSections.forEach { it.update(state) }
     }
 
     fun setup(
@@ -85,7 +102,7 @@ object NativeMenuBar {
         onCheckForUpdates: () -> Unit,
         onToggleFullScreen: () -> Unit,
         onNavigateToDiscover: () -> Unit,
-        onToggleSidebar: () -> Unit,
+        onToggleSidebar: (() -> Unit)?,
         onInvalidateCaches: () -> Unit,
         onExportBackup: () -> Unit,
         onImportBackup: () -> Unit,
@@ -108,13 +125,9 @@ object NativeMenuBar {
         onShareFeedback: () -> Unit = {},
         onShowKeyboardShortcuts: () -> Unit = {},
         mode: AppMode = AppMode.CHAT,
-        onFind: () -> Unit = {},
-        onReplace: () -> Unit = {},
-        onFindInFiles: () -> Unit = {},
-        onReplaceInFiles: () -> Unit = {},
-        onGoToFile: () -> Unit = {},
-        onGoToDefinition: () -> Unit = {},
-        onFindUsages: () -> Unit = {},
+        agent: AgentMenuActions? = null,
+        onNewAgentWindow: (() -> Unit)? = null,
+        onQuitRequest: (() -> Unit)? = null,
     ) {
         val window = frameWindowScope.window
 
@@ -153,95 +166,21 @@ object NativeMenuBar {
                 onShareFeedback,
                 onShowKeyboardShortcuts,
                 mode,
-                onFind,
-                onReplace,
-                onFindInFiles,
-                onReplaceInFiles,
-                onGoToFile,
-                onGoToDefinition,
-                onFindUsages,
+                agent,
+                onNewAgentWindow,
             )
 
             // Register About handler in the macOS application menu.
-            setupMacAboutHandler(onShowAbout)
+            if (isMainWindow) setupMacAboutHandler(onShowAbout)
+            if (isMainWindow && onQuitRequest != null) setupMacQuitHandler(onQuitRequest)
         }
     }
 
-    /**
-     * Edit menu. It only holds Agent items for now, so it is omitted (null) in Chat mode.
-     * Cut/Copy/Paste will later go here for both modes, with the Agent items still mode-gated.
-     */
-    private fun buildEditMenu(
-        mode: AppMode,
-        onFind: () -> Unit,
-        onReplace: () -> Unit,
-        onFindInFiles: () -> Unit,
-        onReplaceInFiles: () -> Unit,
-        onGoToFile: () -> Unit,
-        onGoToDefinition: () -> Unit,
-        onFindUsages: () -> Unit,
-    ): Menu? {
-        val editMenu = Menu(menuLabel("menu.edit"))
-        editorFindMenuItems = emptyList()
-
-        if (mode == AppMode.AGENT) {
-            val findItem = MenuItem(
-                menuLabel("menu.find"),
-                MenuShortcut(KeyEvent.VK_F), // Cmd+F
-            )
-            findItem.addActionListener { onFind() }
-            editMenu.add(findItem)
-
-            val replaceItem = MenuItem(
-                menuLabel("menu.replace"),
-                MenuShortcut(KeyEvent.VK_R), // Cmd+R
-            )
-            replaceItem.addActionListener { onReplace() }
-            editMenu.add(replaceItem)
-
-            editMenu.addSeparator()
-
-            val findInFilesItem = MenuItem(
-                menuLabel("menu.find.in.files"),
-                MenuShortcut(KeyEvent.VK_F, true), // Shift+Cmd+F
-            )
-            findInFilesItem.addActionListener { onFindInFiles() }
-            editMenu.add(findInFilesItem)
-
-            val replaceInFilesItem = MenuItem(
-                menuLabel("menu.replace.in.files"),
-                MenuShortcut(KeyEvent.VK_R, true), // Shift+Cmd+R
-            )
-            replaceInFilesItem.addActionListener { onReplaceInFiles() }
-            editMenu.add(replaceInFilesItem)
-
-            editMenu.addSeparator()
-
-            val goToFileItem = MenuItem(
-                menuLabel("menu.go.to.file"),
-                MenuShortcut(KeyEvent.VK_O), // Cmd+O
-            )
-            goToFileItem.addActionListener { onGoToFile() }
-            editMenu.add(goToFileItem)
-
-            val goToDefinitionItem = MenuItem(
-                menuLabel("menu.go.to.definition"),
-                MenuShortcut(KeyEvent.VK_B), // Cmd+B
-            )
-            goToDefinitionItem.addActionListener { onGoToDefinition() }
-            editMenu.add(goToDefinitionItem)
-
-            // AWT menu shortcuts always include Cmd, so Option+F7 is handled by the editor alone.
-            val findUsagesItem = MenuItem(menuLabel("menu.find.usages"))
-            findUsagesItem.addActionListener { onFindUsages() }
-            editMenu.add(findUsagesItem)
-
-            // These all act on the text editor, so they are disabled while it isn't showing.
-            editorFindMenuItems = listOf(findItem, replaceItem, goToDefinitionItem, findUsagesItem)
-            updateEditorFindMenuItems(isEditorFindEnabled)
-        }
-
-        return editMenu.takeIf { it.itemCount > 0 }
+    /** Adds a section of Agent items at the end of [menu], filled from the current state. */
+    private fun MutableList<AwtMenuSection>.addAgentSection(menu: Menu, build: (AgentMenuState) -> List<MenuEntry>) {
+        val section = AwtMenuSection(menu, menu.itemCount, build)
+        section.update(agentMenuState)
+        add(section)
     }
 
     private fun setupMacAboutHandler(onShowAbout: () -> Unit) {
@@ -258,6 +197,22 @@ object NativeMenuBar {
         }
     }
 
+    /** Routes Cmd+Q, the app menu's Quit and the Dock's Quit to [onQuitRequest], which may ask first. */
+    private fun setupMacQuitHandler(onQuitRequest: () -> Unit) {
+        try {
+            if (Desktop.isDesktopSupported()) {
+                val desktop = Desktop.getDesktop()
+                if (desktop.isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
+                    desktop.setQuitHandler { _, response ->
+                        response.cancelQuit()
+                        onQuitRequest()
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     private fun setupAWTMenuBar(
         window: Window,
         onShowAbout: () -> Unit,
@@ -268,7 +223,7 @@ object NativeMenuBar {
         onCheckForUpdates: () -> Unit,
         onToggleFullScreen: () -> Unit,
         onNavigateToDiscover: () -> Unit,
-        onToggleSidebar: () -> Unit,
+        onToggleSidebar: (() -> Unit)?,
         onInvalidateCaches: () -> Unit,
         onExportBackup: () -> Unit,
         onImportBackup: () -> Unit,
@@ -291,17 +246,13 @@ object NativeMenuBar {
         onShareFeedback: () -> Unit,
         onShowKeyboardShortcuts: () -> Unit,
         mode: AppMode,
-        onFind: () -> Unit,
-        onReplace: () -> Unit,
-        onFindInFiles: () -> Unit,
-        onReplaceInFiles: () -> Unit,
-        onGoToFile: () -> Unit,
-        onGoToDefinition: () -> Unit,
-        onFindUsages: () -> Unit,
+        agent: AgentMenuActions?,
+        onNewAgentWindow: (() -> Unit)?,
     ) {
         if (window !is Frame) return
 
         val menuBar = MenuBar()
+        val sections = mutableListOf<AwtMenuSection>()
 
         val fileMenu = Menu(menuLabel("menu.file"))
 
@@ -313,6 +264,12 @@ object NativeMenuBar {
             onNewChat()
         }
         fileMenu.add(newChatItem)
+
+        if (onNewAgentWindow != null) {
+            val newAgentWindowItem = MenuItem(menuLabel("menu.new.agent.window"))
+            newAgentWindowItem.addActionListener { onNewAgentWindow() }
+            fileMenu.add(newAgentWindowItem)
+        }
 
         if (mode == AppMode.CHAT) {
             val newProjectItem = MenuItem(
@@ -326,6 +283,11 @@ object NativeMenuBar {
         }
 
         fileMenu.addSeparator()
+
+        if (agent != null) {
+            sections.addAgentSection(fileMenu) { agentFileMenuEntries(it, agent, agentMenuLabel) }
+            fileMenu.addSeparator()
+        }
 
         if (mode == AppMode.CHAT) {
             val searchSessionsItem = MenuItem(
@@ -388,16 +350,12 @@ object NativeMenuBar {
 
         menuBar.add(fileMenu)
 
-        buildEditMenu(
-            mode,
-            onFind,
-            onReplace,
-            onFindInFiles,
-            onReplaceInFiles,
-            onGoToFile,
-            onGoToDefinition,
-            onFindUsages,
-        )?.let(menuBar::add)
+        // Edit only holds Agent items until Cut/Copy/Paste are added for both modes.
+        if (agent != null) {
+            val editMenu = Menu(menuLabel("menu.edit"))
+            sections.addAgentSection(editMenu) { agentEditMenuEntries(it, agent, agentMenuLabel) }
+            menuBar.add(editMenu)
+        }
 
         val viewMenu = Menu(menuLabel("menu.view"))
 
@@ -443,6 +401,11 @@ object NativeMenuBar {
 
         // Separator after Appearance group
         viewMenu.addSeparator()
+
+        if (agent != null) {
+            sections.addAgentSection(viewMenu) { agentViewMenuEntries(it, agent, agentMenuLabel) }
+            viewMenu.addSeparator()
+        }
 
         // Discover — standalone menu item
         val discoverItemGo = MenuItem(
@@ -502,24 +465,29 @@ object NativeMenuBar {
 
         viewMenu.addSeparator()
 
-        val toggleSidebarItem = MenuItem("")
+        // Agent windows have no sidebar.
+        if (onToggleSidebar != null) {
+            val toggleSidebarItem = MenuItem("")
 
-        val updateSidebarMenuItemFunc: (Boolean) -> Unit = { isSidebarExpanded ->
-            toggleSidebarItem.label = if (isSidebarExpanded) {
-                menuLabel("menu.view.hide.sidebar")
-            } else {
-                menuLabel("menu.view.show.sidebar")
+            val updateSidebarMenuItemFunc: (Boolean) -> Unit = { isSidebarExpanded ->
+                toggleSidebarItem.label = if (isSidebarExpanded) {
+                    menuLabel("menu.view.hide.sidebar")
+                } else {
+                    menuLabel("menu.view.show.sidebar")
+                }
             }
+
+            updateSidebarMenuItem = updateSidebarMenuItemFunc
+
+            updateSidebarMenuItemFunc(true)
+
+            toggleSidebarItem.addActionListener {
+                onToggleSidebar()
+            }
+            viewMenu.add(toggleSidebarItem)
+        } else {
+            updateSidebarMenuItem = null
         }
-
-        updateSidebarMenuItem = updateSidebarMenuItemFunc
-
-        updateSidebarMenuItemFunc(true)
-
-        toggleSidebarItem.addActionListener {
-            onToggleSidebar()
-        }
-        viewMenu.add(toggleSidebarItem)
 
         val fullScreenItem = MenuItem(
             if (isFullScreen) {
@@ -543,6 +511,19 @@ object NativeMenuBar {
         viewMenu.add(bookmarksItem)
 
         menuBar.add(viewMenu)
+
+        if (agent != null) {
+            val gitMenu = Menu(menuLabel("menu.git"))
+            sections.addAgentSection(gitMenu) { agentGitMenuEntries(it, agent, agentMenuLabel) }
+            menuBar.add(gitMenu)
+        }
+
+        val quickRunActions = agent?.quickRuns
+        if (quickRunActions != null) {
+            val runMenu = Menu(menuLabel("menu.run"))
+            sections.addAgentSection(runMenu) { agentRunMenuEntries(it, quickRunActions, agentMenuLabel) }
+            menuBar.add(runMenu)
+        }
 
         // Terminal Menu
         val terminalMenu = Menu(menuLabel("menu.terminal"))
@@ -673,5 +654,6 @@ object NativeMenuBar {
 
         // Set the native menu bar
         window.menuBar = menuBar
+        agentMenuSections = sections
     }
 }

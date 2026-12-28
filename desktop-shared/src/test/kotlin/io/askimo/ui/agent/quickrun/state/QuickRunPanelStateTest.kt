@@ -24,6 +24,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -79,6 +80,7 @@ class QuickRunPanelStateTest {
             harness.panel.startAndJoin("workspace-a")
             await { harness.panel.sessions.singleOrNull()?.let { it.status == QuickRunStatus.Running && it.processId != null } == true }
             val processId = requireNotNull(harness.panel.sessions.single().processId)
+            harness.panel.requestStart("workspace-a")
 
             val rootB = Files.createDirectories(tempDir.resolve("workspace-b")).toFile().canonicalFile
             val workspaceB = harness.databaseManager.getWorkspaceRepository().upsertByPath(rootB)
@@ -93,6 +95,31 @@ class QuickRunPanelStateTest {
 
             assertTrue(harness.panel.lastRunAt.value.isEmpty())
             assertEquals(0, harness.panel.runningCount)
+            assertNull(harness.panel.startRequest)
+        } finally {
+            closeHarness(harness)
+        }
+    }
+
+    @Test
+    fun `stopping running quick runs keeps their sessions`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newHarness(tempDir, this@QuickRunPanelStateTest)
+        try {
+            awaitReady(harness)
+            harness.quickRunStore.save(listOf(quickRun("a", longRunningCommand()), quickRun("b", longRunningCommand())))
+            await { harness.panel.quickRuns.value.items.size == 2 }
+            harness.panel.startAndJoin("a")
+            harness.panel.startAndJoin("b")
+            await { harness.panel.sessions.size == 2 && harness.panel.sessions.all { it.status == QuickRunStatus.Running && it.processId != null } }
+            val sessions = harness.panel.sessions.toList()
+            val processIds = sessions.map { requireNotNull(it.processId) }
+
+            harness.panel.stopRunningAndJoin()
+
+            assertEquals(sessions, harness.panel.sessions.toList())
+            assertTrue(sessions.all { it.status == QuickRunStatus.Stopped })
+            assertEquals(0, harness.panel.runningCount)
+            await { processIds.none(::isProcessAlive) }
         } finally {
             closeHarness(harness)
         }

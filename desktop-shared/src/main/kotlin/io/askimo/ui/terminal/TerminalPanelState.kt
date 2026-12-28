@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.jediterm.terminal.ui.JediTermWidget
 import io.askimo.core.logging.logger
 import io.askimo.ui.common.terminal.createTerminalWidget
+import io.askimo.ui.common.window.LocalAskimoWindowId
 import io.askimo.ui.common.workspace.ActiveWorkspace
 import io.askimo.ui.common.workspace.WorkspaceStateContext
 import io.askimo.ui.common.workspace.WorkspaceStateStore
@@ -36,6 +37,7 @@ import kotlin.math.roundToInt
 @Stable
 class TerminalPanelState internal constructor(
     private val store: WorkspaceStateStore,
+    private val windowId: String? = null,
 ) {
     private val log = logger<TerminalPanelState>()
     private val sessions = mutableMapOf<String, JediTermWidget>()
@@ -178,7 +180,7 @@ class TerminalPanelState internal constructor(
     /** Returns the tab's live shell, starting it in the tab's directory on first use. */
     internal fun session(tab: TerminalTabState, backgroundColor: Color, foregroundColor: Color): JediTermWidget = sessions.getOrPut(tab.id) {
         val directory = File(tab.directory).takeIf(File::isDirectory) ?: defaultDirectory
-        createTerminalWidget(backgroundColor, foregroundColor, directory.absolutePath).apply { start() }
+        createTerminalWidget(backgroundColor, foregroundColor, directory.absolutePath, windowId).apply { start() }
     }
 
     internal fun dispose() {
@@ -214,12 +216,13 @@ class TerminalPanelState internal constructor(
     }
 }
 
-/** Terminal panel state that is persisted only while the Agent view is active. */
+/** Terminal panel state of one window, persisted for [activeWorkspace] only while its Agent view is active. */
 @Composable
-fun rememberTerminalPanelState(workspaceViewActive: Boolean): TerminalPanelState {
+fun rememberTerminalPanelState(workspaceViewActive: Boolean, activeWorkspace: ActiveWorkspace): TerminalPanelState {
     val store = WorkspaceStateStore.shared
-    val workspace by ActiveWorkspace.workspace.collectAsState()
-    val state = remember { TerminalPanelState(store) }
+    val windowId = LocalAskimoWindowId.current.value
+    val workspace by activeWorkspace.workspace.collectAsState()
+    val state = remember(windowId) { TerminalPanelState(store, windowId) }
     val context = remember(workspace?.id, workspace?.path, store) {
         workspace?.let(::WorkspaceStateContext)
     }

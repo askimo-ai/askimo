@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
-import java.time.Instant
 
 class GitRefsTest {
 
@@ -37,7 +36,7 @@ class GitRefsTest {
     }
 
     @Test
-    fun `Switch Branch lists the local branches and the remote ones it can still create, with their time and counts`() {
+    fun `Switch Branch lists the local branches and the remote ones it can still create, with their counts but not their time`() {
         val work = fakeBranch("work", "refs/heads/work", isRemote = false).copy(upstream = "origin/topic", ahead = 2, behind = 0)
         val topic = fakeBranch("origin/topic", "refs/remotes/origin/topic", isRemote = true)
         val nested = fakeBranch("origin/team/x", "refs/remotes/origin/team/x", isRemote = true).copy(behind = 3, committerTime = 1_700_000_000)
@@ -49,7 +48,15 @@ class GitRefsTest {
 
         assertNull(gitSwitchBranchDetail(BRANCHES.first()))
         assertEquals("↑2", gitSwitchBranchDetail(work))
-        assertEquals(historyDateTimeFormat.format(Instant.ofEpochSecond(1_700_000_000)) + " · ↓3", gitSwitchBranchDetail(nested))
+        assertEquals("↓3", gitSwitchBranchDetail(nested))
+    }
+
+    @Test
+    fun `Interactive Rebase runs in a terminal only from a well-formed commit id`() {
+        val id = "b".repeat(40)
+        assertEquals("git rebase -i --autostash $id", gitInteractiveRebaseCommand(id))
+        assertNull(gitInteractiveRebaseCommand("main"))
+        assertNull(gitInteractiveRebaseCommand("$id; rm -rf ~"))
     }
 
     @Test

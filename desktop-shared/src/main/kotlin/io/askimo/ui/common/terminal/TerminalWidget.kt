@@ -26,11 +26,13 @@ internal fun createTerminalWidget(
     backgroundColor: Color,
     foregroundColor: Color,
     workDir: String,
+    windowId: String?,
 ): JediTermWidget = createTerminalWidget(
     backgroundColor = backgroundColor,
     foregroundColor = foregroundColor,
     workDir = workDir,
     connector = createTtyConnector(workDir),
+    windowId = windowId,
 )
 
 internal fun createTerminalWidget(
@@ -38,12 +40,13 @@ internal fun createTerminalWidget(
     foregroundColor: Color,
     workDir: String,
     connector: PtyTtyConnector,
+    windowId: String?,
 ): JediTermWidget {
     val settingsProvider = terminalSettingsProvider(backgroundColor, foregroundColor)
 
     return JediTermWidget(settingsProvider).apply {
         this.ttyConnector = connector
-        addHyperlinkFilter(TerminalLinkFilter(File(workDir), connector.pid))
+        addHyperlinkFilter(TerminalLinkFilter(File(workDir), connector.pid, windowId))
 
         // Force initial size to prevent buffer errors
         // This ensures the terminal buffer is properly initialized before rendering

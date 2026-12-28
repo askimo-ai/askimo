@@ -59,6 +59,7 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.focusRequesterAutoFocus
+import io.askimo.ui.common.ui.overflowTooltipText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -232,7 +233,7 @@ internal fun agentFilePickerDialog(
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                                 if (folder.isNotEmpty()) {
-                                    Text(
+                                    overflowTooltipText(
                                         text = highlightFuzzyMatches(folder, query),
                                         style = AppTextStyles.caption,
                                         color = AppTextStyles.secondaryContent,

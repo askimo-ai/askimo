@@ -36,15 +36,20 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
+import io.askimo.core.event.Event
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.EventSeverity
 import io.askimo.core.event.EventText
 import io.askimo.core.event.EventToastContent
+import io.askimo.core.event.internal.RunCodeEvent
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.window.LocalAskimoWindowId
+import io.askimo.ui.shell.state.LocalAgentWindowController
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.merge
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -52,15 +57,19 @@ import kotlin.time.Duration.Companion.milliseconds
 fun toastHost(modifier: Modifier = Modifier) {
     val queue = remember { ToastQueue() }
     var snapshot by remember { mutableStateOf(queue.snapshot()) }
+    val windowId = LocalAskimoWindowId.current
+    val windowController = LocalAgentWindowController.current
 
     LaunchedEffect(Unit) {
-        merge(EventBus.userEvents, EventBus.internalEvents, EventBus.errorEvents).collect { event ->
-            val content = if (event.presentation.shouldShowToast) event.toastContent else null
-            if (content != null) {
-                queue.enqueue(content.copy(severity = event.severity))
-                snapshot = queue.snapshot()
+        merge(EventBus.userEvents, EventBus.internalEvents, EventBus.errorEvents)
+            .filter { windowController?.presents(windowId, it) != false }
+            .collect { event ->
+                val content = if (event.presentation.shouldShowToast) event.toastContent else null
+                if (content != null) {
+                    queue.enqueue(content.copy(severity = event.severity))
+                    snapshot = queue.snapshot()
+                }
             }
-        }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -90,6 +99,7 @@ private fun toastCard(
     content: EventToastContent,
     onDismiss: () -> Unit,
 ) {
+    val windowId = LocalAskimoWindowId.current.value
     var isHovered by remember(content.id) { mutableStateOf(false) }
     val durationMs = content.duration?.inWholeMilliseconds ?: ToastConstants.durationFor(content.severity)
     var remainingMs by remember(content.id) { mutableStateOf(durationMs.coerceAtLeast(0L)) }
@@ -166,7 +176,7 @@ private fun toastCard(
                 ) {
                     TextButton(
                         onClick = {
-                            EventBus.post(action.event)
+                            EventBus.post(action.event.targeting(windowId))
                             onDismiss()
                         },
                         contentPadding = PaddingValues(horizontal = Spacing.small, vertical = Spacing.extraSmall),
@@ -184,3 +194,6 @@ private fun toastCard(
 
 @Composable
 private fun localizedText(text: EventText): String = stringResource(text.key, *text.arguments.toTypedArray())
+
+/** Tags an untargeted toast action with the window it was clicked in, so it runs there. */
+private fun Event.targeting(windowId: String): Event = if (this is RunCodeEvent && this.windowId == null) copy(windowId = windowId) else this

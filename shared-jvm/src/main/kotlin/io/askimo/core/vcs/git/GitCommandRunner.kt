@@ -6,6 +6,7 @@ package io.askimo.core.vcs.git
 
 import io.askimo.core.logging.logger
 import io.askimo.core.util.ProcessBuilderExt
+import io.askimo.core.vcs.VcsOutputLine
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -221,7 +222,9 @@ internal class GitCommandRunner(
      * to it. Keeps the start of stdout and the end of stderr, for success and failure alike: some failures, such as a
      * stash that conflicts, are reported on stdout. Output on either stream counts as activity, so progress lines keep
      * an [idle] command alive; [timeoutMillis] is the idle limit when [idle], else a total deadline. A timeout, an
-     * interrupted caller and [killAll] stop git the way [GracefulStop] does, so it removes its lock files.
+     * interrupted caller and [killAll] stop git the way [GracefulStop] does, so it removes its lock files. [onOutput]
+     * gets every line of both streams as it arrives, unbounded, on the reading threads: stdout's on the caller's, and
+     * stderr's on its own, so the two can interleave.
      */
     fun write(
         dir: Path,
@@ -230,13 +233,18 @@ internal class GitCommandRunner(
         idle: Boolean,
         env: Map<String, String> = emptyMap(),
         stdin: ByteArray? = null,
+        onOutput: ((VcsOutputLine) -> Unit)? = null,
     ): GitWriteOutcome {
         val stdout = BoundedBuffer(MAX_WRITE_STDOUT_BYTES)
         val stderr = BoundedBuffer(MAX_STDERR_BYTES, shouldKeepTail = true)
-        val result = pump(dir, args, timeoutMillis, idle, env, stderr, WRITE_LOG_TAG, stdin, shouldStopGracefully = true) { buffer, length ->
+        val stdoutLines = onOutput?.let(::GitOutputLineSplitter)
+        val stderrLines = onOutput?.let(::GitOutputLineSplitter)
+        val result = pump(dir, args, timeoutMillis, idle, env, stderr, WRITE_LOG_TAG, stdin, shouldStopGracefully = true, stderrLines = stderrLines) { buffer, length ->
             stdout.append(buffer, length)
+            stdoutLines?.accept(buffer, length)
             true
         }
+        stdoutLines?.finish()
         return when (result) {
             GitStreamResult.Completed -> GitWriteOutcome.Done(stdout.text(), stderr.text())
 
@@ -255,7 +263,8 @@ internal class GitCommandRunner(
      * Starts git and hands stdout chunks to [onChunk] until it returns false. The watchdog stops git after
      * [timeoutMillis] without output on stdout or stderr ([idle]) or in total, and when the calling thread is
      * interrupted; git does not start when it already is. [env] is added to git's environment, [stdin] is sent to it,
-     * and [stderr] collects its error output. [shouldStopGracefully] stops git with [GracefulStop] instead of at once.
+     * and [stderr] collects its error output, which [stderrLines] also splits into lines when given.
+     * [shouldStopGracefully] stops git with [GracefulStop] instead of at once.
      */
     private fun pump(
         dir: Path,
@@ -267,6 +276,7 @@ internal class GitCommandRunner(
         logTag: String = HISTORY_LOG_TAG,
         stdin: ByteArray? = null,
         shouldStopGracefully: Boolean = false,
+        stderrLines: GitOutputLineSplitter? = null,
         onChunk: (ByteArray, Int) -> Boolean,
     ): GitStreamResult {
         val subcommand = args.subcommand()
@@ -299,7 +309,15 @@ internal class GitCommandRunner(
         return try {
             feed(process, stdin, logTag)
             val stderrReader = thread(isDaemon = true, name = "$logTag-stderr") {
-                runCatching { process.errorStream.use { input -> stderr.drain(input) { lastActivity.set(System.nanoTime()) } } }
+                runCatching {
+                    process.errorStream.use { input ->
+                        stderr.drain(input) { buffer, length ->
+                            lastActivity.set(System.nanoTime())
+                            stderrLines?.accept(buffer, length)
+                        }
+                    }
+                }
+                stderrLines?.finish()
             }
             val wasStopped = process.inputStream.use { readChunks(it, lastActivity, onChunk) }
             when {
@@ -882,13 +900,13 @@ internal class BoundedBuffer(private val limit: Int, private val shouldKeepTail:
     private val out = ByteArrayOutputStream()
     private var wasCut = false
 
-    /** Reads [input] to its end; [onRead] runs after every read. */
-    fun drain(input: InputStream, onRead: () -> Unit = {}) {
+    /** Reads [input] to its end; [onRead] gets every read before it is kept. */
+    fun drain(input: InputStream, onRead: (ByteArray, Int) -> Unit = { _, _ -> }) {
         val buffer = ByteArray(8 * 1024)
         while (true) {
             val read = input.read(buffer)
             if (read < 0) return
-            onRead()
+            onRead(buffer, read)
             append(buffer, read)
         }
     }
@@ -916,5 +934,56 @@ internal class BoundedBuffer(private val limit: Int, private val shouldKeepTail:
             if (!shouldKeepTail || (!wasCut && bytes.size <= limit)) return bytes.toString(Charsets.UTF_8)
             return bytes.copyOfRange((bytes.size - limit).coerceAtLeast(0), bytes.size).toString(Charsets.UTF_8).substringAfter('\n')
         }
+    }
+}
+
+/**
+ * Splits one of git's output streams into lines for [onLine], as they arrive. A line ends at `\n` (or `\r\n`), or at a
+ * `\r` alone, with which git redraws a progress line; that line is [VcsOutputLine.isRedrawn], and it is passed on once
+ * the next byte shows that no `\n` follows. A line keeps its first [MAX_LINE_BYTES] bytes and ends with `…` when cut.
+ * Lines are decoded whole, so a character split across two reads stays whole. Not thread-safe: one per stream.
+ */
+internal class GitOutputLineSplitter(private val onLine: (VcsOutputLine) -> Unit) {
+    private val line = ByteArrayOutputStream()
+    private var isCut = false
+    private var hasCarriageReturn = false
+
+    fun accept(buffer: ByteArray, length: Int) {
+        for (i in 0 until length) {
+            val byte = buffer[i]
+            if (hasCarriageReturn) {
+                hasCarriageReturn = false
+                if (byte == LINE_FEED) {
+                    emit(isRedrawn = false)
+                    continue
+                }
+                emit(isRedrawn = true)
+            }
+            when {
+                byte == LINE_FEED -> emit(isRedrawn = false)
+                byte == CARRIAGE_RETURN -> hasCarriageReturn = true
+                line.size() < MAX_LINE_BYTES -> line.write(byte.toInt())
+                else -> isCut = true
+            }
+        }
+    }
+
+    /** Passes on the last line when the stream ended without a line break. */
+    fun finish() {
+        hasCarriageReturn = false
+        if (line.size() > 0 || isCut) emit(isRedrawn = false)
+    }
+
+    private fun emit(isRedrawn: Boolean) {
+        val text = line.toString(Charsets.UTF_8)
+        onLine(VcsOutputLine(if (isCut) "$text…" else text, isRedrawn))
+        line.reset()
+        isCut = false
+    }
+
+    companion object {
+        const val MAX_LINE_BYTES = 4 * 1024
+        private const val LINE_FEED = '\n'.code.toByte()
+        private const val CARRIAGE_RETURN = '\r'.code.toByte()
     }
 }

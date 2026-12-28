@@ -8,7 +8,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -21,9 +20,11 @@ import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.rememberWindowState
 import io.askimo.core.chat.dto.ChatMessageDTO
 import io.askimo.core.chat.dto.FileAttachmentDTO
+import io.askimo.ui.agent.model.AgentMenuState
 import io.askimo.ui.agent.model.AgentOpenRequest
 import io.askimo.ui.agent.model.AgentShellCommand
 import io.askimo.ui.agent.model.AgentShellCommandRequest
+import io.askimo.ui.agent.state.AgentShellState
 import io.askimo.ui.common.theme.BackgroundImage
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.LayoutDensity
@@ -51,13 +52,13 @@ private val SCREENSHOT_MODE_WIDTH = 1920.dp
 private val SCREENSHOT_MODE_HEIGHT = 1080.dp
 
 class AppShellNavigationState {
+    /** The main window's inline Agent host; the accessors below delegate to it until both shells use it directly. */
+    val agent = AgentShellState()
+
     var isChatSidebarExpanded by mutableStateOf(true)
         private set
     var isAgentSidebarExpanded by mutableStateOf(false)
         private set
-    var agentNewConversationRequestKey by mutableIntStateOf(0)
-        private set
-    private var lastHandledAgentConversationRequestKey = 0
 
     fun isSidebarExpanded(isAgentView: Boolean): Boolean = if (isAgentView) isAgentSidebarExpanded else isChatSidebarExpanded
 
@@ -75,60 +76,34 @@ class AppShellNavigationState {
         isAgentSidebarExpanded = false
     }
 
+    val agentNewConversationRequestKey: Int get() = agent.newConversationRequestKey
+
     fun requestNewAgentConversation() {
-        agentNewConversationRequestKey++
+        agent.requestNewConversation()
     }
 
-    fun consumeNewAgentConversationRequest(requestKey: Int): Boolean {
-        if (requestKey <= lastHandledAgentConversationRequestKey) return false
-        lastHandledAgentConversationRequestKey = requestKey
-        return true
-    }
+    fun consumeNewAgentConversationRequest(requestKey: Int): Boolean = agent.consumeNewConversationRequest(requestKey)
 
-    var agentCommandRequest by mutableStateOf<AgentShellCommandRequest?>(null)
-        private set
-    private var lastHandledAgentCommandRequestId = 0
+    val agentCommandRequest: AgentShellCommandRequest? get() = agent.commandRequest
 
     fun requestAgentCommand(command: AgentShellCommand) {
-        agentCommandRequest = AgentShellCommandRequest(id = (agentCommandRequest?.id ?: 0) + 1, command = command)
+        agent.requestCommand(command)
     }
 
-    fun consumeAgentCommandRequest(request: AgentShellCommandRequest): Boolean {
-        if (request.id <= lastHandledAgentCommandRequestId) return false
-        lastHandledAgentCommandRequestId = request.id
-        return true
-    }
+    fun consumeAgentCommandRequest(request: AgentShellCommandRequest): Boolean = agent.consumeCommandRequest(request)
 
-    /** Pending request to open a conversation or workspace in the Agent view; cleared once handled. */
-    var agentOpenRequest by mutableStateOf<AgentOpenRequest?>(null)
-        private set
-    private var lastAgentOpenRequestId = 0
-    private var lastHandledAgentOpenRequestId = 0
+    val agentOpenRequest: AgentOpenRequest? get() = agent.openRequest
 
-    /** Asks the Agent view to open [conversationId], or a new conversation, in [workspacePath] (null = current workspace). */
     fun requestAgentOpen(workspacePath: String?, conversationId: String? = null, newConversation: Boolean = false) {
-        agentOpenRequest = AgentOpenRequest(
-            id = ++lastAgentOpenRequestId,
-            workspacePath = workspacePath,
-            conversationId = conversationId,
-            isNewConversation = newConversation,
-        )
+        agent.requestOpen(workspacePath, conversationId, newConversation)
     }
 
-    /** Marks [request] handled and clears it; returns false when it was already handled. */
-    fun consumeAgentOpenRequest(request: AgentOpenRequest): Boolean {
-        if (request.id <= lastHandledAgentOpenRequestId) return false
-        lastHandledAgentOpenRequestId = request.id
-        if (agentOpenRequest?.id == request.id) agentOpenRequest = null
-        return true
-    }
+    fun consumeAgentOpenRequest(request: AgentOpenRequest): Boolean = agent.consumeOpenRequest(request)
 
-    /** Whether the Agent editor shows a file that Edit > Find and Replace can search. */
-    var isAgentEditorFindAvailable by mutableStateOf(false)
-        private set
+    val agentMenuState: AgentMenuState get() = agent.menuState
 
-    fun updateAgentEditorFindAvailability(available: Boolean) {
-        isAgentEditorFindAvailable = available
+    fun updateAgentMenuState(state: AgentMenuState) {
+        agent.updateMenuState(state)
     }
 }
 
@@ -209,7 +184,7 @@ fun rememberThemeState(): ThemeState {
  * chrome quirks) — can otherwise end up taller/wider than the current
  * screen, pushing the title bar off-screen when the window is restored.
  */
-private fun clampWindowGeometryToScreen(
+internal fun clampWindowGeometryToScreen(
     width: Int,
     height: Int,
     x: Int,

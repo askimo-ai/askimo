@@ -31,12 +31,12 @@ internal data class QuickRunHarness(
     val panel: QuickRunPanelState,
 )
 
-internal fun newQuickRunHarness(tempDir: Path, testInstance: Any): QuickRunHarness {
+internal fun newQuickRunHarness(tempDir: Path, testInstance: Any, withWorkspace: Boolean = true): QuickRunHarness {
     val databaseManager = DatabaseManager.getInMemoryTestInstance(testInstance)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val root = Files.createDirectories(tempDir.resolve("workspace")).toFile().canonicalFile
     val workspace = databaseManager.getWorkspaceRepository().upsertByPath(root)
-    val activeWorkspace = MutableStateFlow<Workspace?>(workspace)
+    val activeWorkspace = MutableStateFlow<Workspace?>(workspace.takeIf { withWorkspace })
     val quickRunStore = QuickRunStore(
         WorkspaceStateStore(databaseManager.getAgentWorkspaceStateRepository()),
         activeWorkspace,

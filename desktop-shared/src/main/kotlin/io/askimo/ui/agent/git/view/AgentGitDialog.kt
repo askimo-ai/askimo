@@ -26,6 +26,8 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import io.askimo.core.vcs.VcsCommit
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
 import io.askimo.core.vcs.diff.truncation
@@ -76,6 +78,7 @@ internal fun agentGitDialog(
     AppComponents.scaffoldDialogFixedBody(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag(GIT_DIALOG_TEST_TAG),
+        bodyBottomPadding = view.bodyBottomPadding(),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
                 Text(
@@ -115,11 +118,17 @@ internal fun agentGitDialog(
                     state = state,
                     onOpenCommitInTerminal = { commit -> onOpenCommitInTerminal(state.repoRoot, commit) },
                     onOpenHistoryInTerminal = onOpenHistoryInTerminal,
-                    modifier = Modifier.fillMaxSize().padding(bottom = Spacing.small),
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }
     }
+}
+
+/** History's draggable divider runs to the dialog's bottom edge; Changes keeps the usual padding. */
+private fun AgentGitDialogView.bodyBottomPadding(): Dp = when (this) {
+    is AgentGitDialogView.History -> 0.dp
+    AgentGitDialogView.Changes -> AppComponents.dialogContentPadding
 }
 
 @Composable
@@ -133,11 +142,14 @@ private fun gitDialogViewSwitch(
             label = stringResource("agents.editor.gitDialog.changes"),
             selected = !historySelected,
             onClick = onSelectChanges,
+            // The same colors as the Repository dialog's uncommitted changes and folder filter.
+            hue = AppColors.CategoricalHue.AMBER,
         )
         AppComponents.filterChip(
             label = stringResource("agents.editor.gitDialog.history"),
             selected = historySelected,
             onClick = onSelectHistory,
+            hue = AppColors.CategoricalHue.TEAL,
         )
     }
 }

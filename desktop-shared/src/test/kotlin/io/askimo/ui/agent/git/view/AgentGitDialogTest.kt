@@ -39,6 +39,7 @@ import io.askimo.core.vcs.diff.LineDiff
 import io.askimo.test.extensions.AskimoTestHome
 import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentSessions
 import io.askimo.ui.agent.git.model.GitCommitRef
+import io.askimo.ui.agent.git.model.historyDateTimeFormat
 import io.askimo.ui.agent.git.state.AgentGitChangesSnapshot
 import io.askimo.ui.agent.git.state.AgentGitDialogRequest
 import io.askimo.ui.agent.git.state.AgentGitDialogView
@@ -60,6 +61,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 
 @AskimoTestHome
@@ -124,6 +126,7 @@ class AgentGitDialogTest {
         vcs.streams[0].send(VcsHistoryEvent.Commits(listOf(commit(1), commit(2)), cursor(tempDir, 2)))
         waitUntil { onAllNodesWithText("Searching older history... (2 found)").fetchSemanticsNodes().isNotEmpty() }
         onNode(listRow("subject 1")).assertExists()
+        onNode(listRow("Author 2 · " + historyDateTimeFormat.format(Instant.ofEpochSecond(commit(2).authorTime)))).assertExists()
         onNodeWithText("new line in c1").assertExists()
 
         vcs.streams[0].send(VcsHistoryEvent.Commits(listOf(commit(3)), cursor(tempDir, 3)))

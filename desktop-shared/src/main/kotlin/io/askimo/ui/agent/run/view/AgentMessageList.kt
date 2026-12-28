@@ -33,6 +33,7 @@ import io.askimo.ui.common.message.turnTimelineView
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.LocalFileLinkClickHandler
+import io.askimo.ui.common.window.LocalAskimoWindowId
 import java.io.File
 import kotlin.time.Clock
 
@@ -59,9 +60,10 @@ internal fun agentMessageList(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(Spacing.extraLarge),
     ) {
-        val onLinkClick = remember(workspaceRoot) { agentLinkClickHandler(workspaceRoot) }
+        val windowId = LocalAskimoWindowId.current.value
+        val onLinkClick = remember(workspaceRoot, windowId) { agentLinkClickHandler(workspaceRoot, windowId) }
         val isGitStatusEnabled by WorkspaceVcsStatus.enabled.collectAsState()
-        val toolCallFiles = remember(workspaceRoot, isGitStatusEnabled) { agentToolCallFiles(workspaceRoot, isGitStatusEnabled) }
+        val toolCallFiles = remember(workspaceRoot, isGitStatusEnabled, windowId) { agentToolCallFiles(workspaceRoot, isGitStatusEnabled, windowId) }
         messages.forEachIndexed { index, turn ->
             val message = turn.toRenderableMessage()
             val isStreamingMessage = !message.isUser && message.id == null
@@ -131,25 +133,25 @@ internal fun agentMessageList(
     }
 }
 
-internal fun agentLinkClickHandler(workspaceRoot: File): LocalFileLinkClickHandler = LocalFileLinkClickHandler { url ->
+internal fun agentLinkClickHandler(workspaceRoot: File, windowId: String): LocalFileLinkClickHandler = LocalFileLinkClickHandler { url ->
     resolveAgentLinkFile(url, workspaceRoot)
         ?.takeIf { it.isFile }
-        ?.let { EventBus.post(OpenFileInEditorEvent(it.path)) }
+        ?.let { EventBus.post(OpenFileInEditorEvent(it.path, windowId = windowId)) }
 }
 
 /**
  * Tool-call file names open the file at the tool's line, and with [canShowDiff] edited files get a
  * "Show diff" link that opens them with their Git changes. Files the agent has since deleted are ignored.
  */
-internal fun agentToolCallFiles(workspaceRoot: File, canShowDiff: Boolean): ToolCallFiles = ToolCallFiles(
+internal fun agentToolCallFiles(workspaceRoot: File, canShowDiff: Boolean, windowId: String): ToolCallFiles = ToolCallFiles(
     workspaceRoot,
     onShowDiff = if (canShowDiff) {
-        { file -> if (file.isFile) EventBus.post(OpenFileInEditorEvent(file.path, shouldShowChanges = true)) }
+        { file -> if (file.isFile) EventBus.post(OpenFileInEditorEvent(file.path, shouldShowChanges = true, windowId = windowId)) }
     } else {
         null
     },
 ) { file, startLine, endLine ->
-    if (file.isFile) EventBus.post(OpenFileInEditorEvent(file.path, startLine, endLine))
+    if (file.isFile) EventBus.post(OpenFileInEditorEvent(file.path, startLine, endLine, windowId = windowId))
 }
 
 /**
