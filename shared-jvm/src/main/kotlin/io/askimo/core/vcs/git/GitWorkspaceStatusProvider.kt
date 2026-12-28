@@ -28,9 +28,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -71,7 +69,7 @@ internal class GitWorkspaceStatusProvider(
     }
     private val dispatcher = executor.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
-    private val snapshotState = MutableStateFlow(VcsStatusSnapshot.EMPTY)
+    private val snapshotState = store.published
     private var runningBatches = 0
     private var isGitAvailable: Boolean? = null
     private val baselineCache = BaselineCache(BASELINE_CACHE_SIZE)
@@ -106,7 +104,7 @@ internal class GitWorkspaceStatusProvider(
         writeDispatcher,
     )
 
-    override val snapshot: StateFlow<VcsStatusSnapshot> = snapshotState.asStateFlow()
+    override val snapshot: StateFlow<VcsStatusSnapshot> = snapshotState
 
     init {
         log.debug(
@@ -457,7 +455,6 @@ internal class GitWorkspaceStatusProvider(
         }
         val parsed = GitPorcelainV2Parser.parse(output)
         val snapshot = store.apply(batch.repoRoot, batch.paths, parsed)
-        snapshotState.value = snapshot
         log.debug(
             "[git-status] status of {}: branch={}, {} changed entr(ies), e.g. {}; {} ms",
             batch.repoRoot,

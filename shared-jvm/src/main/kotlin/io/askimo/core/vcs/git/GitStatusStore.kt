@@ -7,6 +7,9 @@ package io.askimo.core.vcs.git
 import io.askimo.core.vcs.VcsFileStatus
 import io.askimo.core.vcs.VcsRepoInfo
 import io.askimo.core.vcs.VcsStatusSnapshot
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.nio.file.Path
 
 /**
@@ -16,6 +19,10 @@ import java.nio.file.Path
  *
  * Only changed paths are stored, so memory stays proportional to the number of changes,
  * not to the size of the workspace.
+ *
+ * Batches of different repositories finish on different threads, so each [apply] publishes its
+ * snapshot to [published] while still holding the lock. Publishing after the lock is released
+ * would let an older snapshot overwrite a newer one and drop a repository from the tree.
  */
 internal class GitStatusStore(
     private val workspaceRoot: Path,
@@ -24,6 +31,10 @@ internal class GitStatusStore(
     private val filesByRepo = HashMap<Path, MutableMap<Path, VcsFileStatus>>()
     private val untrackedFoldersByRepo = HashMap<Path, MutableSet<Path>>()
     private val repos = HashMap<Path, VcsRepoInfo>()
+    private val publishedState = MutableStateFlow(VcsStatusSnapshot.EMPTY)
+
+    /** The latest snapshot, always the one of the last [apply]. */
+    val published: StateFlow<VcsStatusSnapshot> = publishedState.asStateFlow()
 
     @Synchronized
     fun apply(repoRoot: Path, queried: Collection<Path>, result: GitStatusParseResult): VcsStatusSnapshot {
@@ -45,7 +56,7 @@ internal class GitStatusStore(
             }
         }
         repos[repoRoot] = VcsRepoInfo(repoRoot, result.branch, result.ahead, result.behind, result.headOid)
-        return snapshot()
+        return snapshot().also { publishedState.value = it }
     }
 
     @Synchronized

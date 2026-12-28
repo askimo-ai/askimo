@@ -4,9 +4,12 @@
  */
 package io.askimo.ui.agent.view
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotSelected
@@ -23,6 +26,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import io.askimo.core.vcs.NoOpWorkspaceVcsStatusProvider
 import io.askimo.core.vcs.VcsRepoInfo
 import io.askimo.core.vcs.VcsStatusSnapshot
@@ -317,6 +321,24 @@ class WorkspaceFilesPanelTest {
         }
     }
 
+    @Test
+    fun `repositories one level down show their branch chip at the default panel width`(@TempDir tempDir: Path) {
+        val repos = listOf("api", "web").map { Files.createDirectories(tempDir.resolve(it)) }
+        val snapshot = VcsStatusSnapshot(repos = repos.associateWith { VcsRepoInfo(it, "feature/${it.fileName}", headOid = HEAD_OID) })
+
+        runComposeUiTest {
+            setContent {
+                themed {
+                    Box(Modifier.width(DEFAULT_WORKSPACE_PANEL_WIDTH)) {
+                        workspaceFilesPanel(workDir = tempDir.toFile(), vcs = FakeRepoVcs(tempDir, snapshot), onOpenFile = {}, onOpenGitRepository = {})
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { repos.all { exists(it.toFile()) } }
+            repos.forEach { repo -> chip(repo.toFile()).assertTextEquals("feature/${repo.fileName}") }
+        }
+    }
+
     private fun ComposeUiTest.hasText(text: String) = onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
     private fun ComposeUiTest.chip(row: File) = onNode(hasTestTag(GIT_BRANCH_CHIP_TEST_TAG) and hasAnyAncestor(hasTestTag(tag(row))))
@@ -324,5 +346,10 @@ class WorkspaceFilesPanelTest {
     @Composable
     private fun themed(content: @Composable () -> Unit) {
         askimoTheme(lightColorScheme(), FontSettings(), content)
+    }
+
+    private companion object {
+        /** `ApplicationPreferences`' default width of the workspace panel. */
+        val DEFAULT_WORKSPACE_PANEL_WIDTH = 280.dp
     }
 }
