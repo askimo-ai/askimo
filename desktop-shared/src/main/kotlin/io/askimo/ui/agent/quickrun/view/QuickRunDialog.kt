@@ -19,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.OpenInFull
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +55,9 @@ import io.askimo.ui.agent.quickrun.model.validateQuickRunEnv
 import io.askimo.ui.agent.quickrun.model.validateQuickRunState
 import io.askimo.ui.agent.quickrun.state.QuickRunDialogRequest
 import io.askimo.ui.agent.quickrun.state.QuickRunPanelState
+import io.askimo.ui.common.components.dangerButton
+import io.askimo.ui.common.components.primaryButton
+import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
@@ -331,7 +333,7 @@ internal fun quickRunDialog(
         confirmButton = {
             if (isConfirmingDelete) {
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
-                    TextButton(
+                    secondaryButton(
                         onClick = {
                             if (isDeleteOnly) state.dismissQuickRunDialog() else isConfirmingDelete = false
                         },
@@ -340,7 +342,7 @@ internal fun quickRunDialog(
                     ) {
                         Text(stringResource("action.cancel"))
                     }
-                    Button(
+                    dangerButton(
                         onClick = ::delete,
                         enabled = !isSaving,
                         modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-confirm-delete"),
@@ -354,7 +356,8 @@ internal fun quickRunDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (existing != null) {
-                        TextButton(
+                        // Low emphasis: it only opens the confirmation, whose Delete is the danger button.
+                        secondaryButton(
                             onClick = { isConfirmingDelete = true },
                             enabled = !isSaving,
                             modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-delete"),
@@ -362,21 +365,21 @@ internal fun quickRunDialog(
                             Text(stringResource("quickRun.action.delete"), color = MaterialTheme.colorScheme.error)
                         }
                     }
-                    TextButton(
+                    secondaryButton(
                         onClick = { state.dismissQuickRunDialog() },
                         enabled = !isSaving,
                         modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-cancel"),
                     ) {
                         Text(stringResource("action.cancel"))
                     }
-                    Button(
+                    primaryButton(
                         onClick = { save(true) },
                         enabled = canSave,
                         modifier = Modifier.pointerHoverIcon(saveCursor).testTag("quick-run-save-and-run"),
                     ) {
                         Text(stringResource("quickRun.action.saveAndRun"))
                     }
-                    Button(
+                    primaryButton(
                         onClick = { save(false) },
                         enabled = canSave,
                         modifier = Modifier.pointerHoverIcon(saveCursor).testTag("quick-run-save"),
@@ -462,13 +465,13 @@ private fun quickRunEnvironmentDialog(
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
-                TextButton(
+                secondaryButton(
                     onClick = onDismissRequest,
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).testTag("quick-run-env-cancel"),
                 ) {
                     Text(stringResource("action.cancel"))
                 }
-                Button(
+                primaryButton(
                     onClick = { onApply(entered) },
                     enabled = canApply,
                     modifier = Modifier

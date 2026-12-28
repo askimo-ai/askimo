@@ -5,11 +5,9 @@
 package io.askimo.ui.agent.git.view
 
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
+import io.askimo.ui.common.components.dangerButton
+import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppComponents
 
@@ -46,11 +44,7 @@ internal fun agentGitRevertConfirmationDialog(
             )
         },
         confirmButton = {
-            TextButton(
-                onClick = onConfirm,
-                enabled = !isExternalChange,
-                modifier = Modifier.pointerHoverIcon(if (isExternalChange) PointerIcon.Default else PointerIcon.Hand),
-            ) {
+            dangerButton(onClick = onConfirm, enabled = !isExternalChange) {
                 Text(
                     stringResource(
                         if (isExternalChange) "action.close" else "agents.editor.gitDiff.confirmAction",
@@ -62,7 +56,7 @@ internal fun agentGitRevertConfirmationDialog(
             null
         } else {
             {
-                TextButton(onClick = onDismiss, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
+                secondaryButton(onClick = onDismiss) {
                     Text(stringResource("action.cancel"))
                 }
             }

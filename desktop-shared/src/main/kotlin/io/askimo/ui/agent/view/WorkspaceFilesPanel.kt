@@ -49,7 +49,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -107,6 +106,7 @@ import io.askimo.ui.agent.git.view.workspaceGitMenuSection
 import io.askimo.ui.agent.git.view.workspaceGitRowLabel
 import io.askimo.ui.common.components.dangerButton
 import io.askimo.ui.common.components.fileTypeIcon
+import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
@@ -466,7 +466,7 @@ internal fun workspaceFilesPanel(
                 )
             },
             confirmButton = {
-                TextButton(
+                primaryButton(
                     enabled = newItemName.trim().isNotBlank(),
                     onClick = {
                         createNewItem(parentDir, newItemName, isFolder)
@@ -476,7 +476,7 @@ internal fun workspaceFilesPanel(
                 ) { Text(stringResource("action.create")) }
             },
             dismissButton = {
-                TextButton(onClick = {
+                secondaryButton(onClick = {
                     newItemTarget = null
                     newItemName = ""
                 }) {

@@ -49,10 +49,17 @@ object AskimoHome {
     // ── Path resolution ──────────────────────────────────────────────────────
 
     /**
-     * Returns the profile home directory (e.g. ~/.askimo/personal).
+     * Returns the data home directory (e.g. ~/.askimo/personal, or ~/.askimo/pro/{account}
+     * in the Pro edition, where it is only available after login).
      * All app data paths resolve under this directory.
      */
     fun base(): Path = get().base()
+
+    /**
+     * Returns the edition profile directory (e.g. ~/.askimo/personal, ~/.askimo/pro), which is
+     * available before login. Use it only for device-level settings; account data belongs under [base].
+     */
+    fun profileBase(): Path = get().profileBase()
 
     fun recipesDir(): Path = base().resolve("recipes")
     fun plansDir(): Path = base().resolve("plans")
@@ -117,7 +124,12 @@ object AskimoHome {
             override val profileDirName = profileName
             override fun rootBase() = normalizedBase
         }
-        testBaseOverride.set(testImpl)
+        return withTestBase(testImpl)
+    }
+
+    /** Like [withTestBase] but with a custom [home], e.g. one whose `base()` needs a signed-in account. */
+    fun withTestBase(home: AskimoHomeBase): TestBaseScope {
+        testBaseOverride.set(home)
         return TestBaseScope()
     }
 

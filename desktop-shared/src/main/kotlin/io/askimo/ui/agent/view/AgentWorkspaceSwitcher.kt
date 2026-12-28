@@ -381,7 +381,7 @@ internal fun agentWorkspaceSwitcher(
         AppComponents.alertDialog(
             onDismissRequest = { renameTarget = null },
             confirmButton = {
-                TextButton(
+                primaryButton(
                     enabled = renameText.isNotBlank(),
                     onClick = {
                         val renamed = renameText.trim()
@@ -396,7 +396,7 @@ internal fun agentWorkspaceSwitcher(
                 ) { Text(stringResource("action.rename")) }
             },
             dismissButton = {
-                TextButton(onClick = { renameTarget = null }) { Text(stringResource("action.cancel")) }
+                secondaryButton(onClick = { renameTarget = null }) { Text(stringResource("action.cancel")) }
             },
             title = { Text(stringResource("agents.view.workspace.switcher.rename")) },
             text = {

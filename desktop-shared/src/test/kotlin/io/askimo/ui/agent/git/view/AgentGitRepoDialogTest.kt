@@ -937,6 +937,66 @@ class AgentGitRepoDialogTest {
     }
 
     @Test
+    fun `the checked-out branch's menu has New Branch from it, which creates it at HEAD without asking`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir)
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openBranches()
+
+        onNodeWithTag(branchRow("refs/heads/feature")).performMouseInput { moveTo(center) }
+        waitUntil(timeoutMillis = 5_000) { exists(branchMenu("refs/heads/feature")) }
+        onNodeWithTag(branchMenu("refs/heads/feature")).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("New Branch from feature…") }
+        onNodeWithText("New Branch from feature…").performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_NEW_BRANCH_NAME_TEST_TAG) }
+        onNodeWithText("New Branch from feature").assertExists()
+
+        onNodeWithTag(GIT_NEW_BRANCH_NAME_TEST_TAG).performTextReplacement("topic")
+        onNodeWithTag(GIT_NEW_BRANCH_CREATE_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Switched to topic") }
+        assertEquals(listOf<VcsSwitchTarget>(VcsSwitchTarget.New("topic", HEAD_OID)), vcs.repository.switchTargets)
+        assertTrue(vcs.repository.stashCommands.isEmpty())
+    }
+
+    @Test
+    fun `the detached HEAD row's menu has New Branch from its commit`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir)
+        vcs.repository.branch = null
+        vcs.repository.branchList = BRANCHES.map { it.copy(isCurrent = false) }
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openBranches()
+
+        onNodeWithTag(GIT_REPO_DETACHED_ROW_TEST_TAG).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("New Branch from aaaaaaa…") }
+        onNodeWithText("Copy Commit ID").assertExists()
+        onNodeWithText("New Branch from aaaaaaa…").performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_NEW_BRANCH_NAME_TEST_TAG) }
+        onNodeWithText("New Branch from aaaaaaa").assertExists()
+
+        onNodeWithTag(GIT_NEW_BRANCH_NAME_TEST_TAG).performTextReplacement("rescue")
+        onNodeWithTag(GIT_NEW_BRANCH_CREATE_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Switched to rescue") }
+        assertEquals(listOf<VcsSwitchTarget>(VcsSwitchTarget.New("rescue", HEAD_OID)), vcs.repository.switchTargets)
+    }
+
+    @Test
+    fun `the menu's New Branch asks for the name at once, and creates the branch at HEAD without asking`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir)
+        setContent { themed { dialog(tempDir, vcs, action = AgentGitRepoAction.NEW_BRANCH) } }
+
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_NEW_BRANCH_NAME_TEST_TAG) }
+        onNodeWithText("New Branch from feature").assertExists()
+        assertTrue(vcs.repository.switchTargets.isEmpty())
+
+        onNodeWithTag(GIT_NEW_BRANCH_NAME_TEST_TAG).performTextReplacement("topic")
+        onNodeWithTag(GIT_NEW_BRANCH_CREATE_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Switched to topic") }
+        assertEquals(listOf<VcsSwitchTarget>(VcsSwitchTarget.New("topic", HEAD_OID)), vcs.repository.switchTargets)
+        assertTrue(vcs.repository.stashCommands.isEmpty())
+    }
+
+    @Test
     fun `the menu's Stash Changes opens the Stash dialog with the stashes, and Enter stashes with the message`(@TempDir tempDir: Path) = runComposeUiTest {
         val vcs = FakeRepoVcs(tempDir)
         val changed = CopyOnWriteArrayList<Path>()
@@ -1380,13 +1440,15 @@ class AgentGitRepoDialogTest {
         // While the agent runs, every write says so; Copy Name still works.
         onNodeWithTag(branchRow("refs/heads/feature")).performMouseInput { rightClick() }
         waitUntil(timeoutMillis = 5_000) { hasText("Rebase onto origin/main…") }
-        assertEquals(4, onAllNodesWithText("Not available while the agent is running").fetchSemanticsNodes().size)
+        assertEquals(5, onAllNodesWithText("Not available while the agent is running").fetchSemanticsNodes().size)
+        onNodeWithText("New Branch from feature…").assertIsNotEnabled()
         onNodeWithText("Copy Name").assertIsEnabled()
         onNodeWithText("Interactive Rebase in Terminal").assertIsNotEnabled()
 
         // The open menu follows: once the run ends, only Pull still says why.
         isAgentRunning = false
         waitUntil(timeoutMillis = 5_000) { !hasText("Not available while the agent is running") }
+        onNodeWithText("New Branch from feature…").assertIsEnabled()
         onNodeWithText("feature doesn't track a remote branch").assertExists()
         onNodeWithText("Interactive Rebase in Terminal").performClick()
         waitUntil(timeoutMillis = 5_000) { terminals.isNotEmpty() }

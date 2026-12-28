@@ -55,6 +55,7 @@ import io.askimo.ui.agent.git.action.GitWriteCoordinator
 import io.askimo.ui.agent.git.model.historyDateTimeFormat
 import io.askimo.ui.agent.git.state.AgentGitRepoState
 import io.askimo.ui.common.components.dangerButton
+import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
@@ -164,14 +165,12 @@ private fun gitStashDialog(state: AgentGitRepoState, isEnabled: Boolean, onComma
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = push,
-                enabled = isEnabled,
-                modifier = Modifier.pointerHoverIcon(if (isEnabled) PointerIcon.Hand else PointerIcon.Default).testTag(GIT_STASH_PUSH_TEST_TAG),
-            ) { Text(stringResource("agents.workspace.gitRepo.stash.push")) }
+            primaryButton(onClick = push, enabled = isEnabled, modifier = Modifier.testTag(GIT_STASH_PUSH_TEST_TAG)) {
+                Text(stringResource("agents.workspace.gitRepo.stash.push"))
+            }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text(stringResource("action.close")) }
+            secondaryButton(onClick = onDismiss) { Text(stringResource("action.close")) }
         },
     )
     LaunchedEffect(Unit) { focusRequester.requestFocus() }

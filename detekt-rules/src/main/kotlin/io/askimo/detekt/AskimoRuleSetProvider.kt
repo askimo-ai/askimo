@@ -22,6 +22,9 @@ class AskimoRuleSetProvider : RuleSetProvider {
             RuleName("NestedScrollInScrollingWrapper") to { config: Config ->
                 NestedScrollInScrollingWrapper(config)
             },
+            RuleName("RawDialogButton") to { config: Config ->
+                RawDialogButton(config)
+            },
             RuleName("RememberCoroutineScopeInConditionalComposable") to { config: Config ->
                 RememberCoroutineScopeInConditionalComposable(config)
             },

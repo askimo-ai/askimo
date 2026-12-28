@@ -106,7 +106,8 @@ internal const val GIT_REPO_STASH_ROW_TEST_TAG = "agentGitRepoStashRow"
  * remote branch can be viewed, but only those that no local branch tracks can be switched to, which creates the local
  * one. [switch] is null while an operation is in progress, which hides switching and New branch; [block] disables them
  * (R11). With a [menu], a right-click on a branch or the detached row, or its ⋮ button, opens its menu
- * ([gitBranchMenuEntries]); stashes have none.
+ * ([gitBranchMenuEntries]), whose New Branch item, like the header's +, starts a branch from the checked-out branch or
+ * commit; stashes have none.
  */
 @Composable
 internal fun gitRepoBranches(
@@ -130,7 +131,7 @@ internal fun gitRepoBranches(
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag(GIT_REPO_BRANCHES_LIST_TEST_TAG)) {
                 val selection = browser.selection
-                gitRepoDetachedRow(summary, browser, hasMenu = menu != null)
+                gitRepoDetachedRow(summary, browser, menu)
                 val switchable = (branches as? VcsRepoResult.Ok)?.run { gitSwitchBranches(value).mapTo(HashSet()) { it.ref.fullName } }.orEmpty()
                 val onSwitch = switch?.let { flow -> { branch: VcsBranch -> flow.switchTo(branch, uncommitted) } }
                 val rows = GitRepoBranchRows(selection, switchable, block, onSwitch, menu) {
@@ -149,12 +150,12 @@ internal fun gitRepoBranches(
     }
 }
 
-/** The checked-out commit, first in the list, when no branch is checked out; [hasMenu] gives it Copy Commit ID. */
-private fun LazyListScope.gitRepoDetachedRow(summary: VcsRepoSummary, browser: GitRepoBrowserState, hasMenu: Boolean) {
+/** The checked-out commit, first in the list, when no branch is checked out; a [menu] gives it New Branch and Copy Commit ID. */
+private fun LazyListScope.gitRepoDetachedRow(summary: VcsRepoSummary, browser: GitRepoBrowserState, menu: GitBranchMenuContext?) {
     val head = summary.headOid
     if (summary.branch != null || head == null) return
     item {
-        val entries: @Composable () -> List<AppContextMenuItem> = { gitDetachedMenuEntries(head) }
+        val entries: @Composable () -> List<AppContextMenuItem> = { menu?.let { gitDetachedMenuEntries(head, it) }.orEmpty() }
         gitRepoBranchRow(
             name = stringResource("agents.workspace.gitRepo.detached", head.take(GIT_SHORT_ID_LENGTH)),
             detail = null,
@@ -163,7 +164,7 @@ private fun LazyListScope.gitRepoDetachedRow(summary: VcsRepoSummary, browser: G
             switchAction = null,
             testTag = GIT_REPO_DETACHED_ROW_TEST_TAG,
             onClick = { browser.selection = GitRepoBranchSelection.Head },
-            menuEntries = entries.takeIf { hasMenu },
+            menuEntries = entries.takeIf { menu != null },
             menuTestTag = "$GIT_REPO_BRANCH_MENU_TEST_TAG-HEAD",
         )
     }

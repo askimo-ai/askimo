@@ -7,7 +7,6 @@ package io.askimo.ui.agent.git.view
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -23,8 +22,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
 import io.askimo.core.vcs.VcsBranch
 import io.askimo.core.vcs.VcsRepoResult
@@ -35,6 +32,8 @@ import io.askimo.ui.agent.git.action.GitWriteCoordinator
 import io.askimo.ui.agent.git.model.gitBranchLogLabel
 import io.askimo.ui.agent.git.model.isValidGitBranchName
 import io.askimo.ui.agent.git.state.AgentGitRepoState
+import io.askimo.ui.common.components.primaryButton
+import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
@@ -126,7 +125,6 @@ internal fun gitSwitchDialogs(flow: GitSwitchFlow, state: AgentGitRepoState, sum
 /** Asks how to switch to [choice] with changes: keep them (git's default, which refuses to overwrite one) or stash them. */
 @Composable
 private fun gitSwitchConfirmation(choice: GitSwitchChoice, isEnabled: Boolean, onSwitch: (stashFirst: Boolean) -> Unit, onDismiss: () -> Unit) {
-    val hoverIcon = if (isEnabled) PointerIcon.Hand else PointerIcon.Default
     AppComponents.alertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource("agents.workspace.gitRepo.switch.confirm.title", choice.label)) },
@@ -138,19 +136,19 @@ private fun gitSwitchConfirmation(choice: GitSwitchChoice, isEnabled: Boolean, o
         },
         // The first button is the rightmost one.
         confirmButton = {
-            TextButton(
+            primaryButton(
                 onClick = { onSwitch(false) },
                 enabled = isEnabled,
-                modifier = Modifier.pointerHoverIcon(hoverIcon).testTag(GIT_SWITCH_KEEP_CHANGES_TEST_TAG),
+                modifier = Modifier.testTag(GIT_SWITCH_KEEP_CHANGES_TEST_TAG),
             ) { Text(stringResource("agents.workspace.gitRepo.switch.keepChanges")) }
-            TextButton(
+            secondaryButton(
                 onClick = { onSwitch(true) },
                 enabled = isEnabled,
-                modifier = Modifier.pointerHoverIcon(hoverIcon).testTag(GIT_SWITCH_STASH_TEST_TAG),
+                modifier = Modifier.testTag(GIT_SWITCH_STASH_TEST_TAG),
             ) { Text(stringResource("agents.workspace.gitRepo.switch.stashAndSwitch")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text(stringResource("action.cancel")) }
+            secondaryButton(onClick = onDismiss) { Text(stringResource("action.cancel")) }
         },
     )
 }
@@ -195,14 +193,12 @@ private fun gitNewBranchDialog(from: String, localNames: Set<String>, isEnabled:
             )
         },
         confirmButton = {
-            TextButton(
-                onClick = { onCreate(trimmed) },
-                enabled = canCreate,
-                modifier = Modifier.pointerHoverIcon(if (canCreate) PointerIcon.Hand else PointerIcon.Default).testTag(GIT_NEW_BRANCH_CREATE_TEST_TAG),
-            ) { Text(stringResource("action.create")) }
+            primaryButton(onClick = { onCreate(trimmed) }, enabled = canCreate, modifier = Modifier.testTag(GIT_NEW_BRANCH_CREATE_TEST_TAG)) {
+                Text(stringResource("action.create"))
+            }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text(stringResource("action.cancel")) }
+            secondaryButton(onClick = onDismiss) { Text(stringResource("action.cancel")) }
         },
     )
     LaunchedEffect(Unit) { focusRequester.requestFocus() }

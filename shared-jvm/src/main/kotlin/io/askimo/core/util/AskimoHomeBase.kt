@@ -33,10 +33,17 @@ interface AskimoHomeBase {
     }
 
     /**
-     * Returns the profile home directory (e.g. ~/.askimo/personal).
-     * All app data paths resolve under this directory.
+     * Returns the edition profile directory (e.g. ~/.askimo/personal, ~/.askimo/pro).
+     * Unlike [base], it never depends on a signed-in account, so device-level settings
+     * needed before login (theme, window geometry) are stored here.
      */
-    fun base(): Path = rootBase().resolve(profileDirName).also { it.toFile().mkdirs() }
+    fun profileBase(): Path = rootBase().resolve(profileDirName).also { it.toFile().mkdirs() }
+
+    /**
+     * Returns the data home directory. All app data paths resolve under this directory.
+     * Defaults to [profileBase]; editions with per-account isolation resolve a subdirectory of it.
+     */
+    fun base(): Path = profileBase()
 
     fun userHome(): Path = Paths.get(System.getProperty("user.home")).toAbsolutePath().normalize()
 
