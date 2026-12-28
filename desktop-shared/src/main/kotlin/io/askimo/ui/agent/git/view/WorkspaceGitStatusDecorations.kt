@@ -25,6 +25,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.askimo.core.event.EventSeverity
 import io.askimo.core.vcs.VcsFileStatus
@@ -63,6 +64,7 @@ internal fun workspaceGitRowLabel(
 ) {
     BoxWithConstraints(modifier = modifier) {
         val hasRoomForBranch = maxWidth >= MIN_BRANCH_CHIP_WIDTH_FOR_NAME
+        val branchChipMaxWidth = minOf(BRANCH_CHIP_MAX_WIDTH, maxWidth / 2)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
@@ -70,7 +72,7 @@ internal fun workspaceGitRowLabel(
         ) {
             name()
             decoration.repo?.takeIf { hasRoomForBranch }?.let { repo ->
-                gitBranchChip(repo, onClick = onBranchClick?.let { click -> { click(repo) } })
+                gitBranchChip(repo, maxWidth = branchChipMaxWidth, onClick = onBranchClick?.let { click -> { click(repo) } })
             }
             when {
                 decoration.status != null -> workspaceGitStatusBadge(decoration.status)
@@ -80,7 +82,9 @@ internal fun workspaceGitRowLabel(
     }
 }
 
-private val MIN_BRANCH_CHIP_WIDTH_FOR_NAME = 220.dp
+// The folder name has the row's weight, so it shortens first; the chip takes at most half of the label.
+private val MIN_BRANCH_CHIP_WIDTH_FOR_NAME = 140.dp
+private val BRANCH_CHIP_MAX_WIDTH = 120.dp
 
 @Composable
 internal fun workspaceGitStatusBadge(status: VcsFileStatus) {
@@ -113,7 +117,7 @@ private fun gitBadge(letter: String, color: Color, tooltip: String) {
 }
 
 @Composable
-private fun gitBranchChip(repo: VcsRepoInfo, onClick: (() -> Unit)?) {
+private fun gitBranchChip(repo: VcsRepoInfo, maxWidth: Dp, onClick: (() -> Unit)?) {
     val branch = repo.branch ?: stringResource("agents.workspace.git.detached")
     val colors = repo.branch?.let {
         AppColors.categoricalColors(AppColors.CategoricalHue.forKey(it))
@@ -131,7 +135,7 @@ private fun gitBranchChip(repo: VcsRepoInfo, onClick: (() -> Unit)?) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
-                .widthIn(max = 120.dp)
+                .widthIn(max = maxWidth)
                 .background(
                     colors?.softContainer ?: MaterialTheme.colorScheme.surfaceVariant,
                     RoundedCornerShape(4.dp),

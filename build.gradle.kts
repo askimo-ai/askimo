@@ -600,6 +600,7 @@ tasks.register("detekt") {
             "NoNameShadowing", // (type resolution)
             "OutdatedDocumentation",
             "InvalidPackageDeclaration",
+            "MatchingDeclarationName",
             "PackageNaming",
             "ForbiddenComment",
             "ForbiddenImport",

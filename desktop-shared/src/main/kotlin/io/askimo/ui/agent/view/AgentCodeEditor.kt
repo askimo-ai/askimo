@@ -208,6 +208,7 @@ private val log = currentFileLogger()
 private const val LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_MILLIS = 100L
 private const val LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_CHARS = 32 * 1024
 private val EDITOR_VERTICAL_PADDING = 8.dp
+internal const val AGENT_EDITOR_GUTTER_TEST_TAG = "agent-editor-gutter"
 private val SEARCH_BAR_BUTTON_SIZE = 28.dp
 private val SEARCH_BAR_ICON_SIZE = 18.dp
 private val GIT_BLAME_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault())
@@ -1516,6 +1517,7 @@ private fun editableDocument(
                             modifier = Modifier
                                 .width(gutterWidth)
                                 .fillMaxHeight()
+                                .testTag(AGENT_EDITOR_GUTTER_TEST_TAG)
                                 .then(
                                     if (onToggleGitBlame != null) {
                                         Modifier.pointerInput(Unit) {
@@ -1583,18 +1585,20 @@ private fun editableDocument(
                                                     LineChangeType.MODIFIED -> modifiedLineColor
                                                     LineChangeType.DELETED -> deletedLineColor
                                                 }
+                                                // On the gutter's right border, clear of the line numbers and fold arrows.
+                                                val markerLeft = gutterPx - markerWidth
                                                 if (marker == LineChangeType.DELETED) {
                                                     val triangle = Path().apply {
-                                                        moveTo(blameColumnWidthPx, lineTop)
-                                                        lineTo(blameColumnWidthPx + markerWidth, lineTop + markerHeight / 2)
-                                                        lineTo(blameColumnWidthPx, lineTop + markerHeight)
+                                                        moveTo(markerLeft, lineTop)
+                                                        lineTo(gutterPx, lineTop + markerHeight / 2)
+                                                        lineTo(markerLeft, lineTop + markerHeight)
                                                         close()
                                                     }
                                                     drawPath(triangle, color)
                                                 } else {
                                                     drawRect(
                                                         color = color,
-                                                        topLeft = Offset(blameColumnWidthPx, lineTop),
+                                                        topLeft = Offset(markerLeft, lineTop),
                                                         size = Size(markerWidth, markerHeight),
                                                     )
                                                 }
