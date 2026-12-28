@@ -318,6 +318,22 @@ potential-bugs:
     active: true
     restrictToConfig: true
     returnValueAnnotations: ['CheckResult', 'CheckReturnValue']
+    # kotlin.Result: an ignored `runCatching { … }` drops its exception without a trace. Read the result,
+    # log it with `.onFailure { … }`, or discard it on purpose with `val _ = runCatching { … }`.
+    returnValueTypes:
+      - 'kotlin.Function*'
+      - 'kotlin.sequences.Sequence'
+      - 'kotlinx.coroutines.flow.*Flow'
+      - 'java.util.stream.*Stream'
+      - 'kotlin.Result'
+    # These return the same Result for chaining, so ending a statement with them handles it. The rule
+    # checks the last expression of a let/run/with lambda on its own, so reporting the wrapper is a duplicate.
+    ignoreFunctionCall:
+      - 'kotlin.onFailure'
+      - 'kotlin.onSuccess'
+      - 'kotlin.let'
+      - 'kotlin.run'
+      - 'kotlin.with'
   ImplicitDefaultLocale:
     active: true
   ImplicitUnitReturnType:

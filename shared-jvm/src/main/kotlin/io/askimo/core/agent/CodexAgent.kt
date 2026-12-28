@@ -96,7 +96,7 @@ class CodexAgent : ExternalAgentTemplate() {
      * 2. SecureKeyManager direct lookup by provider key "openai"
      */
     private fun resolveApiKey(): String? {
-        runCatching {
+        val _ = runCatching {
             val ctx = AppContext.getInstance()
             val settings = ctx.getOrCreateProviderSettings(ModelProvider.OPENAI)
             if (settings is OpenAiSettings) {
@@ -131,7 +131,7 @@ class CodexAgent : ExternalAgentTemplate() {
             if (settings is OpenAiSettings) {
                 settings.apiKey = key
             }
-        }
+        }.onFailure { log.debug("OpenAI key saved but not synced to the chat provider", it) }
         log.debug("OpenAI API key saved and synced to provider settings")
     }
 

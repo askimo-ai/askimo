@@ -30,7 +30,7 @@ object ShareUtils {
 
     /** Opens the browser to share on the given target. Silently ignores failures. */
     fun share(target: ShareTarget) {
-        runCatching {
+        val _ = runCatching {
             if (!Desktop.isDesktopSupported()) return
             val desktop = Desktop.getDesktop()
             val encoded = URLEncoder.encode(shareText(), "UTF-8")

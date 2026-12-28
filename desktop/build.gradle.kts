@@ -1,3 +1,4 @@
+import io.askimo.build.I18nKeyUsageScanner
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -746,9 +747,13 @@ tasks.register("detectUnusedLocalizations") {
     doLast {
         // i18n files now live in desktop-shared so both desktop and askimo-app share the same base
         val i18nDir = file("../desktop-shared/src/main/resources/i18n")
-        val desktopSrcDir = file("src/main/kotlin")
-        val desktopSharedSrcDir = file("../desktop-shared/src/main/kotlin")
-        val sharedSrcDir = file("../shared-jvm/src/main/kotlin")
+        // askimo-app uses the same base file, so its sources count when it is checked out next to askimo.
+        val sourceRoots =
+            listOfNotNull(
+                rootDir,
+                rootDir.resolve("../askimo-app").normalize().takeIf { it.isDirectory },
+            )
+        val toolingModules = setOf("buildSrc", "detekt-rules")
         val reportFile = file("${layout.buildDirectory.get()}/reports/unused-localizations.txt")
 
         // Check if delete mode is enabled
@@ -778,96 +783,38 @@ tasks.register("detectUnusedLocalizations") {
 
         println("📋 Found ${allKeys.size} localization keys in messages.properties")
 
-        // Scan all Kotlin files for key usage in both desktop and shared modules
+        // Scan the main (non-test) Kotlin sources of every module; build tooling holds no UI strings.
+        val scanner = I18nKeyUsageScanner(allKeys.keys)
         val usedKeys = mutableSetOf<String>()
         val keyUsageMap = mutableMapOf<String, MutableList<String>>() // key -> list of files
 
-        fun scanDirectory(
-            srcDir: File,
-            moduleName: String,
-        ) {
-            if (!srcDir.exists()) {
-                println("⚠️  Directory not found: ${srcDir.path}")
-                return
-            }
+        sourceRoots.forEach { root ->
+            root
+                .listFiles { dir -> dir.isDirectory && dir.name !in toolingModules && dir.resolve("src").isDirectory }
+                .orEmpty()
+                .sortedBy { it.name }
+                .forEach { module ->
+                    val moduleName = "${root.name}/${module.name}"
+                    val kotlinFiles =
+                        module
+                            .resolve("src")
+                            .listFiles { sourceSet -> sourceSet.isDirectory && !sourceSet.name.contains("test", ignoreCase = true) }
+                            .orEmpty()
+                            .flatMap { sourceSet -> sourceSet.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
+                    if (kotlinFiles.isEmpty()) return@forEach
 
-            println("🔍 Scanning $moduleName module: ${srcDir.path}")
-            var fileCount = 0
-
-            srcDir
-                .walkTopDown()
-                .filter { it.isFile && it.extension == "kt" }
-                .forEach { file ->
-                    fileCount++
-                    val content = file.readText()
-                    val relativePath = "$moduleName/${file.relativeTo(srcDir).path}"
-
-                    // Pattern 1: stringResource("key")
-                    Regex("""stringResource\s*\(\s*"([^"]+)"""").findAll(content).forEach { match ->
-                        val key = match.groupValues[1]
-                        usedKeys.add(key)
-                        keyUsageMap.getOrPut(key) { mutableListOf() }.add(relativePath)
-                    }
-
-                    // Pattern 2: LocalizationManager.getString("key")
-                    Regex("""LocalizationManager\.getString\s*\(\s*"([^"]+)"""").findAll(content).forEach { match ->
-                        val key = match.groupValues[1]
-                        usedKeys.add(key)
-                        keyUsageMap.getOrPut(key) { mutableListOf() }.add(relativePath)
-                    }
-
-                    // Pattern 3: String literals that look like i18n keys (in lists, assignments, etc.)
-                    // Matches: "export.format.html.benefit.1", "settings.model.name", etc.
-                    Regex(""""([a-z][a-z0-9._-]*[a-z0-9])"""").findAll(content).forEach { match ->
-                        val potentialKey = match.groupValues[1]
-                        // Check if this string matches a known key pattern and exists in our keys
-                        if (potentialKey in allKeys && potentialKey.contains(".")) {
-                            usedKeys.add(potentialKey)
-                            keyUsageMap.getOrPut(potentialKey) { mutableListOf() }.add(relativePath)
-                        }
-                    }
-
-                    // Pattern 4: Keys with variable interpolation
-                    // Matches: stringResource("log.level.${variable}"), stringResource("prefix.${var}.suffix")
-                    Regex("""stringResource\s*\(\s*"([a-z][a-z0-9._-]*)\$\{[^}]+\}([a-z0-9._-]*)"""")
-                        .findAll(content)
-                        .forEach { match ->
-                            val prefix = match.groupValues[1]
-                            val suffix = match.groupValues[2]
-                            // Find all keys that start with the prefix and end with the suffix
-                            allKeys.keys.forEach { key ->
-                                if (key.startsWith(prefix) && (suffix.isEmpty() || key.endsWith(suffix))) {
-                                    usedKeys.add(key)
-                                    keyUsageMap.getOrPut(key) { mutableListOf() }.add(relativePath)
-                                }
-                            }
-                        }
-
-                    // Pattern 5: LocalizationManager.getString with interpolation
-                    Regex(
-                        """LocalizationManager\.getString\s*\(\s*"([a-z][a-z0-9._-]*)\$\{[^}]+\}([a-z0-9._-]*)"""",
-                    ).findAll(content).forEach { match ->
-                        val prefix = match.groupValues[1]
-                        val suffix = match.groupValues[2]
-                        // Find all keys that start with the prefix and end with the suffix
-                        allKeys.keys.forEach { key ->
-                            if (key.startsWith(prefix) && (suffix.isEmpty() || key.endsWith(suffix))) {
-                                usedKeys.add(key)
-                                keyUsageMap.getOrPut(key) { mutableListOf() }.add(relativePath)
-                            }
+                    println("🔍 Scanning $moduleName: ${kotlinFiles.size} Kotlin files")
+                    kotlinFiles.forEach { file ->
+                        val relativePath = "$moduleName/${file.relativeTo(module).path}"
+                        scanner.keysUsedIn(file.readText()).forEach { key ->
+                            usedKeys.add(key)
+                            keyUsageMap.getOrPut(key) { mutableListOf() }.add(relativePath)
                         }
                     }
                 }
-
-            println("   Scanned $fileCount Kotlin files")
         }
 
-        // Scan both modules
-        scanDirectory(desktopSrcDir, "desktop")
-        scanDirectory(desktopSharedSrcDir, "desktop-shared")
-        scanDirectory(sharedSrcDir, "shared-jvm")
-
-        println("✅ Found ${usedKeys.size} used keys across both modules")
+        println("✅ Found ${usedKeys.size} used keys")
 
         // Find unused keys
         val unusedKeys = allKeys.keys - usedKeys

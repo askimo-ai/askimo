@@ -498,7 +498,7 @@ object LlamaServerProcessManager {
             forwardRequest(exchange, targetPort, bodyBytes)
         } catch (e: Exception) {
             log.warn("llama proxy request failed: {}", e.message, e)
-            runCatching { writeError(exchange, 502, "Local LLM proxy error: ${e.message ?: e.javaClass.simpleName}") }
+            val _ = runCatching { writeError(exchange, 502, "Local LLM proxy error: ${e.message ?: e.javaClass.simpleName}") }
         } finally {
             acquiredSlot?.run { activeRequestCount.decrementAndGet() }
             exchange.close()
@@ -556,7 +556,7 @@ object LlamaServerProcessManager {
 
         exchange.requestHeaders.forEach { (name, values) ->
             if (!name.equals("Host", ignoreCase = true) && !name.equals("Content-Length", ignoreCase = true)) {
-                values.forEach { value -> runCatching { requestBuilder.header(name, value) } }
+                values.forEach { value -> val _ = runCatching { requestBuilder.header(name, value) } }
             }
         }
 

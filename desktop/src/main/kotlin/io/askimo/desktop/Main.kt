@@ -292,7 +292,7 @@ fun main(args: Array<String>) {
     // Force AWT to initialize NOW so it picks up the uiScale properties we just set.
     // On Wayland/XWayland, AWT initializes lazily — if Skiko starts first it reads scale
     // from the Wayland compositor and ignores our JVM properties.
-    runCatching { Toolkit.getDefaultToolkit() }
+    val _ = runCatching { Toolkit.getDefaultToolkit() }
 
     // Apply software rendering flags BEFORE any Compose/Skia initialisation.
     // These properties have no effect once the JVM has started, so they must be
@@ -469,7 +469,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
         // Re-claim focus whenever the OS window regains focus (e.g. after alt-tabbing back),
         // but ONLY if nothing in the app currently holds focus.
         if (isWindowFocused && !hasAppFocus) {
-            runCatching { rootFocusRequester.requestFocus() }
+            val _ = runCatching { rootFocusRequester.requestFocus() }
         }
     }
 

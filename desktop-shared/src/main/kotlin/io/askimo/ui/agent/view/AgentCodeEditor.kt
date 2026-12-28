@@ -688,7 +688,7 @@ private fun editableDocument(
         textState.edit { selection = range }
         shouldCenterCaretOnReveal = true
         caretRevealRequest++
-        runCatching { editorFocusRequester.requestFocus() }
+        val _ = runCatching { editorFocusRequester.requestFocus() }
     }
 
     // Find in Files result: select the match once the editor shows the document's current text.
@@ -985,7 +985,7 @@ private fun editableDocument(
         if (isSearchVisible) {
             val target = if (shouldFocusReplaceField && isReplaceVisible) replaceFocusRequester else searchFocusRequester
             shouldFocusReplaceField = false
-            runCatching { target.requestFocus() }
+            val _ = runCatching { target.requestFocus() }
         }
     }
 

@@ -5,6 +5,7 @@
 package io.askimo.core.analytics
 
 import io.askimo.core.VersionInfo
+import io.askimo.core.logging.logger
 import io.askimo.core.util.AskimoHome
 import kotlinx.serialization.Serializable
 import java.nio.file.Files
@@ -59,6 +60,8 @@ data class AnalyticsEventPayload(
 
 /** Cached device-level facts resolved once at class-load time. */
 internal object AnalyticsDeviceInfo {
+    private val log = logger<AnalyticsDeviceInfo>()
+
     /**
      * File name (relative to [AskimoHome.base()]) storing the anonymous install-scoped UUID.
      * Generated once as a random UUID v4 on first access and reused for all subsequent sessions.
@@ -84,7 +87,7 @@ internal object AnalyticsDeviceInfo {
         runCatching {
             Files.createDirectories(path.parent)
             path.writeText(id)
-        }
+        }.onFailure { log.debug("Install id not saved, a new one is made next launch: ${it.message ?: it.javaClass.simpleName}") }
         return id
     }
 

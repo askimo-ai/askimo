@@ -334,7 +334,7 @@ fun composeTopMenuBar(
             ) {
                 menuAction("menu.documentation") {
                     expandedMenu = null
-                    runCatching { if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/")) }
+                    val _ = runCatching { if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/")) }
                 }
                 menuAction("menu.help.gettingstarted") {
                     expandedMenu = null
@@ -347,11 +347,11 @@ fun composeTopMenuBar(
                 menuDivider()
                 menuAction("menu.help.release.notes") {
                     expandedMenu = null
-                    runCatching { if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/changelogs/")) }
+                    val _ = runCatching { if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/changelogs/")) }
                 }
                 menuAction("menu.help.forum") {
                     expandedMenu = null
-                    runCatching { if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI("https://$DOMAIN/forum/section/?s=help")) }
+                    val _ = runCatching { if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI("https://$DOMAIN/forum/section/?s=help")) }
                 }
                 menuAction("menu.help.support.askimo") {
                     expandedMenu = null
@@ -364,7 +364,7 @@ fun composeTopMenuBar(
                 }
                 menuAction("menu.help.model.capabilities") {
                     expandedMenu = null
-                    runCatching {
+                    val _ = runCatching {
                         val file = AskimoHome.base().resolve("model-capabilities-cache.json").toFile()
                         if (file.exists() && Desktop.isDesktopSupported()) Desktop.getDesktop().open(file)
                     }

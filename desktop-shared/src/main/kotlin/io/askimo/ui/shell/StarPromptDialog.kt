@@ -73,7 +73,7 @@ private fun openAskimoForum(sentiment: String?, source: String) {
         AnalyticsEvent.USER_FEEDBACK_FORUM_CLICKED,
         mapOf("sentiment" to (sentiment ?: "menu"), "source" to source),
     )
-    runCatching {
+    val _ = runCatching {
         if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI("https://$DOMAIN/forum/section/?s=help"))
     }
 }

@@ -323,7 +323,7 @@ internal class GitRepoWriter(
             )
             resultOf(outcome, null, COMMIT_TIMEOUT_MILLIS, idle = false)
         } finally {
-            runCatching { Files.deleteIfExists(pathFile) }
+            val _ = runCatching { Files.deleteIfExists(pathFile) }
         }
     }
 

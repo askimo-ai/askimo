@@ -425,7 +425,7 @@ private fun braveApiKeyField(
         )
         linkButton(
             onClick = {
-                runCatching {
+                val _ = runCatching {
                     if (Desktop.isDesktopSupported()) {
                         Desktop.getDesktop().browse(URI("https://brave.com/search/api/"))
                     }
@@ -458,7 +458,7 @@ private fun tavilyApiKeyField(
         )
         linkButton(
             onClick = {
-                runCatching {
+                val _ = runCatching {
                     if (Desktop.isDesktopSupported()) {
                         Desktop.getDesktop().browse(URI("https://app.tavily.com"))
                     }
@@ -491,7 +491,7 @@ private fun serplyApiKeyField(
         )
         linkButton(
             onClick = {
-                runCatching {
+                val _ = runCatching {
                     if (Desktop.isDesktopSupported()) {
                         Desktop.getDesktop().browse(URI("https://serply.io"))
                     }

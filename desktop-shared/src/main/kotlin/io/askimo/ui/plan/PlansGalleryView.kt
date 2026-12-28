@@ -125,7 +125,7 @@ fun plansGalleryView(
                         themedTooltip(text = stringResource("plans.docs.tooltip")) {
                             IconButton(
                                 onClick = {
-                                    runCatching {
+                                    val _ = runCatching {
                                         Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/desktop/plans/"))
                                     }
                                 },

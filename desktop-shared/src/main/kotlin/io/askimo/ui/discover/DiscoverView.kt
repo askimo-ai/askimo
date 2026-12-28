@@ -1259,7 +1259,7 @@ private fun exploreCard(
     modifier: Modifier = Modifier,
 ) {
     clickableCard(
-        onClick = { runCatching { Desktop.getDesktop().browse(URI(url)) } },
+        onClick = { val _ = runCatching { Desktop.getDesktop().browse(URI(url)) } },
         modifier = modifier,
         colors = AppColors.cardColors(AppColors.Elevation.RAISED),
     ) {

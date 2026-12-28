@@ -106,7 +106,7 @@ internal class GitDirWatcher(private val onRepoChanged: (Path) -> Unit) : AutoCl
     @Synchronized
     override fun close() {
         isClosed = true
-        service?.let { runCatching { it.close() } }
+        val _ = runCatching { service?.close() }
         service = null
         repoByKey.clear()
         directoryByKey.clear()

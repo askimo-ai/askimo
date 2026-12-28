@@ -138,7 +138,7 @@ object Analytics {
                         Files.createDirectories(flagPath.parent)
                         // Write the current version so upgrades trigger a new ping
                         flagPath.writeText(currentVersion)
-                    }
+                    }.onFailure { log.debug("Install ping flag not written, the ping repeats next launch: ${it.message ?: it.javaClass.simpleName}") }
                     log.debug("Install ping sent for version $currentVersion (HTTP $status)")
                 } else {
                     log.trace("Install ping HTTP $status — will retry on next launch")
@@ -318,7 +318,8 @@ object Analytics {
         synchronized(this) {
             isReportingEnabled = false
             if (isInitialized) {
-                runCatching { reporter.flushNow() }
+                // The queue is dropped right after, so a failed flush loses nothing more.
+                val _ = runCatching { reporter.flushNow() }
                 queue.drainAll()
                 queue.deleteDisk()
             }
@@ -334,6 +335,7 @@ object Analytics {
     fun shutdown() {
         if (!isReportingEnabled || !isInitialized) return
         runCatching { reporter.shutdown() }
+            .onFailure { log.debug("Analytics: failed to flush on shutdown: ${it.message ?: it.javaClass.simpleName}") }
     }
 
     private fun persistChoice(value: Boolean) {

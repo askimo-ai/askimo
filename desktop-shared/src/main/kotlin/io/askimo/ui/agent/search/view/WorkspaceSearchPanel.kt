@@ -153,7 +153,7 @@ private fun searchQueryRow(controller: WorkspaceSearchController) {
     LaunchedEffect(controller.focusRequestKey) {
         if (controller.focusRequestKey != controller.handledFocusRequestKey) {
             controller.handledFocusRequestKey = controller.focusRequestKey
-            runCatching { focusRequester.requestFocus() }
+            val _ = runCatching { focusRequester.requestFocus() }
         }
     }
     Row(
