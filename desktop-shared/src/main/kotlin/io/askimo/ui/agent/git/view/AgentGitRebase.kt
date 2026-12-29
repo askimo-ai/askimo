@@ -37,7 +37,7 @@ internal const val GIT_REBASE_CONFIRM_TEST_TAG = "gitRebaseConfirm"
 private val REBASE_DIALOG_WIDTH = 520.dp
 
 /**
- * Asks before the rebase of [request] (R17), which a branch's menu sets: the checked-out branch onto another, or
+ * Asks before the rebase of [request], which a branch's menu sets: the checked-out branch onto another, or
  * another branch onto the checked-out one after switching to it. Says what moves; that the uncommitted changes come
  * along or are put aside while the working tree [GitWriteCoordinator.mayHaveChanges] by [uncommitted]; in amber, that
  * a branch with an upstream needs Force push to push again, unless it is rebased onto that upstream, and that the base

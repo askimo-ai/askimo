@@ -44,11 +44,11 @@ internal const val GIT_SWITCH_STASH_TEST_TAG = "gitSwitchStash"
 internal const val GIT_NEW_BRANCH_NAME_TEST_TAG = "gitNewBranchName"
 internal const val GIT_NEW_BRANCH_CREATE_TEST_TAG = "gitNewBranchCreate"
 
-/** A branch picked while the working tree may have changes; the confirmation asks how to switch to it (§4.7). */
+/** A branch picked while the working tree may have changes; the confirmation asks how to switch to it. */
 internal data class GitSwitchChoice(val target: VcsSwitchTarget, val label: String, val isCountKnown: Boolean)
 
 /**
- * Switching branches from the Repository dialog's branches (§4.7). A local branch switches to itself; a remote one
+ * Switching branches from the Repository dialog's branches. A local branch switches to itself; a remote one
  * creates a local branch that tracks it, with `switch --track`. While [GitWriteCoordinator.mayHaveChanges]
  * says so, switching first asks whether to keep the changes or stash them. New branch asks for a name;
  * [gitSwitchDialogs] shows both questions. Plain class with Compose state, kept by the dialog.
@@ -99,7 +99,7 @@ internal class GitSwitchFlow(private val writes: GitWriteCoordinator) {
 
 /**
  * The questions of [flow]: how to switch with changes, and the new branch's name, from [summary]'s current branch.
- * [block] disables their actions (R11).
+ * [block] disables their actions.
  */
 @Composable
 internal fun gitSwitchDialogs(flow: GitSwitchFlow, state: AgentGitRepoState, summary: VcsRepoSummary, block: GitWriteBlock?) {

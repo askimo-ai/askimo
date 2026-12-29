@@ -8,6 +8,7 @@ import io.askimo.core.logging.logger
 import io.askimo.core.vcs.VcsOperationStep
 import io.askimo.core.vcs.VcsOutputLine
 import io.askimo.core.vcs.VcsPullMode
+import io.askimo.core.vcs.VcsRef
 import io.askimo.core.vcs.VcsStash
 import io.askimo.core.vcs.VcsStashCommand
 import io.askimo.core.vcs.VcsSwitchTarget
@@ -27,7 +28,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
 /**
- * The write actions of [GitWorkspaceRepository] (R13). They run one at a time on the provider's write thread
+ * The write actions of [GitWorkspaceRepository]. They run one at a time on the provider's write thread
  * ([dispatcher]) with no prompts, and a failure carries git's message and the command to run again in a terminal.
  * [environment] reads the app's environment variables, which git inherits.
  */
@@ -80,7 +81,11 @@ internal class GitRepoWriter(
      * for a switch: a pull stopped halfway is worse than a wait. [autostash] adds `--autostash` to a rebase only.
      */
     suspend fun pull(repoRoot: Path, mode: VcsPullMode, autostash: Boolean = false, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = onWriteThread("pull", repoRoot) { root ->
-        val args = PULL_ARGS + pullModeArgs(mode) + listOfNotNull(AUTOSTASH.takeIf { autostash && mode == VcsPullMode.REBASE })
+        val args = buildList {
+            addAll(PULL_ARGS)
+            addAll(pullModeArgs(mode))
+            addAll(listOfNotNull(AUTOSTASH.takeIf { autostash && mode == VcsPullMode.REBASE }))
+        }
         log.debug("[git-write] pull in {}: {}, autostash {}", root, mode, autostash)
         val outcome = runner.write(root, listOf("pull", "--progress") + args, PULL_IDLE_TIMEOUT_MILLIS, idle = true, env = remoteEnvironment(root), onOutput = onOutput)
         resultOf(outcome, terminalCommand(listOf("git", "pull") + args), PULL_IDLE_TIMEOUT_MILLIS, idle = true)
@@ -101,7 +106,12 @@ internal class GitRepoWriter(
             branch != null && !isLocalBranch(root, branch) -> VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
 
             else -> {
-                val args = listOf("rebase") + AUTOSTASH + ontoOid + listOfNotNull(branch)
+                val args = buildList {
+                    addAll(listOf("rebase"))
+                    add(AUTOSTASH)
+                    add(ontoOid)
+                    addAll(listOfNotNull(branch))
+                }
                 log.debug("[git-write] rebase in {}: {} onto {}", root, branch ?: "current branch", ontoOid)
                 val outcome = runner.write(root, args, PULL_IDLE_TIMEOUT_MILLIS, idle = true, env = NO_EDITOR, onOutput = onOutput)
                 resultOf(outcome, terminalCommand(listOf("git") + args), PULL_IDLE_TIMEOUT_MILLIS, idle = true)
@@ -143,7 +153,7 @@ internal class GitRepoWriter(
     }
 
     /**
-     * `git restore --source HEAD --staged --worktree` for [paths] (R22): the index and the working tree go back to `HEAD`,
+     * `git restore --source HEAD --staged --worktree` for [paths]: the index and the working tree go back to `HEAD`,
      * and a path that `HEAD` does not have leaves both. Git 2.23 added `restore`.
      */
     suspend fun discardChanges(repoRoot: Path, paths: List<String>): VcsWriteResult = onWriteThread("discard changes", repoRoot) { root ->
@@ -156,7 +166,12 @@ internal class GitRepoWriter(
             !supportsSwitchAndRestore(root) -> VcsWriteResult.Blocked(VcsWriteBlock.GIT_TOO_OLD_FOR_RESTORE)
 
             else -> {
-                val args = LITERAL_PATHSPECS + RESTORE_ARGS + "--" + paths
+                val args = buildList {
+                    addAll(LITERAL_PATHSPECS)
+                    addAll(RESTORE_ARGS)
+                    add("--")
+                    addAll(paths)
+                }
                 log.debug("[git-write] discard changes in {}: {} path(s)", root, paths.size)
                 val outcome = runner.write(root, args, RESTORE_TIMEOUT_MILLIS, idle = false)
                 resultOf(outcome, terminalCommand(listOf("git") + args), RESTORE_TIMEOUT_MILLIS, idle = false)
@@ -165,7 +180,7 @@ internal class GitRepoWriter(
     }
 
     /**
-     * Deletes [path] from the disk (R22), a folder with everything in it, without following symbolic links. When the
+     * Deletes [path] from the disk, a folder with everything in it, without following symbolic links. When the
      * index had the file and `HEAD` did not, `git add` then drops it from the index. A path outside the repository, the
      * repository itself and its `.git` are refused.
      */
@@ -219,6 +234,69 @@ internal class GitRepoWriter(
                 resultOf(outcome, terminalCommand(listOf("git", "switch") + args), SWITCH_IDLE_TIMEOUT_MILLIS, idle = true)
             }
         }
+    }
+
+    /**
+     * `git branch -d <name>`, never `-D`: git refuses while the branch is checked out, or has commits that its
+     * upstream, or without one `HEAD`, does not have, and says so. A missing branch is git's to report too.
+     */
+    suspend fun deleteBranch(repoRoot: Path, name: String): VcsWriteResult = onWriteThread("delete branch", repoRoot) { root ->
+        if (!isBranchName(root, name)) {
+            VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
+        } else {
+            val args = listOf("branch", "-d", name)
+            log.debug("[git-write] delete branch in {}: {}", root, name)
+            val outcome = runner.write(root, args, DELETE_BRANCH_TIMEOUT_MILLIS, idle = false)
+            resultOf(outcome, terminalCommand(listOf("git") + args), DELETE_BRANCH_TIMEOUT_MILLIS, idle = false)
+        }
+    }
+
+    /**
+     * `git push --delete --force-with-lease=<name>:<id> <remote> <name>` for the remote-tracking branch [ref]. The
+     * lease refuses when the remote branch moved since the last fetch. `<name>` is short on purpose: for a branch that
+     * is already gone, git then says "remote ref does not exist", where `refs/heads/<name>` gives "stale info". Like a
+     * push, it may wait for a silent `pre-push` hook, and SSH runs in batch mode.
+     */
+    suspend fun deleteRemoteBranch(repoRoot: Path, ref: VcsRef, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = onWriteThread("delete remote branch", repoRoot) { root ->
+        if (!ref.oid.isObjectId()) {
+            log.warn("[git-write] delete remote branch in {}: {} is not an object id", root, ref.oid)
+            UNAVAILABLE
+        } else {
+            when (val target = remoteBranchOf(root, ref.fullName)) {
+                null -> VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
+
+                else -> {
+                    val (remote, name) = target
+                    val args = listOf("push", "--delete", "--force-with-lease=$name:${ref.oid}", remote, name)
+                    log.debug("[git-write] delete remote branch in {}: {} on {}", root, name, remote)
+                    val outcome = runner.write(root, args, PUSH_IDLE_TIMEOUT_MILLIS, idle = true, env = remoteEnvironment(root), onOutput = onOutput)
+                    resultOf(outcome, terminalCommand(listOf("git") + args), PUSH_IDLE_TIMEOUT_MILLIS, idle = true)
+                }
+            }
+        }
+    }
+
+    /**
+     * The remote and the branch name on it of the remote-tracking branch [fullName], as git's default fetch refspec
+     * names them: the configured remote whose `refs/remotes/<remote>/` holds it (a remote's name may have a `/`), and
+     * the rest, which must be a branch name. Null when no remote holds it, or, after a hand-edited config, two do: git
+     * refuses to add a remote whose name starts with another's.
+     */
+    private fun remoteBranchOf(root: Path, fullName: String): Pair<String, String>? {
+        val isRemoteRef = fullName.startsWith(REMOTES_PREFIX) && check(root, listOf("check-ref-format", fullName)) != null
+        val remote = if (isRemoteRef) {
+            check(root, REMOTE_LIST_ARGS)?.lines().orEmpty()
+                .map(String::trim)
+                .singleOrNull { it.isNotEmpty() && !it.startsWith('-') && fullName.startsWith("$REMOTES_PREFIX$it/") }
+        } else {
+            null
+        }
+        val name = remote?.let { fullName.removePrefix("$REMOTES_PREFIX$it/").takeIf { rest -> isBranchName(root, rest) } }
+        if (remote == null || name == null) {
+            log.warn("[git-write] delete remote branch in {}: no configured remote holds {}", root, fullName)
+            return null
+        }
+        return remote to name
     }
 
     /**
@@ -450,11 +528,19 @@ internal class GitRepoWriter(
         private const val RESTORE_TIMEOUT_MILLIS = 300_000L
         private const val GIT_DIR = ".git"
         private const val REMOTES_PREFIX = "refs/remotes/"
+        private val REMOTE_LIST_ARGS = listOf("remote")
+
+        /** `git branch -d` changes one ref; only a `reference-transaction` hook could make it slow. */
+        private const val DELETE_BRANCH_TIMEOUT_MILLIS = 60_000L
         private val NEWEST_STASH_ARGS = listOf("rev-parse", "-q", "--verify", "refs/stash")
         private val NO_STATUS_HINTS = listOf("-c", "advice.statusHints=false")
 
         /** With nothing to commit, git prints the status on stdout, without its hints. */
-        private val COMMIT_ARGS = LITERAL_PATHSPECS + NO_STATUS_HINTS + listOf("commit", "--only", "-F", "-")
+        private val COMMIT_ARGS = buildList {
+            addAll(LITERAL_PATHSPECS)
+            addAll(NO_STATUS_HINTS)
+            addAll(listOf("commit", "--only", "-F", "-"))
+        }
         private val VERSION_ARGS = listOf("version")
         private val GIT_VERSION = Regex("""(\d+)\.(\d+)""")
         private const val SWITCH_MAJOR = 2

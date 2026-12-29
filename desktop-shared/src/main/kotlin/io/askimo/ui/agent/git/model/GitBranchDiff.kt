@@ -37,7 +37,7 @@ internal data class GitBranchDiffContext(
 )
 
 /**
- * The attachment Add Branch Diff to Agent adds (R8, §5.5): an overview, then [patch]. The overview comes first, so the
+ * The attachment Add Branch Diff to Agent adds: an overview, then [patch]. The overview comes first, so the
  * agent keeps it when the prompt cuts the patch at 20,000 characters, and it starts with the command that shows the
  * whole diff. [commits] are newest first; when the summary did not count them, a commit past
  * [GIT_BRANCH_DIFF_MAX_COMMITS] tells that more exist. [files] are the files of the range, in git's order.

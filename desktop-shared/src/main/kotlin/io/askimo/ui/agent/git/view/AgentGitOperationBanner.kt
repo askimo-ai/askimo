@@ -56,7 +56,7 @@ internal const val GIT_OPERATION_STEP_TEST_TAG = "gitOperationStep"
 internal const val GIT_OPERATION_CONFIRM_TEST_TAG = "gitOperationConfirm"
 
 /**
- * The banner of the [operation] in progress, which replaces the write actions (§4.2, R18). A rebase says which step
+ * The banner of the [operation] in progress, which replaces the write actions. A rebase says which step
  * it is at, and that put-aside changes come back when it ends; a merge says to resolve the conflicts. Both get
  * **Continue** and **Abort**, and a rebase **Skip**, unless it is run by `git am`; Continue waits until the loaded
  * list has no [conflicts] (null while it loads, when git decides), and Skip and Abort ask first. [block] disables them.

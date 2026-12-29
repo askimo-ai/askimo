@@ -57,17 +57,20 @@ internal const val GIT_PULL_MODE_TEST_TAG = "gitPullMode"
 
 private val PULL_DIALOG_WIDTH = 520.dp
 
-/** Whether Pull can run besides R11: on a branch whose upstream exists. A deleted upstream is null in the summary. */
+/**
+ * Whether Pull can run, besides the [GitWriteBlock] that disables every write: on a branch whose upstream exists. A
+ * deleted upstream is null in the summary.
+ */
 internal fun gitCanPull(summary: VcsRepoSummary): Boolean = summary.branch != null && summary.upstream != null
 
 /**
- * **Pull…** (R15): opens the Pull dialog, which the menu's Pull… opens too. Besides [block] (R11), it is disabled with
+ * **Pull…**: opens the Pull dialog, which the menu's Pull… opens too. Besides [block], it is disabled with
  * the reason in its tooltip on a detached `HEAD`, without an upstream, or when the upstream was deleted. The dialog
  * closes when Pull starts, and the pull's output and result show beside the write actions, like Fetch's.
  */
 @Composable
 internal fun gitPullButton(writes: GitWriteCoordinator, state: AgentGitRepoState, summary: VcsRepoSummary, block: GitWriteBlock?) {
-    // Hidden while an operation is in progress (§4.2); the dialog does not open again by itself when it ends.
+    // Hidden while an operation is in progress; the dialog does not open again by itself when it ends.
     DisposableEffect(writes) { onDispose { writes.isPullDialogOpen = false } }
     val branch = summary.branch
     val upstream = summary.upstream?.shortName
@@ -85,7 +88,10 @@ internal fun gitPullButton(writes: GitWriteCoordinator, state: AgentGitRepoState
     }
 }
 
-/** Why Pull can't run on [summary]'s branch besides R11: a detached `HEAD`, or no upstream, or one that was deleted. */
+/**
+ * Why Pull can't run on [summary]'s branch, besides the [GitWriteBlock] that disables every write: a detached `HEAD`,
+ * or no upstream, or one that was deleted.
+ */
 @Composable
 internal fun gitPullDisabledReason(summary: VcsRepoSummary): String? {
     val branch = summary.branch
@@ -98,7 +104,7 @@ internal fun gitPullDisabledReason(summary: VcsRepoSummary): String? {
 }
 
 /**
- * How to pull (R15): Fast-forward only, Merge or Rebase, the user's Git setting selected and marked, read when the
+ * How to pull: Fast-forward only, Merge or Rebase, the user's Git setting selected and marked, read when the
  * dialog first opens; then whether to stash the changes first, offered only when the working tree may have changes.
  * Rebase always stashes first, so its checkbox is checked and locked, and switching back shows the user's own choice.
  * The counts are the last fetch's; Pull fetches first.

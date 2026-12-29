@@ -67,7 +67,7 @@ import io.askimo.ui.common.ui.themedTooltip
  * The write actions in the Repository dialog's header (Fetch, Pull, Push, Stash and Commit: the remote actions, then
  * the local ones), disabled with the reason in a tooltip while [GitWriteCoordinator.blockFor] gives one, and the
  * result of the last one. The branches column switches branches. The caller hides them while an operation is in
- * progress (§4.2). The Commit dialog shows a failure itself, and passes Run in Terminal's command and title to
+ * progress. The Commit dialog shows a failure itself, and passes Run in Terminal's command and title to
  * [onRunInTerminal].
  */
 @Composable
@@ -117,7 +117,7 @@ internal fun gitWriteDoneCaption(success: GitWriteSuccess, summary: VcsRepoSumma
 }
 
 /**
- * A rebase that stopped at a conflict (R18): an amber caption with what to do next, and git's output in its tooltip.
+ * A rebase that stopped at a conflict: an amber caption with what to do next, and git's output in its tooltip.
  * The banner's steps go on from there.
  */
 @Composable
@@ -153,7 +153,7 @@ private fun gitWriteStoppedText(failure: GitWriteFailure.Stopped): String {
 /**
  * A write button whose icon has the action's [hue]; the label keeps the button's primary color. While [isRunning], a
  * spinner in the same hue replaces the icon and the tooltip gives no reason. It is disabled, and gray, while [block]
- * (R11) or the action's own [disabledReason] applies; the tooltip gives that reason, else [tooltip].
+ * or the action's own [disabledReason] applies; the tooltip gives that reason, else [tooltip].
  */
 @Composable
 internal fun gitWriteButton(
@@ -198,13 +198,16 @@ internal fun gitWriteButton(
     }
 }
 
-/** Whether Push can run besides R11: on a branch with a commit, and with commits to push or no upstream yet. */
+/**
+ * Whether Push can run, besides the [GitWriteBlock] that disables every write: on a branch with a commit, and with
+ * commits to push or no upstream yet.
+ */
 internal fun gitCanPush(summary: VcsRepoSummary): Boolean = summary.branch != null && summary.headOid != null && (summary.upstream == null || summary.aheadOfUpstream != 0)
 
 /**
- * **Push** (R16): pushes the branch to its upstream, or publishes it on `origin` and tracks it. Disabled with the
+ * **Push**: pushes the branch to its upstream, or publishes it on `origin` and tracks it. Disabled with the
  * reason on a detached `HEAD`, before the first commit, or with nothing to push (↑0, as of the last fetch); else the
- * tooltip says where it pushes. No Cancel, like Fetch. It also shows the Push dialog the branch menu opens (R19).
+ * tooltip says where it pushes. No Cancel, like Fetch. It also shows the Push dialog the branch menu opens.
  */
 @Composable
 private fun gitPushButton(writes: GitWriteCoordinator, summary: VcsRepoSummary, block: GitWriteBlock?) {
@@ -244,7 +247,8 @@ private fun gitPushButton(writes: GitWriteCoordinator, summary: VcsRepoSummary, 
  * origin/main" when `HEAD` did not move.
  * Switch: "Switched to main", the branch the reloaded summary shows, or `HEAD`'s short id when it is detached.
  * The stash actions say what happened to the stash. Commit: "Committed to main", named like Switch. Push: "Pushed to
- * origin/main", the upstream the reloaded summary shows; after a commit, "Committed and pushed to origin/main".
+ * origin/main", the upstream the reloaded summary shows; after a commit, "Committed and pushed to origin/main". Delete
+ * Branch: "Deleted topic and origin/topic", or the one it deleted.
  */
 @Composable
 private fun gitWriteDoneText(success: GitWriteSuccess, summary: VcsRepoSummary): String = when (success.action) {
@@ -323,6 +327,16 @@ private fun gitWriteDoneText(success: GitWriteSuccess, summary: VcsRepoSummary):
     GitWriteAction.DISCARD -> stringResource("agents.workspace.gitRepo.discard.done", success.path.orEmpty())
 
     GitWriteAction.REMOVE -> stringResource("agents.workspace.gitRepo.remove.done", success.path.orEmpty())
+
+    GitWriteAction.DELETE_BRANCH -> {
+        val local = success.branch
+        val remote = success.remoteBranch
+        if (local != null && remote != null) {
+            stringResource("agents.workspace.gitRepo.deleteBranch.doneBoth", local, remote)
+        } else {
+            stringResource("agents.workspace.gitRepo.deleteBranch.done", local ?: remote.orEmpty())
+        }
+    }
 }
 
 /**
@@ -344,13 +358,15 @@ private fun gitOperationStepDoneText(success: GitWriteSuccess, summary: VcsRepoS
  * a pull failed without stashing while the working tree [mayHaveChanges] and left no operation in progress, so a
  * change may have been in the way; a push failed and the upstream has commits the branch doesn't, and when the branch
  * has its own too, it may have been rebased; a force push failed, which it does when the upstream has commits the
- * user hasn't fetched (R19).
+ * user hasn't fetched; Delete Branch could not delete the remote branch, which may be gone already or have new
+ * commits.
  */
 @Composable
 internal fun gitWriteFailureHint(failure: GitWriteFailure, summary: VcsRepoSummary, mayHaveChanges: Boolean): String? {
     if (failure !is GitWriteFailure.Git) return null
     val behind = summary.behindUpstream ?: 0
     val upstream = summary.upstream?.shortName
+    val remoteBranch = failure.remoteBranch
     return when {
         failure.action == GitWriteAction.PULL && failure.pullMode == VcsPullMode.FAST_FORWARD_ONLY && (summary.aheadOfUpstream ?: 0) > 0 && behind > 0 ->
             stringResource("agents.workspace.gitRepo.pull.divergedHint")
@@ -367,13 +383,16 @@ internal fun gitWriteFailureHint(failure: GitWriteFailure, summary: VcsRepoSumma
         failure.action == GitWriteAction.FORCE_PUSH && upstream != null ->
             stringResource("agents.workspace.gitRepo.push.forceHint", upstream)
 
+        failure.action == GitWriteAction.DELETE_BRANCH && remoteBranch != null && !failure.hasDeletedRemote ->
+            stringResource("agents.workspace.gitRepo.deleteBranch.fetchHint", remoteBranch)
+
         else -> null
     }
 }
 
 /**
  * Why the last write action failed: git's message with **Run in Terminal**, which passes the same command and the
- * action's name to [onRunInTerminal] (R13); or why git did not run. After a stash, it says that the changes are in the
+ * action's name to [onRunInTerminal]; or why git did not run. After a stash, it says that the changes are in the
  * stash, and after a commit that added files, that they stay staged; then the [hint], what to try next.
  */
 @Composable
@@ -430,7 +449,7 @@ private fun gitWriteFailureDetails(failure: GitWriteFailure, hint: String?) {
 }
 
 /**
- * What a running action printed so far (§4.7): Fetch's progress below the write actions, and the hooks' output in the
+ * What a running action printed so far: Fetch's progress below the write actions, and the hooks' output in the
  * Commit dialog. It follows the end unless the user scrolled up, and can be selected and copied.
  */
 @Composable
@@ -455,6 +474,7 @@ private fun gitWriteFailureTitle(failure: GitWriteFailure): String = when (failu
     is GitWriteFailure.Git -> when {
         failure.hasPulled -> stringResource("agents.workspace.gitRepo.pull.restoreFailed")
         failure.hasCommitted -> stringResource("agents.workspace.gitRepo.commit.pushFailed")
+        failure.hasDeletedRemote -> stringResource("agents.workspace.gitRepo.deleteBranch.localFailed", failure.remoteBranch.orEmpty())
         else -> stringResource("agents.workspace.gitRepo.write.failed")
     }
 

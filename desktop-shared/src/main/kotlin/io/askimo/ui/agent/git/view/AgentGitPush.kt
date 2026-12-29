@@ -46,11 +46,11 @@ internal const val GIT_PUSH_CONFIRM_TEST_TAG = "gitPushConfirm"
 private val PUSH_DIALOG_WIDTH = 520.dp
 
 /**
- * **Push…** from the checked-out branch's menu (R19): where it pushes, the last fetch's counts, and with an upstream,
+ * **Push…** from the checked-out branch's menu: where it pushes, the last fetch's counts, and with an upstream,
  * **Force push**, off whenever it opens. Push is rejected when the upstream has commits [branch] doesn't, so that
  * shows in amber; checked, Force push says how many of them it removes and turns the button into the danger-style
  * Force Push (`--force-with-lease`), which runs at ↑0 too when there is something to remove. Push or Force Push closes
- * it and runs like the action row's Push; [isEnabled] is false while R11 blocks writes.
+ * it and runs like the action row's Push; [isEnabled] is false while an agent run or another write disables the writes.
  */
 @Composable
 internal fun gitPushDialog(writes: GitWriteCoordinator, summary: VcsRepoSummary, branch: String, isEnabled: Boolean) {

@@ -27,7 +27,7 @@ internal enum class AgentGitRepoView {
 /**
  * What the Repository dialog shows: the repository at [repoRoot], on [view], or on what it picks itself when null.
  * [folder] filters the commits to those that changed a folder in the repository; null, or the root itself, shows them
- * all. [action] starts once the summary has loaded, unless the write guard (R11) disables it.
+ * all. [action] starts once the summary has loaded, unless the write guard disables it.
  * Opening it again replaces the request.
  */
 internal data class AgentGitRepoDialogRequest(

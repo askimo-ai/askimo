@@ -16,6 +16,9 @@ class AskimoRuleSetProvider : RuleSetProvider {
     override fun instance(): RuleSet = RuleSet(
         id = ruleSetId,
         rules = mapOf(
+            RuleName("DesignDocReference") to { config: Config ->
+                DesignDocReference(config)
+            },
             RuleName("HardcodedTypography") to { config: Config ->
                 HardcodedTypography(config)
             },

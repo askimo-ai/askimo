@@ -19,6 +19,7 @@ import io.askimo.core.vcs.VcsLogQuery
 import io.askimo.core.vcs.VcsOperationStep
 import io.askimo.core.vcs.VcsOutputLine
 import io.askimo.core.vcs.VcsPullMode
+import io.askimo.core.vcs.VcsRef
 import io.askimo.core.vcs.VcsRepoOperation
 import io.askimo.core.vcs.VcsRepoResult
 import io.askimo.core.vcs.VcsRepoSummary
@@ -1224,6 +1225,84 @@ class GitWorkspaceRepositoryTest {
     }
 
     @Test
+    fun `delete branch deletes a merged branch, and keeps one with commits that are nowhere else and the checked-out one`() = runBlocking {
+        git(work, "branch", "merged")
+        git(work, "switch", "-q", "-c", "topic")
+        commit(work, "topic work", "t.txt")
+        git(work, "switch", "-q", "main")
+
+        assertEquals(VcsWriteResult.Done(), deleteBranch("merged"))
+        val unmerged = assertIs<VcsWriteResult.Failed>(deleteBranch("topic"))
+        assertEquals("git branch -d topic", unmerged.terminalCommand)
+        assertTrue("not fully merged" in unmerged.message, unmerged.message)
+        assertIs<VcsWriteResult.Failed>(deleteBranch("main"))
+        val invalid = VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
+        assertEquals(invalid, deleteBranch("-x"))
+        assertEquals(invalid, deleteBranch("@{-1}"))
+
+        assertEquals(listOf("main", "topic"), localBranches())
+    }
+
+    @Test
+    fun `delete remote branch deletes it and its remote-tracking branch, after which the local branch is checked against HEAD`() = runBlocking {
+        git(work, "switch", "-q", "-c", "feature")
+        commit(work, "feature work", "f.txt")
+        git(work, "push", "-q", "-u", "origin", "feature")
+        git(work, "switch", "-q", "main")
+
+        val output = CopyOnWriteArrayList<VcsOutputLine>()
+        assertIs<VcsWriteResult.Done>(deleteRemoteBranch(remoteRef("origin/feature"), output::add))
+
+        assertEquals("", remoteHead("feature"))
+        assertEquals("", git(work, "branch", "-r", "--list", "origin/feature").trim())
+        assertTrue(output.any { "[deleted]" in it.text }, output.toString())
+        // With its upstream gone, git compares the branch with HEAD, which doesn't have its commit, so it stays.
+        val unmerged = assertIs<VcsWriteResult.Failed>(deleteBranch("feature"))
+        assertTrue("not fully merged" in unmerged.message, unmerged.message)
+        assertEquals(listOf("feature", "main"), localBranches())
+    }
+
+    @Test
+    fun `delete remote branch refuses when someone pushed to it since the last fetch, or it is already gone`() = runBlocking {
+        git(work, "push", "-q", "origin", "main:moved", "main:gone")
+        git(work, "fetch", "-q")
+        val moved = remoteRef("origin/moved")
+        val gone = remoteRef("origin/gone")
+        git(root, "clone", "-q", "remote.git", "other")
+        val other = root.resolve("other")
+        git(other, "switch", "-q", "moved")
+        commit(other, "their work", "o.txt")
+        git(other, "push", "-q", "origin", "moved")
+        git(other, "push", "-q", "origin", "--delete", "gone")
+        val theirs = remoteHead("moved")
+
+        val stale = assertIs<VcsWriteResult.Failed>(deleteRemoteBranch(moved))
+        assertEquals("git push --delete '--force-with-lease=moved:${moved.oid}' origin moved", stale.terminalCommand)
+        assertTrue("stale info" in stale.message, stale.message)
+        assertEquals(theirs, remoteHead("moved"))
+
+        val missing = assertIs<VcsWriteResult.Failed>(deleteRemoteBranch(gone))
+        assertTrue("remote ref does not exist" in missing.message, missing.message)
+    }
+
+    @Test
+    fun `delete remote branch finds a remote with a slash in its name, and runs no git for a ref outside a remote`() = runBlocking {
+        git(work, "remote", "add", "team/eu", root.resolve("remote.git").toString())
+        git(work, "push", "-q", "team/eu", "main:topic")
+        git(work, "fetch", "-q", "team/eu")
+
+        assertIs<VcsWriteResult.Done>(deleteRemoteBranch(remoteRef("team/eu/topic")))
+        assertEquals("", remoteHead("topic"))
+
+        val oid = head(work)
+        val invalid = VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
+        assertEquals(invalid, deleteRemoteBranch(VcsRef("main", "refs/heads/main", oid)))
+        assertEquals(invalid, deleteRemoteBranch(VcsRef("nowhere/main", "refs/remotes/nowhere/main", oid)))
+        assertEquals(VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE), deleteRemoteBranch(VcsRef("origin/main", "refs/remotes/origin/main", "main")))
+        assertEquals(oid, remoteHead("main"))
+    }
+
+    @Test
     fun `stash push saves tracked and untracked changes and leaves a clean working tree`() = runBlocking {
         setIdentity()
         write(work, "a.txt", "changed\n")
@@ -1634,6 +1713,17 @@ class GitWorkspaceRepositoryTest {
     }
 
     private suspend fun switchBranch(target: VcsSwitchTarget): VcsWriteResult = provider().use { it.repository.switchBranch(work, target) }
+
+    private suspend fun deleteBranch(name: String): VcsWriteResult = provider().use { it.repository.deleteBranch(work, name) }
+
+    private suspend fun deleteRemoteBranch(ref: VcsRef, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = provider().use {
+        it.repository.deleteRemoteBranch(work, ref, onOutput)
+    }
+
+    /** The remote-tracking branch [shortName], such as `origin/main`, where the last fetch or push left it. */
+    private fun remoteRef(shortName: String) = VcsRef(shortName, "refs/remotes/$shortName", git(work, "rev-parse", "refs/remotes/$shortName").trim())
+
+    private fun localBranches(): List<String> = git(work, "branch", "--format=%(refname:short)").lines().filter(String::isNotBlank)
 
     private suspend fun pull(mode: VcsPullMode, onOutput: (VcsOutputLine) -> Unit = {}, autostash: Boolean = false): VcsWriteResult = provider().use {
         it.repository.pull(work, mode, autostash, onOutput)

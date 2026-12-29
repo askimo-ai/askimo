@@ -24,6 +24,7 @@ import io.askimo.core.vcs.VcsSwitchTarget
 import io.askimo.core.vcs.VcsWriteBlock
 import io.askimo.core.vcs.VcsWriteResult
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
+import io.askimo.ui.agent.git.model.GitBranchDeletion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,11 +37,11 @@ import kotlinx.coroutines.withContext
 import java.nio.file.Path
 
 /**
- * The write actions of the Repository dialog (§4.7). [labelKey] names the action: it is the title of its terminal, and
+ * The write actions of the Repository dialog. [labelKey] names the action: it is the title of its terminal, and
  * the label of the Fetch and Switch Branch buttons. After an action that [canChangeWorkingTree], the editor closes the
  * tabs whose files are gone: a stash saves and removes untracked files, and applying one, pulling or rebasing writes
  * files. A commit changes no file. [PUSH] is the Push button, and the push after a commit, which reports as itself
- * once the commit was made. [CONTINUE], [SKIP] and [ABORT] are the steps of a rebase or merge in progress (R18).
+ * once the commit was made. [CONTINUE], [SKIP] and [ABORT] are the steps of a rebase or merge in progress.
  */
 internal enum class GitWriteAction(val labelKey: String, val canChangeWorkingTree: Boolean) {
     FETCH("agents.workspace.git.menu.fetch", canChangeWorkingTree = false),
@@ -60,18 +61,19 @@ internal enum class GitWriteAction(val labelKey: String, val canChangeWorkingTre
     MARK_RESOLVED("agents.workspace.gitRepo.markResolved.action", canChangeWorkingTree = false),
     DISCARD("agents.workspace.gitRepo.discard.title", canChangeWorkingTree = true),
     REMOVE("agents.workspace.gitRepo.remove.title", canChangeWorkingTree = true),
+    DELETE_BRANCH("agents.workspace.gitRepo.deleteBranch.title", canChangeWorkingTree = false),
 }
 
 /** The actions that move the branch, so that one that leaves `HEAD` where it was is up to date. */
 private val MOVING_ACTIONS = setOf(GitWriteAction.PULL, GitWriteAction.REBASE)
 
 /**
- * A rebase that the Rebase dialog asks about (R17): the checked-out branch onto [onto], or, with [branch], that branch
+ * A rebase that the Rebase dialog asks about: the checked-out branch onto [onto], or, with [branch], that branch
  * onto the checked-out one, which [onto] then is, after switching to it.
  */
 internal data class GitRebaseRequest(val onto: VcsRef, val branch: VcsBranch? = null)
 
-/** Why the write actions are disabled (R11). An operation in progress is not one: its banner replaces the actions. */
+/** Why the write actions are disabled. An operation in progress is not one: its banner replaces the actions. */
 internal enum class GitWriteBlock(val messageKey: String) {
     AGENT_RUNNING("agents.workspace.gitRepo.write.agentRunning"),
     BUSY("agents.workspace.gitRepo.write.busy"),
@@ -83,7 +85,8 @@ internal enum class GitWriteBlock(val messageKey: String) {
  * where it was, and [hasCommitted] when a push followed a commit. [hasStashConflict] when git put the uncommitted
  * changes aside (`--autostash`) and could not bring them back cleanly, so they are in the stash list and the conflicts
  * in the tree. [operation] is the rebase or merge that a step finished or aborted, [branch] the branch that a rebase
- * moved, onto [onto], and [path] the file that Mark Resolved marked.
+ * moved, onto [onto], or that Delete Branch deleted, with the [remoteBranch] it deleted, and [path] the file that Mark
+ * Resolved marked.
  */
 internal data class GitWriteSuccess(
     val action: GitWriteAction,
@@ -96,6 +99,7 @@ internal data class GitWriteSuccess(
     val branch: String? = null,
     val onto: String? = null,
     val path: String? = null,
+    val remoteBranch: String? = null,
 )
 
 /** Why the last write action failed, or did not run. */
@@ -107,12 +111,13 @@ internal sealed interface GitWriteFailure {
     val hasAddedFiles: Boolean get() = false
 
     /**
-     * Git failed with [message]; [terminalCommand] runs the same command in a terminal (R13). It is null when a name in
+     * Git failed with [message]; [terminalCommand] runs the same command in a terminal. It is null when a name in
      * the command cannot be written safely for every shell the terminal may use, and then there is no Run in Terminal.
      * [output] is what the action printed while it ran, when it reports its output (Commit, Fetch, Pull and Push), and
      * [stopReason] why git was stopped or could not run, which the output does not say. A pull gives its [pullMode];
      * [hasPulled] when it pulled but the changes it stashed first did not restore cleanly. [hasCommitted] when a push
-     * failed after its commit was made.
+     * failed after its commit was made. Delete Branch gives the [remoteBranch] it was to delete, and [hasDeletedRemote]
+     * when that one went and the local branch did not.
      */
     data class Git(
         val action: GitWriteAction,
@@ -125,11 +130,13 @@ internal sealed interface GitWriteFailure {
         val pullMode: VcsPullMode? = null,
         val hasPulled: Boolean = false,
         val hasCommitted: Boolean = false,
+        val remoteBranch: String? = null,
+        val hasDeletedRemote: Boolean = false,
     ) : GitWriteFailure
 
     /**
      * A rebase, a pull that rebases, or a rebase step stopped at a conflict in [step] of [total] (either may be unknown),
-     * and the rebase is in progress (R17). Not an error: the banner's steps go on from here. [message] is git's.
+     * and the rebase is in progress. Not an error: the banner's steps go on from here. [message] is git's.
      */
     data class Stopped(
         val action: GitWriteAction,
@@ -139,17 +146,20 @@ internal sealed interface GitWriteFailure {
         val output: List<String> = emptyList(),
     ) : GitWriteFailure
 
-    /** These open files, relative to the repository root, could not be saved, so git did not run (R12). */
+    /** These open files, relative to the repository root, could not be saved, so git did not run. */
     data class Unsaved(val paths: List<String>) : GitWriteFailure
 
     /** Git did not run, or changed nothing, for [reason]. */
     data class Blocked(val reason: VcsWriteBlock, override val hasStashedChanges: Boolean = false) : GitWriteFailure
 
-    /** [GitWriteCoordinator.cancel] stopped the action, which only Commit offers (§4.7); [hasCommitted] when it stopped the push after it. */
+    /**
+     * [GitWriteCoordinator.cancel] stopped the action, which only Commit offers; [hasCommitted] when it stopped the
+     * push after it.
+     */
     data class Cancelled(override val hasAddedFiles: Boolean = false, val hasCommitted: Boolean = false) : GitWriteFailure
 }
 
-/** The open documents that a write action saves first and checks again after (R12). */
+/** The open documents that a write action saves first and checks again after. */
 internal interface GitWriteDocuments {
     /** Saves the documents at or below [root] that have unsaved edits; returns those that could not be saved. */
     suspend fun saveDirty(root: Path): List<Path>
@@ -199,13 +209,17 @@ internal class GitWriteRun(val onOutput: (VcsOutputLine) -> Unit = {}) {
     var branch: String? = null
     var onto: String? = null
     var path: String? = null
+
+    /** The remote branch Delete Branch deletes, besides the local [branch]; set once it is gone, [hasDeletedRemote]. */
+    var remoteBranch: String? = null
+    var hasDeletedRemote = false
 }
 
 /**
- * Runs the write actions of the Repository dialog for [repoRoot], one at a time (R11). Before an action that needs it,
+ * Runs the write actions of the Repository dialog for [repoRoot], one at a time. Before an action that needs it,
  * the open documents in the repository are saved; after git runs, the repository is marked stale in [vcs], the open
  * documents are checked against the disk, [onWorkingTreeChanged] gets the root after an action that can change the
- * files, and [reload] reloads the summary (R12). Plain class with Compose state, like `AgentGitRepoState`. Closing the
+ * files, and [reload] reloads the summary. Plain class with Compose state, like `AgentGitRepoState`. Closing the
  * dialog cancels [scope] but not a write that started: git and the steps after it finish, and only the dialog's
  * reload is skipped. Only [cancel] stops a write. [summary] is the summary the dialog shows, which a pull compares
  * before and after.
@@ -255,7 +269,7 @@ internal class GitWriteCoordinator(
     /** Whether the Pull dialog is open; the menu's Pull… opens it too. */
     var isPullDialogOpen by mutableStateOf(false)
 
-    /** The user's Git setting for how to pull, once [loadPullSetting] read it (R15). */
+    /** The user's Git setting for how to pull, once [loadPullSetting] read it. */
     var pullSetting by mutableStateOf<VcsRepoResult<VcsPullMode?>?>(null)
         private set
 
@@ -265,19 +279,22 @@ internal class GitWriteCoordinator(
      */
     var pullMode by mutableStateOf<VcsPullMode?>(null)
 
-    /** Whether the Pull dialog stashes first for Fast-forward only and Merge (R15); Rebase always does. */
+    /** Whether the Pull dialog stashes first for Fast-forward only and Merge; Rebase always does. */
     var shouldStashBeforePull by mutableStateOf(false)
 
-    /** Whether the Push dialog is open; Push… in the checked-out branch's menu opens it (R19). */
+    /** Whether the Push dialog is open; Push… in the checked-out branch's menu opens it. */
     var isPushDialogOpen by mutableStateOf(false)
 
-    /** The rebase that the Rebase dialog asks about; null when it is closed (R17). */
+    /** The rebase that the Rebase dialog asks about; null when it is closed. */
     var rebaseRequest by mutableStateOf<GitRebaseRequest?>(null)
+
+    /** The branches that the Delete Branch dialog offers; null when it is closed. */
+    var deleteBranchRequest by mutableStateOf<GitBranchDeletion?>(null)
 
     /** The job of the running write, which [cancel] cancels; null when none is running. */
     private var writing: Job? = null
 
-    /** Why the write actions are disabled now (R11); null when they are enabled. */
+    /** Why the write actions are disabled now; null when they are enabled. */
     fun blockFor(isAgentRunning: Boolean): GitWriteBlock? = when {
         isAgentRunning -> GitWriteBlock.AGENT_RUNNING
         running != null -> GitWriteBlock.BUSY
@@ -288,7 +305,7 @@ internal class GitWriteCoordinator(
 
     /**
      * Reads the user's Git setting for how to pull, once while the Repository dialog is open, and selects it, or
-     * Fast-forward only without one or when the read fails (R15).
+     * Fast-forward only without one or when the read fails.
      */
     suspend fun loadPullSetting() {
         if (pullSetting != null) return
@@ -299,7 +316,7 @@ internal class GitWriteCoordinator(
     }
 
     /**
-     * Pulls in [mode] (R15). With [stashFirst], the uncommitted changes go to a new stash with [stashMessage] first, as
+     * Pulls in [mode]. With [stashFirst], the uncommitted changes go to a new stash with [stashMessage] first, as
      * for [switchBranch]; when the pull works, that stash is popped. A failed pull keeps the stash, and a pop that
      * conflicts keeps it too and leaves the pull ([GitWriteFailure.Git.hasPulled]). The stash's and the pop's messages
      * go to the output, after git's. A rebase with [stashFirst] lets git put the changes aside instead (`--autostash`),
@@ -325,8 +342,8 @@ internal class GitWriteCoordinator(
     }
 
     /**
-     * Pushes the current branch (R16): to its upstream, or to `origin`, tracking it, without one. Saves nothing. With
-     * [force], replaces the upstream branch with a lease (R19, [GitWriteAction.FORCE_PUSH]).
+     * Pushes the current branch: to its upstream, or to `origin`, tracking it, without one. Saves nothing. With
+     * [force], replaces the upstream branch with a lease ([GitWriteAction.FORCE_PUSH]).
      */
     fun push(force: Boolean = false): Job? {
         val action = if (force) GitWriteAction.FORCE_PUSH else GitWriteAction.PUSH
@@ -337,7 +354,7 @@ internal class GitWriteCoordinator(
     }
 
     /**
-     * Rebases [branch] onto [onto] (R17): `git rebase --autostash`, which checks [branch] out first; the checked-out
+     * Rebases [branch] onto [onto]: `git rebase --autostash`, which checks [branch] out first; the checked-out
      * branch when [branch] is null. The open documents are saved first. A conflict stops it with the rebase in
      * progress ([GitWriteFailure.Stopped]); the banner's steps go on from there.
      */
@@ -352,7 +369,7 @@ internal class GitWriteCoordinator(
         vcs.repository.rebase(repoRoot, onto.oid, switchTo?.shortName, onOutput)
     }
 
-    /** Runs [step] on the rebase or merge in progress (R18), after saving the open documents. */
+    /** Runs [step] on the rebase or merge in progress, after saving the open documents. */
     fun operationStep(step: VcsOperationStep): Job? {
         val action = when (step) {
             VcsOperationStep.CONTINUE -> GitWriteAction.CONTINUE
@@ -371,7 +388,7 @@ internal class GitWriteCoordinator(
     }
 
     /**
-     * Marks the conflicted file at [path] (repository-relative) resolved (R18): `git add`, after saving the open
+     * Marks the conflicted file at [path] (repository-relative) resolved: `git add`, after saving the open
      * documents. [hasConflictMarkers] tells first whether to ask.
      */
     fun markResolved(path: String): Job? = start(GitWriteAction.MARK_RESOLVED, saveFirst = true) {
@@ -381,8 +398,8 @@ internal class GitWriteCoordinator(
     }
 
     /**
-     * Puts the file at [paths] (repository-relative; both paths of a rename, the new one last) back as it is in `HEAD`
-     * (R22), after saving the open documents so that the editor reloads it without asking.
+     * Puts the file at [paths] (repository-relative; both paths of a rename, the new one last) back as it is in
+     * `HEAD`, after saving the open documents so that the editor reloads it without asking.
      */
     fun discardChanges(paths: List<String>): Job? = start(GitWriteAction.DISCARD, saveFirst = true) {
         path = paths.last()
@@ -390,14 +407,39 @@ internal class GitWriteCoordinator(
         vcs.repository.discardChanges(repoRoot, paths)
     }
 
-    /** Deletes the file or folder at [path] (repository-relative) from the disk (R22); the editor then closes its tabs. */
+    /** Deletes the file or folder at [path] (repository-relative) from the disk; the editor then closes its tabs. */
     fun remove(path: String): Job? = start(GitWriteAction.REMOVE, saveFirst = true) {
         this.path = path
         log.debug("[git-write] {} in {}: 1 path", GitWriteAction.REMOVE, repoRoot)
         vcs.repository.removePath(repoRoot, path)
     }
 
-    /** Saves the open documents, then tells whether the file at [path] still has conflict markers (R18). */
+    /**
+     * Deletes the remote-tracking branch [remote]'s branch on its remote, then the local branch [local]; either may
+     * be null. The remote one goes first: once it is gone, `git branch -d` checks [local] against `HEAD`, so a branch
+     * whose commits are on no other branch stays. A remote deletion that fails stops before the local one. No file
+     * changes, so nothing is saved first.
+     */
+    fun deleteBranch(local: String?, remote: VcsRef?): Job? = start(GitWriteAction.DELETE_BRANCH, saveFirst = false) {
+        branch = local
+        remoteBranch = remote?.shortName
+        log.debug("[git-write] {} in {}: local {}, remote {}", GitWriteAction.DELETE_BRANCH, repoRoot, local, remote?.shortName)
+        val deletedRemote = remote?.let { vcs.repository.deleteRemoteBranch(repoRoot, it, onOutput) }
+        when {
+            deletedRemote != null && deletedRemote !is VcsWriteResult.Done -> deletedRemote
+
+            local != null -> {
+                hasDeletedRemote = deletedRemote != null
+                vcs.repository.deleteBranch(repoRoot, local)
+            }
+
+            else -> deletedRemote ?: VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE).also {
+                log.warn("[git-write] {} in {}: no branch to delete", GitWriteAction.DELETE_BRANCH, repoRoot)
+            }
+        }
+    }
+
+    /** Saves the open documents, then tells whether the file at [path] still has conflict markers. */
     suspend fun hasConflictMarkers(path: String): Boolean {
         withContext(NonCancellable) { documents.saveDirty(repoRoot) }
         return withContext(Dispatchers.IO) { gitConflictMarkersIn(repoRoot.resolve(path)) }
@@ -487,7 +529,7 @@ internal class GitWriteCoordinator(
     }
 
     /**
-     * Commits the working-tree content of [paths] with [message] (R14), after adding the untracked [addFirst] paths;
+     * Commits the working-tree content of [paths] with [message], after adding the untracked [addFirst] paths;
      * other staged changes stay staged. A failure or a cancel after the add says that the added files stay staged.
      * With [shouldPush], a commit that succeeds is pushed next, in the same action, and the result is the push's
      * ([GitWriteAction.PUSH]); the commit stays made when the push fails or is canceled.
@@ -507,7 +549,7 @@ internal class GitWriteCoordinator(
     }
 
     /**
-     * Cancels the running write, which only Commit offers (§4.7): the runner stops git's hooks, so git exits by itself
+     * Cancels the running write, which only Commit offers: the runner stops git's hooks, so git exits by itself
      * and removes its locks; a cancel while the open documents are saved stops the write before git runs. The steps
      * after git still run, and the result is [GitWriteFailure.Cancelled]. A cancel after git made the commit, while a
      * `post-commit` hook runs, still says canceled; the reloaded summary shows the commit. A cancel during the push after
@@ -518,7 +560,7 @@ internal class GitWriteCoordinator(
     }
 
     /**
-     * Whether the working tree may have changes (§4.7), so switching branches asks first and the Pull dialog offers to
+     * Whether the working tree may have changes, so switching branches asks first and the Pull dialog offers to
      * stash: it has uncommitted changes, the count is not known yet ([uncommitted] is not `Ok`), or an open document
      * has edits that the write would save first.
      */
@@ -574,7 +616,7 @@ internal class GitWriteCoordinator(
 
     /**
      * Runs [write] in [job], which [cancel] cancels apart from the dialog's scope; null when it was canceled. Cancelling
-     * interrupts the write's thread, and the runner stops git (§5.4). A write that failed counts as cancelled too, and
+     * interrupts the write's thread, and the runner stops git. A write that failed counts as cancelled too, and
      * [job] supervises it so that it stays active then: a write that throws rethrows here, as it did without [job].
      */
     private suspend fun cancellable(job: Job, write: suspend () -> VcsWriteResult): VcsWriteResult? {
@@ -624,6 +666,7 @@ internal class GitWriteCoordinator(
                     branch = run.branch,
                     onto = run.onto,
                     path = run.path,
+                    remoteBranch = run.remoteBranch,
                 )
             }
 
@@ -646,6 +689,8 @@ internal class GitWriteCoordinator(
                     pullMode = run.pullMode,
                     hasPulled = run.hasPulled,
                     hasCommitted = run.hasCommitted,
+                    remoteBranch = run.remoteBranch,
+                    hasDeletedRemote = run.hasDeletedRemote,
                 )
             }
 
@@ -679,7 +724,7 @@ internal class GitWriteCoordinator(
 
             GitWriteAction.FETCH, GitWriteAction.SWITCH, GitWriteAction.STASH, GitWriteAction.APPLY_STASH, GitWriteAction.POP_STASH,
             GitWriteAction.DROP_STASH, GitWriteAction.COMMIT, GitWriteAction.PUSH, GitWriteAction.FORCE_PUSH, GitWriteAction.ABORT,
-            GitWriteAction.MARK_RESOLVED, GitWriteAction.DISCARD, GitWriteAction.REMOVE,
+            GitWriteAction.MARK_RESOLVED, GitWriteAction.DISCARD, GitWriteAction.REMOVE, GitWriteAction.DELETE_BRANCH,
             -> false
         }
         return progress.takeIf { hasStopped }

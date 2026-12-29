@@ -289,6 +289,13 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
 
     val removedPaths = CopyOnWriteArrayList<String>()
 
+    @Volatile var deleteBranchResult: VcsWriteResult = VcsWriteResult.Done()
+
+    @Volatile var deleteRemoteBranchResult: VcsWriteResult = VcsWriteResult.Done("To origin\n - [deleted]         topic")
+
+    /** What Delete Branch deleted, in order: a local branch's name, or a remote-tracking branch's full name. A deletion that succeeds takes it out of [branchList]. */
+    val deletedBranches = CopyOnWriteArrayList<String>()
+
     override suspend fun repoRootFor(path: Path): Path? {
         lookups.add(path)
         return root.takeIf { path.startsWith(it) }
@@ -470,6 +477,20 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
     override suspend fun removePath(repoRoot: Path, path: String): VcsWriteResult {
         removedPaths += path
         return removeResult
+    }
+
+    override suspend fun deleteBranch(repoRoot: Path, name: String): VcsWriteResult {
+        deletedBranches += name
+        return deleteBranchResult.also { result ->
+            if (result is VcsWriteResult.Done) branchList = branchList.filterNot { !it.isRemote && it.ref.shortName == name }
+        }
+    }
+
+    override suspend fun deleteRemoteBranch(repoRoot: Path, ref: VcsRef, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult {
+        deletedBranches += ref.fullName
+        return deleteRemoteBranchResult.also { result ->
+            if (result is VcsWriteResult.Done) branchList = branchList.filterNot { it.ref.fullName == ref.fullName }
+        }
     }
 }
 

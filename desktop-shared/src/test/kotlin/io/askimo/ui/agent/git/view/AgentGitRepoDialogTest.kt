@@ -1754,6 +1754,82 @@ class AgentGitRepoDialogTest {
     }
 
     @Test
+    fun `Delete Branch asks which of a branch and its upstream to delete, deletes the remote one first, and is not on the checked-out branch's menu`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        repository.branchList = BRANCHES + topicAndUpstream()
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openBranches()
+
+        openDeleteBranch("refs/heads/topic")
+        onNodeWithText("Delete topic?").assertExists()
+        onNodeWithTag(GIT_DELETE_BRANCH_LOCAL_TEST_TAG).assertIsOn()
+        onNodeWithText("Git refuses when topic has commits that aren't on origin/topic, so no work is lost.").assertExists()
+        onNodeWithText("Removes it from the remote for everyone. Git refuses when it has commits you haven't fetched.").assertExists()
+        // Once the upstream goes first, git checks the branch against the checked-out one.
+        onNodeWithTag(GIT_DELETE_BRANCH_REMOTE_TEST_TAG).assertIsOff().performClick().assertIsOn()
+        onNodeWithText("Git refuses when topic has commits that aren't on feature, so no work is lost.").assertExists()
+        // With nothing checked, there is nothing to delete.
+        onNodeWithTag(GIT_DELETE_BRANCH_LOCAL_TEST_TAG).performClick()
+        onNodeWithTag(GIT_DELETE_BRANCH_REMOTE_TEST_TAG).performClick()
+        onNodeWithTag(GIT_DELETE_BRANCH_CONFIRM_TEST_TAG).assertIsNotEnabled()
+        onNodeWithTag(GIT_DELETE_BRANCH_LOCAL_TEST_TAG).performClick()
+        onNodeWithTag(GIT_DELETE_BRANCH_REMOTE_TEST_TAG).performClick()
+        assertTrue(repository.deletedBranches.isEmpty())
+        onNodeWithTag(GIT_DELETE_BRANCH_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Deleted topic and origin/topic") }
+        onNodeWithTag(GIT_DELETE_BRANCH_DIALOG_TEST_TAG).assertDoesNotExist()
+        assertEquals(listOf("refs/remotes/origin/topic", "topic"), repository.deletedBranches.toList())
+        waitUntil(timeoutMillis = 5_000) { !exists(branchRow("refs/heads/topic")) && !exists(branchRow("refs/remotes/origin/topic")) }
+
+        // A remote branch that no local branch tracks offers only itself, checked.
+        openDeleteBranch("refs/remotes/origin/develop")
+        onNodeWithText("Delete origin/develop?").assertExists()
+        assertFalse(exists(GIT_DELETE_BRANCH_LOCAL_TEST_TAG))
+        onNodeWithTag(GIT_DELETE_BRANCH_REMOTE_TEST_TAG).assertIsOn()
+        onNodeWithTag(GIT_DELETE_BRANCH_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Deleted origin/develop") }
+        assertEquals(listOf("refs/remotes/origin/topic", "topic", "refs/remotes/origin/develop"), repository.deletedBranches.toList())
+
+        onNodeWithTag(branchRow("refs/heads/feature")).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Copy Name") }
+        assertFalse(hasText("Delete Branch…"), "git can't delete the checked-out branch")
+    }
+
+    @Test
+    fun `Delete Branch says to fetch when the remote branch can't go, and says so when only the remote one went`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        repository.branchList = BRANCHES + topicAndUpstream()
+        repository.deleteRemoteBranchResult = VcsWriteResult.Failed("! [rejected] topic (stale info)", "git push --delete origin topic")
+        val fetchHint = "Fetch, then try again: origin/topic may already be deleted on the remote, or have new commits."
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openBranches()
+
+        // From the remote branch's menu, the local branch that tracks it is offered too, unchecked.
+        openDeleteBranch("refs/remotes/origin/topic")
+        onNodeWithText("Delete origin/topic?").assertExists()
+        onNodeWithTag(GIT_DELETE_BRANCH_REMOTE_TEST_TAG).assertIsOn()
+        onNodeWithTag(GIT_DELETE_BRANCH_LOCAL_TEST_TAG).assertIsOff().performClick()
+        onNodeWithTag(GIT_DELETE_BRANCH_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText(fetchHint) }
+        onNodeWithText("Git command failed").assertExists()
+        assertEquals(listOf("refs/remotes/origin/topic"), repository.deletedBranches.toList(), "the local branch stays when the remote one does")
+
+        repository.deleteRemoteBranchResult = VcsWriteResult.Done()
+        repository.deleteBranchResult = VcsWriteResult.Failed("error: the branch 'topic' is not fully merged", "git branch -d topic")
+        openDeleteBranch("refs/heads/topic")
+        onNodeWithTag(GIT_DELETE_BRANCH_REMOTE_TEST_TAG).performClick()
+        onNodeWithTag(GIT_DELETE_BRANCH_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Deleted origin/topic, but not the local branch") }
+        assertFalse(hasText(fetchHint))
+        onNodeWithText("error: the branch 'topic' is not fully merged").assertExists()
+        assertEquals(listOf("refs/remotes/origin/topic", "refs/remotes/origin/topic", "topic"), repository.deletedBranches.toList())
+    }
+
+    @Test
     fun `a branch that diverged from its upstream lists the upstream's own commits in a group that opens on a click, and marks its unpushed commits`(@TempDir tempDir: Path) = runComposeUiTest {
         val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
         val repository = vcs.repository
@@ -1912,6 +1988,21 @@ class AgentGitRepoDialogTest {
         waitUntil(timeoutMillis = 5_000) { exists(branchSwitch(fullName)) }
         onNodeWithTag(branchSwitch(fullName)).performClick()
     }
+
+    /** Opens the Delete Branch dialog from the menu of the branch [fullName]'s row. */
+    private fun ComposeUiTest.openDeleteBranch(fullName: String) {
+        waitUntil(timeoutMillis = 5_000) { exists(branchRow(fullName)) }
+        onNodeWithTag(branchRow(fullName)).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Delete Branch…") }
+        onNodeWithText("Delete Branch…").performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_DELETE_BRANCH_DIALOG_TEST_TAG) }
+    }
+
+    /** The local branch `topic`, which tracks `origin/topic`, and `origin/topic`. */
+    private fun topicAndUpstream() = listOf(
+        fakeBranch("topic", "refs/heads/topic", isRemote = false).copy(upstream = "origin/topic"),
+        fakeBranch("origin/topic", "refs/remotes/origin/topic", isRemote = true),
+    )
 
     private fun branchRow(fullName: String) = "$GIT_REPO_BRANCH_ROW_TEST_TAG-$fullName"
 
