@@ -616,7 +616,7 @@ class GitWriteCoordinatorTest {
             val coordinator = coordinator(vcs, tempDir, documents, onWorkingTreeChanged = { changed.add(it) })
             coordinator.deleteBranch("topic", remote)?.join()
             assertEquals(listOf("refs/remotes/origin/topic", "topic"), repository.deletedBranches.toList())
-            assertEquals(GitWriteSuccess(GitWriteAction.DELETE_BRANCH, message = null, branch = "topic", remoteBranch = "origin/topic"), coordinator.done)
+            assertEquals(GitWriteSuccess(GitWriteAction.DELETE_BRANCH, message = null, branch = "topic", remoteBranch = "origin/topic", hasDeletedRemote = true), coordinator.done)
 
             repository.deletedBranches.clear()
             repository.deleteRemoteBranchResult = VcsWriteResult.Failed("error: unable to delete 'topic': remote ref does not exist", terminalCommand = null)
@@ -641,6 +641,29 @@ class GitWriteCoordinatorTest {
             // No file changes, so nothing is saved first and no tab is checked for a missing file.
             assertTrue(documents.saved.isEmpty())
             assertTrue(changed.isEmpty())
+        }
+    }
+
+    @Test
+    fun `Delete Tag deletes the remote tag first and stops when that fails`(@TempDir tempDir: Path) = runBlocking {
+        val vcs = FakeRepoVcs(tempDir)
+        val repository = vcs.repository
+        val rejected = "! [remote rejected] v1.0 (permission denied)"
+
+        coroutineScope {
+            val coordinator = coordinator(vcs, tempDir, FakeDocuments(unsaved = emptyList()))
+            repository.deleteRemoteTagResult = VcsWriteResult.Failed(rejected, "git push --delete origin refs/tags/v1.0")
+            coordinator.deleteTag("v1.0", isLocal = true, remote = "origin")?.join()
+            assertEquals(listOf("delete origin v1.0"), repository.tagWrites.toList())
+            assertEquals(
+                GitWriteFailure.Git(GitWriteAction.DELETE_TAG, rejected, "git push --delete origin refs/tags/v1.0", tag = "v1.0", remote = "origin"),
+                coordinator.failure,
+            )
+
+            repository.deleteRemoteTagResult = VcsWriteResult.Done()
+            coordinator.deleteTag("v1.0", isLocal = false, remote = "origin")?.join()
+            assertEquals(listOf("delete origin v1.0", "delete origin v1.0"), repository.tagWrites.toList())
+            assertEquals(GitWriteSuccess(GitWriteAction.DELETE_TAG, message = null, tag = "v1.0", remote = "origin"), coordinator.done)
         }
     }
 

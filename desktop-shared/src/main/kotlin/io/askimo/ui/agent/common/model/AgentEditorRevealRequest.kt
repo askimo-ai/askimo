@@ -27,10 +27,10 @@ internal data class AgentEditorRevealRequest(
 )
 
 /**
- * Where an [AgentEditorRevealRequest] came from. A [LINK] or [GO_TO_LINE] that misses marks
- * nothing stale.
+ * Where an [AgentEditorRevealRequest] came from. A [LINK], [GO_TO_LINE] or [DEBUGGER] that misses marks
+ * nothing stale. A [DEBUGGER] request puts the caret on the line a stopped program is on, without selecting text.
  */
-internal enum class AgentEditorRevealOrigin { SEARCH, CODE_NAVIGATION, LINK, GO_TO_LINE }
+internal enum class AgentEditorRevealOrigin { SEARCH, CODE_NAVIGATION, LINK, GO_TO_LINE, DEBUGGER }
 
 /**
  * Whole lines [startLine]..[endLine] (1-based) of [text], selected backwards so the caret, which

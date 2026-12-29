@@ -4,6 +4,8 @@
  */
 package io.askimo.core.run
 
+import io.askimo.core.debug.DebugAdapter
+import io.askimo.core.debug.jdi.JdiDebugAdapter
 import io.askimo.core.language.CodeLanguage
 import io.askimo.core.run.jvm.JvmRunSupportFactory
 import kotlinx.coroutines.runBlocking
@@ -85,6 +87,58 @@ class RunServiceTest {
         write("svc/build.gradle.kts")
         assertEquals("gradle", service.locate(file)?.buildSystemId)
         assertNull(service.locate(write("notes/readme.md")))
+    }
+
+    @Test
+    fun `debugging is supported for Java and Kotlin`() {
+        assertTrue(service.supportsDebug(CodeLanguage.JAVA) && service.supportsDebug(CodeLanguage.KOTLIN))
+        assertTrue(!service.supportsDebug(CodeLanguage.PYTHON) && !service.supportsDebug(null))
+        assertIs<JdiDebugAdapter>(service.debugAdapter(CodeLanguage.JAVA))
+        assertIs<JdiDebugAdapter>(service.debugAdapter(CodeLanguage.KOTLIN))
+        assertNull(service.debugAdapter(CodeLanguage.PYTHON))
+        assertNull(service.debugAdapter(null))
+    }
+
+    @Test
+    fun `refuses a factory that debugs a language but makes no adapter`() {
+        val factory = object : RunSupportFactory by JvmRunSupportFactory() {
+            override fun createDebugAdapter(): DebugAdapter? = null
+        }
+        assertFailsWith<IllegalArgumentException> { RunService(listOf(factory)) }
+    }
+
+    @Test
+    fun `refuses a factory that debugs a language it can't run`() {
+        val factory = object : RunSupportFactory by JvmRunSupportFactory() {
+            override val debugLanguages = setOf(CodeLanguage.PYTHON)
+        }
+        assertFailsWith<IllegalArgumentException> { RunService(listOf(factory)) }
+    }
+
+    @Test
+    fun `plans Java and Kotlin debug runs with the port, and refuses a language without a debugger`() = runBlocking {
+        write("pom.xml", "<project/>")
+        val java = write("src/main/java/App.java", "class App { public static void main(String[] args) {} }")
+        val javaTarget = service.targets(java, Files.readString(java)).single()
+        val plan = assertIs<RunPlanResult.Ready>(service.plan(javaTarget, requireNotNull(service.locate(java)), RunMode.Debug(50123))).plan
+        assertEquals(50123, plan.debugPort)
+        assertTrue("-Dexec.args=${RunMode.Debug(50123).jvmAgentOption} -classpath %classpath App" in plan.steps.single())
+
+        val kotlin = write("src/main/kotlin/Main.kt", "fun main() {}")
+        val kotlinTarget = service.targets(kotlin, Files.readString(kotlin)).single()
+        val kotlinPlan = assertIs<RunPlanResult.Ready>(service.plan(kotlinTarget, requireNotNull(service.locate(kotlin)), RunMode.Debug(50124))).plan
+        assertEquals(50124, kotlinPlan.debugPort)
+        assertTrue("-Dexec.args=${RunMode.Debug(50124).jvmAgentOption} -classpath %classpath MainKt" in kotlinPlan.steps.single(), kotlinPlan.steps.toString())
+
+        val javaOnly = RunService(
+            listOf(
+                object : RunSupportFactory by JvmRunSupportFactory() {
+                    override val debugLanguages = setOf(CodeLanguage.JAVA)
+                },
+            ),
+        )
+        assertFailsWith<IllegalArgumentException> { javaOnly.plan(kotlinTarget, requireNotNull(javaOnly.locate(kotlin)), RunMode.Debug(50125)) }
+        Unit
     }
 
     @Test

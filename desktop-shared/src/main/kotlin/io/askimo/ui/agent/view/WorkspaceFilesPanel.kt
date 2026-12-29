@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -99,6 +100,7 @@ import androidx.compose.ui.unit.dp
 import io.askimo.core.agent.service.WorkspaceFileOperations
 import io.askimo.core.agent.service.WorkspaceWatcher
 import io.askimo.core.logging.currentFileLogger
+import io.askimo.core.run.RunService
 import io.askimo.core.run.RunTarget
 import io.askimo.core.util.suspendRunCatching
 import io.askimo.core.vcs.NoOpWorkspaceVcsRepository
@@ -183,6 +185,7 @@ private data class WorkspaceRenderItem(val node: WorkspaceNode, val depth: Int)
  * @param onShowGitBranchLog If provided, the `Git ▸` submenu offers the branch log of the given
  *   repository root in a terminal.
  * @param onRunTarget      If provided, a file's menu offers Run for its primary target when it has one and a build.
+ * @param onDebugTarget    If provided, a file's menu also offers Debug for that target when its language can debug.
  */
 @Composable
 internal fun workspaceFilesPanel(
@@ -201,6 +204,7 @@ internal fun workspaceFilesPanel(
     onOpenGitRepository: ((AgentGitRepoDialogRequest) -> Unit)? = null,
     onShowGitBranchLog: ((repoRoot: Path) -> Unit)? = null,
     onRunTarget: ((File) -> Unit)? = null,
+    onDebugTarget: ((File) -> Unit)? = null,
 ) {
     var rootChildren by remember(workDir, refreshKey) { mutableStateOf<List<WorkspaceNode>>(emptyList()) }
     var isLoading by remember(workDir, refreshKey) { mutableStateOf(true) }
@@ -814,6 +818,7 @@ internal fun workspaceFilesPanel(
                                     onOpenTerminal = onOpenTerminal,
                                     onFindInFolder = onFindInFolder,
                                     onRunTarget = onRunTarget,
+                                    onDebugTarget = onDebugTarget,
                                     gitDecoration = vcsSnapshot.decorationFor(item.node, isWorkspaceRoot = item.node == rootNode),
                                     gitMenu = if (gitRepository != null && onOpenGitRepository != null && item.node is WorkspaceFolderNode) {
                                         val folder = item.node.file.toPath().toAbsolutePath().normalize()
@@ -901,10 +906,11 @@ private fun workspaceNodeRow(
     gitMenu: WorkspaceGitMenuTarget? = null,
     onBranchClick: ((VcsRepoInfo) -> Unit)? = null,
     onRunTarget: ((File) -> Unit)? = null,
+    onDebugTarget: ((File) -> Unit)? = null,
 ) {
     var isContextMenuVisible by remember { mutableStateOf(false) }
     // Detected when a file's menu opens; Run appears once the file has a target and a build.
-    val runFile = if (onRunTarget != null && isContextMenuVisible && !isRenaming) (node as? WorkspaceFileNode)?.file else null
+    val runFile = if ((onRunTarget != null || onDebugTarget != null) && isContextMenuVisible && !isRenaming) (node as? WorkspaceFileNode)?.file else null
     val runTarget by produceState<RunTarget?>(null, runFile) {
         value = runFile?.let { findPrimaryRunTarget(it) }
     }
@@ -1213,6 +1219,7 @@ private fun workspaceNodeRow(
 
                     is WorkspaceFileNode -> {
                         val target = runTarget
+                        val debug = onDebugTarget?.takeIf { target != null && RunService.shared.supportsDebug(target.language) }
                         if (onRunTarget != null && target != null) {
                             AppComponents.menuItem(
                                 text = { AppComponents.menuItemLabel(stringResource("menu.run.target", target.displayName)) },
@@ -1223,8 +1230,19 @@ private fun workspaceNodeRow(
                                 },
                                 modifier = Modifier.testTag("workspace-run-target"),
                             )
-                            HorizontalDivider()
                         }
+                        if (debug != null && target != null) {
+                            AppComponents.menuItem(
+                                text = { AppComponents.menuItemLabel(stringResource("menu.debug.target", target.displayName)) },
+                                leadingIcon = { Icon(Icons.Default.BugReport, null, modifier = Modifier.size(16.dp)) },
+                                onClick = {
+                                    debug(node.file)
+                                    isContextMenuVisible = false
+                                },
+                                modifier = Modifier.testTag("workspace-debug-target"),
+                            )
+                        }
+                        if (target != null && (onRunTarget != null || debug != null)) HorizontalDivider()
                         AppComponents.menuItem(
                             text = { AppComponents.menuItemLabel(stringResource("action.rename")) },
                             leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null, modifier = Modifier.size(16.dp)) },

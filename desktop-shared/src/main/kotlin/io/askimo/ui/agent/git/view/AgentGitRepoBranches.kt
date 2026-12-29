@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +58,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +68,7 @@ import io.askimo.core.vcs.VcsBranch
 import io.askimo.core.vcs.VcsRepoResult
 import io.askimo.core.vcs.VcsRepoSummary
 import io.askimo.core.vcs.VcsStash
+import io.askimo.core.vcs.VcsTag
 import io.askimo.ui.agent.git.action.GitWriteBlock
 import io.askimo.ui.agent.git.model.GIT_SHORT_ID_LENGTH
 import io.askimo.ui.agent.git.model.gitBranchLogLabel
@@ -98,16 +101,21 @@ internal const val GIT_REPO_BRANCH_MENU_TEST_TAG = "agentGitRepoBranchMenu"
 /** Followed by `-` and the stash's index. */
 internal const val GIT_REPO_STASH_ROW_TEST_TAG = "agentGitRepoStashRow"
 
+/** Followed by the tag's full ref name. */
+internal const val GIT_REPO_TAG_ROW_TEST_TAG = "agentGitRepoTagRow"
+
+/** Followed by the tag's full ref name. */
+internal const val GIT_REPO_TAG_MENU_TEST_TAG = "agentGitRepoTagMenu"
+
 /**
  * The Repository dialog's Branches column: New branch, then the local branches, with the checked-out one in bold, the
- * remote ones, and the stashes, each list loaded when the column first shows and again on each refresh. Clicking a row shows it in the History
- * column; clicking the checked-out branch shows it again. Double-clicking a branch, or its Switch icon, which shows on
- * the selected row and on hover, switches to it through [switch], with the working tree's [uncommitted] count. Every
- * remote branch can be viewed, but only those that no local branch tracks can be switched to, which creates the local
- * one. [switch] is null while an operation is in progress, which hides switching and New branch; [block] disables them.
- * With a [menu], a right-click on a branch or the detached row, or its ⋮ button, opens its menu
- * ([gitBranchMenuEntries]), whose New Branch item, like the header's +, starts a branch from the checked-out branch or
- * commit; stashes have none.
+ * remote ones, tags, and stashes, each list loaded when the column first shows and again on each refresh. Clicking a
+ * row shows it in the History column; clicking the checked-out branch shows it again. Double-clicking a branch, or its
+ * Switch icon, which shows on the selected row and on hover, switches to it through [switch], with the working tree's
+ * [uncommitted] count. Every remote branch can be viewed, but only those that no local branch tracks can be switched
+ * to, which creates the local one. [switch] is null while an operation is in progress, which hides switching and New
+ * branch; [block] disables them. With a [menu], a right-click on a branch or the detached row, or its ⋮ button, opens
+ * its menu ([gitBranchMenuEntries]), and on a tag its menu ([gitTagMenuEntries]); stashes have no menu.
  */
 @Composable
 internal fun gitRepoBranches(
@@ -120,12 +128,15 @@ internal fun gitRepoBranches(
     menu: GitBranchMenuContext? = null,
 ) {
     val branches = state.branches
+    val tags = state.tags
     val stashes = state.stashes
     LaunchedEffect(state) {
         state.loadBranches()
+        state.loadTags()
         state.loadStashList()
     }
     var isRemoteOpen by rememberSaveable { mutableStateOf(true) }
+    var isTagsOpen by rememberSaveable { mutableStateOf(true) }
     var isStashesOpen by rememberSaveable { mutableStateOf(true) }
     Column(modifier = Modifier.fillMaxSize()) {
         gitRepoBranchesHeader(summary, block, onNewBranch = switch?.let { it::startNewBranch })
@@ -140,6 +151,8 @@ internal fun gitRepoBranches(
                     browser.selection = if (it.isCurrent) GitRepoBranchSelection.Head else GitRepoBranchSelection.Branch(it)
                 }
                 gitRepoBranchLists(branches, rows, isRemoteOpen, onToggleRemote = { isRemoteOpen = !isRemoteOpen }, onRetry = state::loadBranches)
+                item { gitRepoSectionHeader(GitRepoBranchesSection.TAGS, isTagsOpen) { isTagsOpen = !isTagsOpen } }
+                if (isTagsOpen) gitRepoTagSection(tags, selection, browser, menu, onRetry = state::loadTags)
                 item { gitRepoSectionHeader(GitRepoBranchesSection.STASHES, isStashesOpen) { isStashesOpen = !isStashesOpen } }
                 if (isStashesOpen) gitRepoStashSection(stashes, selection, browser, onRetry = state::loadStashList)
             }
@@ -254,6 +267,7 @@ private fun LazyListScope.gitRepoBranchSection(section: GitRepoBranchesSection?,
         val isSelected = when (val selection = rows.selection) {
             GitRepoBranchSelection.Head -> branch.isCurrent
             is GitRepoBranchSelection.Branch -> selection.branch.ref.fullName == branch.ref.fullName
+            is GitRepoBranchSelection.Tag -> false
             is GitRepoBranchSelection.Stash -> false
         }
         val isSwitchable = !branch.isCurrent && branch.ref.fullName in rows.switchable
@@ -296,11 +310,12 @@ private fun gitRepoBranchRow(
     switchTestTag: String? = null,
     menuEntries: (@Composable () -> List<AppContextMenuItem>)? = null,
     menuTestTag: String? = null,
+    nameStyle: TextStyle? = null,
 ) {
     val rowMenu = remember { GitRowMenu() }
     val menu = rowMenu.takeIf { menuEntries != null }
     gitRowWithMenu(menu, entries = { menuEntries?.invoke().orEmpty() }, modifier = Modifier.fillMaxWidth()) {
-        gitRepoBranchRowContent(name, detail, isCurrent, isSelected, switchAction, testTag, onClick, switchTestTag, menu, menuTestTag)
+        gitRepoBranchRowContent(name, detail, isCurrent, isSelected, switchAction, testTag, onClick, switchTestTag, menu, menuTestTag, nameStyle)
     }
 }
 
@@ -316,6 +331,7 @@ private fun gitRepoBranchRowContent(
     switchTestTag: String?,
     menu: GitRowMenu?,
     menuTestTag: String?,
+    nameStyle: TextStyle?,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val isHovered by interaction.collectIsHoveredAsState()
@@ -340,7 +356,7 @@ private fun gitRepoBranchRowContent(
             themedTooltip(text = if (isNameCut) name else "", placement = TooltipPlacement.RIGHT, modifier = Modifier.keepTextInRow(name)) {
                 Text(
                     text = name,
-                    style = AppTextStyles.body,
+                    style = nameStyle ?: AppTextStyles.body,
                     fontWeight = if (isCurrent) FontWeight.Bold else null,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -394,6 +410,7 @@ private fun gitRepoAheadBehindText(detail: String): AnnotatedString {
 private enum class GitRepoBranchesSection(val titleKey: String, val icon: ImageVector, val hue: AppColors.CategoricalHue) {
     LOCAL("agents.workspace.gitRepo.branches.local", Icons.Default.Computer, AppColors.CategoricalHue.GREEN),
     REMOTE("agents.workspace.gitRepo.branches.remote", Icons.Default.Cloud, AppColors.CategoricalHue.INDIGO),
+    TAGS("agents.workspace.gitRepo.branches.tags", Icons.Default.LocalOffer, AppColors.CategoricalHue.TEAL),
     STASHES("agents.workspace.gitRepo.branches.stashes", Icons.Default.Inventory2, AppColors.CategoricalHue.OLIVE),
 }
 
@@ -458,6 +475,52 @@ private fun LazyListScope.gitRepoStashSection(
     }
 }
 
+private fun LazyListScope.gitRepoTagSection(
+    tags: VcsRepoResult<List<VcsTag>>?,
+    selection: GitRepoBranchSelection,
+    browser: GitRepoBrowserState,
+    menu: GitBranchMenuContext?,
+    onRetry: () -> Unit,
+) {
+    when (tags) {
+        null -> item { gitRepoBranchesMessage(stringResource("agents.workspace.gitRepo.tags.loading"), isLoading = true) }
+
+        is VcsRepoResult.Failed -> item { gitRepoBranchesMessage(stringResource("agents.workspace.gitRepo.failed", tags.message), onRetry = onRetry) }
+
+        VcsRepoResult.Unavailable -> item { gitRepoBranchesMessage(stringResource("agents.workspace.gitRepo.unavailable")) }
+
+        is VcsRepoResult.Ok -> if (tags.value.isEmpty()) {
+            item { gitRepoBranchesMessage(stringResource("agents.workspace.gitRepo.tags.empty")) }
+        } else {
+            items(tags.value, key = { it.fullName }) { tag ->
+                gitRepoTagRow(
+                    tag = tag,
+                    isSelected = (selection as? GitRepoBranchSelection.Tag)?.let { it.tag.fullName == tag.fullName } == true,
+                    onClick = { browser.selection = GitRepoBranchSelection.Tag(tag) },
+                    menu = menu,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun gitRepoTagRow(tag: VcsTag, isSelected: Boolean, onClick: () -> Unit, menu: GitBranchMenuContext?) {
+    val entries: @Composable () -> List<AppContextMenuItem> = { menu?.let { gitTagMenuEntries(tag, it) }.orEmpty() }
+    gitRepoBranchRow(
+        name = tag.name,
+        detail = null,
+        isCurrent = false,
+        isSelected = isSelected,
+        switchAction = null,
+        testTag = "$GIT_REPO_TAG_ROW_TEST_TAG-${tag.fullName}",
+        onClick = onClick,
+        menuEntries = entries.takeIf { menu != null },
+        menuTestTag = "$GIT_REPO_TAG_MENU_TEST_TAG-${tag.fullName}",
+        nameStyle = AppTextStyles.bodyCompact,
+    )
+}
+
 /** A stash: its message, whole to the right while it is cut, and its name. */
 @Composable
 private fun gitRepoStashRow(stash: VcsStash, isSelected: Boolean, onClick: () -> Unit) {
@@ -475,7 +538,7 @@ private fun gitRepoStashRow(stash: VcsStash, isSelected: Boolean, onClick: () ->
         themedTooltip(text = if (isMessageCut) stash.message else "", placement = TooltipPlacement.RIGHT, modifier = Modifier.keepTextInRow(stash.message)) {
             Text(
                 text = stash.message,
-                style = AppTextStyles.body,
+                style = AppTextStyles.bodyCompact,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 onTextLayout = { isMessageCut = it.hasVisualOverflow },

@@ -44,7 +44,11 @@ import androidx.compose.material.icons.automirrored.filled.CallMade
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ManageSearch
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -93,7 +97,6 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -127,6 +130,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import io.askimo.core.config.AppConfig
+import io.askimo.core.debug.Breakpoint
+import io.askimo.core.debug.BreakpointStatus
 import io.askimo.core.event.EventSeverity
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.language.CodeLanguage
@@ -147,6 +152,23 @@ import io.askimo.ui.agent.common.model.lineStartOffsets
 import io.askimo.ui.agent.common.model.logicalLineAt
 import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentSession
 import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentState
+import io.askimo.ui.agent.common.view.awaitPrimaryClickPosition
+import io.askimo.ui.agent.debug.model.BreakpointEntry
+import io.askimo.ui.agent.debug.model.BreakpointMarker
+import io.askimo.ui.agent.debug.model.ExecutionPoint
+import io.askimo.ui.agent.debug.model.breakpointMarkers
+import io.askimo.ui.agent.debug.state.BreakpointStore
+import io.askimo.ui.agent.debug.state.rememberBreakpointGutterState
+import io.askimo.ui.agent.debug.view.BreakpointDot
+import io.askimo.ui.agent.debug.view.breakpointGutterCursor
+import io.askimo.ui.agent.debug.view.breakpointGutterInput
+import io.askimo.ui.agent.debug.view.breakpointGutterTooltips
+import io.askimo.ui.agent.debug.view.dot
+import io.askimo.ui.agent.debug.view.drawBreakpointDot
+import io.askimo.ui.agent.debug.view.drawExecutionArrow
+import io.askimo.ui.agent.debug.view.drawExecutionLineBackground
+import io.askimo.ui.agent.debug.view.rememberBreakpointDotColors
+import io.askimo.ui.agent.debug.view.rememberExecutionLineColors
 import io.askimo.ui.agent.format.model.FormatResult
 import io.askimo.ui.agent.format.model.ShownFormatFailure
 import io.askimo.ui.agent.format.model.formatDocument
@@ -196,6 +218,8 @@ import io.askimo.ui.common.ui.CodeHighlighter
 import io.askimo.ui.common.ui.filePreviewPane
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -211,6 +235,9 @@ private val log = currentFileLogger()
 private const val LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_MILLIS = 100L
 private const val LARGE_DOCUMENT_HIGHLIGHT_DEBOUNCE_CHARS = 32 * 1024
 private val EDITOR_VERTICAL_PADDING = 8.dp
+private val NO_BREAKPOINT_ENTRIES: StateFlow<List<BreakpointEntry>> = MutableStateFlow(emptyList())
+private val NO_BREAKPOINT_STATUSES: StateFlow<Map<Breakpoint, BreakpointStatus>> = MutableStateFlow(emptyMap())
+private val NO_EXECUTION_POINT: StateFlow<ExecutionPoint?> = MutableStateFlow(null)
 internal const val AGENT_EDITOR_GUTTER_TEST_TAG = "agent-editor-gutter"
 private val SEARCH_BAR_BUTTON_SIZE = 28.dp
 private val SEARCH_BAR_ICON_SIZE = 18.dp
@@ -249,6 +276,9 @@ internal fun agentCodeEditor(
     onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)? = null,
     onPreviewDefinition: (suspend (AgentEditorNavigationTarget) -> DefinitionPreview)? = null,
     onRunTarget: ((File, Int?) -> Unit)? = null,
+    onDebugTarget: ((File, Int?) -> Unit)? = null,
+    breakpointStore: BreakpointStore? = null,
+    executionPoint: StateFlow<ExecutionPoint?>? = null,
     modifier: Modifier = Modifier,
 ) {
     val document by session.state.collectAsState()
@@ -310,6 +340,9 @@ internal fun agentCodeEditor(
             onNavigate = onNavigate,
             onPreviewDefinition = onPreviewDefinition,
             onRunTarget = onRunTarget,
+            onDebugTarget = onDebugTarget,
+            breakpointStore = breakpointStore,
+            executionPoint = executionPoint,
             modifier = modifier,
         )
     }
@@ -370,6 +403,9 @@ private fun editableDocument(
     onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)?,
     onPreviewDefinition: (suspend (AgentEditorNavigationTarget) -> DefinitionPreview)?,
     onRunTarget: ((File, Int?) -> Unit)?,
+    onDebugTarget: ((File, Int?) -> Unit)?,
+    breakpointStore: BreakpointStore?,
+    executionPoint: StateFlow<ExecutionPoint?>?,
     modifier: Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -466,6 +502,37 @@ private fun editableDocument(
     val formatDocumentShortcut = KeyMapManager.AppShortcut.FORMAT_DOCUMENT.getDisplayString()
     val runTargets = rememberRunTargets(path, editorText, language, isEnabled = onRunTarget != null)
     val runAtCaretShortcut = KeyMapManager.AppShortcut.RUN_AT_CARET.getDisplayString()
+    val toggleBreakpointLabel = stringResource("menu.breakpoint.toggle")
+    val disableBreakpointLabel = stringResource("menu.breakpoint.disable")
+    val enableBreakpointLabel = stringResource("menu.breakpoint.enable")
+    val breakpointFile = remember(path) { File(path) }
+    val breakpointGutter = rememberBreakpointGutterState(
+        store = breakpointStore.takeIf { RunService.shared.supportsDebug(language) },
+        file = breakpointFile,
+    )
+    val storedBreakpoints by (breakpointStore?.entries ?: NO_BREAKPOINT_ENTRIES).collectAsState()
+    val breakpointStatuses by (breakpointStore?.statuses ?: NO_BREAKPOINT_STATUSES).collectAsState()
+    val breakpointLines = remember(path, storedBreakpoints, breakpointStatuses, breakpointGutter) {
+        if (breakpointGutter == null) {
+            emptyMap()
+        } else {
+            breakpointMarkers(breakpointFile.toPath().toAbsolutePath().normalize(), storedBreakpoints, breakpointStatuses)
+        }
+    }
+    val currentBreakpointStore by rememberUpdatedState(breakpointStore)
+    val shownExecutionPoint by (executionPoint ?: NO_EXECUTION_POINT).collectAsState()
+    val executionFile = remember(path) { breakpointFile.toPath().toAbsolutePath().normalize() }
+    // The 1-based line the program is stopped on in this file, if it is stopped here.
+    val executionLine = shownExecutionPoint?.takeIf { it.file == executionFile }?.line
+    val executionLineColors = rememberExecutionLineColors()
+    // Keeps each breakpoint on its statement as lines are added or removed above it, whatever made the edit.
+    LaunchedEffect(path) {
+        var previous = editorText
+        snapshotFlow { editorText }.collect { current ->
+            if (current != previous) currentBreakpointStore?.onTextChanged(breakpointFile, previous, current)
+            previous = current
+        }
+    }
     val fileMenuItems = rememberAgentFileContextMenuItems(
         onAddFileToAgent = onAddFileToAgent,
         canAddFileToAgent = canAddFileToAgent,
@@ -1464,6 +1531,9 @@ private fun editableDocument(
             }
         }
         val gutterWidth = blameColumnWidth + numberGutterWidth
+        // Where the line-number area starts: right of the Git blame column and the fold arrows.
+        val numberAreaStartPx = blameColumnWidthPx + with(density) { foldIndicatorWidth.toPx() }
+        val breakpointDotColors = rememberBreakpointDotColors()
         val blameMenuLabel = stringResource(
             if (gitBlameEnabled) "agents.editor.gitBlame.hide" else "agents.editor.gitBlame.annotate",
         )
@@ -1539,6 +1609,7 @@ private fun editableDocument(
                                 .width(gutterWidth)
                                 .fillMaxHeight()
                                 .testTag(AGENT_EDITOR_GUTTER_TEST_TAG)
+                                .breakpointGutterInput(breakpointGutter, numberAreaStartPx) { y -> gutterLogicalLineAt(y) }
                                 .then(
                                     if (onToggleGitBlame != null) {
                                         Modifier.pointerInput(Unit) {
@@ -1656,10 +1727,32 @@ private fun editableDocument(
                                             ) {
                                                 labelLayout.multiParagraph.paint(drawContext.canvas, labelColor)
                                             }
+
+                                            val breakpointDot = breakpointLines[logicalLine + 1].dot()
+                                                ?: BreakpointDot.HOVER.takeIf { breakpointGutter?.hoveredLine == logicalLine + 1 }
+                                            val isExecutionLine = executionLine == logicalLine + 1
+                                            if (breakpointDot != null || isExecutionLine) {
+                                                val lineMiddle = EDITOR_VERTICAL_PADDING.toPx() +
+                                                    (layout.getLineTop(visualLine) + layout.getLineBottom(visualLine)) / 2 -
+                                                    scrollState.value
+                                                val markerLeft = numberAreaStartPx + 1.dp.toPx()
+                                                if (breakpointDot != null) {
+                                                    drawBreakpointDot(
+                                                        left = markerLeft,
+                                                        centerY = lineMiddle,
+                                                        dot = breakpointDot,
+                                                        colors = breakpointDotColors,
+                                                    )
+                                                }
+                                                if (isExecutionLine) {
+                                                    drawExecutionArrow(left = markerLeft, centerY = lineMiddle, color = executionLineColors.arrow)
+                                                }
+                                            }
                                         }
                                     }
                                 },
                         ) {
+                            if (breakpointGutter != null) breakpointGutterCursor(breakpointGutter, numberAreaStartPx)
                             Box(
                                 modifier = Modifier
                                     .offset { gitBlameMenuPosition }
@@ -1691,6 +1784,7 @@ private fun editableDocument(
                                     offset = hoveredBlamePosition,
                                 )
                             }
+                            if (breakpointGutter != null) breakpointGutterTooltips(breakpointGutter, breakpointLines)
 
                             val arrowLayout = textLayout
                             val arrowFolding = layoutFolding
@@ -1757,7 +1851,18 @@ private fun editableDocument(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .fillMaxHeight(),
+                                .fillMaxHeight()
+                                .drawBehind {
+                                    val line = executionLine
+                                    val current = if (line == null) null else currentLayout()
+                                    if (line != null && current != null) {
+                                        executionLineSpan(current.first, current.second, editorLineStarts, editorText.length, line)
+                                            ?.let { (top, bottom) ->
+                                                val shift = EDITOR_VERTICAL_PADDING.toPx() - scrollState.value
+                                                drawExecutionLineBackground(top + shift, bottom + shift, executionLineColors.line)
+                                            }
+                                    }
+                                },
                         ) {
                             ContextMenuDataProvider(
                                 items = {
@@ -1773,6 +1878,36 @@ private fun editableDocument(
                                                     group = RUN_CONTEXT_MENU_GROUP,
                                                 ) { onRunTarget(File(path), menuOffset) },
                                             )
+                                        }
+                                        if (onDebugTarget != null && runTarget != null && RunService.shared.supportsDebug(runTarget.language)) {
+                                            add(
+                                                AppContextMenuItem(
+                                                    label = LocalizationManager.getString("menu.debug.target", runTarget.displayName),
+                                                    icon = Icons.Default.BugReport,
+                                                    group = RUN_CONTEXT_MENU_GROUP,
+                                                ) { onDebugTarget(File(path), menuOffset) },
+                                            )
+                                        }
+                                        if (breakpointGutter != null) {
+                                            val menuLine = logicalLineAt(editorLineStarts, menuOffset) + 1
+                                            add(
+                                                AppContextMenuItem(
+                                                    label = toggleBreakpointLabel,
+                                                    icon = Icons.Default.FiberManualRecord,
+                                                    group = RUN_CONTEXT_MENU_GROUP,
+                                                ) { breakpointGutter.toggle(menuLine) },
+                                            )
+                                            val marker = breakpointLines[menuLine]
+                                            if (marker != null) {
+                                                val isDisabled = marker == BreakpointMarker.DISABLED
+                                                add(
+                                                    AppContextMenuItem(
+                                                        label = if (isDisabled) enableBreakpointLabel else disableBreakpointLabel,
+                                                        icon = if (isDisabled) Icons.Default.CheckCircle else Icons.Default.Block,
+                                                        group = RUN_CONTEXT_MENU_GROUP,
+                                                    ) { breakpointGutter.setEnabled(menuLine, isEnabled = isDisabled) },
+                                                )
+                                            }
                                         }
                                         if (onNavigate != null && isSymbolAt(menuOffset)) {
                                             val anchor = contextMenuAnchor.takeIf { contextMenuOffset != null }
@@ -2059,29 +2194,6 @@ private const val RUN_CONTEXT_MENU_GROUP = "run"
 
 /** ⌘-click on macOS and Ctrl-click elsewhere goes to the definition, as in IntelliJ and VS Code. */
 private fun PointerKeyboardModifiers.isNavigationClick(): Boolean = KeyMapManager.modifierScheme.isPrimaryPressed(this)
-
-/**
- * Waits for the next press and returns where it was released when it is a primary-button click that
- * stayed within touch slop, or null for any other gesture.
- */
-private suspend fun AwaitPointerEventScope.awaitPrimaryClickPosition(): Offset? {
-    var event = awaitPointerEvent(PointerEventPass.Initial)
-    while (event.type != PointerEventType.Press) {
-        event = awaitPointerEvent(PointerEventPass.Initial)
-    }
-    val down = event.changes.firstOrNull()
-    if (!event.buttons.isPrimaryPressed || down == null) return null
-    var upEvent = awaitPointerEvent(PointerEventPass.Initial)
-    while (
-        upEvent.type != PointerEventType.Release &&
-        upEvent.changes.any { it.id == down.id && it.pressed }
-    ) {
-        upEvent = awaitPointerEvent(PointerEventPass.Initial)
-    }
-    val up = upEvent.changes.firstOrNull { it.id == down.id }
-    if (upEvent.type != PointerEventType.Release || up == null) return null
-    return up.position.takeIf { (it - down.position).getDistance() <= viewConfiguration.touchSlop }
-}
 
 @Composable
 private fun gitBlameTooltip(annotation: VcsBlameLine, offset: IntOffset) {

@@ -4,6 +4,7 @@
  */
 package io.askimo.core.run
 
+import io.askimo.core.debug.DebugAdapter
 import io.askimo.core.language.CodeLanguage
 
 /**
@@ -21,6 +22,12 @@ interface RunSupportFactory {
 
     /** Every message key its [RunUnavailable] reasons use, so a test can check the bundles have them. */
     val messageKeys: Set<String>
+
+    /** The languages whose targets [BuildSystem.plan] can run in [RunMode.Debug]. Empty when the family can't debug. */
+    val debugLanguages: Set<CodeLanguage> get() = emptySet()
+
+    /** Attaches to a program planned in [RunMode.Debug]. Required when [debugLanguages] isn't empty, else null. */
+    fun createDebugAdapter(): DebugAdapter? = null
 
     fun createTargetDetector(): RunTargetDetector
 

@@ -24,6 +24,7 @@ import io.askimo.core.vcs.VcsRepoResult
 import io.askimo.core.vcs.VcsRepoSummary
 import io.askimo.core.vcs.VcsStash
 import io.askimo.core.vcs.VcsSummaryNote
+import io.askimo.core.vcs.VcsTag
 import io.askimo.core.vcs.VcsWorktreeEntry
 import io.askimo.core.vcs.WorkspaceVcsRepository
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
@@ -44,7 +45,7 @@ import kotlinx.coroutines.launch
 import java.nio.file.Path
 
 /**
- * The Repository dialog's summary, uncommitted count, branch list and stash list for [repoRoot]. Plain class with
+ * The Repository dialog's summary, uncommitted count, branch, tag and stash lists for [repoRoot]. Plain class with
  * Compose state, like [GitHistoryState]. The summary and the count load in parallel, because counting
  * can take seconds in a large repository. Loads run in [scope]; when the dialog closes, the scope is
  * cancelled, which stops git.
@@ -76,6 +77,14 @@ internal class AgentGitRepoState(
     var branches by mutableStateOf<VcsRepoResult<List<VcsBranch>>?>(null)
         private set
 
+    /** The tags for the Branches column, sorted by ref name; null until first load and while loading. */
+    var tags by mutableStateOf<VcsRepoResult<List<VcsTag>>?>(null)
+        private set
+
+    /** The remote the tag actions use, loaded with [tags]; null without one, or when it could not be read. */
+    var tagRemote by mutableStateOf<String?>(null)
+        private set
+
     /** The stashes for the Branches column, newest first; null until it first needs them, and while they load. Once asked for, they reload with each [refresh]. */
     var stashes by mutableStateOf<VcsRepoResult<List<VcsStash>>?>(null)
         private set
@@ -93,8 +102,10 @@ internal class AgentGitRepoState(
     private var summaryJob: Job? = null
     private var countJob: Job? = null
     private var branchesJob: Job? = null
+    private var tagsJob: Job? = null
     private var stashesJob: Job? = null
     private var areBranchesWanted = false
+    private var areTagsWanted = false
     private var areStashesWanted = false
 
     /** The jobs [refresh] returned; the next summary load that ends completes them. */
@@ -116,18 +127,22 @@ internal class AgentGitRepoState(
      * Reloads the summary and the count, and the branch and stash lists once something has asked for them. The lists
      * reload here rather than when a view sees them go back to null: two refreshes close together, such as a write's
      * reload and the one after `HEAD` moved, can set a list to null, load it and set it to null again between two
-     * frames, and a view keyed on the list would then see no change and never ask again. Returns a job that completes
-     * when a summary load ends, so a write action can show its result with the new summary. A load started later, such
-     * as the one after `HEAD` moved, cancels this one; the job then waits for that load.
+     * frames, and a view keyed on the list would then see no change and never ask again. A loaded list stays shown
+     * until its new one arrives, so the Branches column keeps its rows and its scroll position. Returns a job that
+     * completes when a summary load ends, so a write action can show its result with the new summary. A load started
+     * later, such as the one after `HEAD` moved, cancels this one; the job then waits for that load.
      */
     fun refresh(): Job {
         isStarted = true
         branchesJob?.cancel()
-        branches = null
-        if (areBranchesWanted) loadBranches()
+        if (branches !is VcsRepoResult.Ok) branches = null
+        if (areBranchesWanted) branchesJob = scope.launch { branches = repository.branches(repoRoot) }
+        tagsJob?.cancel()
+        if (tags !is VcsRepoResult.Ok) tags = null
+        if (areTagsWanted) tagsJob = scope.launch { readTags() }
         stashesJob?.cancel()
-        stashes = null
-        if (areStashesWanted) loadStashList()
+        if (stashes !is VcsRepoResult.Ok) stashes = null
+        if (areStashesWanted) stashesJob = scope.launch { stashes = repository.stashes(repoRoot) }
         val loaded = Job(scope.coroutineContext[Job])
         synchronized(summaryWaiters) { summaryWaiters += loaded }
         loadSummary()
@@ -141,6 +156,19 @@ internal class AgentGitRepoState(
         if (branches is VcsRepoResult.Ok || branchesJob?.isActive == true) return
         branches = null
         branchesJob = scope.launch { branches = repository.branches(repoRoot) }
+    }
+
+    /** Loads the tag list and [tagRemote] unless they are loaded or loading; after a failure, loads it again. Each [refresh] reloads it from now on. */
+    fun loadTags() {
+        areTagsWanted = true
+        if (tags is VcsRepoResult.Ok || tagsJob?.isActive == true) return
+        tags = null
+        tagsJob = scope.launch { readTags() }
+    }
+
+    private suspend fun readTags() {
+        tagRemote = (repository.tagRemote(repoRoot) as? VcsRepoResult.Ok)?.value
+        tags = repository.tags(repoRoot)
     }
 
     /** Loads the stash list unless it is loaded or loading; after a failure, loads it again. Each [refresh] reloads it from now on. */

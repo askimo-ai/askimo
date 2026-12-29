@@ -121,6 +121,8 @@ import io.askimo.desktop.shell.footerBar
 import io.askimo.desktop.shell.navigationSidebar
 import io.askimo.desktop.shell.telemetryPanel
 import io.askimo.desktop.user.userProfileDialog
+import io.askimo.ui.agent.debug.state.BreakpointStore
+import io.askimo.ui.agent.debug.state.DebugPanelState
 import io.askimo.ui.agent.model.AgentMenuState
 import io.askimo.ui.agent.model.AgentOpenRequest
 import io.askimo.ui.agent.model.AgentShellCommand
@@ -1572,6 +1574,8 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                 },
                                                 agentWorkspace = agentHost.activeWorkspace,
                                                 quickRunPanelState = quickRunPanelState,
+                                                breakpointStore = agentHost.breakpoints,
+                                                debugPanelState = agentHost.debug,
                                                 onShowQuickRuns = terminalPanelState::showQuickRuns,
                                                 onNavigateToSkillsSettings = {
                                                     settingsSection = SettingsSection.SKILLS
@@ -1659,6 +1663,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                             openDirectoryRequest = agentHost.terminalDirectoryRequest.takeIf { currentView == View.AGENTS },
                             // Quick Runs belong to the Agent workspace, whose header hosts their dialog.
                             quickRunPanelState = quickRunPanelState?.takeIf { currentView == View.AGENTS },
+                            debugPanelState = agentHost.debug,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -2499,6 +2504,8 @@ fun mainContent(
     onRunInTerminal: (directory: File, command: String, title: String) -> Unit = { _, _, _ -> },
     agentWorkspace: ActiveWorkspace,
     quickRunPanelState: QuickRunPanelState? = null,
+    breakpointStore: BreakpointStore? = null,
+    debugPanelState: DebugPanelState? = null,
     onShowQuickRuns: () -> Unit = {},
     onNavigateToSkillsSettings: () -> Unit = {},
     onNavigateToPlanDetail: () -> Unit = {},
@@ -2747,6 +2754,8 @@ fun mainContent(
                 externalCommandRequest = externalAgentCommandRequest,
                 consumeExternalCommandRequest = consumeExternalAgentCommandRequest,
                 quickRunPanelState = quickRunPanelState,
+                breakpointStore = breakpointStore,
+                debugPanelState = debugPanelState,
                 onShowQuickRuns = onShowQuickRuns,
                 onMenuStateChange = onAgentMenuStateChange,
                 externalOpenRequest = externalAgentOpenRequest,

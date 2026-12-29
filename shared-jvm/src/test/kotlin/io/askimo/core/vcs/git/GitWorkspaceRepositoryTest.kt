@@ -27,6 +27,7 @@ import io.askimo.core.vcs.VcsStash
 import io.askimo.core.vcs.VcsStashCommand
 import io.askimo.core.vcs.VcsSummaryNote
 import io.askimo.core.vcs.VcsSwitchTarget
+import io.askimo.core.vcs.VcsTag
 import io.askimo.core.vcs.VcsWorktreeEntry
 import io.askimo.core.vcs.VcsWriteBlock
 import io.askimo.core.vcs.VcsWriteResult
@@ -194,6 +195,23 @@ class GitWorkspaceRepositoryTest {
         assertNull(unborn.target)
         assertNull(unborn.detectedBase)
         assertEquals(0, unborn.stashCount)
+    }
+
+    @Test
+    fun `lists lightweight and annotated tags by ref name with their target commits`() = runBlocking {
+        git(work, "tag", "lightweight")
+        val lightweightTarget = head(work)
+        commit(work, "tagged release")
+        val annotatedTarget = head(work)
+        git(work, "tag", "-a", "release/v2.0", "-m", "release")
+        val blob = git(work, "rev-parse", "HEAD:a.txt").trim()
+        git(work, "tag", "blob-tag", blob)
+
+        val listed = tags()
+
+        assertEquals(listOf("lightweight", "release/v2.0"), listed.map { it.name })
+        assertEquals(listOf("refs/tags/lightweight", "refs/tags/release/v2.0"), listed.map { it.fullName })
+        assertEquals(listOf(lightweightTarget, annotatedTarget), listed.map { it.oid })
     }
 
     @Test
@@ -1303,6 +1321,59 @@ class GitWorkspaceRepositoryTest {
     }
 
     @Test
+    fun `tag remote is the checked-out branch's remote, else origin, else none`() = runBlocking {
+        git(work, "remote", "add", "backup", root.resolve("remote.git").toString())
+        assertEquals("origin", tagRemote(work))
+        git(work, "config", "branch.main.remote", "backup")
+        assertEquals("backup", tagRemote(work))
+        git(work, "switch", "-q", "-c", "topic")
+        assertEquals("origin", tagRemote(work))
+
+        val lone = root.resolve("lone")
+        git(root, "init", "-q", "lone")
+        assertNull(tagRemote(lone))
+    }
+
+    @Test
+    fun `push tag pushes it, never forced, and delete tag removes it from the remote and here`() = runBlocking {
+        git(work, "tag", "v1")
+        val tagged = head(work)
+        val output = CopyOnWriteArrayList<VcsOutputLine>()
+
+        assertIs<VcsWriteResult.Done>(pushTag("origin", "v1", output::add))
+        assertEquals(tagged, remoteTag("v1"))
+        assertTrue(output.any { "v1" in it.text }, output.toString())
+
+        commit(work, "moved on")
+        git(work, "tag", "-f", "v1")
+        val refused = assertIs<VcsWriteResult.Failed>(pushTag("origin", "v1"))
+        assertEquals("git push origin refs/tags/v1", refused.terminalCommand)
+        assertTrue("rejected" in refused.message, refused.message)
+        assertEquals(tagged, remoteTag("v1"))
+
+        assertIs<VcsWriteResult.Done>(deleteRemoteTag("origin", "v1"))
+        assertEquals("", remoteTag("v1"))
+        // With the full ref name, the remote only warns that the tag is already gone.
+        assertIs<VcsWriteResult.Done>(deleteRemoteTag("origin", "v1"))
+        assertIs<VcsWriteResult.Done>(deleteTag("v1"))
+        assertEquals("", git(work, "tag", "--list", "v1").trim())
+    }
+
+    @Test
+    fun `tag writes run no git for an invalid tag name or an unknown remote`() = runBlocking {
+        git(work, "tag", "v1")
+        val invalid = VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
+
+        assertEquals(invalid, deleteTag("-x"))
+        assertEquals(invalid, deleteTag("bad..name"))
+        assertEquals(invalid, pushTag("nowhere", "v1"))
+        assertEquals(invalid, pushTag("--all", "v1"))
+        assertEquals(invalid, deleteRemoteTag("origin", "bad..name"))
+        assertEquals("", remoteTag("v1"))
+        assertEquals("v1", git(work, "tag", "--list", "v1").trim())
+    }
+
+    @Test
     fun `stash push saves tracked and untracked changes and leaves a clean working tree`() = runBlocking {
         setIdentity()
         write(work, "a.txt", "changed\n")
@@ -1720,6 +1791,21 @@ class GitWorkspaceRepositoryTest {
         it.repository.deleteRemoteBranch(work, ref, onOutput)
     }
 
+    private suspend fun tagRemote(repo: Path): String? = provider(repo).use { provider ->
+        assertIs<VcsRepoResult.Ok<String?>>(provider.repository.tagRemote(repo)).value
+    }
+
+    private suspend fun pushTag(remote: String, name: String, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = provider().use {
+        it.repository.pushTag(work, remote, name, onOutput)
+    }
+
+    private suspend fun deleteTag(name: String): VcsWriteResult = provider().use { it.repository.deleteTag(work, name) }
+
+    private suspend fun deleteRemoteTag(remote: String, name: String): VcsWriteResult = provider().use { it.repository.deleteRemoteTag(work, remote, name) }
+
+    /** The commit the tag [name] points to on `origin`, or "" when it has none. */
+    private fun remoteTag(name: String) = git(work, "ls-remote", "origin", "refs/tags/$name").substringBefore('\t').trim()
+
     /** The remote-tracking branch [shortName], such as `origin/main`, where the last fetch or push left it. */
     private fun remoteRef(shortName: String) = VcsRef(shortName, "refs/remotes/$shortName", git(work, "rev-parse", "refs/remotes/$shortName").trim())
 
@@ -1807,6 +1893,10 @@ class GitWorkspaceRepositoryTest {
 
     private suspend fun stashes(): List<VcsStash> = provider().use { provider ->
         assertIs<VcsRepoResult.Ok<List<VcsStash>>>(provider.repository.stashes(work)).value
+    }
+
+    private suspend fun tags(): List<VcsTag> = provider().use { provider ->
+        assertIs<VcsRepoResult.Ok<List<VcsTag>>>(provider.repository.tags(work)).value
     }
 
     /** `git stash` commits, so it needs an identity in the repository's config. */

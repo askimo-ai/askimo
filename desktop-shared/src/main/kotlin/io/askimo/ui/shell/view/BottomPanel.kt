@@ -6,6 +6,8 @@ package io.askimo.ui.shell.view
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import io.askimo.ui.agent.debug.state.DebugPanelState
+import io.askimo.ui.agent.debug.view.debugPane
 import io.askimo.ui.agent.quickrun.state.QuickRunPanelState
 import io.askimo.ui.agent.quickrun.view.quickRunsView
 import io.askimo.ui.shell.bottomPanelToolRail
@@ -17,7 +19,8 @@ import io.askimo.ui.terminal.terminalPanel
 
 /**
  * The bottom panel: the terminal and, when there is a [quickRunPanelState], the tool rail that
- * switches to Quick Runs. The shell composes the two features so neither imports the other.
+ * switches to Quick Runs. A Quick Run tab that is a debug run of [debugPanelState] shows the debugger beside its
+ * terminal. The shell composes the features so none imports another.
  */
 @Composable
 fun bottomPanel(
@@ -27,6 +30,7 @@ fun bottomPanel(
     onPendingCommandConsumed: (String) -> Unit = {},
     openDirectoryRequest: TerminalDirectoryRequest? = null,
     quickRunPanelState: QuickRunPanelState? = null,
+    debugPanelState: DebugPanelState? = null,
     modifier: Modifier = Modifier,
 ) {
     terminalPanel(
@@ -53,6 +57,8 @@ fun bottomPanel(
                     foregroundColor = foregroundColor,
                     onClose = onClose,
                     modifier = contentModifier,
+                    hasSessionDetail = { sessionId -> debugPanelState?.run(sessionId) != null },
+                    sessionDetail = { sessionId -> debugPanelState?.run(sessionId)?.let { debugPane(it) } },
                 )
             }
         },

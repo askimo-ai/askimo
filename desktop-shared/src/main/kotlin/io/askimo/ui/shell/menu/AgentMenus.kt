@@ -187,8 +187,9 @@ internal fun agentGitMenuEntries(
 
 /**
  * The whole Run menu, which exists only where there are Quick Runs: Run at Caret for the target at the editor caret (or
- * a disabled Run Current File), then one item per Quick Run, most recently run first and marked ● while running, then
- * Stop All and Add. Everything waits until the workspace's Quick Runs have loaded.
+ * a disabled Run Current File), Debug at Caret under it and View Breakpoints, then one item per Quick Run, most
+ * recently run first and marked ● while running, then Stop All and Add. Everything but View Breakpoints waits until the
+ * workspace's Quick Runs have loaded; View Breakpoints waits for its breakpoints.
  */
 internal fun agentRunMenuEntries(
     state: AgentMenuState,
@@ -202,13 +203,20 @@ internal fun agentRunMenuEntries(
         shortcut = AppShortcut.RUN_AT_CARET,
         isEnabled = quickRuns.isReady && state.runTargetLabel != null,
     ) { actions.onCommand(AgentShellCommand.RUN_AT_CARET) }
+    val debugAtCaret = MenuEntry.Action(
+        label = state.debugTargetLabel ?: label("menu.debug.current.file"),
+        isEnabled = quickRuns.isReady && state.debugTargetLabel != null,
+    ) { actions.onCommand(AgentShellCommand.DEBUG_AT_CARET) }
+    val viewBreakpoints = MenuEntry.Action(label("menu.breakpoints.view"), isEnabled = state.canViewBreakpoints) {
+        actions.onCommand(AgentShellCommand.VIEW_BREAKPOINTS)
+    }
     val items = quickRuns.items.map { item ->
         val name = if (item.isRunning) "$RUNNING_MARK ${item.name}" else item.name
         MenuEntry.Action(name, isEnabled = quickRuns.isReady) { quickRunActions.onRun(item.id) }
     }.ifEmpty {
         listOf(MenuEntry.Action(label("menu.run.empty"), isEnabled = false) {})
     }
-    return listOf(runAtCaret, MenuEntry.Separator) + items + listOf(
+    return listOf(runAtCaret, debugAtCaret, viewBreakpoints, MenuEntry.Separator) + items + listOf(
         MenuEntry.Separator,
         MenuEntry.Action(label("menu.run.stop.all"), isEnabled = quickRuns.isReady && quickRuns.hasRunning) {
             quickRunActions.onStopAll()

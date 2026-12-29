@@ -21,6 +21,7 @@ import io.askimo.core.vcs.VcsRepoSummary
 import io.askimo.core.vcs.VcsStash
 import io.askimo.core.vcs.VcsStashCommand
 import io.askimo.core.vcs.VcsSwitchTarget
+import io.askimo.core.vcs.VcsTag
 import io.askimo.core.vcs.VcsWriteBlock
 import io.askimo.core.vcs.VcsWriteResult
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
@@ -62,6 +63,8 @@ internal enum class GitWriteAction(val labelKey: String, val canChangeWorkingTre
     DISCARD("agents.workspace.gitRepo.discard.title", canChangeWorkingTree = true),
     REMOVE("agents.workspace.gitRepo.remove.title", canChangeWorkingTree = true),
     DELETE_BRANCH("agents.workspace.gitRepo.deleteBranch.title", canChangeWorkingTree = false),
+    PUSH_TAG("agents.workspace.gitRepo.pushTag.title", canChangeWorkingTree = false),
+    DELETE_TAG("agents.workspace.gitRepo.deleteTag.title", canChangeWorkingTree = false),
 }
 
 /** The actions that move the branch, so that one that leaves `HEAD` where it was is up to date. */
@@ -72,6 +75,15 @@ private val MOVING_ACTIONS = setOf(GitWriteAction.PULL, GitWriteAction.REBASE)
  * onto the checked-out one, which [onto] then is, after switching to it.
  */
 internal data class GitRebaseRequest(val onto: VcsRef, val branch: VcsBranch? = null)
+
+/** The tag that the Push Tag dialog asks about pushing to [remote]. */
+internal data class GitTagPush(val tag: VcsTag, val remote: String)
+
+/** The tag that the Delete Tag dialog offers to delete, here and, with a [remote], there too. */
+internal data class GitTagDeletion(val tag: VcsTag, val remote: String?)
+
+/** [tag]'s name under `refs/tags/`, which git's commands take; its short name may say `tags/` when a branch has the same name. */
+internal val VcsTag.tagName: String get() = fullName.removePrefix("refs/tags/")
 
 /** Why the write actions are disabled. An operation in progress is not one: its banner replaces the actions. */
 internal enum class GitWriteBlock(val messageKey: String) {
@@ -86,7 +98,8 @@ internal enum class GitWriteBlock(val messageKey: String) {
  * changes aside (`--autostash`) and could not bring them back cleanly, so they are in the stash list and the conflicts
  * in the tree. [operation] is the rebase or merge that a step finished or aborted, [branch] the branch that a rebase
  * moved, onto [onto], or that Delete Branch deleted, with the [remoteBranch] it deleted, and [path] the file that Mark
- * Resolved marked.
+ * Resolved marked. Push Tag and Delete Tag give the [tag] and the [remote] they pushed it to or deleted it from;
+ * [hasDeletedRemote] when Delete Tag deleted it there and here.
  */
 internal data class GitWriteSuccess(
     val action: GitWriteAction,
@@ -100,6 +113,9 @@ internal data class GitWriteSuccess(
     val onto: String? = null,
     val path: String? = null,
     val remoteBranch: String? = null,
+    val tag: String? = null,
+    val remote: String? = null,
+    val hasDeletedRemote: Boolean = false,
 )
 
 /** Why the last write action failed, or did not run. */
@@ -117,7 +133,8 @@ internal sealed interface GitWriteFailure {
      * [stopReason] why git was stopped or could not run, which the output does not say. A pull gives its [pullMode];
      * [hasPulled] when it pulled but the changes it stashed first did not restore cleanly. [hasCommitted] when a push
      * failed after its commit was made. Delete Branch gives the [remoteBranch] it was to delete, and [hasDeletedRemote]
-     * when that one went and the local branch did not.
+     * when that one went and the local branch did not; Delete Tag gives its [tag] and [remote], and [hasDeletedRemote]
+     * the same way.
      */
     data class Git(
         val action: GitWriteAction,
@@ -132,6 +149,8 @@ internal sealed interface GitWriteFailure {
         val hasCommitted: Boolean = false,
         val remoteBranch: String? = null,
         val hasDeletedRemote: Boolean = false,
+        val tag: String? = null,
+        val remote: String? = null,
     ) : GitWriteFailure
 
     /**
@@ -213,6 +232,10 @@ internal class GitWriteRun(val onOutput: (VcsOutputLine) -> Unit = {}) {
     /** The remote branch Delete Branch deletes, besides the local [branch]; set once it is gone, [hasDeletedRemote]. */
     var remoteBranch: String? = null
     var hasDeletedRemote = false
+
+    /** The tag Push Tag or Delete Tag acts on, and the remote it pushes to or deletes from. */
+    var tag: String? = null
+    var remote: String? = null
 }
 
 /**
@@ -290,6 +313,12 @@ internal class GitWriteCoordinator(
 
     /** The branches that the Delete Branch dialog offers; null when it is closed. */
     var deleteBranchRequest by mutableStateOf<GitBranchDeletion?>(null)
+
+    /** The tag that the Push Tag dialog asks about; null when it is closed. */
+    var pushTagRequest by mutableStateOf<GitTagPush?>(null)
+
+    /** The tag that the Delete Tag dialog offers; null when it is closed. */
+    var deleteTagRequest by mutableStateOf<GitTagDeletion?>(null)
 
     /** The job of the running write, which [cancel] cancels; null when none is running. */
     private var writing: Job? = null
@@ -435,6 +464,37 @@ internal class GitWriteCoordinator(
 
             else -> deletedRemote ?: VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE).also {
                 log.warn("[git-write] {} in {}: no branch to delete", GitWriteAction.DELETE_BRANCH, repoRoot)
+            }
+        }
+    }
+
+    /** Pushes the tag [name] to [remote]; no file changes, so nothing is saved first. */
+    fun pushTag(name: String, remote: String): Job? = start(GitWriteAction.PUSH_TAG, saveFirst = false) {
+        tag = name
+        this.remote = remote
+        log.debug("[git-write] {} in {}: {} to {}", GitWriteAction.PUSH_TAG, repoRoot, name, remote)
+        vcs.repository.pushTag(repoRoot, remote, name, onOutput)
+    }
+
+    /**
+     * Deletes the tag [name] from [remote] when there is one, then here when [isLocal]. The remote one goes first, as
+     * for [deleteBranch], and a remote deletion that fails stops before the local one.
+     */
+    fun deleteTag(name: String, isLocal: Boolean, remote: String?): Job? = start(GitWriteAction.DELETE_TAG, saveFirst = false) {
+        tag = name
+        this.remote = remote
+        log.debug("[git-write] {} in {}: {}, local {}, remote {}", GitWriteAction.DELETE_TAG, repoRoot, name, isLocal, remote)
+        val deletedRemote = remote?.let { vcs.repository.deleteRemoteTag(repoRoot, it, name, onOutput) }
+        when {
+            deletedRemote != null && deletedRemote !is VcsWriteResult.Done -> deletedRemote
+
+            isLocal -> {
+                hasDeletedRemote = deletedRemote != null
+                vcs.repository.deleteTag(repoRoot, name)
+            }
+
+            else -> deletedRemote ?: VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE).also {
+                log.warn("[git-write] {} in {}: no tag to delete", GitWriteAction.DELETE_TAG, repoRoot)
             }
         }
     }
@@ -667,6 +727,9 @@ internal class GitWriteCoordinator(
                     onto = run.onto,
                     path = run.path,
                     remoteBranch = run.remoteBranch,
+                    tag = run.tag,
+                    remote = run.remote,
+                    hasDeletedRemote = run.hasDeletedRemote,
                 )
             }
 
@@ -691,6 +754,8 @@ internal class GitWriteCoordinator(
                     hasCommitted = run.hasCommitted,
                     remoteBranch = run.remoteBranch,
                     hasDeletedRemote = run.hasDeletedRemote,
+                    tag = run.tag,
+                    remote = run.remote,
                 )
             }
 
@@ -725,6 +790,7 @@ internal class GitWriteCoordinator(
             GitWriteAction.FETCH, GitWriteAction.SWITCH, GitWriteAction.STASH, GitWriteAction.APPLY_STASH, GitWriteAction.POP_STASH,
             GitWriteAction.DROP_STASH, GitWriteAction.COMMIT, GitWriteAction.PUSH, GitWriteAction.FORCE_PUSH, GitWriteAction.ABORT,
             GitWriteAction.MARK_RESOLVED, GitWriteAction.DISCARD, GitWriteAction.REMOVE, GitWriteAction.DELETE_BRANCH,
+            GitWriteAction.PUSH_TAG, GitWriteAction.DELETE_TAG,
             -> false
         }
         return progress.takeIf { hasStopped }

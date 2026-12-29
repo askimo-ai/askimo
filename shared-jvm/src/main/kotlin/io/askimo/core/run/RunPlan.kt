@@ -18,13 +18,25 @@ data class BuildProject(
  * while each succeeds. [RunCommandRenderer] turns them into one command line for the user's shell.
  */
 data class RunPlan(
-    /** Stable for the same target in the same build, so running it again can reuse its tab. */
+    /** Stable for the same target in the same build and mode, so running it again can reuse its tab. */
     val key: String,
     val name: String,
     val steps: List<List<String>>,
     val workingDirectory: Path,
     val buildSystemId: String,
+    /** The port the program's JVM waits on for a debugger; null when the plan isn't a debug run. */
+    val debugPort: Int? = null,
 )
+
+/** The [RunPlan.key] of [target] in [project]: the same target in the same build and mode gives the same key. */
+fun runPlanKey(project: BuildProject, target: RunTarget, mode: RunMode): String = listOfNotNull(
+    project.buildSystemId,
+    project.root,
+    target.kind,
+    target.qualifiedName,
+    target.member.orEmpty(),
+    "debug".takeIf { mode is RunMode.Debug },
+).joinToString("|")
 
 /** Why a target can't run. [messageKey] is a key in the app's message bundles, formatted with [args]. */
 data class RunUnavailable(

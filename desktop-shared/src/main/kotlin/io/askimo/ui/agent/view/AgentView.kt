@@ -63,10 +63,12 @@ import io.askimo.core.agent.domain.AgentAttachment
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.agent.repository.SkillRepository
+import io.askimo.core.debug.Breakpoint
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.OpenFileInEditorEvent
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.navigation.CodeLocation
+import io.askimo.core.run.RunService
 import io.askimo.core.search.workspace.SearchMatch
 import io.askimo.core.util.AskimoHome
 import io.askimo.core.vcs.WorkspaceVcsStatus
@@ -76,6 +78,10 @@ import io.askimo.ui.agent.common.model.WorkspaceSearchFileResult
 import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentSessions
 import io.askimo.ui.agent.common.state.AgentWorkspaceSaveResult
 import io.askimo.ui.agent.common.view.AGENT_COLUMN_HEADER_HEIGHT
+import io.askimo.ui.agent.debug.model.ExecutionPoint
+import io.askimo.ui.agent.debug.state.BreakpointStore
+import io.askimo.ui.agent.debug.state.DebugPanelState
+import io.askimo.ui.agent.debug.view.breakpointsDialog
 import io.askimo.ui.agent.git.model.AgentEditorChangesRequest
 import io.askimo.ui.agent.git.model.gitBranchLogLabel
 import io.askimo.ui.agent.git.model.gitMenuRepo
@@ -128,6 +134,7 @@ import io.askimo.ui.common.window.LocalAskimoWindowId
 import io.askimo.ui.common.workspace.ActiveWorkspace
 import io.askimo.ui.util.Platform
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
@@ -170,6 +177,8 @@ fun agentsView(
     externalOpenRequest: AgentOpenRequest? = null,
     consumeExternalOpenRequest: (AgentOpenRequest) -> Boolean = { true },
     quickRunPanelState: QuickRunPanelState? = null,
+    breakpointStore: BreakpointStore? = null,
+    debugPanelState: DebugPanelState? = null,
     onShowQuickRuns: () -> Unit = {},
     onMenuStateChange: (AgentMenuState) -> Unit = {},
 ) {
@@ -415,6 +424,8 @@ fun agentsView(
             var markdownPreviewToggleRequest by remember { mutableStateOf<Long?>(null) }
             var lastMarkdownPreviewToggleRequestId by remember { mutableLongStateOf(0L) }
             var showAllWorkspacesRequestKey by remember { mutableIntStateOf(0) }
+            var isBreakpointsDialogVisible by remember(currentWorkspace.path) { mutableStateOf(false) }
+            val areBreakpointsReady by remember(breakpointStore) { breakpointStore?.isReady ?: MutableStateFlow(false) }.collectAsState()
             publishMenuState(
                 AgentMenuState(
                     hasWorkspace = true,
@@ -430,6 +441,10 @@ fun agentsView(
                     isAgentPanelVisible = isChatPanelExpanded,
                     hasGitRepository = gitRepoRoots.isNotEmpty(),
                     runTargetLabel = activeCursor?.runTarget?.let { stringResource("menu.run.target", it.displayName) },
+                    debugTargetLabel = activeCursor?.runTarget
+                        ?.takeIf { RunService.shared.supportsDebug(it.language) }
+                        ?.let { stringResource("menu.debug.target", it.displayName) },
+                    canViewBreakpoints = areBreakpointsReady,
                     quickRuns = quickRunMenu,
                 ),
                 onMenuStateChange,
@@ -506,13 +521,47 @@ fun agentsView(
                 openMatch(location.file.toString(), location.match, AgentEditorRevealOrigin.CODE_NAVIGATION)
             }
 
+            fun openExecutionPoint(point: ExecutionPoint) {
+                val file = point.file.toFile().absoluteFile.normalize()
+                updateTabs(tabs.open(file))
+                editorRevealRequest = AgentEditorRevealRequest(
+                    id = ++lastRevealRequestId,
+                    path = file.path,
+                    line = point.line,
+                    startColumn = 0,
+                    endColumn = 0,
+                    matchedText = "",
+                    origin = AgentEditorRevealOrigin.DEBUGGER,
+                )
+            }
+
+            fun openBreakpoint(breakpoint: Breakpoint) {
+                val file = breakpoint.path.toFile().absoluteFile.normalize()
+                updateTabs(tabs.open(file))
+                editorRevealRequest = AgentEditorRevealRequest(
+                    id = ++lastRevealRequestId,
+                    path = file.path,
+                    line = breakpoint.line,
+                    startColumn = 0,
+                    endColumn = 0,
+                    matchedText = "",
+                    origin = AgentEditorRevealOrigin.GO_TO_LINE,
+                )
+            }
+
+            // Each stop, and each frame the user picks, shows its line; the revision tells two stops on one line apart.
+            val executionPoint by remember(debugPanelState) { debugPanelState?.executionPoint ?: MutableStateFlow(null) }.collectAsState()
+            LaunchedEffect(executionPoint?.revision) {
+                executionPoint?.let(::openExecutionPoint)
+            }
+
             fun onEditorRevealHandled(id: Long, isRevealed: Boolean) {
                 val request = editorRevealRequest?.takeIf { it.id == id } ?: return
                 if (!isRevealed) {
                     when (request.origin) {
                         AgentEditorRevealOrigin.SEARCH -> searchController.markStale(request.path)
                         AgentEditorRevealOrigin.CODE_NAVIGATION -> navigationController.markStale(request.path)
-                        AgentEditorRevealOrigin.LINK, AgentEditorRevealOrigin.GO_TO_LINE -> Unit
+                        AgentEditorRevealOrigin.LINK, AgentEditorRevealOrigin.GO_TO_LINE, AgentEditorRevealOrigin.DEBUGGER -> Unit
                     }
                 }
                 editorRevealRequest = null
@@ -720,6 +769,13 @@ fun agentsView(
                             quickRunPanelState?.requestRunTarget(File(cursor.path), cursor.offset)
                         }
 
+                        AgentShellCommand.DEBUG_AT_CARET ->
+                            activeCursor
+                                ?.takeIf { cursor -> cursor.runTarget?.let { RunService.shared.supportsDebug(it.language) } == true }
+                                ?.let { cursor -> quickRunPanelState?.requestDebugTarget(File(cursor.path), cursor.offset) }
+
+                        AgentShellCommand.VIEW_BREAKPOINTS -> if (areBreakpointsReady) isBreakpointsDialogVisible = true
+
                         AgentShellCommand.FIND_IN_FILES,
                         AgentShellCommand.REPLACE_IN_FILES,
                         -> {
@@ -890,6 +946,7 @@ fun agentsView(
                                 }
                             },
                             onRunTarget = quickRunPanelState?.let { quickRuns -> { file -> quickRuns.requestRunTarget(file, null) } },
+                            onDebugTarget = quickRunPanelState?.let { quickRuns -> { file -> quickRuns.requestDebugTarget(file, null) } },
                         )
 
                         Box(
@@ -952,6 +1009,9 @@ fun agentsView(
                                 onNavigate = ::onEditorNavigate,
                                 onPreviewDefinition = navigationController::previewDefinition,
                                 onRunTarget = quickRunPanelState?.let { quickRuns -> quickRuns::requestRunTarget },
+                                onDebugTarget = quickRunPanelState?.let { quickRuns -> quickRuns::requestDebugTarget },
+                                breakpointStore = breakpointStore,
+                                executionPoint = debugPanelState?.executionPoint,
                             )
                             navigationController.chooser?.let { chooser ->
                                 definitionChooserPopup(
@@ -1039,6 +1099,17 @@ fun agentsView(
                             updateTabs(tabs.open(file))
                         },
                         modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+                if (isBreakpointsDialogVisible && breakpointStore != null) {
+                    breakpointsDialog(
+                        store = breakpointStore,
+                        workspaceRoot = workDir.toPath(),
+                        onOpen = { breakpoint ->
+                            isBreakpointsDialogVisible = false
+                            openBreakpoint(breakpoint)
+                        },
+                        onDismiss = { isBreakpointsDialogVisible = false },
                     )
                 }
                 repoDialog.visibleRequest(workDir.toPath())?.let { request ->

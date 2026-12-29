@@ -4,8 +4,11 @@
  */
 package io.askimo.ui.agent.quickrun.state
 
+import io.askimo.core.debug.DebugPort
 import io.askimo.core.i18n.LocalizationManager
+import io.askimo.core.language.CodeLanguage
 import io.askimo.core.run.RunCommandRenderer
+import io.askimo.core.run.RunMode
 import io.askimo.core.run.RunPlanResult
 import io.askimo.core.run.RunService
 import io.askimo.core.run.RunTarget
@@ -24,8 +27,9 @@ import java.security.MessageDigest
 import java.util.HexFormat
 
 /**
- * Which target a temporary tab runs: the same kind and name in the same file, wherever it moves in the text.
- * [kind] is null when the file had nothing to run when it was asked.
+ * Which target a temporary tab runs: the same kind and name in the same file, wherever it moves in the text. A debug
+ * run and a run of the same target get tabs of their own. [kind] is null when the file had nothing to run when it was
+ * asked.
  */
 internal data class QuickRunTargetKey(
     val file: File,
@@ -33,10 +37,15 @@ internal data class QuickRunTargetKey(
     val qualifiedName: String,
     val member: String?,
     val displayName: String,
+    val isDebug: Boolean = false,
 ) {
     /** The tab's id. The same target always gets the same tab, whether its last run failed or not. */
     val sessionId: String
-        get() = "run-" + sha1("${file.path}|${kind?.name.orEmpty()}|$qualifiedName|${member.orEmpty()}").take(SESSION_ID_HEX_LENGTH)
+        get() = (if (isDebug) "debug-" else "run-") +
+            sha1("${file.path}|${kind?.name.orEmpty()}|$qualifiedName|${member.orEmpty()}").take(SESSION_ID_HEX_LENGTH)
+
+    /** The tab's title: the target's name, marked when it is a debug run. */
+    fun title(name: String = displayName): String = if (isDebug) LocalizationManager.getString("quickRun.debug.tabTitle", name) else name
 
     fun matches(target: RunTarget): Boolean = kind != null &&
         target.kind == kind &&
@@ -46,13 +55,15 @@ internal data class QuickRunTargetKey(
 
 /**
  * A temporary run ready to start, or the reason it can't. [quickRun] names the tab either way; [kind] and
- * [buildSystemId] are set when it can start.
+ * [buildSystemId] are set when it can start. [debugPort] and [language] are set when it is a debug run.
  */
 internal class QuickRunTargetRun(
     val quickRun: QuickRun,
     val failure: String? = null,
     val kind: RunTargetKind? = null,
     val buildSystemId: String? = null,
+    val debugPort: Int? = null,
+    val language: CodeLanguage? = null,
 )
 
 /** The editor's view of the files a target run reads and saves. */
@@ -91,14 +102,15 @@ internal class QuickRunTargetPlanner(
     private val runService: RunService = RunService.shared,
     private val documents: QuickRunTargetDocuments = EditorQuickRunTargetDocuments,
     private val shellSyntax: () -> ShellSyntax = { ShellSyntax.of(getShellCommand(), ProcessBuilderExt.isWindows()) },
+    private val debugPort: () -> Int = DebugPort::free,
 ) {
     /** The target at [offset] in the text the editor shows, else the file's primary target. */
-    suspend fun keyAt(file: File, offset: Int?): QuickRunTargetKey = withContext(Dispatchers.IO) {
+    suspend fun keyAt(file: File, offset: Int?, isDebug: Boolean = false): QuickRunTargetKey = withContext(Dispatchers.IO) {
         val normalized = file.absoluteFile.normalize()
         val text = documents.currentText(normalized)?.normalizeLineEndings()
         val target = text?.let { runService.targetAt(runService.targets(normalized.toPath(), it), offset) }
-        target?.let { QuickRunTargetKey(normalized, it.kind, it.qualifiedName, it.member, it.displayName) }
-            ?: QuickRunTargetKey(normalized, kind = null, qualifiedName = "", member = null, displayName = normalized.name)
+        target?.let { QuickRunTargetKey(normalized, it.kind, it.qualifiedName, it.member, it.displayName, isDebug) }
+            ?: QuickRunTargetKey(normalized, kind = null, qualifiedName = "", member = null, displayName = normalized.name, isDebug = isDebug)
     }
 
     /** Never throws for problems in the user's project; they come back as [QuickRunTargetRun.failure]. */
@@ -117,8 +129,12 @@ internal class QuickRunTargetPlanner(
         val text = documents.diskText(key.file)?.normalizeLineEndings()
         val target = text?.let { runService.targets(key.file.toPath(), it).firstOrNull(key::matches) }
             ?: return key.failure(buildRoot, LocalizationManager.getString("quickRun.run.noTarget", fileName))
+        if (key.isDebug && !runService.supportsDebug(target.language)) {
+            return key.failure(buildRoot, LocalizationManager.getString("quickRun.debug.unsupported", fileName))
+        }
+        val mode = if (key.isDebug) RunMode.Debug(debugPort()) else RunMode.Run
         val result = try {
-            runService.plan(target, project)
+            runService.plan(target, project, mode)
         } catch (error: IOException) {
             return key.failure(buildRoot, "Could not start Quick Run: ${error.message.orEmpty()}")
         }
@@ -131,13 +147,15 @@ internal class QuickRunTargetPlanner(
             is RunPlanResult.Ready -> QuickRunTargetRun(
                 quickRun = QuickRun(
                     id = key.sessionId,
-                    name = result.plan.name,
+                    name = key.title(result.plan.name),
                     command = RunCommandRenderer.render(result.plan.steps, shellSyntax()),
                     workingDirectory = result.plan.workingDirectory.toAbsolutePath().normalize().toString(),
                     useShellEnvironment = true,
                 ),
                 kind = target.kind,
                 buildSystemId = result.plan.buildSystemId,
+                debugPort = result.plan.debugPort,
+                language = target.language,
             )
         }
     }
@@ -145,7 +163,7 @@ internal class QuickRunTargetPlanner(
     private fun QuickRunTargetKey.failure(directory: File?, message: String) = QuickRunTargetRun(
         quickRun = QuickRun(
             id = sessionId,
-            name = displayName,
+            name = title(),
             command = "",
             workingDirectory = directory?.absolutePath.orEmpty(),
         ),

@@ -4,6 +4,8 @@
  */
 package io.askimo.core.run.jvm
 
+import io.askimo.core.debug.DebugAdapter
+import io.askimo.core.debug.jdi.JdiDebugAdapter
 import io.askimo.core.language.CodeLanguage
 import io.askimo.core.run.BuildSystem
 import io.askimo.core.run.RunSupportFactory
@@ -22,9 +24,13 @@ class JvmRunSupportFactory(
 ) : RunSupportFactory {
     override val id: String = "jvm"
     override val languages: Set<CodeLanguage> = setOf(CodeLanguage.JAVA, CodeLanguage.KOTLIN)
+
+    override val debugLanguages: Set<CodeLanguage> = languages
     override val messageKeys: Set<String> = JvmRunMessages.all
 
     override fun createTargetDetector(): RunTargetDetector = JvmRunTargetDetector()
+
+    override fun createDebugAdapter(): DebugAdapter = JdiDebugAdapter()
 
     override fun createBuildSystems(): List<BuildSystem> = listOf(
         GradleBuildSystem(GradleInitScript(initScriptDirectory), isWindows),

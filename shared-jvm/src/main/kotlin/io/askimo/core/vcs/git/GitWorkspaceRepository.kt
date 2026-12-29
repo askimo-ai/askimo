@@ -25,6 +25,7 @@ import io.askimo.core.vcs.VcsStash
 import io.askimo.core.vcs.VcsStashCommand
 import io.askimo.core.vcs.VcsSummaryNote
 import io.askimo.core.vcs.VcsSwitchTarget
+import io.askimo.core.vcs.VcsTag
 import io.askimo.core.vcs.VcsWorktreeEntry
 import io.askimo.core.vcs.VcsWriteResult
 import io.askimo.core.vcs.WorkspaceVcsRepository
@@ -84,6 +85,10 @@ internal class GitWorkspaceRepository(
 
     override suspend fun branches(repoRoot: Path): VcsRepoResult<List<VcsBranch>> = onThread {
         loadBranches(repoRoot.toAbsolutePath().normalize())
+    }
+
+    override suspend fun tags(repoRoot: Path): VcsRepoResult<List<VcsTag>> = onThread {
+        loadTags(repoRoot.toAbsolutePath().normalize())
     }
 
     override suspend fun uncommittedCount(repoRoot: Path): VcsRepoResult<Int> = onThread {
@@ -148,6 +153,16 @@ internal class GitWorkspaceRepository(
     override suspend fun deleteBranch(repoRoot: Path, name: String): VcsWriteResult = writer.deleteBranch(repoRoot, name)
 
     override suspend fun deleteRemoteBranch(repoRoot: Path, ref: VcsRef, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.deleteRemoteBranch(repoRoot, ref, onOutput)
+
+    override suspend fun tagRemote(repoRoot: Path): VcsRepoResult<String?> = onThread {
+        loadTagRemote(repoRoot.toAbsolutePath().normalize())
+    }
+
+    override suspend fun pushTag(repoRoot: Path, remote: String, name: String, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.pushTag(repoRoot, remote, name, onOutput)
+
+    override suspend fun deleteTag(repoRoot: Path, name: String): VcsWriteResult = writer.deleteTag(repoRoot, name)
+
+    override suspend fun deleteRemoteTag(repoRoot: Path, remote: String, name: String, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.deleteRemoteTag(repoRoot, remote, name, onOutput)
 
     private suspend fun <T> onThread(block: () -> VcsRepoResult<T>): VcsRepoResult<T> = onThreadOr(VcsRepoResult.Unavailable, block)
 
@@ -236,6 +251,17 @@ internal class GitWorkspaceRepository(
         val branchRebase = branch?.let { lineOrNull(repoRoot, listOf("config", "--get", "branch.$it.rebase")).valueOr { failure -> return failure } }
         val rebase = branchRebase ?: lineOrNull(repoRoot, listOf("config", "--get", "pull.rebase")).valueOr { return it }
         return VcsRepoResult.Ok(rebaseMode(rebase) ?: VcsPullMode.MERGE.takeIf { fastForward != null })
+    }
+
+    private fun loadTagRemote(repoRoot: Path): VcsRepoResult<String?> {
+        val remotes = when (val result = git(repoRoot, listOf("remote"))) {
+            is GitOutcome.Failure -> return failed(result.failure)
+            is GitOutcome.Success -> result.output.lines().map(String::trim).filter(String::isNotEmpty).sorted()
+        }
+        if (remotes.isEmpty()) return VcsRepoResult.Ok(null)
+        val branch = lineOrNull(repoRoot, listOf("symbolic-ref", "-q", "--short", "HEAD")).valueOr { return it }
+        val branchRemote = branch?.let { lineOrNull(repoRoot, listOf("config", "--get", "branch.$it.remote")).valueOr { failure -> return failure } }
+        return VcsRepoResult.Ok(branchRemote?.takeIf { it in remotes } ?: DEFAULT_REMOTE.takeIf { it in remotes } ?: remotes.first())
     }
 
     private fun loadTracking(repoRoot: Path, headRef: String): VcsRepoResult<Tracking?> {
@@ -365,6 +391,33 @@ internal class GitWorkspaceRepository(
                     .toList(),
             )
         }
+    }
+
+    private fun loadTags(repoRoot: Path): VcsRepoResult<List<VcsTag>> {
+        val format = "--format=%(refname)%1f%(refname:short)%1f%(objectname)%1f%(*objectname)%1f%(objecttype)%1f%(*objecttype)"
+        return when (val result = git(repoRoot, listOf("for-each-ref", "--sort=refname", format, TAG_PREFIX.trimEnd('/')))) {
+            is GitOutcome.Failure -> failed(result.failure)
+
+            is GitOutcome.Success -> VcsRepoResult.Ok(
+                result.output.lineSequence()
+                    .map { it.split(FIELD, limit = TAG_FIELDS) }
+                    .mapNotNull(::parseTag)
+                    .toList(),
+            )
+        }
+    }
+
+    /** The tag in a `for-each-ref` line's [fields], at the commit it points to; null when it points to no commit. */
+    private fun parseTag(fields: List<String>): VcsTag? {
+        if (fields.size != TAG_FIELDS) return null
+        val (fullName, name, oid, peeledOid, objectType) = fields
+        val peeledType = fields[5]
+        val commitOid = when {
+            peeledType == "commit" -> peeledOid
+            objectType == "commit" -> oid
+            else -> null
+        }
+        return commitOid?.takeIf { it.isNotEmpty() }?.let { VcsTag(name = name, fullName = fullName, oid = it) }
     }
 
     private fun git(repoRoot: Path, args: List<String>, failureExpected: Boolean = false): GitOutcome = runner.output(repoRoot, args, timeoutMillis, failureExpected)
@@ -526,9 +579,11 @@ internal class GitWorkspaceRepository(
         private const val DEFAULT_REMOTE = "origin"
         private const val LOCAL_PREFIX = "refs/heads/"
         private const val REMOTE_PREFIX = "refs/remotes/"
+        private const val TAG_PREFIX = "refs/tags/"
         private const val FETCH_HEAD = "FETCH_HEAD"
         private const val FIELD = "\u001f"
         private const val BRANCH_FIELDS = 8
+        private const val TAG_FIELDS = 6
         private const val STASH_FIELDS = 4
 
         /** Object id, time saved (seconds) and description. Signatures are not checked: they would print before a record. */

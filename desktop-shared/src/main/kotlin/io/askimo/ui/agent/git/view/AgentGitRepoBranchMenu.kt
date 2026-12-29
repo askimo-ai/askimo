@@ -21,7 +21,10 @@ import io.askimo.core.vcs.VcsBranch
 import io.askimo.core.vcs.VcsRef
 import io.askimo.core.vcs.VcsRepoResult
 import io.askimo.core.vcs.VcsRepoSummary
+import io.askimo.core.vcs.VcsTag
 import io.askimo.ui.agent.git.action.GitRebaseRequest
+import io.askimo.ui.agent.git.action.GitTagDeletion
+import io.askimo.ui.agent.git.action.GitTagPush
 import io.askimo.ui.agent.git.action.GitWriteBlock
 import io.askimo.ui.agent.git.action.GitWriteCoordinator
 import io.askimo.ui.agent.git.model.gitBranchDeletion
@@ -40,7 +43,8 @@ private const val GROUP_DELETE = "delete"
  * What the Branches column's menus need besides the row: the [summary], the [writes] that open the Pull, Push,
  * Rebase and Delete Branch dialogs, the [switch] flow, which switches with the [uncommitted] count and asks for a new
  * branch's name, the [block] that disables every write, [onRunInTerminal], which runs Interactive Rebase in a terminal
- * and closes the dialog, and the loaded [branches], which pair a branch with its upstream for Delete Branch.
+ * and closes the dialog, the loaded [branches], which pair a branch with its upstream for Delete Branch, and the
+ * [tagRemote] that the tag menu pushes to and deletes from.
  */
 internal class GitBranchMenuContext(
     val summary: VcsRepoSummary,
@@ -50,6 +54,7 @@ internal class GitBranchMenuContext(
     val block: GitWriteBlock?,
     val onRunInTerminal: (command: String, title: String) -> Unit,
     val branches: List<VcsBranch>,
+    val tagRemote: String? = null,
 )
 
 /**
@@ -80,6 +85,35 @@ internal fun gitDetachedMenuEntries(headOid: String, context: GitBranchMenuConte
         newBranchItem(headOid, context),
         menuItem(stringResource("agents.workspace.gitRepo.branchMenu.copyCommitId"), Icons.Default.ContentCopy, GROUP_COPY) {
             clipboard.setText(AnnotatedString(headOid))
+        },
+    )
+}
+
+/**
+ * The menu of [tag]'s row: New Branch from it, Push Tag to the [GitBranchMenuContext.tagRemote], Copy Name, Copy
+ * Commit ID, and Delete Tag…. Without a remote, Push Tag says so. A disabled item says why in its description.
+ */
+@Composable
+internal fun gitTagMenuEntries(tag: VcsTag, context: GitBranchMenuContext): List<AppContextMenuItem> {
+    val clipboard = LocalClipboardManager.current
+    val writeReason = gitBranchMenuWriteReason(context)
+    val remote = context.tagRemote
+    val pushLabel = remote?.let { stringResource("agents.workspace.gitRepo.tagMenu.push", it) } ?: stringResource("agents.workspace.gitRepo.tagMenu.pushNoRemote")
+    return listOf(
+        menuItem(stringResource("agents.workspace.gitRepo.branchMenu.newBranch", tag.name), Icons.Default.Add, GROUP_SWITCH, writeReason) {
+            context.switch.startNewBranchAt(tag.oid, tag.name, context.uncommitted)
+        },
+        menuItem(pushLabel, Icons.Default.Upload, GROUP_REMOTE, writeReason ?: stringResource("agents.workspace.gitRepo.tagMenu.noRemote").takeIf { remote == null }) {
+            if (remote != null) context.writes.pushTagRequest = GitTagPush(tag, remote)
+        },
+        menuItem(stringResource("agents.workspace.gitRepo.branchMenu.copyName"), Icons.Default.ContentCopy, GROUP_COPY) {
+            clipboard.setText(AnnotatedString(tag.name))
+        },
+        menuItem(stringResource("agents.workspace.gitRepo.branchMenu.copyCommitId"), Icons.Default.ContentCopy, GROUP_COPY) {
+            clipboard.setText(AnnotatedString(tag.oid))
+        },
+        menuItem(stringResource("agents.workspace.gitRepo.tagMenu.delete"), Icons.Default.Delete, GROUP_DELETE, writeReason) {
+            context.writes.deleteTagRequest = GitTagDeletion(tag, remote)
         },
     )
 }

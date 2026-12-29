@@ -60,6 +60,7 @@ import io.askimo.core.vcs.VcsRepoResult
 import io.askimo.core.vcs.VcsRepoSummary
 import io.askimo.core.vcs.VcsStash
 import io.askimo.core.vcs.VcsStashCommand
+import io.askimo.core.vcs.VcsTag
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
 import io.askimo.ui.agent.git.action.GitWriteBlock
 import io.askimo.ui.agent.git.action.GitWriteCoordinator
@@ -156,9 +157,10 @@ internal fun gitRepoBrowser(
     LaunchedEffect(lists.changes, head, version) { lists.changes.show(head, version) }
     val uncommitted = lists.changes.uncommittedCount(version) ?: state.uncommitted
     val selection = browser.selection
-    // A branch or stash stays selected only while its list has it, so the list loads even with the branches collapsed.
-    LaunchedEffect(browser, state.branches, state.stashes) { browser.settle(state.branches, state.stashes) }
+    // A branch, tag or stash stays selected only while its list has it, so the list loads even with branches collapsed.
+    LaunchedEffect(browser, state.branches, state.tags, state.stashes) { browser.settle(state.branches, state.tags, state.stashes) }
     if (selection is GitRepoBranchSelection.Branch) LaunchedEffect(state) { state.loadBranches() }
+    if (selection is GitRepoBranchSelection.Tag) LaunchedEffect(state) { state.loadTags() }
     if (selection is GitRepoBranchSelection.Stash) LaunchedEffect(state) { state.loadStashList() }
     val canWrite = summary.operation == null
     val scope = rememberCoroutineScope()
@@ -189,6 +191,7 @@ internal fun gitRepoBrowser(
                     block = block,
                     onRunInTerminal = onRunInTerminal,
                     branches = (state.branches as? VcsRepoResult.Ok)?.value.orEmpty(),
+                    tagRemote = state.tagRemote,
                 ),
             )
         },
@@ -254,6 +257,14 @@ private fun ColumnScope.gitRepoHistoryColumn(
             block = block,
         )
 
+        is GitRepoBranchSelection.Tag -> gitRepoTagHistory(
+            browser = browser,
+            log = lists.branch,
+            tag = selection.tag,
+            summary = summary,
+            folder = folder,
+        )
+
         is GitRepoBranchSelection.Stash -> gitRepoStashHistory(
             stash = selection.stash,
             onCommand = if (canWrite) {
@@ -286,6 +297,8 @@ private fun ColumnScope.gitRepoDiffColumn(
 
         is GitRepoBranchSelection.Branch -> gitRepoLogDiff(lists.branch, onOpenCommitInTerminal)
 
+        is GitRepoBranchSelection.Tag -> gitRepoLogDiff(lists.branch, onOpenCommitInTerminal)
+
         // Git shows a stash with `stash show`, not as a commit.
         is GitRepoBranchSelection.Stash -> gitRepoCommitDiff(lists.stash, onOpenInTerminal = null)
     }
@@ -310,6 +323,11 @@ private fun gitRepoBrowserLoads(
     when (val selection = browser.selection) {
         is GitRepoBranchSelection.Branch -> {
             val query = VcsLogQuery(state.repoRoot, include = selection.branch.ref.oid, exclude = null, folder = folderFilter)
+            LaunchedEffect(lists.branch, query, version) { lists.branch.show(query, version) }
+        }
+
+        is GitRepoBranchSelection.Tag -> {
+            val query = VcsLogQuery(state.repoRoot, include = selection.tag.oid, exclude = null, folder = folderFilter)
             LaunchedEffect(lists.branch, query, version) { lists.branch.show(query, version) }
         }
 
@@ -517,6 +535,33 @@ private fun ColumnScope.gitRepoBranchHistory(
         if (onSwitch != null && isSwitchable) gitRepoHistorySwitchButton(branch.ref.shortName, block, onSwitch)
     }
     if (branch.ref.fullName == summary.upstream?.fullName) gitRepoUpstreamNote(browser, summary, onPush, block)
+    gitRepoHistoryFilters(browser, summary, notOnBase = null, folder = folder)
+    HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.extraSmall))
+    val folderFilter = folder.takeIf { browser.isFolderOnly }
+    gitRepoCommits(
+        browser = browser,
+        log = log,
+        emptyText = if (folderFilter != null) {
+            stringResource("agents.workspace.gitRepo.empty.history", folderFilter)
+        } else {
+            stringResource("agents.workspace.gitRepo.noCommits")
+        },
+        isSelectionShown = true,
+        onSelect = log::select,
+        onMoveSelection = log::moveSelection,
+    )
+}
+
+/** The History column for a tag: its name, the folder filter and the commits at its target. */
+@Composable
+private fun ColumnScope.gitRepoTagHistory(
+    browser: GitRepoBrowserState,
+    log: GitRepoLogState,
+    tag: VcsTag,
+    summary: VcsRepoSummary,
+    folder: String?,
+) {
+    gitRepoHistoryTitle(text = tag.name, isCurrent = false)
     gitRepoHistoryFilters(browser, summary, notOnBase = null, folder = folder)
     HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.extraSmall))
     val folderFilter = folder.takeIf { browser.isFolderOnly }
@@ -880,6 +925,8 @@ private fun ColumnScope.gitRepoFilesColumn(
     val openFile: (Path) -> Unit = { path -> onOpenFile(path, null) }
     when (val selection = browser.selection) {
         is GitRepoBranchSelection.Branch -> gitRepoCommitFiles(lists.branch, onShowDiff, openFile) { gitRepoCompactCommitHeader(lists.branch, onOpenCommitInTerminal) }
+
+        is GitRepoBranchSelection.Tag -> gitRepoCommitFiles(lists.branch, onShowDiff, openFile) { gitRepoCompactCommitHeader(lists.branch, onOpenCommitInTerminal) }
 
         is GitRepoBranchSelection.Stash -> gitRepoCommitFiles(lists.stash, onShowDiff, openFile) { gitRepoStashHeader(selection.stash) }
 

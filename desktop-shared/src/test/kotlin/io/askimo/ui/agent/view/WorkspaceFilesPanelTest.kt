@@ -21,6 +21,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -167,6 +168,73 @@ class WorkspaceFilesPanelTest {
             onNodeWithText("Rename").assertExists()
             waitForIdle()
             assertTrue(onAllNodesWithTag("workspace-run-target").fetchSemanticsNodes().isEmpty())
+        }
+    }
+
+    @Test
+    fun `a file with a Java target offers Debug under Run`(@TempDir tempDir: Path) {
+        Files.writeString(tempDir.resolve("build.gradle"), "")
+        val app = Files.writeString(tempDir.resolve("App.java"), "public class App {\n    public static void main(String[] args) {\n    }\n}\n").toFile()
+        val debugs = CopyOnWriteArrayList<File>()
+
+        runComposeUiTest {
+            setContent { runDebugPanel(tempDir, onDebugTarget = { debugs += it }) }
+            waitUntil(timeoutMillis = 5_000) { exists(app) }
+
+            onNodeWithTag(tag(app)).performMouseInput { rightClick() }
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("workspace-debug-target").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithText("Run \"App\"").assertExists()
+            onNodeWithText("Debug \"App\"").performClick()
+
+            assertEquals(listOf(app), debugs.toList())
+        }
+    }
+
+    @Test
+    fun `a Kotlin target offers Debug under Run`(@TempDir tempDir: Path) {
+        Files.writeString(tempDir.resolve("build.gradle"), "")
+        val main = Files.writeString(tempDir.resolve("Main.kt"), "package demo\n\nfun main() {\n}\n").toFile()
+        val debugs = CopyOnWriteArrayList<File>()
+
+        runComposeUiTest {
+            setContent { runDebugPanel(tempDir, onDebugTarget = { debugs += it }) }
+            waitUntil(timeoutMillis = 5_000) { exists(main) }
+
+            onNodeWithTag(tag(main)).performMouseInput { rightClick() }
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("workspace-debug-target").fetchSemanticsNodes().isNotEmpty() }
+            onAllNodesWithTag("workspace-run-target").onFirst().assertExists()
+            onAllNodesWithTag("workspace-debug-target").onFirst().performClick()
+
+            assertEquals(listOf(main), debugs.toList())
+        }
+    }
+
+    @Test
+    fun `a host without a debugger offers Run but no Debug`(@TempDir tempDir: Path) {
+        Files.writeString(tempDir.resolve("build.gradle"), "")
+        val app = Files.writeString(tempDir.resolve("App.java"), "public class App {\n    public static void main(String[] args) {\n    }\n}\n").toFile()
+
+        runComposeUiTest {
+            setContent { runDebugPanel(tempDir, onDebugTarget = null) }
+            waitUntil(timeoutMillis = 5_000) { exists(app) }
+
+            onNodeWithTag(tag(app)).performMouseInput { rightClick() }
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("workspace-run-target").fetchSemanticsNodes().isNotEmpty() }
+
+            assertTrue(onAllNodesWithTag("workspace-debug-target").fetchSemanticsNodes().isEmpty())
+        }
+    }
+
+    @Composable
+    private fun runDebugPanel(tempDir: Path, onDebugTarget: ((File) -> Unit)?) {
+        askimoTheme(lightColorScheme(), FontSettings()) {
+            workspaceFilesPanel(
+                workDir = tempDir.toFile(),
+                vcs = NoOpWorkspaceVcsStatusProvider,
+                onOpenFile = {},
+                onRunTarget = {},
+                onDebugTarget = onDebugTarget,
+            )
         }
     }
 

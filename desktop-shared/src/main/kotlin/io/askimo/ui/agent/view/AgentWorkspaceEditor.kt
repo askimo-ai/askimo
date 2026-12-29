@@ -90,6 +90,8 @@ import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentSession
 import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentSessions
 import io.askimo.ui.agent.common.state.AgentWorkspaceSaveResult
 import io.askimo.ui.agent.common.view.AGENT_COLUMN_HEADER_HEIGHT
+import io.askimo.ui.agent.debug.model.ExecutionPoint
+import io.askimo.ui.agent.debug.state.BreakpointStore
 import io.askimo.ui.agent.git.model.AgentEditorChangesRequest
 import io.askimo.ui.agent.git.model.AgentGitFileDiff
 import io.askimo.ui.agent.git.model.agentGitChangesOutcome
@@ -125,6 +127,7 @@ import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.overflowTooltipText
 import io.askimo.ui.common.ui.themedTooltip
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -166,6 +169,9 @@ internal fun agentWorkspaceEditor(
     onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)? = null,
     onPreviewDefinition: (suspend (AgentEditorNavigationTarget) -> DefinitionPreview)? = null,
     onRunTarget: ((File, Int?) -> Unit)? = null,
+    onDebugTarget: ((File, Int?) -> Unit)? = null,
+    breakpointStore: BreakpointStore? = null,
+    executionPoint: StateFlow<ExecutionPoint?>? = null,
     modifier: Modifier = Modifier,
 ) {
     val vcsSnapshot by vcs.snapshot.collectAsState()
@@ -882,6 +888,9 @@ internal fun agentWorkspaceEditor(
                         onNavigate = onNavigate,
                         onPreviewDefinition = onPreviewDefinition,
                         onRunTarget = onRunTarget,
+                        onDebugTarget = onDebugTarget,
+                        breakpoints = breakpointStore,
+                        executionPoint = executionPoint,
                     ),
                     modifier = Modifier.fillMaxSize(),
                 )

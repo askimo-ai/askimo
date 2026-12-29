@@ -133,6 +133,13 @@ data class VcsBranch(
     val isCurrent: Boolean,
 )
 
+/** A tag that resolves to a commit, with annotated tags peeled to their commit. */
+data class VcsTag(
+    val name: String,
+    val fullName: String,
+    val oid: String,
+)
+
 /** One entry of `git stash list`. */
 data class VcsStash(
     /** The `n` of `stash@{n}`: 0 is the newest. It changes when a stash is saved or dropped. */
@@ -348,6 +355,9 @@ interface WorkspaceVcsRepository {
     /** Local and remote-tracking branches, most recently committed first. Remote `HEAD` aliases are left out. */
     suspend fun branches(repoRoot: Path): VcsRepoResult<List<VcsBranch>>
 
+    /** Tags that resolve to commits, sorted by ref name. */
+    suspend fun tags(repoRoot: Path): VcsRepoResult<List<VcsTag>>
+
     /**
      * Paths with uncommitted changes in the whole of [repoRoot], counted the way `git status` lists them: a path that
      * is both staged and changed again counts once, and an untracked folder counts once.
@@ -513,6 +523,29 @@ interface WorkspaceVcsRepository {
      * line that git prints as it arrives, on git's reading threads.
      */
     suspend fun deleteRemoteBranch(repoRoot: Path, ref: VcsRef, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult
+
+    /**
+     * The remote that tag actions use: the checked-out branch's remote (`branch.<name>.remote`), else `origin`, else
+     * the first remote by name; null when the repository has none.
+     */
+    suspend fun tagRemote(repoRoot: Path): VcsRepoResult<String?>
+
+    /**
+     * Pushes the tag [name] to [remote]: `git push <remote> refs/tags/<name>`, never forced, so git refuses when the
+     * remote has the tag at another commit. Nothing prompts, as for [fetch], and the `pre-push` hook runs. A [name]
+     * that is not a valid tag name, or a [remote] that is not configured, is [VcsWriteBlock.INVALID_NAME]. [onOutput]
+     * gets each line that git prints as it arrives, on git's reading threads.
+     */
+    suspend fun pushTag(repoRoot: Path, remote: String, name: String, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult
+
+    /** Deletes the local tag [name]: `git tag -d <name>`. An invalid [name] is [VcsWriteBlock.INVALID_NAME]. */
+    suspend fun deleteTag(repoRoot: Path, name: String): VcsWriteResult
+
+    /**
+     * Deletes the tag [name] on [remote]: `git push --delete <remote> refs/tags/<name>`. A tag that is already
+     * gone there only gets a warning, since the ref is given in full. Validated, prompted and reported like [pushTag].
+     */
+    suspend fun deleteRemoteTag(repoRoot: Path, remote: String, name: String, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult
 }
 
 /** Used when Git integration is off. */
@@ -524,6 +557,8 @@ object NoOpWorkspaceVcsRepository : WorkspaceVcsRepository {
     override suspend fun summary(repoRoot: Path, savedBase: String?): VcsRepoResult<VcsRepoSummary> = VcsRepoResult.Unavailable
 
     override suspend fun branches(repoRoot: Path): VcsRepoResult<List<VcsBranch>> = VcsRepoResult.Unavailable
+
+    override suspend fun tags(repoRoot: Path): VcsRepoResult<List<VcsTag>> = VcsRepoResult.Unavailable
 
     override suspend fun uncommittedCount(repoRoot: Path): VcsRepoResult<Int> = VcsRepoResult.Unavailable
 
@@ -566,4 +601,12 @@ object NoOpWorkspaceVcsRepository : WorkspaceVcsRepository {
     override suspend fun deleteBranch(repoRoot: Path, name: String): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
 
     override suspend fun deleteRemoteBranch(repoRoot: Path, ref: VcsRef, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
+    override suspend fun tagRemote(repoRoot: Path): VcsRepoResult<String?> = VcsRepoResult.Unavailable
+
+    override suspend fun pushTag(repoRoot: Path, remote: String, name: String, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
+    override suspend fun deleteTag(repoRoot: Path, name: String): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
+    override suspend fun deleteRemoteTag(repoRoot: Path, remote: String, name: String, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
 }
