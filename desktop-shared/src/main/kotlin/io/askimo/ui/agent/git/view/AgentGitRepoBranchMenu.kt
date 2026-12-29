@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AltRoute
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MoveUp
 import androidx.compose.material.icons.filled.Terminal
@@ -23,6 +24,7 @@ import io.askimo.core.vcs.VcsRepoSummary
 import io.askimo.ui.agent.git.action.GitRebaseRequest
 import io.askimo.ui.agent.git.action.GitWriteBlock
 import io.askimo.ui.agent.git.action.GitWriteCoordinator
+import io.askimo.ui.agent.git.model.gitBranchDeletion
 import io.askimo.ui.agent.git.model.gitBranchLogLabel
 import io.askimo.ui.agent.git.model.gitInteractiveRebaseCommand
 import io.askimo.ui.common.i18n.stringResource
@@ -32,11 +34,13 @@ private const val GROUP_REMOTE = "remote"
 private const val GROUP_SWITCH = "switch"
 private const val GROUP_REBASE = "rebase"
 private const val GROUP_COPY = "copy"
+private const val GROUP_DELETE = "delete"
 
 /**
- * What the Branches column's menus need besides the row (R20): the [summary], the [writes] that open the Pull, Push
- * and Rebase dialogs, the [switch] flow, which switches with the [uncommitted] count and asks for a new branch's name,
- * the [block] of R11, and [onRunInTerminal], which runs Interactive Rebase in a terminal and closes the dialog.
+ * What the Branches column's menus need besides the row: the [summary], the [writes] that open the Pull, Push,
+ * Rebase and Delete Branch dialogs, the [switch] flow, which switches with the [uncommitted] count and asks for a new
+ * branch's name, the [block] that disables every write, [onRunInTerminal], which runs Interactive Rebase in a terminal
+ * and closes the dialog, and the loaded [branches], which pair a branch with its upstream for Delete Branch.
  */
 internal class GitBranchMenuContext(
     val summary: VcsRepoSummary,
@@ -45,14 +49,15 @@ internal class GitBranchMenuContext(
     val uncommitted: VcsRepoResult<Int>?,
     val block: GitWriteBlock?,
     val onRunInTerminal: (command: String, title: String) -> Unit,
+    val branches: List<VcsBranch>,
 )
 
 /**
- * The menu of [branch]'s row (R20). The checked-out branch: Pull…, Push…, New Branch from it, Rebase onto the target
+ * The menu of [branch]'s row. The checked-out branch: Pull…, Push…, New Branch from it, Rebase onto the target
  * (hidden without one) and Interactive Rebase in Terminal from the merge base with it. Another branch: Switch to it
  * when [isSwitchable], Rebase the checked-out branch onto it, for a local one Switch to it and Rebase It onto the
- * checked-out branch, and Interactive Rebase onto it in Terminal. Every branch: Copy Name. A disabled item says why in
- * its description.
+ * checked-out branch, and Interactive Rebase onto it in Terminal. Every branch: Copy Name; then Delete Branch…, but
+ * not for the checked-out one, which git can't delete. A disabled item says why in its description.
  */
 @Composable
 internal fun gitBranchMenuEntries(branch: VcsBranch, isSwitchable: Boolean, context: GitBranchMenuContext): List<AppContextMenuItem> {
@@ -60,8 +65,11 @@ internal fun gitBranchMenuEntries(branch: VcsBranch, isSwitchable: Boolean, cont
     val copyName = menuItem(stringResource("agents.workspace.gitRepo.branchMenu.copyName"), Icons.Default.ContentCopy, GROUP_COPY) {
         clipboard.setText(AnnotatedString(branch.ref.shortName))
     }
-    val entries = if (branch.isCurrent) gitCurrentBranchEntries(context) else gitOtherBranchEntries(branch, isSwitchable, context)
-    return entries + copyName
+    if (branch.isCurrent) return gitCurrentBranchEntries(context) + copyName
+    val delete = menuItem(stringResource("agents.workspace.gitRepo.branchMenu.delete"), Icons.Default.Delete, GROUP_DELETE, gitBranchMenuWriteReason(context)) {
+        context.writes.deleteBranchRequest = gitBranchDeletion(branch, context.branches)
+    }
+    return gitOtherBranchEntries(branch, isSwitchable, context) + copyName + delete
 }
 
 /** The menu of the detached `HEAD` row: New Branch from its commit, and Copy Commit ID. */
@@ -161,7 +169,7 @@ private fun gitOtherBranchEntries(branch: VcsBranch, isSwitchable: Boolean, cont
 
 /**
  * Interactive Rebase in Terminal: [command] in a terminal titled with the [branch] it rebases. Without a [command],
- * only for an id that is not a commit's (R7), it is disabled.
+ * only for an id that is not a commit's, it is disabled.
  */
 @Composable
 private fun interactiveRebaseItem(label: String, command: String?, branch: String, reason: String?, context: GitBranchMenuContext): AppContextMenuItem {
@@ -171,7 +179,7 @@ private fun interactiveRebaseItem(label: String, command: String?, branch: Strin
     }
 }
 
-/** Why no write can start from the menu (R11): an agent run, another write, or the operation in progress. */
+/** Why no write can start from the menu: an agent run, another write, or the operation in progress. */
 @Composable
 private fun gitBranchMenuWriteReason(context: GitBranchMenuContext): String? = context.block?.let { stringResource(it.messageKey) }
     ?: context.summary.operation?.let { stringResource(it.messageKey()) }

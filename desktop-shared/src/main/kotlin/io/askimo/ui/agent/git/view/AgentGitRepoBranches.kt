@@ -104,8 +104,8 @@ internal const val GIT_REPO_STASH_ROW_TEST_TAG = "agentGitRepoStashRow"
  * column; clicking the checked-out branch shows it again. Double-clicking a branch, or its Switch icon, which shows on
  * the selected row and on hover, switches to it through [switch], with the working tree's [uncommitted] count. Every
  * remote branch can be viewed, but only those that no local branch tracks can be switched to, which creates the local
- * one. [switch] is null while an operation is in progress, which hides switching and New branch; [block] disables them
- * (R11). With a [menu], a right-click on a branch or the detached row, or its ⋮ button, opens its menu
+ * one. [switch] is null while an operation is in progress, which hides switching and New branch; [block] disables them.
+ * With a [menu], a right-click on a branch or the detached row, or its ⋮ button, opens its menu
  * ([gitBranchMenuEntries]), whose New Branch item, like the header's +, starts a branch from the checked-out branch or
  * commit; stashes have none.
  */

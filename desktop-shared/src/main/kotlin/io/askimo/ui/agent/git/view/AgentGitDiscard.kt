@@ -52,8 +52,8 @@ internal sealed interface GitDiscardRequest {
 
 /**
  * **Discard Changes…** on the Staged and Not staged rows of a file `HEAD` has, and **Remove…** on every row of
- * Uncommitted changes (R22). Both ask first, since neither can be undone. An agent run, another write ([block]) or a
- * rebase or merge in progress ([operation]) disables them with the reason, as for the other writes (R11).
+ * Uncommitted changes. Both ask first, since neither can be undone. An agent run, another write ([block]) or a
+ * rebase or merge in progress ([operation]) disables them with the reason, as for the other writes.
  */
 @Stable
 internal class GitDiscardFlow(

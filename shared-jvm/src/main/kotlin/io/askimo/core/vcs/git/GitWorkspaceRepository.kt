@@ -145,6 +145,10 @@ internal class GitWorkspaceRepository(
 
     override suspend fun removePath(repoRoot: Path, path: String): VcsWriteResult = writer.removePath(repoRoot, path)
 
+    override suspend fun deleteBranch(repoRoot: Path, name: String): VcsWriteResult = writer.deleteBranch(repoRoot, name)
+
+    override suspend fun deleteRemoteBranch(repoRoot: Path, ref: VcsRef, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.deleteRemoteBranch(repoRoot, ref, onOutput)
+
     private suspend fun <T> onThread(block: () -> VcsRepoResult<T>): VcsRepoResult<T> = onThreadOr(VcsRepoResult.Unavailable, block)
 
     /** Runs [block] on the history thread pool, or returns [unavailable] when the provider closed or git is missing. */

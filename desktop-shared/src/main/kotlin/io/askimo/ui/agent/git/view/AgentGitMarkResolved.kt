@@ -42,7 +42,7 @@ internal const val GIT_MARK_RESOLVED_TEST_TAG = "gitMarkResolved"
 internal const val GIT_MARK_RESOLVED_CONFIRM_TEST_TAG = "gitMarkResolvedConfirm"
 
 /**
- * **Mark Resolved** on a Conflicts row (R18): saves the open documents, looks for conflict markers, and runs it, or
+ * **Mark Resolved** on a Conflicts row: saves the open documents, looks for conflict markers, and runs it, or
  * first asks while the file still has some ([confirming]). [block] disables it with the reason, as for the other writes.
  */
 @Stable

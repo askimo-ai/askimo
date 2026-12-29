@@ -82,13 +82,13 @@ private val STASH_DIALOG_WIDTH = 520.dp
 private val STASH_LIST_MAX_HEIGHT = 240.dp
 
 /**
- * **Stash…** (§4.7): opens the Stash dialog, which the menu's Stash Changes… opens too. A command closes the dialog,
- * and its result shows beside the write actions. [block] disables the button and the dialog's commands (R11); the
+ * **Stash…**: opens the Stash dialog, which the menu's Stash Changes… opens too. A command closes the dialog,
+ * and its result shows beside the write actions. [block] disables the button and the dialog's commands; the
  * dialog stays open, so a message being typed is not lost.
  */
 @Composable
 internal fun gitStashButton(writes: GitWriteCoordinator, state: AgentGitRepoState, block: GitWriteBlock?) {
-    // Hidden while an operation is in progress (§4.2); the dialog does not open again by itself when it ends.
+    // Hidden while an operation is in progress; the dialog does not open again by itself when it ends.
     DisposableEffect(writes) { onDispose { writes.isStashDialogOpen = false } }
     gitWriteButton(
         label = stringResource("agents.workspace.gitRepo.stash.action"),

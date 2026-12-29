@@ -531,10 +531,10 @@ internal fun ColumnScope.gitRepoCompareDiff(state: GitRepoCompareState, onOpenFi
 }
 
 /**
- * The Files column for the uncommitted changes of [state], in groups (§4.5). Double-clicking a row whose file is on
+ * The Files column for the uncommitted changes of [state], in groups. Double-clicking a row whose file is on
  * disk, or its menu's Open File, calls [onOpen]; choosing a row, or Right in the list, calls [onShowDiff]. With
- * [markResolved], the Conflicts rows get Mark Resolved (R18); with [discard], every row's menu gets Remove, and the
- * Staged and Not staged rows of a file `HEAD` has Discard Changes (R22).
+ * [markResolved], the Conflicts rows get Mark Resolved; with [discard], every row's menu gets Remove, and the
+ * Staged and Not staged rows of a file `HEAD` has Discard Changes.
  */
 @Composable
 internal fun ColumnScope.gitRepoChangeRows(

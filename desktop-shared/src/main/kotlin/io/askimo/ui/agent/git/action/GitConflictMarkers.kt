@@ -20,7 +20,7 @@ private const val BINARY_CHECK_BYTES = 8 * 1024
 private val MARKER_PREFIXES = listOf("<<<<<<< ", ">>>>>>> ")
 
 /**
- * Whether the file at [file] still has a conflict marker that git wrote (R18): a line that starts with `<<<<<<< ` or
+ * Whether the file at [file] still has a conflict marker that git wrote: a line that starts with `<<<<<<< ` or
  * `>>>>>>> `. A file that is missing (deleted on one side), binary, larger than 10 MB or cannot be read has none.
  */
 internal fun gitConflictMarkersIn(file: Path): Boolean = try {

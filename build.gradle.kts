@@ -516,6 +516,7 @@ tasks.register("detekt") {
             "HardcodedTypography",
             "RawDialogButton",
             "NullKeyTriggeredEffect",
+            "DesignDocReference",
             // coroutines
             "GlobalCoroutineUsage",
             "RedundantSuspendModifier", // (type resolution)

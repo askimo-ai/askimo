@@ -8,7 +8,7 @@ import io.askimo.core.logging.logger
 import io.askimo.core.vcs.VcsOutputLine
 
 /**
- * Collects the output of a running write action (§4.7) for [onChange], as a terminal shows it: a line that git redraws
+ * Collects the output of a running write action for [onChange], as a terminal shows it: a line that git redraws
  * is replaced by the line that follows it, and color codes are removed. Leading blank lines are skipped. Only the last
  * [MAX_LINES] lines are kept, after a `…` line when some were dropped. Git's two reading threads call [accept], so it
  * is synchronized; [onChange] runs on them. After [close], lines are ignored.

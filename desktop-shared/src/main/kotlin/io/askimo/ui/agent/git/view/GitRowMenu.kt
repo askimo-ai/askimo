@@ -35,7 +35,7 @@ import io.askimo.ui.common.ui.TooltipPlacement
 import io.askimo.ui.common.ui.themedTooltip
 
 /**
- * A row's context menu (R20), which opens at a right-click on the row, or below the row's ⋮ button
+ * A row's context menu, which opens at a right-click on the row, or below the row's ⋮ button
  * ([gitRowMenuButton]). Neither changes the selection.
  */
 internal class GitRowMenu {

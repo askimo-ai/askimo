@@ -604,6 +604,47 @@ class GitWriteCoordinatorTest {
     }
 
     @Test
+    fun `Delete Branch deletes the remote branch first, stops when that fails, and says when only the remote one went`(@TempDir tempDir: Path) = runBlocking {
+        val vcs = FakeRepoVcs(tempDir)
+        val repository = vcs.repository
+        val documents = FakeDocuments(unsaved = emptyList())
+        val changed = CopyOnWriteArrayList<Path>()
+        val remote = VcsRef("origin/topic", "refs/remotes/origin/topic", "d".repeat(40))
+        val unmerged = "error: the branch 'topic' is not fully merged"
+
+        coroutineScope {
+            val coordinator = coordinator(vcs, tempDir, documents, onWorkingTreeChanged = { changed.add(it) })
+            coordinator.deleteBranch("topic", remote)?.join()
+            assertEquals(listOf("refs/remotes/origin/topic", "topic"), repository.deletedBranches.toList())
+            assertEquals(GitWriteSuccess(GitWriteAction.DELETE_BRANCH, message = null, branch = "topic", remoteBranch = "origin/topic"), coordinator.done)
+
+            repository.deletedBranches.clear()
+            repository.deleteRemoteBranchResult = VcsWriteResult.Failed("error: unable to delete 'topic': remote ref does not exist", terminalCommand = null)
+            coordinator.deleteBranch("topic", remote)?.join()
+            assertEquals(listOf("refs/remotes/origin/topic"), repository.deletedBranches.toList())
+            val remoteFailure = coordinator.failure as GitWriteFailure.Git
+            assertEquals("origin/topic", remoteFailure.remoteBranch)
+            assertFalse(remoteFailure.hasDeletedRemote)
+
+            repository.deleteRemoteBranchResult = VcsWriteResult.Done()
+            repository.deleteBranchResult = VcsWriteResult.Failed(unmerged, "git branch -d topic")
+            coordinator.deleteBranch("topic", remote)?.join()
+            assertEquals(
+                GitWriteFailure.Git(GitWriteAction.DELETE_BRANCH, unmerged, "git branch -d topic", remoteBranch = "origin/topic", hasDeletedRemote = true),
+                coordinator.failure,
+            )
+
+            repository.deletedBranches.clear()
+            coordinator.deleteBranch("topic", remote = null)?.join()
+            assertEquals(listOf("topic"), repository.deletedBranches.toList())
+            assertEquals(GitWriteFailure.Git(GitWriteAction.DELETE_BRANCH, unmerged, "git branch -d topic"), coordinator.failure)
+            // No file changes, so nothing is saved first and no tab is checked for a missing file.
+            assertTrue(documents.saved.isEmpty())
+            assertTrue(changed.isEmpty())
+        }
+    }
+
+    @Test
     fun `output keeps the last lines after an ellipsis, and ignores lines once closed`() {
         var shown = emptyList<String>()
         val output = GitWriteOutput(GitWriteAction.COMMIT) { shown = it }

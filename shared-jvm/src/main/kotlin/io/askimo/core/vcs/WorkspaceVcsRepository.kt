@@ -35,7 +35,7 @@ data class VcsRebaseProgress(
     val isApplyingPatches: Boolean = false,
 )
 
-/** A step that finishes or leaves a rebase or a merge in progress (R18). */
+/** A step that finishes or leaves a rebase or a merge in progress. */
 enum class VcsOperationStep {
     /** Commits the resolved changes and goes on; no editor opens, so each commit keeps its message. */
     CONTINUE,
@@ -278,7 +278,7 @@ enum class VcsWriteBlock {
     NO_OPERATION,
 }
 
-/** How [WorkspaceVcsRepository.pull] brings in the upstream's commits (R15). */
+/** How [WorkspaceVcsRepository.pull] brings in the upstream's commits. */
 enum class VcsPullMode {
     /** Only when the branch has no commits of its own; never makes a commit or a conflict. */
     FAST_FORWARD_ONLY,
@@ -432,7 +432,7 @@ interface WorkspaceVcsRepository {
      * caller stops git. [onOutput] gets each line that git prints, its progress included, as it arrives, on git's
      * reading threads.
      *
-     * With [force] and an upstream, `--force-with-lease`, plus `--force-if-includes` on git 2.30 and later (R19): the
+     * With [force] and an upstream, `--force-with-lease`, plus `--force-if-includes` on git 2.30 and later: the
      * remote branch is replaced, unless it has commits the remote-tracking branch does not know, or that were fetched
      * but are not in the local branch. Never a plain `--force`. [force] without an upstream is ignored.
      */
@@ -458,7 +458,7 @@ interface WorkspaceVcsRepository {
     suspend fun pull(repoRoot: Path, mode: VcsPullMode, autostash: Boolean = false, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult
 
     /**
-     * Rebases [branch], or the current branch when it is null, onto the commit [ontoOid]: `git rebase --autostash` (R17).
+     * Rebases [branch], or the current branch when it is null, onto the commit [ontoOid]: `git rebase --autostash`.
      * With [branch], git checks it out first. The uncommitted changes are put aside and restored when the rebase ends;
      * when they do not restore cleanly, git keeps them in the stash list and leaves the conflicts. No editor opens, so
      * commits keep their messages. A conflict stops the rebase, which stays in progress, and the result is a failure.
@@ -468,7 +468,7 @@ interface WorkspaceVcsRepository {
     suspend fun rebase(repoRoot: Path, ontoOid: String, branch: String? = null, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult
 
     /**
-     * Runs [step] on the rebase or merge in progress (R18): `git rebase --continue`, `--skip` or `--abort`, or
+     * Runs [step] on the rebase or merge in progress: `git rebase --continue`, `--skip` or `--abort`, or
      * `git merge --continue` or `--abort`. Continue opens no editor, so the commit keeps its message. Without a rebase or
      * merge in progress, or for a merge's skip, git does not run ([VcsWriteBlock.NO_OPERATION]).
      */
@@ -476,25 +476,43 @@ interface WorkspaceVcsRepository {
 
     /**
      * Marks conflicted [paths] (repository-relative) resolved: `git add`, which records the file as it is in the working
-     * tree, or its deletion when it is gone (R18).
+     * tree, or its deletion when it is gone.
      */
     suspend fun markResolved(repoRoot: Path, paths: List<String>): VcsWriteResult
 
     /**
      * Puts the file at [paths] (repository-relative; give both paths of a rename) back as it is in `HEAD`, in the index
      * and in the working tree: `git restore --source=HEAD --staged --worktree`, so its staged and unstaged changes are
-     * both lost (R22). A path that `HEAD` does not have, such as the new name of a rename, is removed from both. Needs
+     * both lost. A path that `HEAD` does not have, such as the new name of a rename, is removed from both. Needs
      * git 2.23 ([VcsWriteBlock.GIT_TOO_OLD_FOR_RESTORE]).
      */
     suspend fun discardChanges(repoRoot: Path, paths: List<String>): VcsWriteResult
 
     /**
      * Deletes [path] (repository-relative) from the disk, a folder with everything in it, without following symbolic
-     * links (R22). When the index has the file but `HEAD` does not, as for a staged new file or the new name of a
+     * links. When the index has the file but `HEAD` does not, as for a staged new file or the new name of a
      * rename, `git add` then drops it from the index, so that the next commit does not add it back. A file that `HEAD`
      * has stays in the index, and its deletion shows as an unstaged change.
      */
     suspend fun removePath(repoRoot: Path, path: String): VcsWriteResult
+
+    /**
+     * Deletes the local branch [name]: `git branch -d`, never `-D`. Git refuses, changing nothing, while the
+     * branch is checked out here or in another worktree, or has commits that its upstream does not have; without an
+     * upstream, or once its remote-tracking branch is gone, commits that `HEAD` does not have. [name] must be a name
+     * that `git check-ref-format --branch` accepts ([VcsWriteBlock.INVALID_NAME]).
+     */
+    suspend fun deleteBranch(repoRoot: Path, name: String): VcsWriteResult
+
+    /**
+     * Deletes, on its remote, the branch that the remote-tracking branch [ref] (`refs/remotes/<remote>/<name>`) follows:
+     * `git push --delete --force-with-lease=<name>:<ref's id> <remote> <name>`. Git refuses when the remote
+     * branch is no longer at [ref]'s commit, because someone pushed to it since the last fetch, and when it is already
+     * gone; on success it removes [ref] too. Nothing prompts, as for [fetch], and the `pre-push` hook runs. A [ref] that
+     * is not under `refs/remotes/<remote>/` of a configured remote is [VcsWriteBlock.INVALID_NAME]. [onOutput] gets each
+     * line that git prints as it arrives, on git's reading threads.
+     */
+    suspend fun deleteRemoteBranch(repoRoot: Path, ref: VcsRef, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult
 }
 
 /** Used when Git integration is off. */
@@ -544,4 +562,8 @@ object NoOpWorkspaceVcsRepository : WorkspaceVcsRepository {
     override suspend fun discardChanges(repoRoot: Path, paths: List<String>): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
 
     override suspend fun removePath(repoRoot: Path, path: String): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
+    override suspend fun deleteBranch(repoRoot: Path, name: String): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
+    override suspend fun deleteRemoteBranch(repoRoot: Path, ref: VcsRef, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
 }

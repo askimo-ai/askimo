@@ -132,7 +132,7 @@ internal class GitRepoBrowserState(view: AgentGitRepoView?, hasFolder: Boolean) 
 
     /**
      * Shows the checked-out branch's uncommitted changes with the diff open, after a write left conflicts in the working
-     * tree (R18), so the Conflicts group shows.
+     * tree, so the Conflicts group shows.
      */
     fun showUncommitted() {
         selection = GitRepoBranchSelection.Head

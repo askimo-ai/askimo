@@ -18,7 +18,7 @@ class OpenAiCompatibleTemplateHopscotchTest {
         assertEquals("Hopscotch", template.displayName)
         assertEquals("HS", template.initials)
         assertEquals("https://api.hopscotchlabs.ai/v1", template.baseUrl)
-        assertTrue(template.apiKeyRequired)
+        assertTrue(template.isApiKeyRequired)
         assertEquals("https://platform.hopscotchlabs.ai/keys", template.apiKeyUrl)
         assertEquals("provider.template.hopscotch.tagline", template.taglineKey)
         assertEquals("provider.template.hopscotch.help", template.helpTextKey)

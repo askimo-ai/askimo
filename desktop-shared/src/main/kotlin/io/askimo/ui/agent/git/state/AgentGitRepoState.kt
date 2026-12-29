@@ -570,7 +570,7 @@ internal class GitRepoCompareState(
 
     /**
      * Add Branch Diff to Agent: loads the branch's commits and the whole patch of the shown range, builds the
-     * attachment (§5.5) and passes it to [onAdd], which returns false when the attachment limit is reached.
+     * attachment and passes it to [onAdd], which returns false when the attachment limit is reached.
      */
     fun addToAgent(context: GitBranchDiffContext, onAdd: (AgentAttachment) -> Boolean) {
         val range = range ?: return
@@ -672,7 +672,7 @@ internal class GitRepoCompareState(
     private fun newSide(range: GitRepoCompareRange, isIncludingUncommitted: Boolean): VcsDiffSide = if (isIncludingUncommitted) VcsDiffSide.WorkingTree else VcsDiffSide.Commit(range.head)
 
     private companion object {
-        /** The whole patch only fills what the prompt keeps (§5.5), so git stops early on a large branch. */
+        /** The whole patch only fills what the prompt keeps, so git stops early on a large branch. */
         val BRANCH_PATCH_LIMITS = GitDiffConfig(
             maxPatchLines = AgentAttachmentPrompt.MAX_PATCH_CHARS,
             maxPatchBytes = AgentAttachmentPrompt.MAX_PATCH_CHARS * MAX_UTF8_BYTES_PER_CHAR,
@@ -685,7 +685,7 @@ private const val MAX_UTF8_BYTES_PER_CHAR = 3
 
 /**
  * The Changes view of the Repository dialog: the uncommitted changes, grouped like `git status`, and the selected row's
- * diff (§4.5). Plain class with Compose state, kept by the dialog above its view switch. The list is a snapshot: it
+ * diff. Plain class with Compose state, kept by the dialog above its view switch. The list is a snapshot: it
  * reloads after a summary load (Refresh, a moved `HEAD`), not when files change on disk. Loads run in [scope]; when the
  * dialog closes, the scope is cancelled, which stops git.
  */
@@ -748,7 +748,7 @@ internal class GitRepoChangesState(
 
     /**
      * The number of conflicted paths in the list loaded for the summary [version], or null before it loads and after it
-     * failed. The banner's Continue waits for it to reach 0 (R18).
+     * failed. The banner's Continue waits for it to reach 0.
      */
     fun conflictCount(version: Int): Int? {
         val list = (rows as? VcsRepoResult.Ok)?.value ?: return null
@@ -855,7 +855,7 @@ internal class GitRepoChangesState(
         }
     }
 
-    /** The two sides of [group]'s diff (§4.5); null for Untracked, which has no diff. */
+    /** The two sides of [group]'s diff; null for Untracked, which has no diff. */
     private fun diffSides(group: GitChangeGroup): Pair<VcsDiffSide, VcsDiffSide>? {
         val headSide: VcsDiffSide = head?.let(VcsDiffSide::Commit) ?: VcsDiffSide.Empty
         return when (group) {

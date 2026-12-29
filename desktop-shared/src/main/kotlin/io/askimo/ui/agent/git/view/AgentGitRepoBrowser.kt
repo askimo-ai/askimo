@@ -128,8 +128,8 @@ internal class GitRepoBrowserLists(vcs: WorkspaceVcsStatusProvider, repoRoot: Pa
  * file whose diff shows; choosing a file, or Right in a list, opens the diff and collapses the branches, and Left in
  * the commits does the reverse. The lists reload after every summary load, so Refresh and a moved `HEAD` reload them.
  * [folder] is the folder the dialog was opened for, which "Only <folder>" filters the commits to. Switching, New branch
- * and a stash's commands hide while an operation is in progress, like the write actions (§4.2), and [block] disables
- * them (R11). [onOpenCommitInTerminal] shows a commit in the terminal, [onOpenFile] opens a working-tree file at an
+ * and a stash's commands hide while an operation is in progress, like the write actions, and [block] disables
+ * them. [onOpenCommitInTerminal] shows a commit in the terminal, [onOpenFile] opens a working-tree file at an
  * optional line, [onAddToAgent] adds the branch diff, and [onRunInTerminal] runs a branch menu's Interactive Rebase
  * in a terminal with its title; the caller closes the dialog first.
  */
@@ -181,7 +181,15 @@ internal fun gitRepoBrowser(
                 switch = switch.takeIf { canWrite },
                 uncommitted = uncommitted,
                 block = block,
-                menu = GitBranchMenuContext(summary, writes, switch, uncommitted, block, onRunInTerminal),
+                menu = GitBranchMenuContext(
+                    summary = summary,
+                    writes = writes,
+                    switch = switch,
+                    uncommitted = uncommitted,
+                    block = block,
+                    onRunInTerminal = onRunInTerminal,
+                    branches = (state.branches as? VcsRepoResult.Ok)?.value.orEmpty(),
+                ),
             )
         },
         history = {
@@ -575,7 +583,7 @@ private fun ColumnScope.gitRepoCommits(
  * Above the commits of the checked-out branch's upstream, when the two have diverged, as after a squash or a rebase of
  * pushed commits: what each has that the other does not, with Show, which shows the branch with these commits apart,
  * and Push…, which opens the Push dialog with its Force push. [onPush] is null while an operation is in progress;
- * [block] disables it (R11).
+ * [block] disables it.
  */
 @Composable
 private fun gitRepoUpstreamNote(browser: GitRepoBrowserState, summary: VcsRepoSummary, onPush: (() -> Unit)?, block: GitWriteBlock?) {
@@ -619,7 +627,7 @@ private fun gitRepoUpstreamNote(browser: GitRepoBrowserState, summary: VcsRepoSu
 
 /**
  * The History column for a stash: the stash as its one entry, with its message, name and time, and Apply, Pop and
- * Drop, which asks first. [onCommand] is null while an operation is in progress; [block] disables the commands (R11).
+ * Drop, which asks first. [onCommand] is null while an operation is in progress; [block] disables the commands.
  */
 @Composable
 private fun ColumnScope.gitRepoStashHistory(stash: VcsStash, onCommand: ((VcsStashCommand) -> Unit)?, block: GitWriteBlock?) {

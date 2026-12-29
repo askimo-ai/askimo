@@ -62,7 +62,7 @@ internal data class GitChangeRow(val group: GitChangeGroup, val entry: VcsWorktr
         }
 
     /**
-     * The paths that Discard Changes puts back as they are in `HEAD` (R22): the file, and the path before a rename,
+     * The paths that Discard Changes puts back as they are in `HEAD`: the file, and the path before a rename,
      * from either of its rows. Null for a file `HEAD` does not have (a new file, a copy, or one added with
      * `git add -N`), for an untracked path, and for a conflict, which Mark Resolved handles.
      */
@@ -75,7 +75,7 @@ internal data class GitChangeRow(val group: GitChangeGroup, val entry: VcsWorktr
 
     /**
      * Whether the index has [path] and `HEAD` does not: a staged new file, or the new name of a rename or copy, from
-     * either of its rows. Remove then also takes it out of the index (R22), even when the file is already gone.
+     * either of its rows. Remove then also takes it out of the index, even when the file is already gone.
      */
     val isStagedNew: Boolean
         get() = group != GitChangeGroup.CONFLICTS && group != GitChangeGroup.UNTRACKED && entry.index in STAGED_NEW_CHANGES

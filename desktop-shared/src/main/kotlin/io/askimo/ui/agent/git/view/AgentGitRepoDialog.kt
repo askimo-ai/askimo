@@ -90,6 +90,7 @@ private val OUTPUT_WRITE_ACTIONS = setOf(
     GitWriteAction.CONTINUE,
     GitWriteAction.SKIP,
     GitWriteAction.ABORT,
+    GitWriteAction.DELETE_BRANCH,
 )
 
 /**
@@ -100,7 +101,7 @@ private val OUTPUT_WRITE_ACTIONS = setOf(
  * [onOpenCommitInTerminal] shows a commit there, [onRunInTerminal] runs a failed write's command there with a terminal
  * title, and [onOpenFile] opens a file at an optional line; the caller closes the dialog first. [onAddToAgent] adds the
  * branch diff and closes the dialog; it returns false when the attachment limit is reached. The write actions are
- * disabled while [isAgentRunning] (R11). [onWorkingTreeChanged] gets the repository root after a write that can change
+ * disabled while [isAgentRunning]. [onWorkingTreeChanged] gets the repository root after a write that can change
  * its files, such as switching branches, so the caller can close the tabs whose files are gone; it runs even when the
  * dialog has closed. With two or more [repoRoots], the workspace's repositories, the title picks the repository:
  * [onSelectRepo] gets the request for the picked one, on the same view, without the folder and the action.
@@ -144,7 +145,7 @@ internal fun agentGitRepoDialog(
     val switch = remember(writes) { GitSwitchFlow(writes) }
     val failure = writes.failure
     val done = writes.done
-    // A write that left conflicts shows them: the Conflicts group of the uncommitted changes (R18).
+    // A write that left conflicts shows them: the Conflicts group of the uncommitted changes.
     LaunchedEffect(failure, done) {
         if (failure is GitWriteFailure.Stopped || done?.hasStashConflict == true) browser.showUncommitted()
     }
@@ -179,7 +180,7 @@ internal fun agentGitRepoDialog(
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
                     gitRepoSummary(state = state, summary = loaded)
                     if (operation != null) {
-                        // The banner of an operation in progress replaces the write actions (§4.2), so the last
+                        // The banner of an operation in progress replaces the write actions, so the last
                         // write's result, such as Mark Resolved's, shows under it.
                         gitRepoOperationBanner(
                             operation = operation,
@@ -248,6 +249,7 @@ internal fun agentGitRepoDialog(
                     val uncommitted = lists.changes.uncommittedCount(state.summaryVersion) ?: state.uncommitted
                     gitRebaseDialog(rebase, writes, result.value, uncommitted, block)
                 }
+                writes.deleteBranchRequest?.let { gitDeleteBranchDialog(it, writes, result.value, block) }
             }
         }
     }
@@ -443,7 +445,7 @@ internal fun VcsRepoOperation.messageKey(): String = when (this) {
  * Starts the [request]'s action once, when its first [summary] has loaded; Stash, Commit and Pull open their dialogs,
  * New Branch asks for the name through [switch] (not before the first commit, which leaves nothing to branch from),
  * Push runs, and Switch Branch has already opened the dialog on the branches (see [GitRepoBrowserState]). It does not
- * wait: while an operation is in progress, the write guard disables it (R11), or Pull or Push can't run on this
+ * wait: while an operation is in progress, the write guard disables it, or Pull or Push can't run on this
  * branch, the dialog only opens and the button's tooltip says why.
  */
 @Composable

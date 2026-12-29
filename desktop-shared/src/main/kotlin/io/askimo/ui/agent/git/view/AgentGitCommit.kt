@@ -81,10 +81,10 @@ private const val COMMIT_MESSAGE_MIN_LINES = 3
 private const val COMMIT_MESSAGE_MAX_LINES = 8
 
 /**
- * **Commit…** (§4.7): opens the Commit dialog, which the menu's Commit… opens too. Unlike Stash's, the dialog stays open
+ * **Commit…**: opens the Commit dialog, which the menu's Commit… opens too. Unlike Stash's, the dialog stays open
  * while git runs and closes when the commit succeeds; its result shows beside the write actions. A failure also shows
  * in the dialog, whose Run in Terminal passes the command and the title to [onRunInTerminal]. [block] disables the
- * button and the dialog's Commit (R11); the dialog stays open, so a message being typed is not lost.
+ * button and the dialog's Commit; the dialog stays open, so a message being typed is not lost.
  */
 @Composable
 internal fun gitCommitButton(
@@ -94,7 +94,7 @@ internal fun gitCommitButton(
     block: GitWriteBlock?,
     onRunInTerminal: (command: String, title: String) -> Unit,
 ) {
-    // Hidden while an operation is in progress (§4.2); the dialog does not open again by itself when it ends.
+    // Hidden while an operation is in progress; the dialog does not open again by itself when it ends.
     DisposableEffect(writes) { onDispose { writes.isCommitDialogOpen = false } }
     gitWriteButton(
         label = stringResource("agents.workspace.git.menu.commit"),
@@ -108,7 +108,7 @@ internal fun gitCommitButton(
 }
 
 /**
- * Commits the checked files with the message (R14). The files are read when the dialog opens and after each summary
+ * Commits the checked files with the message. The files are read when the dialog opens and after each summary
  * load, all checked, and a file unchecked stays unchecked. A conflicted file cannot be checked, and a file with staged
  * and unstaged changes says that its working-tree version is committed. Commit, or Ctrl+Enter (⌘↩) in the message,
  * needs a message that is not blank and a checked file. While git runs, the dialog says so, and Cancel stops git
@@ -348,7 +348,7 @@ private fun Set<String>.withChecked(path: String, isChecked: Boolean): Set<Strin
 private val VcsWorktreeEntry.isCommittable: Boolean
     get() = status != VcsFileStatus.CONFLICTED
 
-/** Staged and unstaged changes in a tracked file: the commit takes the working-tree version (R14). */
+/** Staged and unstaged changes in a tracked file: the commit takes the working-tree version. */
 private val VcsWorktreeEntry.isPartlyStaged: Boolean
     get() = isCommittable && status != VcsFileStatus.UNTRACKED && index != UNCHANGED_STATUS && worktree != UNCHANGED_STATUS
 
