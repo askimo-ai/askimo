@@ -13,6 +13,8 @@ import io.askimo.core.util.ProcessBuilderExt
 import io.askimo.ui.agent.quickrun.state.QuickRunPanelState
 import io.askimo.ui.agent.quickrun.state.QuickRunSession
 import io.askimo.ui.agent.quickrun.state.QuickRunStore
+import io.askimo.ui.agent.quickrun.state.QuickRunTargetPlanner
+import io.askimo.ui.agent.quickrun.state.fakeTargetPlanner
 import io.askimo.ui.common.workspace.WorkspaceStateStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +23,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withTimeout
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -29,9 +32,15 @@ internal data class QuickRunHarness(
     val scope: CoroutineScope,
     val quickRunStore: QuickRunStore,
     val panel: QuickRunPanelState,
+    val root: File,
 )
 
-internal fun newQuickRunHarness(tempDir: Path, testInstance: Any, withWorkspace: Boolean = true): QuickRunHarness {
+internal fun newQuickRunHarness(
+    tempDir: Path,
+    testInstance: Any,
+    withWorkspace: Boolean = true,
+    targetPlanner: QuickRunTargetPlanner = fakeTargetPlanner(),
+): QuickRunHarness {
     val databaseManager = DatabaseManager.getInMemoryTestInstance(testInstance)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val root = Files.createDirectories(tempDir.resolve("workspace")).toFile().canonicalFile
@@ -65,8 +74,9 @@ internal fun newQuickRunHarness(tempDir: Path, testInstance: Any, withWorkspace:
             )
         },
         installShutdownHook = false,
+        targetPlanner = targetPlanner,
     )
-    return QuickRunHarness(databaseManager, scope, quickRunStore, panel)
+    return QuickRunHarness(databaseManager, scope, quickRunStore, panel, root)
 }
 
 internal suspend fun closeQuickRunHarness(harness: QuickRunHarness) {

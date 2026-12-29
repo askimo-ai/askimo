@@ -235,7 +235,6 @@ fun planInputField(
                                     text = {
                                         Text(
                                             text = label,
-                                            style = AppTextStyles.body,
                                             fontWeight = if (effort == reasoningEffort) FontWeight.Bold else FontWeight.Normal,
                                         )
                                     },

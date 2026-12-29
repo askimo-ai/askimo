@@ -521,7 +521,7 @@ open class WindowMenuBar(private val isMainWindow: Boolean = false) {
         val quickRunActions = agent?.quickRuns
         if (quickRunActions != null) {
             val runMenu = Menu(menuLabel("menu.run"))
-            sections.addAgentSection(runMenu) { agentRunMenuEntries(it, quickRunActions, agentMenuLabel) }
+            sections.addAgentSection(runMenu) { agentRunMenuEntries(it, agent, quickRunActions, agentMenuLabel) }
             menuBar.add(runMenu)
         }
 

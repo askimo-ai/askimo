@@ -1,0 +1,139 @@
+/* SPDX-License-Identifier: AGPLv3
+ *
+ * Copyright (c) 2026 Askimo
+ */
+package io.askimo.core.run.jvm.maven
+
+import io.askimo.core.run.BuildProject
+import io.askimo.core.run.BuildSystem
+import io.askimo.core.run.RunPlan
+import io.askimo.core.run.RunPlanResult
+import io.askimo.core.run.RunTarget
+import io.askimo.core.run.RunTargetKind
+import io.askimo.core.run.RunUnavailable
+import io.askimo.core.run.jvm.JvmRunMessages
+import io.askimo.core.run.jvm.JvmTargetExtras
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.name
+import kotlin.io.path.readText
+
+/**
+ * Runs JVM targets with Maven, through the wrapper when the build has one. Tests run with Surefire's `-Dtest`;
+ * mains with `spring-boot:run` when the module uses the Spring Boot plugin, else `exec:java`. In a multi-module
+ * build a main needs its module's dependencies installed first, so it runs in two steps.
+ */
+class MavenBuildSystem(private val isWindows: Boolean) : BuildSystem {
+    override val id: String = ID
+    override val displayName: String = "Maven"
+
+    override fun locate(file: Path): BuildProject? {
+        var module = file.toAbsolutePath().normalize().parent
+        while (module != null && !Files.isRegularFile(module.resolve(POM))) module = module.parent
+        if (module == null) return null
+        var root: Path = module
+        while (true) {
+            val parent = root.parent ?: break
+            val parentPom = parent.resolve(POM)
+            if (!Files.isRegularFile(parentPom) || !MODULES.containsMatchIn(parentPom.readText())) break
+            root = parent
+        }
+        return BuildProject(ID, root, module)
+    }
+
+    override fun plan(target: RunTarget, project: BuildProject): RunPlanResult {
+        val fileName = target.file.fileName.toString()
+        val relative = project.module.relativize(target.file.toAbsolutePath().normalize())
+        val sourceSet = relative.takeIf { it.nameCount >= MIN_SOURCE_DEPTH && it.getName(0).toString() == "src" }?.getName(1)?.toString()
+        if (sourceSet != MAIN && sourceSet != TEST) return unavailable(JvmRunMessages.UNKNOWN_SOURCE_SET, fileName)
+        val modulePath = project.root.relativize(project.module).joinToString("/") { it.name }
+        val steps = if (target.kind == RunTargetKind.APPLICATION) {
+            mainSteps(target, project, modulePath, sourceSet)
+        } else {
+            if (sourceSet == MAIN) return unavailable(JvmRunMessages.TESTS_IN_MAIN, fileName)
+            listOf(testArguments(target, modulePath))
+        }
+        val launcher = launcher(project.root)
+        return RunPlanResult.Ready(
+            RunPlan(
+                key = listOf(ID, project.root, target.kind, target.qualifiedName, target.member.orEmpty()).joinToString("|"),
+                name = target.displayName,
+                steps = steps.map { launcher + it },
+                workingDirectory = project.root,
+                buildSystemId = ID,
+            ),
+        )
+    }
+
+    private fun testArguments(target: RunTarget, modulePath: String): List<String> {
+        val extras = target.extras as? JvmTargetExtras
+        // Surefire selects top-level classes only, so a nested class runs with its outer class.
+        val className = extras?.takeIf { it.isNested }?.topLevelClass ?: target.qualifiedName
+        val method = target.member?.takeIf { extras?.isNested != true }
+        val filter = className + method?.let { "#" + it.replace(UNSAFE_TEST_NAME, "*") }.orEmpty()
+        return projectArguments(modulePath, alsoMake = true) + listOf(
+            "test",
+            "-Dtest=$filter",
+            "-Dsurefire.failIfNoSpecifiedTests=false",
+            "-DfailIfNoTests=false",
+        )
+    }
+
+    private fun mainSteps(target: RunTarget, project: BuildProject, modulePath: String, sourceSet: String): List<List<String>> {
+        val isTest = sourceSet == TEST
+        val isBoot = (target.extras as? JvmTargetExtras)?.isSpringBootApplication == true &&
+            SPRING_BOOT_PLUGIN.containsMatchIn(project.module.resolve(POM).readText())
+        val runGoal = if (isBoot) {
+            listOf("spring-boot:run", "-Dspring-boot.run.main-class=${target.qualifiedName}") +
+                if (isTest) listOf("-Dspring-boot.run.useTestClasspath=true") else emptyList()
+        } else {
+            listOf("exec:java", "-Dexec.mainClass=${target.qualifiedName}") +
+                if (isTest) listOf("-Dexec.classpathScope=test") else emptyList()
+        }
+        if (modulePath.isNotEmpty()) {
+            return listOf(
+                projectArguments(modulePath, alsoMake = true) + listOf("install", "-DskipTests"),
+                projectArguments(modulePath, alsoMake = false) + runGoal,
+            )
+        }
+        // spring-boot:run compiles the project itself.
+        val compile = when {
+            isBoot -> emptyList()
+            isTest -> listOf("test-compile")
+            else -> listOf("compile")
+        }
+        return listOf(compile + runGoal)
+    }
+
+    private fun projectArguments(modulePath: String, alsoMake: Boolean): List<String> = when {
+        modulePath.isEmpty() -> emptyList()
+        alsoMake -> listOf("-pl", modulePath, "-am")
+        else -> listOf("-pl", modulePath)
+    }
+
+    private fun launcher(root: Path): List<String> {
+        val wrapper = root.resolve("mvnw")
+        return when {
+            isWindows -> if (Files.isRegularFile(root.resolve("mvnw.cmd"))) listOf(".\\mvnw.cmd") else listOf("mvn")
+            Files.isRegularFile(wrapper) && Files.isExecutable(wrapper) -> listOf("./mvnw")
+            Files.isRegularFile(wrapper) -> listOf("sh", "./mvnw")
+            else -> listOf("mvn")
+        }
+    }
+
+    private fun unavailable(key: String, vararg args: String): RunPlanResult = RunPlanResult.Unavailable(RunUnavailable(key, args.toList()))
+
+    companion object {
+        const val ID = "maven"
+        private const val POM = "pom.xml"
+        private const val MAIN = "main"
+        private const val TEST = "test"
+
+        /** `src`, the source set and at least one more part: `src/main/java/App.java`. */
+        private const val MIN_SOURCE_DEPTH = 3
+
+        private val MODULES = Regex("<modules>")
+        private val SPRING_BOOT_PLUGIN = Regex("<artifactId>\\s*spring-boot-maven-plugin\\s*</artifactId>")
+        private val UNSAFE_TEST_NAME = Regex("[^A-Za-z0-9_$]")
+    }
+}

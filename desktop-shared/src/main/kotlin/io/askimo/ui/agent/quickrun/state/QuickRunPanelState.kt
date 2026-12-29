@@ -10,6 +10,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -17,10 +18,12 @@ import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.analytics.Analytics
 import io.askimo.core.analytics.AnalyticsEvent
 import io.askimo.core.logging.logger
+import io.askimo.core.run.RunTargetKind
 import io.askimo.ui.agent.quickrun.model.QuickRun
 import io.askimo.ui.agent.quickrun.model.QuickRunMenuItem
 import io.askimo.ui.agent.quickrun.model.QuickRunMenuState
 import io.askimo.ui.agent.quickrun.model.QuickRunState
+import io.askimo.ui.agent.quickrun.model.resolveQuickRunWorkingDirectory
 import io.askimo.ui.agent.quickrun.model.sortedByLastRun
 import io.askimo.ui.common.window.LocalAskimoWindowId
 import io.askimo.ui.common.workspace.ActiveWorkspace
@@ -49,6 +52,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.awt.Color
 import java.io.File
+import java.nio.file.InvalidPathException
 import java.util.concurrent.atomic.AtomicBoolean
 
 @Stable
@@ -70,6 +74,7 @@ class QuickRunPanelState internal constructor(
         },
     installShutdownHook: Boolean = true,
     private val onLaunch: (QuickRunLaunch) -> Unit = ::trackQuickRunLaunch,
+    private val targetPlanner: QuickRunTargetPlanner = QuickRunTargetPlanner(),
 ) {
     private val stateScope = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val ownerJob: Job? = if (scope == null) stateScope.coroutineContext[Job] else null
@@ -79,6 +84,9 @@ class QuickRunPanelState internal constructor(
     private val disposed = AtomicBoolean(false)
     private val sessionsById = linkedMapOf<String, QuickRunSession>()
     private val mutableSessions = mutableStateListOf<QuickRunSession>()
+
+    /** Temporary sessions, started from a file rather than a saved Quick Run, by session id. */
+    private val transientTargets = mutableStateMapOf<String, QuickRunTargetKey>()
     private var workspaceContext by mutableStateOf<WorkspaceStateContext?>(null)
     private var workspaceObserver: Job? = null
     private val shutdownHook = Thread(
@@ -108,7 +116,10 @@ class QuickRunPanelState internal constructor(
     internal var dialogRequest by mutableStateOf<QuickRunDialogRequest?>(null)
         private set
 
-    /** A Quick Run the Run menu asked to start; the header starts it, since it holds the terminal colors. */
+    /** Ids of the open temporary sessions, which run a target from a file and aren't saved. */
+    internal val transientSessionIds: Set<String> get() = transientTargets.keys
+
+    /** A run the Run menu, editor or file tree asked for; the header starts it, since it holds the terminal colors. */
     internal var startRequest by mutableStateOf<QuickRunStartRequest?>(null)
         private set
 
@@ -131,9 +142,9 @@ class QuickRunPanelState internal constructor(
                 switchWorkspace(context)
                 if (context != null) {
                     quickRunStore.loadedWorkspaceContext.filter { it == context }.first()
-                    if (currentWorkspaceContext() == context) {
+                    if (workspaceContext == context) {
                         quickRunStore.state.collect { state ->
-                            synchronizeSessions(context, state.items)
+                            sessionMutex.withLock { synchronizeSessionsLocked(context, state.items) }
                         }
                     }
                 }
@@ -187,17 +198,78 @@ class QuickRunPanelState internal constructor(
         }
     }
 
+    /**
+     * Runs the target at [QuickRunStartRequest.Target.offset] in a temporary session, or selects its session when it
+     * is already starting or running.
+     */
+    internal fun runTarget(
+        request: QuickRunStartRequest.Target,
+        terminalBackground: Color = Color.BLACK,
+        terminalForeground: Color = Color.WHITE,
+    ): Job = stateScope.launch {
+        val key = targetPlanner.keyAt(request.file, request.offset)
+        sessionMutex.withLock {
+            runTargetLocked(key, terminalBackground, terminalForeground, QuickRunLaunchAction.START)
+        }
+    }
+
+    /**
+     * Saves, detects and plans [key] again, then starts it in its tab, replacing the tab's previous session. A run
+     * that can't be prepared shows Failed with the reason in that tab.
+     */
+    private suspend fun runTargetLocked(
+        key: QuickRunTargetKey,
+        terminalBackground: Color,
+        terminalForeground: Color,
+        action: QuickRunLaunchAction,
+    ) {
+        check(!disposed.get()) { "Quick Run panel state has been disposed." }
+        val context = requireReadyWorkspace()
+        val id = key.sessionId
+        val previous = sessionsById[id]
+        if (action == QuickRunLaunchAction.START && previous?.isActive == true) {
+            selectedSessionId = id
+            return
+        }
+        val prepared = targetPlanner.prepare(key)
+        val session = sessionFactory(prepared.quickRun, context.root, stateScope, terminalBackground, terminalForeground)
+        val previousIndex = previous?.let(mutableSessions::indexOf) ?: -1
+        if (previous != null) withContext(NonCancellable) { previous.close() }
+        if (previousIndex >= 0) mutableSessions[previousIndex] = session else mutableSessions.add(session)
+        sessionsById[id] = session
+        transientTargets[id] = key
+        selectedSessionId = id
+        val failure = prepared.failure
+        if (failure != null) {
+            session.fail(failure)
+        } else {
+            session.start()
+            onLaunch(QuickRunLaunch(action, prepared.kind, prepared.buildSystemId))
+        }
+    }
+
     /** Selects a currently open session without starting or stopping its process. */
     internal fun selectSession(sessionId: String) {
         if (sessionId in sessionsById) selectedSessionId = sessionId
     }
 
-    internal fun requestAddQuickRun() {
-        dialogRequest = QuickRunDialogRequest.Add
+    /** Opens Add Quick Run, filled in from the temporary session [fromSessionId] when it is one. */
+    internal fun requestAddQuickRun(fromSessionId: String? = null) {
+        val template = fromSessionId?.takeIf { it in transientTargets }?.let(sessionsById::get)
+        dialogRequest = if (fromSessionId != null && template != null) {
+            QuickRunDialogRequest.AddFrom(template.quickRun, fromSessionId)
+        } else {
+            QuickRunDialogRequest.Add
+        }
     }
 
     internal fun requestStart(quickRunId: String) {
-        startRequest = QuickRunStartRequest(quickRunId)
+        startRequest = QuickRunStartRequest.Saved(quickRunId)
+    }
+
+    /** Asks the header to run the target at [offset] in [file]; a null [offset] runs the file's primary target. */
+    internal fun requestRunTarget(file: File, offset: Int?) {
+        startRequest = QuickRunStartRequest.Target(file, offset)
     }
 
     internal fun consumeStartRequest(request: QuickRunStartRequest) {
@@ -224,7 +296,11 @@ class QuickRunPanelState internal constructor(
         dialogRequest = null
     }
 
-    internal suspend fun saveQuickRun(quickRun: QuickRun): QuickRun {
+    /**
+     * Saves [quickRun]. When it was made from the temporary session [replacingSessionId] and still launches the same
+     * way (command, working directory, environment), that session becomes the Quick Run's session.
+     */
+    internal suspend fun saveQuickRun(quickRun: QuickRun, replacingSessionId: String? = null): QuickRun {
         val saved = sessionMutex.withLock {
             val context = requireReadyWorkspace()
             val items = quickRunStore.state.value.items
@@ -234,8 +310,17 @@ class QuickRunPanelState internal constructor(
                 items + quickRun
             }
             quickRunStore.save(updated)
+            val stored = quickRunStore.state.value.items.first { it.id == quickRun.id }
+            val temporary = replacingSessionId?.takeIf { it in transientTargets }?.let(sessionsById::get)
+            if (replacingSessionId != null && temporary != null && temporary.quickRun.launchesLike(stored, context.root)) {
+                sessionsById.remove(replacingSessionId)
+                transientTargets.remove(replacingSessionId)
+                sessionsById[stored.id] = temporary
+                temporary.rebind(stored)
+                if (selectedSessionId == replacingSessionId) selectedSessionId = stored.id
+            }
             synchronizeSessionsLocked(context, updated)
-            quickRunStore.state.value.items.first { it.id == quickRun.id }
+            stored
         }
         return saved
     }
@@ -269,6 +354,10 @@ class QuickRunPanelState internal constructor(
     }
 
     private suspend fun restartLocked(quickRunId: String, terminalBackground: Color, terminalForeground: Color) {
+        transientTargets[quickRunId]?.let { key ->
+            runTargetLocked(key, terminalBackground, terminalForeground, QuickRunLaunchAction.RESTART)
+            return
+        }
         val current = quickRunStore.state.value.items.firstOrNull { it.id == quickRunId } ?: return
         var session = sessionsById[quickRunId] ?: return
         if (session.quickRun != current) {
@@ -312,7 +401,7 @@ class QuickRunPanelState internal constructor(
             if (!disposed.compareAndSet(false, true)) return
             workspaceObserver?.cancelAndJoin()
             stopAllAndJoin()
-            removeShutdownHook()
+            removeShutdownHook(shutdownHook)
             ownerJob?.cancel()
         }
     }
@@ -331,16 +420,10 @@ class QuickRunPanelState internal constructor(
         }
     }
 
-    private suspend fun synchronizeSessions(context: WorkspaceStateContext, quickRuns: List<QuickRun>) {
-        sessionMutex.withLock {
-            synchronizeSessionsLocked(context, quickRuns)
-        }
-    }
-
     private suspend fun synchronizeSessionsLocked(context: WorkspaceStateContext, quickRuns: List<QuickRun>) {
         if (workspaceContext != context) return
         val current = quickRuns.associateBy { it.id }
-        val obsolete = sessionsById.keys - current.keys
+        val obsolete = sessionsById.keys - current.keys - transientTargets.keys
         for (id in obsolete) {
             val removed = sessionsById[id] ?: continue
             removeSessionLocked(id, removed)
@@ -350,6 +433,7 @@ class QuickRunPanelState internal constructor(
     private suspend fun removeSessionLocked(quickRunId: String, session: QuickRunSession) {
         withContext(NonCancellable) { session.close() }
         sessionsById.remove(quickRunId)
+        transientTargets.remove(quickRunId)
         mutableSessions.remove(session)
         if (selectedSessionId == quickRunId) selectedSessionId = mutableSessions.firstOrNull()?.run { quickRun.id }
     }
@@ -380,18 +464,17 @@ class QuickRunPanelState internal constructor(
             }
         }
         sessionsById.clear()
+        transientTargets.clear()
         mutableSessions.clear()
         selectedSessionId = null
     }
+}
 
-    private fun currentWorkspaceContext(): WorkspaceStateContext? = workspaceContext
-
-    private fun removeShutdownHook() {
-        try {
-            Runtime.getRuntime().removeShutdownHook(shutdownHook)
-        } catch (_: IllegalStateException) {
-            // The JVM is already shutting down; the registered hook is running cleanup.
-        }
+private fun removeShutdownHook(hook: Thread) {
+    try {
+        Runtime.getRuntime().removeShutdownHook(hook)
+    } catch (_: IllegalStateException) {
+        // The JVM is already shutting down; the registered hook is running cleanup.
     }
 }
 
@@ -401,22 +484,63 @@ internal sealed interface QuickRunDialogRequest {
     data class Edit(val quickRunId: String) : QuickRunDialogRequest
 
     data class Delete(val quickRunId: String) : QuickRunDialogRequest
+
+    /** Add, filled in from the temporary session [sessionId], which runs [quickRun]. */
+    data class AddFrom(val quickRun: QuickRun, val sessionId: String) : QuickRunDialogRequest
 }
 
-/** A Run menu request to start [quickRunId]. Each request is a new instance, so picking the same item twice counts. */
-internal class QuickRunStartRequest(val quickRunId: String)
+/** A request to start a run. Each request is a new instance, so asking for the same run twice counts. */
+internal sealed interface QuickRunStartRequest {
+    /** A saved Quick Run picked in the Run menu. */
+    class Saved(val quickRunId: String) : QuickRunStartRequest
 
-internal enum class QuickRunLaunch(val analyticsAction: String) {
+    /** The target at [offset] in [file], from the editor or the file tree; null runs the file's primary target. */
+    class Target(val file: File, val offset: Int?) : QuickRunStartRequest
+}
+
+internal enum class QuickRunLaunchAction(val analyticsValue: String) {
     START("start"),
     RESTART("restart"),
+}
+
+/** A process launch. [targetKind] and [buildSystemId] are set for runs of a target in a file. */
+internal data class QuickRunLaunch(
+    val action: QuickRunLaunchAction,
+    val targetKind: RunTargetKind? = null,
+    val buildSystemId: String? = null,
+) {
+    /** Only the kinds of launch, target and build tool; never names, commands, environment or paths. */
+    val analyticsProperties: Map<String, String>
+        get() = buildMap {
+            put("action", action.analyticsValue)
+            put("origin", if (targetKind == null) "saved" else "target")
+            targetKind?.let { put("kind", it.name.lowercase()) }
+            buildSystemId?.let { put("build", it) }
+        }
+
+    companion object {
+        val START = QuickRunLaunch(QuickRunLaunchAction.START)
+        val RESTART = QuickRunLaunch(QuickRunLaunchAction.RESTART)
+    }
 }
 
 private val QuickRunSession.isActive: Boolean
     get() = status == QuickRunStatus.Starting || status == QuickRunStatus.Running
 
-/** Reports only the launch kind; command text, environment, and paths never leave the client. */
 private fun trackQuickRunLaunch(launch: QuickRunLaunch) {
-    Analytics.track(AnalyticsEvent.QUICK_RUN_STARTED, mapOf("action" to launch.analyticsAction))
+    Analytics.track(AnalyticsEvent.QUICK_RUN_STARTED, launch.analyticsProperties)
+}
+
+/** Whether [other] runs the same command in the same directory with the same environment. */
+private fun QuickRun.launchesLike(other: QuickRun, root: File): Boolean = command == other.command &&
+    useShellEnvironment == other.useShellEnvironment &&
+    env == other.env &&
+    resolvedDirectory(root)?.let { it == other.resolvedDirectory(root) } == true
+
+private fun QuickRun.resolvedDirectory(root: File): File? = try {
+    resolveQuickRunWorkingDirectory(workingDirectory, root).absoluteFile.normalize()
+} catch (_: InvalidPathException) {
+    null
 }
 
 /** The active workspace's Quick Runs, most recently run first. */

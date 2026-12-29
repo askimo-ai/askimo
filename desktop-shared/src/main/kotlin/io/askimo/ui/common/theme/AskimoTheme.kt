@@ -5,6 +5,7 @@
 package io.askimo.ui.common.theme
 
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Typography
@@ -103,6 +104,20 @@ internal fun appTypographyTheme(content: @Composable () -> Unit) {
 fun appPopupTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = AppColors.popupColorScheme(), typography = appTypography) {
         ProvideTextStyle(AppTextStyles.body, content)
+    }
+}
+
+/**
+ * Nested theme for the items of a dropdown menu. Material's `DropdownMenuItem` styles its label with `labelLarge`
+ * (14sp), so this makes it [AppTextStyles.menuItem], the size of [AppComponents.menuItem] and the context menus. The
+ * ambient text style stays as it was, which a bare nested `MaterialTheme` would reset to 16sp.
+ */
+@Composable
+fun appMenuTheme(content: @Composable () -> Unit) {
+    val textStyle = LocalTextStyle.current
+    val typography = MaterialTheme.typography.copy(labelLarge = AppTextStyles.menuItem)
+    MaterialTheme(colorScheme = MaterialTheme.colorScheme, shapes = MaterialTheme.shapes, typography = typography) {
+        ProvideTextStyle(textStyle, content)
     }
 }
 

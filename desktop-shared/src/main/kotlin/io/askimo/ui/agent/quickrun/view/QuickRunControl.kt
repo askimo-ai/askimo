@@ -41,7 +41,9 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.askimo.ui.agent.quickrun.model.QuickRun
 import io.askimo.ui.agent.quickrun.state.QuickRunPanelState
+import io.askimo.ui.agent.quickrun.state.QuickRunStartRequest
 import io.askimo.ui.agent.quickrun.state.QuickRunStatus
 import io.askimo.ui.agent.quickrun.state.recentQuickRuns
 import io.askimo.ui.common.i18n.stringResource
@@ -77,15 +79,13 @@ internal fun quickRunControl(
     val activeColor = MaterialTheme.colorScheme.primary
     var isMenuExpanded by remember { mutableStateOf(false) }
 
-    // Run menu picks land here, so they start with the same terminal colors and show the panel, as the dropdown does.
+    // Run menu, editor and file tree requests land here, so they start with the same terminal colors and show the
+    // panel, as the dropdown does.
     val startRequest = state.startRequest
     LaunchedEffect(startRequest, isReady) {
         if (startRequest != null && isReady) {
             state.consumeStartRequest(startRequest)
-            if (quickRuns.any { it.id == startRequest.quickRunId }) {
-                state.start(startRequest.quickRunId, background, foreground)
-                onShowQuickRuns()
-            }
+            if (state.startFrom(startRequest, quickRuns, background, foreground)) onShowQuickRuns()
         }
     }
 
@@ -149,7 +149,7 @@ internal fun quickRunControl(
                                 (session.status == QuickRunStatus.Starting || session.status == QuickRunStatus.Running)
                         }
                         AppComponents.menuItem(
-                            text = { Text(quickRun.name, style = AppTextStyles.body) },
+                            text = { AppComponents.menuItemLabel(quickRun.name) },
                             leadingIcon = {
                                 if (isRunning) {
                                     Canvas(Modifier.size(8.dp)) {
@@ -207,7 +207,7 @@ internal fun quickRunControl(
                     }
                     HorizontalDivider()
                     AppComponents.menuItem(
-                        text = { Text(stringResource("quickRun.action.add"), style = AppTextStyles.body) },
+                        text = { Text(stringResource("quickRun.action.add")) },
                         leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
                         onClick = {
                             isMenuExpanded = false
@@ -226,3 +226,20 @@ internal fun quickRunControl(
 }
 
 private fun Color.toAwtColor(): AwtColor = AwtColor(toArgb(), true)
+
+/** Starts [request] with the panel's terminal colors. False when it names a Quick Run that no longer exists. */
+private fun QuickRunPanelState.startFrom(
+    request: QuickRunStartRequest,
+    quickRuns: List<QuickRun>,
+    background: AwtColor,
+    foreground: AwtColor,
+): Boolean = when (request) {
+    is QuickRunStartRequest.Saved -> quickRuns.any { it.id == request.quickRunId }.also { exists ->
+        if (exists) start(request.quickRunId, background, foreground)
+    }
+
+    is QuickRunStartRequest.Target -> {
+        runTarget(request, background, foreground)
+        true
+    }
+}

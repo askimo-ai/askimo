@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -190,6 +191,16 @@ internal fun quickRunsHeader(
             if (selectedSession != null) {
                 val canStop = selectedSession.status == QuickRunStatus.Starting ||
                     selectedSession.status == QuickRunStatus.Running
+                val selectedId = selectedSession.quickRun.id
+                if (selectedId in state.transientSessionIds && selectedSession.quickRun.command.isNotBlank()) {
+                    panelAction(
+                        icon = Icons.Default.Save,
+                        contentDescription = stringResource("quickRun.action.saveAs"),
+                        onClick = { state.requestAddQuickRun(fromSessionId = selectedId) },
+                        modifier = Modifier.testTag("quick-run-save-as"),
+                        enabled = areQuickRunsReady,
+                    )
+                }
                 panelAction(
                     icon = Icons.Default.Refresh,
                     contentDescription = stringResource("quickRun.action.restart"),
@@ -224,7 +235,7 @@ internal fun quickRunsHeader(
                     ) {
                         quickRuns.forEach { quickRun ->
                             AppComponents.menuItem(
-                                text = { Text(quickRun.name, style = AppTextStyles.body) },
+                                text = { AppComponents.menuItemLabel(quickRun.name) },
                                 leadingIcon = {
                                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 },

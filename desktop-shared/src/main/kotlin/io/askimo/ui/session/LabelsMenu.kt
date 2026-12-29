@@ -29,7 +29,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppComponents
-import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.LocalFontScale
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.core.chat.domain.Label as ChatLabel
@@ -95,7 +94,6 @@ fun labelsMenuItem(
                                 text = {
                                     Text(
                                         stringResource("session.labels.empty"),
-                                        style = AppTextStyles.caption,
                                     )
                                 },
                                 onClick = { /* no-op */ },

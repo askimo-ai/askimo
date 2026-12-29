@@ -1065,7 +1065,6 @@ internal fun agenticRunArea(
                                                             )
                                                             Text(
                                                                 text = agent.name,
-                                                                style = AppTextStyles.body,
                                                             )
                                                             if (agentStatus.isNotBlank()) {
                                                                 Text(text = agentStatus, style = AppTextStyles.hint)

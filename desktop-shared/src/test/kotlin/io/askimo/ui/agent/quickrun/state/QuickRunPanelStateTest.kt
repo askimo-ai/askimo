@@ -9,6 +9,9 @@ import io.askimo.core.agent.service.QuickRunEnvironmentResolver
 import io.askimo.core.agent.service.ShellEnvironmentLoadResult
 import io.askimo.core.agent.service.ShellEnvironmentProvider
 import io.askimo.core.db.DatabaseManager
+import io.askimo.core.i18n.LocalizationManager
+import io.askimo.core.run.RunTargetKind
+import io.askimo.core.run.RunUnavailable
 import io.askimo.core.util.ProcessBuilderExt
 import io.askimo.ui.agent.quickrun.model.QuickRun
 import io.askimo.ui.agent.quickrun.model.sortedByLastRun
@@ -29,6 +32,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Collections
@@ -232,6 +236,132 @@ class QuickRunPanelStateTest {
         }
     }
 
+    @Test
+    fun `running a target opens a temporary tab that survives store changes and reuses its tab`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newHarness(tempDir, this@QuickRunPanelStateTest)
+        try {
+            awaitReady(harness)
+            val app = harness.writeGradleApp()
+
+            harness.panel.runTarget(QuickRunStartRequest.Target(app, offset = null)).join()
+            val session = harness.panel.sessions.single()
+            val id = session.quickRun.id
+            assertTrue(id.startsWith("run-"))
+            assertEquals(setOf(id), harness.panel.transientSessionIds)
+            assertEquals(id, harness.panel.selectedSessionId)
+            assertEquals("App", session.quickRun.name)
+            assertEquals("sleep 30", session.quickRun.command)
+            assertEquals(harness.root.absolutePath, session.quickRun.workingDirectory)
+            await { session.status == QuickRunStatus.Running }
+            val started = QuickRunLaunch(QuickRunLaunchAction.START, RunTargetKind.APPLICATION, "gradle")
+            assertEquals(listOf(started), harness.launches.toList())
+            assertEquals(
+                mapOf("action" to "start", "origin" to "target", "kind" to "application", "build" to "gradle"),
+                started.analyticsProperties,
+            )
+            assertTrue(harness.panel.quickRuns.value.items.isEmpty())
+
+            harness.quickRunStore.save(listOf(quickRun("saved", longRunningCommand())))
+            await { harness.panel.quickRuns.value.items.size == 1 }
+            assertSame(session, harness.panel.sessions.single())
+
+            harness.panel.runTarget(QuickRunStartRequest.Target(app, offset = null)).join()
+            assertSame(session, harness.panel.sessions.single())
+            assertEquals(1, harness.launches.size)
+
+            harness.panel.startAndJoin("saved")
+            harness.panel.restart(id).join()
+            val restarted = harness.panel.sessions.first()
+            assertTrue(restarted !== session)
+            assertEquals(id, restarted.quickRun.id)
+            assertEquals(2, harness.panel.sessions.size)
+            assertEquals(id, harness.panel.selectedSessionId)
+            assertEquals(
+                QuickRunLaunch(QuickRunLaunchAction.RESTART, RunTargetKind.APPLICATION, "gradle"),
+                harness.launches.last(),
+            )
+
+            val rootB = Files.createDirectories(tempDir.resolve("workspace-b")).toFile().canonicalFile
+            harness.activeWorkspace.value = harness.databaseManager.getWorkspaceRepository().upsertByPath(rootB)
+            await { harness.panel.sessions.isEmpty() }
+            assertTrue(harness.panel.transientSessionIds.isEmpty())
+        } finally {
+            closeHarness(harness)
+        }
+    }
+
+    @Test
+    fun `a target run that can't be prepared fails in its tab with the reason`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newHarness(tempDir, this@QuickRunPanelStateTest)
+        try {
+            awaitReady(harness)
+            val app = harness.writeGradleApp(withBuild = false)
+            suspend fun runAndAwaitFailure(): QuickRunStatus {
+                harness.panel.runTarget(QuickRunStartRequest.Target(app, offset = null)).join()
+                val session = harness.panel.sessions.single()
+                await { session.status is QuickRunStatus.Failed }
+                return session.status
+            }
+
+            assertEquals(QuickRunStatus.Failed(LocalizationManager.getString("quickRun.run.noBuild", "App.java")), runAndAwaitFailure())
+            val id = harness.panel.sessions.single().quickRun.id
+
+            Files.writeString(harness.root.toPath().resolve("build.gradle"), "")
+            harness.documents.unsaved = listOf(app.toPath())
+            assertEquals(QuickRunStatus.Failed(LocalizationManager.getString("quickRun.run.saveFailed", "App.java")), runAndAwaitFailure())
+
+            harness.documents.unsaved = emptyList()
+            harness.runSupport.unavailable = RunUnavailable("run.unavailable.jvm.androidApp")
+            assertEquals(
+                QuickRunStatus.Failed(LocalizationManager.getString("run.unavailable.jvm.androidApp")),
+                runAndAwaitFailure(),
+            )
+
+            harness.runSupport.unavailable = null
+            harness.documents.buffers[app.path] = app.readText()
+            app.writeText("package demo;\n\npublic class App {\n}\n")
+            assertEquals(QuickRunStatus.Failed(LocalizationManager.getString("quickRun.run.noTarget", "App.java")), runAndAwaitFailure())
+
+            assertEquals(id, harness.panel.sessions.single().quickRun.id)
+            assertEquals("", harness.panel.sessions.single().quickRun.command)
+            assertTrue(harness.launches.isEmpty())
+        } finally {
+            closeHarness(harness)
+        }
+    }
+
+    @Test
+    fun `saving a temporary run as a Quick Run keeps its process when it launches the same way`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newHarness(tempDir, this@QuickRunPanelStateTest)
+        try {
+            awaitReady(harness)
+            harness.panel.runTarget(QuickRunStartRequest.Target(harness.writeGradleApp(), offset = null)).join()
+            val session = harness.panel.sessions.single()
+            val temporaryId = session.quickRun.id
+            await { session.status == QuickRunStatus.Running && session.processId != null }
+            val processId = session.processId
+
+            harness.panel.requestAddQuickRun(fromSessionId = temporaryId)
+            val request = harness.panel.dialogRequest as QuickRunDialogRequest.AddFrom
+            assertEquals(session.quickRun, request.quickRun)
+
+            val changed = harness.panel.saveQuickRun(request.quickRun.copy(id = "changed", command = "echo other"), temporaryId)
+            assertEquals(setOf(temporaryId), harness.panel.transientSessionIds)
+            assertSame(session, harness.panel.sessions.single())
+            assertEquals(temporaryId, session.quickRun.id)
+
+            val saved = harness.panel.saveQuickRun(request.quickRun.copy(id = "saved", name = "My app"), temporaryId)
+            assertSame(session, harness.panel.sessions.single())
+            assertEquals(saved, session.quickRun)
+            assertEquals("saved", harness.panel.selectedSessionId)
+            assertTrue(harness.panel.transientSessionIds.isEmpty())
+            assertEquals(processId, session.processId)
+            assertEquals(listOf(changed, saved), harness.quickRunStore.state.value.items)
+        } finally {
+            closeHarness(harness)
+        }
+    }
+
     private data class Harness(
         val databaseManager: DatabaseManager,
         val scope: CoroutineScope,
@@ -239,7 +369,12 @@ class QuickRunPanelStateTest {
         val quickRunStore: QuickRunStore,
         val panel: QuickRunPanelState,
         val launches: MutableList<QuickRunLaunch>,
-    )
+        val root: File,
+        val runSupport: FakeRunSupport,
+        val documents: FakeTargetDocuments,
+    ) {
+        fun writeGradleApp(withBuild: Boolean = true): File = writeJavaApp(root, withBuild)
+    }
 
     private fun newHarness(tempDir: Path, testInstance: Any): Harness {
         val databaseManager = DatabaseManager.getInMemoryTestInstance(testInstance)
@@ -253,6 +388,8 @@ class QuickRunPanelStateTest {
             scope,
         )
         val launches = Collections.synchronizedList(mutableListOf<QuickRunLaunch>())
+        val runSupport = FakeRunSupport()
+        val documents = FakeTargetDocuments()
         val panel = QuickRunPanelState(
             quickRunStore = quickRunStore,
             activeWorkspace = activeWorkspace,
@@ -277,8 +414,9 @@ class QuickRunPanelStateTest {
             },
             installShutdownHook = false,
             onLaunch = { launches.add(it) },
+            targetPlanner = fakeTargetPlanner(runSupport, documents),
         )
-        return Harness(databaseManager, scope, activeWorkspace, quickRunStore, panel, launches)
+        return Harness(databaseManager, scope, activeWorkspace, quickRunStore, panel, launches, root, runSupport, documents)
     }
 
     private suspend fun closeHarness(harness: Harness) {

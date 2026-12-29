@@ -10,7 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.v2.runComposeUiTest
+import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppContextMenuItem
+import io.askimo.ui.common.theme.AppContextSubmenuItem
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
@@ -23,7 +25,9 @@ class AgentDocumentEditorTest {
     fun `file menu offers open and copy items like the workspace panel while it has a file`() = runComposeUiTest {
         var file: File? by mutableStateOf(File("src/App.kt"))
         lateinit var items: () -> List<ContextMenuItem>
+        lateinit var fileManagerLabel: String
         setContent {
+            fileManagerLabel = stringResource(fileManagerLabelKey())
             items = rememberAgentFileContextMenuItems(
                 onAddFileToAgent = null,
                 canAddFileToAgent = false,
@@ -33,16 +37,16 @@ class AgentDocumentEditorTest {
             )
         }
         fun fileGroupLabels() = items().filter { (it as? AppContextMenuItem)?.group == "file" }.map { it.label }
+        fun openInLabels() = items().filterIsInstance<AppContextSubmenuItem>().single { it.label == "Open In" }.items.map { it.label }
 
-        assertEquals(
-            listOf("Open File", "Open Containing Folder", "Open in Terminal", "Copy Path"),
-            fileGroupLabels(),
-        )
+        assertEquals(listOf("Open In", "Copy Path"), fileGroupLabels())
+        assertEquals(listOf("Default App", fileManagerLabel, "Terminal"), openInLabels())
 
         file = null
         waitForIdle()
 
-        assertEquals(listOf("Open in Terminal"), fileGroupLabels())
+        assertEquals(listOf("Open In"), fileGroupLabels())
+        assertEquals(listOf("Terminal"), openInLabels())
     }
 
     @Test

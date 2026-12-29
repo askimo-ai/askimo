@@ -22,7 +22,8 @@ object KeyMapManager {
     internal var modifierScheme: KeyModifierScheme = KeyModifierScheme.forCurrentPlatform()
 
     /**
-     * Defines all application shortcuts
+     * Defines all application shortcuts. [standardKey], when set, replaces [key] on Windows/Linux, for shortcuts whose
+     * macOS key is taken there.
      */
     enum class AppShortcut(
         val descriptionKey: String,
@@ -32,6 +33,7 @@ object KeyMapManager {
         val isShiftRequired: Boolean = false,
         val isAltRequired: Boolean = false,
         val isCtrlRequired: Boolean = false,
+        val standardKey: Key? = null,
     ) {
         // Global shortcuts
         NEW_CHAT("shortcut.new.chat", Key.N, isPrimaryModifierRequired = true),
@@ -85,6 +87,16 @@ object KeyMapManager {
             modes = setOf(AppMode.AGENT),
             isShiftRequired = true,
             isAltRequired = true,
+        ),
+
+        // ⌃⇧R on macOS and Ctrl+Shift+F10 elsewhere, as in IntelliJ: Ctrl+Shift+R is Replace in Files there.
+        RUN_AT_CARET(
+            "shortcut.run.at.caret",
+            Key.R,
+            modes = setOf(AppMode.AGENT),
+            isShiftRequired = true,
+            isCtrlRequired = true,
+            standardKey = Key.F10,
         ),
         QUICK_OPEN_SESSION("shortcut.quick.open.session", Key.K, isPrimaryModifierRequired = true),
         TOGGLE_CHAT_HISTORY("shortcut.toggle.chat.history", Key.H, isPrimaryModifierRequired = true),
@@ -169,19 +181,23 @@ object KeyMapManager {
         private val modifiers: ShortcutModifiers
             get() = ShortcutModifiers(isPrimaryModifierRequired, isCtrlRequired, isShiftRequired, isAltRequired)
 
+        /** The key pressed with the modifiers on this OS. */
+        val platformKey: Key
+            get() = modifierScheme.platformKey(key, standardKey)
+
         /**
          * Checks if this shortcut matches the given key event. Modifier matching is fully
          * delegated to [KeyModifierScheme] — see that file for why macOS vs. Windows/Linux
          * differences live there instead of as inline branches here.
          */
-        fun matches(keyEvent: KeyEvent): Boolean = keyEvent.key == key && modifierScheme.matches(modifiers, keyEvent)
+        fun matches(keyEvent: KeyEvent): Boolean = keyEvent.key == platformKey && modifierScheme.matches(modifiers, keyEvent)
 
         /**
          * Returns a human-readable string for this shortcut
          */
         fun getDisplayString(): String {
             val parts = modifierScheme.modifierLabels(modifiers).toMutableList()
-            parts.add(modifierScheme.keyLabel(key))
+            parts.add(modifierScheme.keyLabel(platformKey))
             return parts.joinToString(modifierScheme.displaySeparator)
         }
     }
@@ -251,6 +267,7 @@ object KeyMapManager {
             AppShortcut.GO_TO_DEFINITION,
             AppShortcut.FIND_USAGES,
             AppShortcut.FORMAT_DOCUMENT,
+            AppShortcut.RUN_AT_CARET,
             AppShortcut.NEXT_AGENT_TAB,
             AppShortcut.PREVIOUS_AGENT_TAB,
             AppShortcut.CLOSE_AGENT_TAB,

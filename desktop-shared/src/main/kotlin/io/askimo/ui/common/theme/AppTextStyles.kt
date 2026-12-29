@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
  * fieldLabel       ← labelMedium                        (H4 — label above a single control)
  * body             ← bodyMedium                         (primary readable text)
  * input            ← body in [transcriptTheme]          (text typed into the chat / agent input)
+ * menuItem         ← bodySmall      at 11sp             (dropdown and context menu labels)
  * bodySecondary    ← bodyMedium     + ambient @ 70 %    (supporting / description)
  * caption          ← bodySmall      + ambient @ 70 %    (helper text below a field)
  * hint             ← labelSmall     + ambient @ 60 %    (empty-state, metadata, micro-text)
@@ -125,6 +126,8 @@ import androidx.compose.ui.unit.sp
  * Only bake in a fixed color when the color itself is the semantic meaning (like
  * [errorText]) — everything else should stay ambient.
  */
+private val MENU_ITEM_FONT_SIZE = 11.sp
+
 object AppTextStyles {
 
     // ── Semantic color tokens — relative to the ambient content color ─────────
@@ -276,6 +279,16 @@ object AppTextStyles {
      */
     val input: TextStyle
         @Composable get() = transcriptTypography.bodyMedium
+
+    /**
+     * Label of a dropdown or context menu row. Compact like a desktop IDE's menus, so a menu opened over the editor or
+     * the file tree doesn't outsize the text around it. [AppComponents.menuItem] provides it; a shortcut beside it
+     * uses [hint], the same size.
+     *
+     * Typography: `bodySmall` at 11sp, scaled with the user's font size
+     */
+    val menuItem: TextStyle
+        @Composable get() = MaterialTheme.typography.bodySmall.copy(fontSize = MENU_ITEM_FONT_SIZE * LocalFontScale.current)
 
     /**
      * Body text — secondary. Use for supporting descriptions or subtitles below a primary

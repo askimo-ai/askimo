@@ -18,7 +18,9 @@ data class AgentMenuWorkspace(
 /**
  * What one host's Agent view offers right now, used to enable and check its menu items. [hasGitRepository] when the
  * workspace is, sits inside or holds a Git repository. [canFormatDocument] when the text editor shows a file that has a
- * formatter. [quickRuns] fills the Run menu; it stays empty in hosts without Quick Runs, which have no Run menu.
+ * formatter. [runTargetLabel] names what Run at Caret runs in the text editor, such as `Run "App"`, and is null when
+ * there is nothing to run there. [quickRuns] fills the Run menu; it stays empty in hosts without Quick Runs, which have
+ * no Run menu.
  */
 data class AgentMenuState(
     val hasWorkspace: Boolean = false,
@@ -33,6 +35,7 @@ data class AgentMenuState(
     val isFilesPanelVisible: Boolean = true,
     val isAgentPanelVisible: Boolean = true,
     val hasGitRepository: Boolean = false,
+    val runTargetLabel: String? = null,
     val quickRuns: QuickRunMenuState = QuickRunMenuState(),
 )
 

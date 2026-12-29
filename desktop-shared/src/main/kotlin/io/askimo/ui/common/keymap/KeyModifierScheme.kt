@@ -48,6 +48,9 @@ sealed interface KeyModifierScheme {
     /** Human-readable label for the shortcut's non-modifier key (Enter, Escape, N, ...). */
     fun keyLabel(key: Key): String
 
+    /** The key a shortcut uses on this OS: [standardKey], where set, replaces [key] on Windows/Linux. */
+    fun platformKey(key: Key, standardKey: Key?): Key
+
     /** The primary modifier on its own, as in "⌘-click" or "Ctrl-click". */
     val primaryModifierLabel: String
 
@@ -93,6 +96,8 @@ internal object MacKeyModifierScheme : KeyModifierScheme {
         else -> functionKeyLabel(key) ?: key.keyCode.toInt().toChar().uppercaseChar().toString()
     }
 
+    override fun platformKey(key: Key, standardKey: Key?): Key = key
+
     override val primaryModifierLabel: String get() = Platform.modifierKey
 
     override val primaryModifierKeys = setOf(Key.MetaLeft, Key.MetaRight)
@@ -132,6 +137,8 @@ internal object StandardKeyModifierScheme : KeyModifierScheme {
         Key.Slash -> "/"
         else -> functionKeyLabel(key) ?: key.keyCode.toInt().toChar().uppercaseChar().toString()
     }
+
+    override fun platformKey(key: Key, standardKey: Key?): Key = standardKey ?: key
 
     override val primaryModifierLabel = "Ctrl"
 

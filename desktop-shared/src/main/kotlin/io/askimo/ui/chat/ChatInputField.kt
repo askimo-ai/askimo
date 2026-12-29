@@ -1183,7 +1183,6 @@ fun chatInputField(
                                                 text = {
                                                     Text(
                                                         text = label,
-                                                        style = AppTextStyles.body,
                                                     )
                                                 },
                                                 trailingIcon = null,
@@ -1857,7 +1856,6 @@ private fun mcpServerItem(
                                             ) {
                                                 Text(
                                                     text = toolName,
-                                                    style = AppTextStyles.body,
                                                 )
                                                 Spacer(modifier = Modifier.weight(1f))
                                                 val approvalTone = if (isToolApprovalRequired) {
@@ -1885,7 +1883,7 @@ private fun mcpServerItem(
                                             themedTooltip(text = toolDescription, placement = TooltipPlacement.RIGHT) {
                                                 Text(
                                                     text = toolDescription,
-                                                    style = AppTextStyles.caption,
+                                                    style = AppTextStyles.hint,
                                                     maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )

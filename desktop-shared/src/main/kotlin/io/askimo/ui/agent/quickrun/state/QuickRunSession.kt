@@ -63,7 +63,9 @@ internal class QuickRunSession(
     private var stoppingGeneration: Long? = null
     private var hasStarted = false
 
-    val quickRun: QuickRun = quickRun.copy(env = quickRun.env.toList())
+    /** What this session runs. Only [rebind] changes it, when a temporary run is saved as this Quick Run. */
+    var quickRun: QuickRun by mutableStateOf(quickRun.copy(env = quickRun.env.toList()))
+        private set
     val workspaceRoot: File = workspaceRoot.absoluteFile.normalize()
 
     var status by mutableStateOf<QuickRunStatus>(QuickRunStatus.Starting)
@@ -134,6 +136,18 @@ internal class QuickRunSession(
 
     internal suspend fun stopAndJoin() {
         operationMutex.withLock { stopLocked() }
+    }
+
+    /** Gives a running or finished session a new identity that launches the same way, without restarting it. */
+    internal fun rebind(quickRun: QuickRun) {
+        this.quickRun = quickRun.copy(env = quickRun.env.toList())
+    }
+
+    /** Shows [message] as Failed in a session that never started, for a run that couldn't be prepared. */
+    internal suspend fun fail(message: String) {
+        operationMutex.withLock {
+            if (!hasStarted) status = QuickRunStatus.Failed(message)
+        }
     }
 
     private suspend fun startLocked() {

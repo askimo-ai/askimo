@@ -123,7 +123,7 @@ fun logLevelCard() {
                             ) {
                                 Text(
                                     text = stringResource("log.level.${currentLogLevel.name.lowercase()}"),
-                                    style = AppTextStyles.body,
+                                    style = AppTextStyles.menuItem,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f).padding(end = Spacing.small),
@@ -132,6 +132,7 @@ fun logLevelCard() {
                                     Icons.Default.Edit,
                                     contentDescription = "Change log level",
                                     tint = AppTextStyles.primaryContent,
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                         }
@@ -148,11 +149,10 @@ fun logLevelCard() {
                                     Column {
                                         Text(
                                             text = stringResource("log.level.${level.name.lowercase()}"),
-                                            style = AppTextStyles.body,
                                         )
                                         Text(
                                             text = stringResource("log.level.${level.name.lowercase()}.description"),
-                                            style = AppTextStyles.caption,
+                                            style = AppTextStyles.hint,
                                         )
                                     }
                                 },
@@ -437,7 +437,7 @@ fun memoryConfigurationSection() {
                         ) {
                             Text(
                                 text = stringResource("settings.memory.mode.${currentMode.name.lowercase()}"),
-                                style = AppTextStyles.body,
+                                style = AppTextStyles.menuItem,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f).padding(end = Spacing.small),
@@ -446,6 +446,7 @@ fun memoryConfigurationSection() {
                                 Icons.Default.Edit,
                                 contentDescription = "Change memory mode",
                                 tint = AppTextStyles.primaryContent,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
@@ -460,11 +461,10 @@ fun memoryConfigurationSection() {
                                     Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
                                         Text(
                                             text = stringResource("settings.memory.mode.${mode.name.lowercase()}"),
-                                            style = AppTextStyles.body,
                                         )
                                         Text(
                                             text = stringResource("settings.memory.mode.${mode.name.lowercase()}.description"),
-                                            style = AppTextStyles.caption,
+                                            style = AppTextStyles.hint,
                                         )
                                     }
                                 },

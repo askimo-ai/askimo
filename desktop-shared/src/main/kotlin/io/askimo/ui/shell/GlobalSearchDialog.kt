@@ -369,12 +369,17 @@ private fun filterDropdown(
                 ) {
                     Text(
                         text = selectedOption,
-                        style = AppTextStyles.body,
+                        style = AppTextStyles.menuItem,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(end = Spacing.small),
                     )
-                    Icon(Icons.Default.Edit, contentDescription = null, tint = AppTextStyles.primaryContent)
+                    Icon(
+                        Icons.Default.Edit,
+                        contentDescription = null,
+                        tint = AppTextStyles.primaryContent,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
             }
             AppComponents.dropdownMenu(
@@ -383,7 +388,7 @@ private fun filterDropdown(
             ) {
                 options.forEachIndexed { index, option ->
                     AppComponents.themedDropdownMenuItem(
-                        text = { Text(option, style = AppTextStyles.body) },
+                        text = { Text(option) },
                         onClick = {
                             onOptionSelected(option)
                             onExpandedChange(false)

@@ -923,7 +923,6 @@ private fun advancedTransportFields(
                         text = {
                             Text(
                                 text = v ?: stringResource("mcp.instance.protocol.version.auto"),
-                                style = AppTextStyles.body,
                             )
                         },
                         onClick = {

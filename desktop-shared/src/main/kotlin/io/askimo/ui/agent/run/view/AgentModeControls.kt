@@ -128,11 +128,10 @@ internal fun agentModePicker(
                                 Column(modifier = Modifier.widthIn(max = 320.dp)) {
                                     Text(
                                         text = stringResource(agentModeLabelKey(mode)),
-                                        style = AppTextStyles.body,
                                         color = if (isSupported) modeLabelColor(mode) else AppColors.disabledContentColor(),
                                     )
                                     Text(
-                                        text = if (isSupported || agent == null) {
+                                        text = if (isSupported) {
                                             stringResource(agentModeDescriptionKey(mode))
                                         } else {
                                             stringResource("agents.mode.unsupported", agent.name)

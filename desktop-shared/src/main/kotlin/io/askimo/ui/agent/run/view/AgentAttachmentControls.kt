@@ -281,7 +281,6 @@ internal fun agentAttachButton(
                                         text = {
                                             Text(
                                                 text = file.name,
-                                                style = AppTextStyles.body,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.widthIn(max = 280.dp),
@@ -314,7 +313,7 @@ internal fun agentAttachButton(
                         }
                     } else {
                         DropdownMenuItem(
-                            text = { Text(stringResource("agents.attach.search"), style = AppTextStyles.body) },
+                            text = { Text(stringResource("agents.attach.search")) },
                             leadingIcon = {
                                 Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
@@ -362,7 +361,6 @@ internal fun agentAttachButton(
                                         ) {
                                             Text(
                                                 text = file.name,
-                                                style = AppTextStyles.body,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.widthIn(max = 240.dp),
