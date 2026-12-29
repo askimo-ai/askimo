@@ -103,6 +103,15 @@ internal fun fakeTargetPlanner(
     debugPort: () -> Int = { FAKE_DEBUG_PORT },
 ): QuickRunTargetPlanner = QuickRunTargetPlanner(RunService(listOf(runSupport)), documents, shellSyntax = { ShellSyntax.POSIX }, debugPort = debugPort)
 
+/** Writes `src/test/java/demo/AppTest.java` under [root], and a `build.gradle`, and returns the `demo` folder. */
+internal fun writeJavaTestFolder(root: File): File {
+    Files.writeString(root.toPath().resolve("build.gradle"), "")
+    val test = root.toPath().resolve("src/test/java/demo/AppTest.java")
+    Files.createDirectories(test.parent)
+    Files.writeString(test, "package demo;\n\npublic class AppTest {\n}\n")
+    return test.parent.toFile()
+}
+
 /** Writes `src/main/java/demo/App.java` with a main under [root], and a `build.gradle` when [withBuild]. */
 internal fun writeJavaApp(root: File, withBuild: Boolean = true): File {
     if (withBuild) Files.writeString(root.toPath().resolve("build.gradle"), "")

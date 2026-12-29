@@ -29,6 +29,8 @@ class RunService(factories: List<RunSupportFactory>) {
         }
     }
 
+    private val distinctFamilies: List<Family> = families.values.distinct()
+
     private val debugAdapters: Map<CodeLanguage, DebugAdapter> = buildMap {
         for (factory in factories.filter { it.debugLanguages.isNotEmpty() }) {
             require(factory.languages.containsAll(factory.debugLanguages)) { "${factory.id} can debug a language it can't run." }
@@ -70,6 +72,18 @@ class RunService(factories: List<RunSupportFactory>) {
             family.buildSystems.mapNotNull { it.locate(normalized) }.maxByOrNull { it.module.nameCount }
         }
     }
+
+    /** The build a folder belongs to, among the builds of every language family; the nearest module wins. */
+    suspend fun locateFolder(directory: Path): BuildProject? = withContext(Dispatchers.IO) {
+        val normalized = directory.toAbsolutePath().normalize()
+        distinctFamilies.flatMap { it.buildSystems }.mapNotNull { it.locate(normalized) }.maxByOrNull { it.module.nameCount }
+    }
+
+    /**
+     * The target that runs every test under [directory], a folder of the build [project]; null when no language
+     * family sees a test folder there. Reads the file system, so call it off the UI thread.
+     */
+    fun testFolderTarget(directory: Path, project: BuildProject): RunTarget? = distinctFamilies.firstNotNullOfOrNull { it.detector.detectTestFolder(directory, project.module) }
 
     /** The plan that runs [target] in [project]. [mode] must be [RunMode.Run] unless [supportsDebug] holds for the target's language. */
     suspend fun plan(target: RunTarget, project: BuildProject, mode: RunMode = RunMode.Run): RunPlanResult = withContext(Dispatchers.IO) {

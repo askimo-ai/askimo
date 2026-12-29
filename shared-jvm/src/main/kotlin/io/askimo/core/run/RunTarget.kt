@@ -17,12 +17,18 @@ enum class RunTargetKind {
 
     /** One test method. */
     TEST_METHOD,
+
+    /** Every test in a test source folder: a package and its sub-packages, or a whole test source set. */
+    TEST_DIRECTORY,
 }
 
 /**
- * Something in a source file that can run: a main or a test.
+ * Something that can run: a main or a test in a source file, or the tests under a test folder.
  *
- * [range] covers the declaration, from its first annotation to its closing brace, so the editor can pick
+ * For [RunTargetKind.TEST_DIRECTORY], [file] is the folder, [qualifiedName] its package (empty for a whole
+ * source set), [member] is null, and [range] is empty because no editor position selects it.
+ *
+ * Otherwise [range] covers the declaration, from its first annotation to its closing brace, so the editor can pick
  * the innermost target under the caret. [extras] carries facts that only the detector's own build systems
  * read (see [RunSupportFactory]).
  */
@@ -30,9 +36,9 @@ data class RunTarget(
     val kind: RunTargetKind,
     val file: Path,
     val language: CodeLanguage,
-    /** The short name shown in menus and on the tab, e.g. `CalculatorTest.addsNumbers` or `AppKt`. */
+    /** The short name shown in menus and on the tab, e.g. `CalculatorTest.addsNumbers`, `AppKt` or `jvmTest`. */
     val displayName: String,
-    /** The name the build tool needs, e.g. the JVM binary name `com.acme.Outer$Inner`. */
+    /** The name the build tool needs, e.g. the JVM binary name `com.acme.Outer$Inner`, or a folder's package. */
     val qualifiedName: String,
     /** The test method name as declared; null for classes and mains. */
     val member: String? = null,

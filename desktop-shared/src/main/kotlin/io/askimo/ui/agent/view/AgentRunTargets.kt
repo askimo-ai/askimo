@@ -51,3 +51,10 @@ internal suspend fun findPrimaryRunTarget(file: File): RunTarget? = withContext(
     }
     text?.let { service.targetAt(service.targets(path, it), offset = null) }
 }
+
+/** The target that runs every test under [directory], when it is a test folder of a build. */
+internal suspend fun findTestFolderTarget(directory: File): RunTarget? = withContext(Dispatchers.IO) {
+    val service = RunService.shared
+    val path = directory.toPath()
+    service.locateFolder(path)?.let { project -> service.testFolderTarget(path, project) }
+}

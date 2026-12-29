@@ -184,7 +184,8 @@ private data class WorkspaceRenderItem(val node: WorkspaceNode, val depth: Int)
  *   click on a branch chip opens the Repository dialog.
  * @param onShowGitBranchLog If provided, the `Git ▸` submenu offers the branch log of the given
  *   repository root in a terminal.
- * @param onRunTarget      If provided, a file's menu offers Run for its primary target when it has one and a build.
+ * @param onRunTarget      If provided, a file's menu offers Run for its primary target when it has one and a build,
+ *   and a test folder's menu offers Run Tests to run every test under it.
  * @param onDebugTarget    If provided, a file's menu also offers Debug for that target when its language can debug.
  */
 @Composable
@@ -909,10 +910,15 @@ private fun workspaceNodeRow(
     onDebugTarget: ((File) -> Unit)? = null,
 ) {
     var isContextMenuVisible by remember { mutableStateOf(false) }
-    // Detected when a file's menu opens; Run appears once the file has a target and a build.
-    val runFile = if ((onRunTarget != null || onDebugTarget != null) && isContextMenuVisible && !isRenaming) (node as? WorkspaceFileNode)?.file else null
+    // Detected when a file's or folder's menu opens; Run appears once it has a target and a build.
+    val isRunMenuOpen = isContextMenuVisible && !isRenaming
+    val runFile = if ((onRunTarget != null || onDebugTarget != null) && isRunMenuOpen) (node as? WorkspaceFileNode)?.file else null
     val runTarget by produceState<RunTarget?>(null, runFile) {
         value = runFile?.let { findPrimaryRunTarget(it) }
+    }
+    val testFolder = if (onRunTarget != null && isRunMenuOpen) (node as? WorkspaceFolderNode)?.file else null
+    val testFolderTarget by produceState<RunTarget?>(null, testFolder) {
+        value = testFolder?.let { findTestFolderTarget(it) }
     }
     val renameFocusRequester = remember { FocusRequester() }
     val currentOnPress by rememberUpdatedState(onPress)
@@ -1141,6 +1147,19 @@ private fun workspaceNodeRow(
             } else {
                 when (node) {
                     is WorkspaceFolderNode -> {
+                        val folderTests = testFolderTarget
+                        if (onRunTarget != null && folderTests != null) {
+                            AppComponents.menuItem(
+                                text = { AppComponents.menuItemLabel(stringResource("menu.run.tests.in", folderTests.displayName)) },
+                                leadingIcon = { Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp)) },
+                                onClick = {
+                                    onRunTarget(node.file)
+                                    isContextMenuVisible = false
+                                },
+                                modifier = Modifier.testTag("workspace-run-folder-tests"),
+                            )
+                            HorizontalDivider()
+                        }
                         AppComponents.menuItem(
                             text = { AppComponents.menuItemLabel(stringResource("agents.view.workspace.new.file.here")) },
                             leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, modifier = Modifier.size(16.dp)) },

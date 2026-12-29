@@ -6,6 +6,7 @@ package io.askimo.ui.agent.quickrun.state
 
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.language.CodeLanguage
+import io.askimo.core.run.RunTargetKind
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -63,6 +64,55 @@ class QuickRunTargetPlannerTest {
         assertNull(prepared.failure)
         assertNull(prepared.debugPort)
         assertEquals(0, portRequests)
+    }
+
+    @Test
+    fun `a test folder is one target titled as the tests in it`(@TempDir tempDir: Path) = runBlocking {
+        val planner = fakeTargetPlanner()
+        val folder = writeJavaTestFolder(tempDir.toFile())
+        val app = writeJavaApp(tempDir.toFile(), withBuild = false)
+
+        val key = planner.keyAt(folder, offset = null)
+        val debug = planner.keyAt(folder, offset = null, isDebug = true)
+
+        assertEquals(RunTargetKind.TEST_DIRECTORY, key.kind)
+        assertEquals("demo", key.qualifiedName)
+        assertEquals(LocalizationManager.getString("quickRun.run.testsIn", "demo"), key.title())
+        assertEquals(LocalizationManager.getString("quickRun.debug.tabTitle", key.title()), debug.title())
+        assertNotEquals(key.sessionId, debug.sessionId)
+        assertNotEquals(key.sessionId, planner.keyAt(app, offset = null).sessionId)
+        assertNull(planner.keyAt(app.parentFile, offset = null).kind)
+    }
+
+    @Test
+    fun `preparing a test folder plans its tests, and fails once it has none`(@TempDir tempDir: Path) = runBlocking {
+        val planner = fakeTargetPlanner()
+        val folder = writeJavaTestFolder(tempDir.toFile())
+        val key = planner.keyAt(folder, offset = null)
+
+        val prepared = planner.prepare(key)
+
+        assertNull(prepared.failure)
+        assertEquals(key.sessionId, prepared.quickRun.id)
+        assertEquals(key.title("demo"), prepared.quickRun.name)
+        assertEquals(RunTargetKind.TEST_DIRECTORY, prepared.kind)
+        assertEquals("gradle", prepared.buildSystemId)
+
+        folder.resolve("AppTest.java").delete()
+        val gone = planner.prepare(key)
+        assertEquals(LocalizationManager.getString("quickRun.run.noTarget", "demo"), gone.failure)
+        assertEquals("", gone.quickRun.command)
+    }
+
+    @Test
+    fun `a debug run of a test folder plans on a fresh port`(@TempDir tempDir: Path) = runBlocking {
+        val planner = fakeTargetPlanner()
+        val folder = writeJavaTestFolder(tempDir.toFile())
+
+        val prepared = planner.prepare(planner.keyAt(folder, offset = null, isDebug = true))
+
+        assertNull(prepared.failure)
+        assertEquals(FAKE_DEBUG_PORT, prepared.debugPort)
     }
 
     @Test
