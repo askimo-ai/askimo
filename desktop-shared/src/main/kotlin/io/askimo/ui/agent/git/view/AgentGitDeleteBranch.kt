@@ -112,7 +112,7 @@ internal fun gitDeleteBranchDialog(request: GitBranchDeletion, writes: GitWriteC
 
 /** A branch to delete: its checkbox with [label], and below it [text], what git checks first. */
 @Composable
-private fun gitDeleteBranchOption(label: String, text: String, isChecked: Boolean, onCheckedChange: (Boolean) -> Unit, testTag: String) {
+internal fun gitDeleteBranchOption(label: String, text: String, isChecked: Boolean, onCheckedChange: (Boolean) -> Unit, testTag: String) {
     Column {
         Row(
             modifier = Modifier

@@ -10,6 +10,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import io.askimo.ui.agent.debug.state.BreakpointStore
+import io.askimo.ui.agent.debug.state.DebugPanelState
+import io.askimo.ui.agent.debug.state.rememberBreakpointStore
+import io.askimo.ui.agent.debug.state.rememberDebugPanelState
 import io.askimo.ui.agent.quickrun.state.QuickRunPanelState
 import io.askimo.ui.agent.quickrun.state.rememberQuickRunPanelState
 import io.askimo.ui.agent.state.AgentHostStart
@@ -33,6 +37,10 @@ class AgentHostState internal constructor(
     val shell: AgentShellState,
     val terminal: TerminalPanelState,
     val quickRuns: QuickRunPanelState?,
+    /** The breakpoints of the workspace; null where Quick Runs, which debugging runs in, are off. */
+    val breakpoints: BreakpointStore? = null,
+    /** The debug runs of [quickRuns]; null where there are no Quick Runs. */
+    val debug: DebugPanelState? = null,
 ) {
     /** A command waiting to be pasted into, or run in, the terminal. */
     var pendingTerminalCommand by mutableStateOf<PendingTerminalCommand?>(null)
@@ -75,7 +83,8 @@ class AgentHostState internal constructor(
 
 /**
  * Remembers an Agent host. [workspaceViewActive] is whether its Agent view is shown (always true in an
- * Agent window); the terminal persists per workspace only then. [hasQuickRuns] adds Quick Runs.
+ * Agent window); the terminal persists per workspace only then. [hasQuickRuns] adds Quick Runs and, with them, the
+ * breakpoints and debug runs that debugging needs.
  */
 @Composable
 fun rememberAgentHostState(
@@ -86,8 +95,11 @@ fun rememberAgentHostState(
 ): AgentHostState {
     val activeWorkspace = rememberActiveWorkspace()
     val terminal = rememberTerminalPanelState(workspaceViewActive, activeWorkspace)
-    val quickRuns = if (hasQuickRuns) rememberQuickRunPanelState(activeWorkspace) else null
-    return remember(activeWorkspace, shell, terminal, quickRuns) {
-        AgentHostState(start, activeWorkspace, shell, terminal, quickRuns)
+    val breakpoints = if (hasQuickRuns) rememberBreakpointStore(activeWorkspace) else null
+    val debug = breakpoints?.let { rememberDebugPanelState(it) }
+    val debugListener = remember(debug) { debug?.let(::DebugRunListener) }
+    val quickRuns = if (hasQuickRuns) rememberQuickRunPanelState(activeWorkspace, debugListener) else null
+    return remember(activeWorkspace, shell, terminal, quickRuns, breakpoints, debug) {
+        AgentHostState(start, activeWorkspace, shell, terminal, quickRuns, breakpoints, debug)
     }
 }

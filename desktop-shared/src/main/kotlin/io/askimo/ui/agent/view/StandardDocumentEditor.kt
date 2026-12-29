@@ -49,6 +49,9 @@ internal object StandardDocumentEditor : AgentDocumentEditor {
             onNavigate = context.onNavigate,
             onPreviewDefinition = context.onPreviewDefinition,
             onRunTarget = context.onRunTarget,
+            onDebugTarget = context.onDebugTarget,
+            breakpointStore = context.breakpoints,
+            executionPoint = context.executionPoint,
             modifier = modifier,
         )
     }

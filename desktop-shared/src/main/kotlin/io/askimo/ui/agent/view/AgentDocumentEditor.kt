@@ -26,6 +26,8 @@ import io.askimo.core.vcs.VcsBlame
 import io.askimo.core.vcs.diff.LineChange
 import io.askimo.ui.agent.common.model.AgentEditorRevealRequest
 import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentSession
+import io.askimo.ui.agent.debug.model.ExecutionPoint
+import io.askimo.ui.agent.debug.state.BreakpointStore
 import io.askimo.ui.agent.git.model.GitCommitRef
 import io.askimo.ui.agent.model.AgentEditorCursor
 import io.askimo.ui.agent.model.AgentEditorSearchRequest
@@ -38,6 +40,7 @@ import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppContextMenuItem
 import io.askimo.ui.common.theme.AppContextSubmenuItem
 import io.askimo.ui.util.Platform
+import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
 internal enum class AgentDocumentEditorMode(
@@ -85,6 +88,12 @@ internal data class AgentDocumentEditorContext(
     val onPreviewDefinition: (suspend (AgentEditorNavigationTarget) -> DefinitionPreview)? = null,
     /** Runs the target at an offset in a file (null: its primary target); null where Run isn't offered. */
     val onRunTarget: ((File, Int?) -> Unit)? = null,
+    /** Starts the target at an offset in a file with a debugger attached; null where Debug isn't offered. */
+    val onDebugTarget: ((File, Int?) -> Unit)? = null,
+    /** The workspace's breakpoints, toggled in the gutter of files whose language can debug; null where debugging isn't offered. */
+    val breakpoints: BreakpointStore? = null,
+    /** Where a debugged program is stopped; the editor marks that line when it is in the file. */
+    val executionPoint: StateFlow<ExecutionPoint?>? = null,
 )
 
 internal interface AgentDocumentEditor {

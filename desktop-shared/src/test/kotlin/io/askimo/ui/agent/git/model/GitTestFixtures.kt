@@ -29,6 +29,7 @@ import io.askimo.core.vcs.VcsStashCommand
 import io.askimo.core.vcs.VcsStatusSnapshot
 import io.askimo.core.vcs.VcsSummaryNote
 import io.askimo.core.vcs.VcsSwitchTarget
+import io.askimo.core.vcs.VcsTag
 import io.askimo.core.vcs.VcsWorktreeEntry
 import io.askimo.core.vcs.VcsWriteResult
 import io.askimo.core.vcs.WorkspaceVcsRepository
@@ -67,6 +68,11 @@ internal val CHANGED_FILES = listOf(
 internal val STASHES = listOf(
     VcsStash(index = 0, oid = "5".repeat(40), message = "On feature: try the parser", time = 1_700_000_000, parentOid = HEAD_OID),
     VcsStash(index = 1, oid = "6".repeat(40), message = "WIP on main: 1234567 Write the guide", time = 0, parentOid = BASE_OID),
+)
+
+internal val TAGS = listOf(
+    VcsTag("release/v2.0", "refs/tags/release/v2.0", "8".repeat(40)),
+    VcsTag("v1.0", "refs/tags/v1.0", "7".repeat(40)),
 )
 
 internal val BRANCHES = listOf(
@@ -131,6 +137,7 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
     val lookups = CopyOnWriteArrayList<Path>()
     val savedBases = CopyOnWriteArrayList<String?>()
     val branchLoads = AtomicInteger()
+    val tagLoads = AtomicInteger()
     val logQueries = CopyOnWriteArrayList<VcsLogQuery>()
     val worktreeLoads = AtomicInteger()
 
@@ -162,6 +169,8 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
     @Volatile var worktree: List<VcsWorktreeEntry> = WORKTREE
 
     @Volatile var branchList: List<VcsBranch> = BRANCHES
+
+    @Volatile var tagList: List<VcsTag> = TAGS
 
     /** How far `feature` is behind its base; a fetch that succeeds brings in [FETCHED_BEHIND] commits. */
     @Volatile var behind: Int = 1
@@ -296,6 +305,17 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
     /** What Delete Branch deleted, in order: a local branch's name, or a remote-tracking branch's full name. A deletion that succeeds takes it out of [branchList]. */
     val deletedBranches = CopyOnWriteArrayList<String>()
 
+    @Volatile var tagRemoteResult: VcsRepoResult<String?> = VcsRepoResult.Ok("origin")
+
+    @Volatile var pushTagResult: VcsWriteResult = VcsWriteResult.Done("To origin\n * [new tag]         v1.0 -> v1.0")
+
+    @Volatile var deleteTagResult: VcsWriteResult = VcsWriteResult.Done()
+
+    @Volatile var deleteRemoteTagResult: VcsWriteResult = VcsWriteResult.Done("To origin\n - [deleted]         v1.0")
+
+    /** The tag writes, in order: "push <remote> <name>", "delete <name>" or "delete <remote> <name>". A local delete that succeeds takes the tag out of [tagList]. */
+    val tagWrites = CopyOnWriteArrayList<String>()
+
     override suspend fun repoRootFor(path: Path): Path? {
         lookups.add(path)
         return root.takeIf { path.startsWith(it) }
@@ -331,6 +351,12 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
         branchLoads.incrementAndGet()
         listGate?.await()
         return VcsRepoResult.Ok(branchList)
+    }
+
+    override suspend fun tags(repoRoot: Path): VcsRepoResult<List<VcsTag>> {
+        tagLoads.incrementAndGet()
+        listGate?.await()
+        return VcsRepoResult.Ok(tagList)
     }
 
     override suspend fun uncommittedCount(repoRoot: Path): VcsRepoResult<Int> = uncommitted
@@ -491,6 +517,25 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
         return deleteRemoteBranchResult.also { result ->
             if (result is VcsWriteResult.Done) branchList = branchList.filterNot { it.ref.fullName == ref.fullName }
         }
+    }
+
+    override suspend fun tagRemote(repoRoot: Path): VcsRepoResult<String?> = tagRemoteResult
+
+    override suspend fun pushTag(repoRoot: Path, remote: String, name: String, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult {
+        tagWrites += "push $remote $name"
+        return pushTagResult
+    }
+
+    override suspend fun deleteTag(repoRoot: Path, name: String): VcsWriteResult {
+        tagWrites += "delete $name"
+        return deleteTagResult.also { result ->
+            if (result is VcsWriteResult.Done) tagList = tagList.filterNot { it.fullName == "refs/tags/$name" }
+        }
+    }
+
+    override suspend fun deleteRemoteTag(repoRoot: Path, remote: String, name: String, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult {
+        tagWrites += "delete $remote $name"
+        return deleteRemoteTagResult
     }
 }
 

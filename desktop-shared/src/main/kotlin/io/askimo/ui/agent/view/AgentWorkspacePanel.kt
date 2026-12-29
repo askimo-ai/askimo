@@ -93,6 +93,7 @@ internal fun agenticWorkspacePanel(
     onOpenGitRepository: ((AgentGitRepoDialogRequest) -> Unit)? = null,
     onShowGitBranchLog: ((repoRoot: Path) -> Unit)? = null,
     onRunTarget: ((File) -> Unit)? = null,
+    onDebugTarget: ((File) -> Unit)? = null,
 ) {
     LaunchedEffect(workDirRefreshKey) {
         if (workDirRefreshKey > 0 && !isExpanded) onExpandedChange(true)
@@ -202,6 +203,7 @@ internal fun agenticWorkspacePanel(
                                     onOpenGitRepository = onOpenGitRepository,
                                     onShowGitBranchLog = onShowGitBranchLog,
                                     onRunTarget = onRunTarget,
+                                    onDebugTarget = onDebugTarget,
                                 )
                             }
                             when (mode) {

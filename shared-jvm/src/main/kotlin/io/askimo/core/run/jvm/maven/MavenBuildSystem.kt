@@ -6,6 +6,7 @@ package io.askimo.core.run.jvm.maven
 
 import io.askimo.core.run.BuildProject
 import io.askimo.core.run.BuildSystem
+import io.askimo.core.run.RunMode
 import io.askimo.core.run.RunPlan
 import io.askimo.core.run.RunPlanResult
 import io.askimo.core.run.RunTarget
@@ -13,6 +14,7 @@ import io.askimo.core.run.RunTargetKind
 import io.askimo.core.run.RunUnavailable
 import io.askimo.core.run.jvm.JvmRunMessages
 import io.askimo.core.run.jvm.JvmTargetExtras
+import io.askimo.core.run.runPlanKey
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.name
@@ -41,31 +43,32 @@ class MavenBuildSystem(private val isWindows: Boolean) : BuildSystem {
         return BuildProject(ID, root, module)
     }
 
-    override fun plan(target: RunTarget, project: BuildProject): RunPlanResult {
+    override fun plan(target: RunTarget, project: BuildProject, mode: RunMode): RunPlanResult {
         val fileName = target.file.fileName.toString()
         val relative = project.module.relativize(target.file.toAbsolutePath().normalize())
         val sourceSet = relative.takeIf { it.nameCount >= MIN_SOURCE_DEPTH && it.getName(0).toString() == "src" }?.getName(1)?.toString()
         if (sourceSet != MAIN && sourceSet != TEST) return unavailable(JvmRunMessages.UNKNOWN_SOURCE_SET, fileName)
         val modulePath = project.root.relativize(project.module).joinToString("/") { it.name }
         val steps = if (target.kind == RunTargetKind.APPLICATION) {
-            mainSteps(target, project, modulePath, sourceSet)
+            mainSteps(target, project, modulePath, sourceSet, mode)
         } else {
             if (sourceSet == MAIN) return unavailable(JvmRunMessages.TESTS_IN_MAIN, fileName)
-            listOf(testArguments(target, modulePath))
+            listOf(testArguments(target, modulePath, mode))
         }
         val launcher = launcher(project.root)
         return RunPlanResult.Ready(
             RunPlan(
-                key = listOf(ID, project.root, target.kind, target.qualifiedName, target.member.orEmpty()).joinToString("|"),
+                key = runPlanKey(project, target, mode),
                 name = target.displayName,
                 steps = steps.map { launcher + it },
                 workingDirectory = project.root,
                 buildSystemId = ID,
+                debugPort = (mode as? RunMode.Debug)?.port,
             ),
         )
     }
 
-    private fun testArguments(target: RunTarget, modulePath: String): List<String> {
+    private fun testArguments(target: RunTarget, modulePath: String, mode: RunMode): List<String> {
         val extras = target.extras as? JvmTargetExtras
         // Surefire selects top-level classes only, so a nested class runs with its outer class.
         val className = extras?.takeIf { it.isNested }?.topLevelClass ?: target.qualifiedName
@@ -76,18 +79,29 @@ class MavenBuildSystem(private val isWindows: Boolean) : BuildSystem {
             "-Dtest=$filter",
             "-Dsurefire.failIfNoSpecifiedTests=false",
             "-DfailIfNoTests=false",
-        )
+        ) + if (mode is RunMode.Debug) listOf("-Dmaven.surefire.debug=${mode.jvmAgentOption}") else emptyList()
     }
 
-    private fun mainSteps(target: RunTarget, project: BuildProject, modulePath: String, sourceSet: String): List<List<String>> {
+    private fun mainSteps(target: RunTarget, project: BuildProject, modulePath: String, sourceSet: String, mode: RunMode): List<List<String>> {
         val isTest = sourceSet == TEST
         val isBoot = (target.extras as? JvmTargetExtras)?.isSpringBootApplication == true &&
             SPRING_BOOT_PLUGIN.containsMatchIn(project.module.resolve(POM).readText())
-        val runGoal = if (isBoot) {
-            listOf("spring-boot:run", "-Dspring-boot.run.main-class=${target.qualifiedName}") +
-                if (isTest) listOf("-Dspring-boot.run.useTestClasspath=true") else emptyList()
-        } else {
-            listOf("exec:java", "-Dexec.mainClass=${target.qualifiedName}") +
+        val runGoal = when {
+            isBoot -> buildList {
+                add("spring-boot:run")
+                add("-Dspring-boot.run.main-class=${target.qualifiedName}")
+                if (isTest) add("-Dspring-boot.run.useTestClasspath=true")
+                if (mode is RunMode.Debug) add("-Dspring-boot.run.jvmArguments=${mode.jvmAgentOption}")
+            }
+
+            // exec:java runs the main inside Maven's own JVM, which a debugger can't tell from the program.
+            mode is RunMode.Debug -> listOf(
+                "exec:exec",
+                "-Dexec.executable=java",
+                "-Dexec.args=${mode.jvmAgentOption} -classpath %classpath ${target.qualifiedName}",
+            ) + if (isTest) listOf("-Dexec.classpathScope=test") else emptyList()
+
+            else -> listOf("exec:java", "-Dexec.mainClass=${target.qualifiedName}") +
                 if (isTest) listOf("-Dexec.classpathScope=test") else emptyList()
         }
         if (modulePath.isNotEmpty()) {

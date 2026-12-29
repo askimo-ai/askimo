@@ -61,6 +61,8 @@ import io.askimo.core.event.EventSeverity
  * | Small numeric count badge (e.g. bookmark count)           | [countBadgeAccentColor] |
  * | Disabled text/icon                                        | [disabledContentColor] |
  * | Delete/remove icon button                                 | [destructiveIconColor] |
+ * | Breakpoint dot in the editor gutter                       | [breakpointColor] / [breakpointHoverColor] |
+ * | Line a stopped program is on, and its gutter arrow        | [executionLineColor] / [executionArrowColor] |
  * | Stop-process icon button (next to a run/restart [primaryIconButtonColors]) | [stopIconButtonColors] |
  * | Warning icon/accent (non-destructive)                     | [warningColor] |
  * | Draggable resize handle/divider, hovered                  | [resizeHandleHoverColor] |
@@ -703,6 +705,26 @@ object AppColors {
      */
     @Composable
     fun destructiveIconColor(): Color = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+
+    /** The dot of a line breakpoint in the editor gutter: solid when active, an outline when it isn't, faint on hover. */
+    @Composable
+    fun breakpointColor(): Color = MaterialTheme.colorScheme.error
+
+    /** The faint dot that shows where a click on the gutter would set a breakpoint. */
+    @Composable
+    fun breakpointHoverColor(): Color = MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+
+    /** The dot of a breakpoint that is turned off: kept in the gutter, but gray, as no program stops there. */
+    @Composable
+    fun breakpointDisabledColor(): Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+
+    /** The background of the editor line a stopped program is on. */
+    @Composable
+    fun executionLineColor(): Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+
+    /** The gutter arrow beside the line a stopped program is on. */
+    @Composable
+    fun executionArrowColor(): Color = MaterialTheme.colorScheme.primary
 
     /**
      * Accent tint for a draggable resize handle/divider while hovered — signals

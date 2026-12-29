@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.analytics.Analytics
 import io.askimo.core.analytics.AnalyticsEvent
+import io.askimo.core.language.CodeLanguage
 import io.askimo.core.logging.logger
 import io.askimo.core.run.RunTargetKind
 import io.askimo.ui.agent.quickrun.model.QuickRun
@@ -75,6 +76,7 @@ class QuickRunPanelState internal constructor(
     installShutdownHook: Boolean = true,
     private val onLaunch: (QuickRunLaunch) -> Unit = ::trackQuickRunLaunch,
     private val targetPlanner: QuickRunTargetPlanner = QuickRunTargetPlanner(),
+    private val debugListener: QuickRunDebugListener? = null,
 ) {
     private val stateScope = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val ownerJob: Job? = if (scope == null) stateScope.coroutineContext[Job] else null
@@ -87,6 +89,9 @@ class QuickRunPanelState internal constructor(
 
     /** Temporary sessions, started from a file rather than a saved Quick Run, by session id. */
     private val transientTargets = mutableStateMapOf<String, QuickRunTargetKey>()
+
+    /** For each debug session, the job that tells the listener when its process has ended. */
+    private val debugWatchers = hashMapOf<String, Job>()
     private var workspaceContext by mutableStateOf<WorkspaceStateContext?>(null)
     private var workspaceObserver: Job? = null
     private val shutdownHook = Thread(
@@ -118,6 +123,9 @@ class QuickRunPanelState internal constructor(
 
     /** Ids of the open temporary sessions, which run a target from a file and aren't saved. */
     internal val transientSessionIds: Set<String> get() = transientTargets.keys
+
+    /** Whether [sessionId] is a debug run: its program waits for a debugger, so it can't be saved as a Quick Run. */
+    internal fun isDebugSession(sessionId: String): Boolean = transientTargets[sessionId]?.isDebug == true
 
     /** A run the Run menu, editor or file tree asked for; the header starts it, since it holds the terminal colors. */
     internal var startRequest by mutableStateOf<QuickRunStartRequest?>(null)
@@ -207,7 +215,7 @@ class QuickRunPanelState internal constructor(
         terminalBackground: Color = Color.BLACK,
         terminalForeground: Color = Color.WHITE,
     ): Job = stateScope.launch {
-        val key = targetPlanner.keyAt(request.file, request.offset)
+        val key = targetPlanner.keyAt(request.file, request.offset, request.isDebug)
         sessionMutex.withLock {
             runTargetLocked(key, terminalBackground, terminalForeground, QuickRunLaunchAction.START)
         }
@@ -215,7 +223,8 @@ class QuickRunPanelState internal constructor(
 
     /**
      * Saves, detects and plans [key] again, then starts it in its tab, replacing the tab's previous session. A run
-     * that can't be prepared shows Failed with the reason in that tab.
+     * that can't be prepared shows Failed with the reason in that tab. A debug run tells the listener to attach to its
+     * port once the process starts.
      */
     private suspend fun runTargetLocked(
         key: QuickRunTargetKey,
@@ -235,6 +244,7 @@ class QuickRunPanelState internal constructor(
         val session = sessionFactory(prepared.quickRun, context.root, stateScope, terminalBackground, terminalForeground)
         val previousIndex = previous?.let(mutableSessions::indexOf) ?: -1
         if (previous != null) withContext(NonCancellable) { previous.close() }
+        endDebugLocked(id)
         if (previousIndex >= 0) mutableSessions[previousIndex] = session else mutableSessions.add(session)
         sessionsById[id] = session
         transientTargets[id] = key
@@ -244,8 +254,27 @@ class QuickRunPanelState internal constructor(
             session.fail(failure)
         } else {
             session.start()
-            onLaunch(QuickRunLaunch(action, prepared.kind, prepared.buildSystemId))
+            val debugPort = prepared.debugPort
+            val language = prepared.language
+            if (debugPort != null && language != null) launchDebugLocked(id, session, debugPort, language, context.root)
+            onLaunch(QuickRunLaunch(action, prepared.kind, prepared.buildSystemId, isDebug = key.isDebug))
         }
+    }
+
+    private fun launchDebugLocked(id: String, session: QuickRunSession, port: Int, language: CodeLanguage, root: File) {
+        val listener = debugListener ?: return
+        listener.onLaunch(QuickRunDebugLaunch(id, port, language, root))
+        debugWatchers[id] = stateScope.launch {
+            session.statuses.first { it != QuickRunStatus.Starting && it != QuickRunStatus.Running }
+            listener.onProcessEnded(id)
+        }
+    }
+
+    /** Stops watching [sessionId]'s process and tells the listener to let go of its debug session, if it has one. */
+    private suspend fun endDebugLocked(sessionId: String) {
+        val watcher = debugWatchers.remove(sessionId) ?: return
+        withContext(NonCancellable) { watcher.cancelAndJoin() }
+        debugListener?.onClosed(sessionId)
     }
 
     /** Selects a currently open session without starting or stopping its process. */
@@ -253,9 +282,9 @@ class QuickRunPanelState internal constructor(
         if (sessionId in sessionsById) selectedSessionId = sessionId
     }
 
-    /** Opens Add Quick Run, filled in from the temporary session [fromSessionId] when it is one. */
+    /** Opens Add Quick Run, filled in from the temporary session [fromSessionId] when it is one. A debug run can't be saved. */
     internal fun requestAddQuickRun(fromSessionId: String? = null) {
-        val template = fromSessionId?.takeIf { it in transientTargets }?.let(sessionsById::get)
+        val template = fromSessionId?.takeIf { it in transientTargets && !isDebugSession(it) }?.let(sessionsById::get)
         dialogRequest = if (fromSessionId != null && template != null) {
             QuickRunDialogRequest.AddFrom(template.quickRun, fromSessionId)
         } else {
@@ -270,6 +299,11 @@ class QuickRunPanelState internal constructor(
     /** Asks the header to run the target at [offset] in [file]; a null [offset] runs the file's primary target. */
     internal fun requestRunTarget(file: File, offset: Int?) {
         startRequest = QuickRunStartRequest.Target(file, offset)
+    }
+
+    /** Like [requestRunTarget], but starts the program with a debugger attached. */
+    internal fun requestDebugTarget(file: File, offset: Int?) {
+        startRequest = QuickRunStartRequest.Target(file, offset, isDebug = true)
     }
 
     internal fun consumeStartRequest(request: QuickRunStartRequest) {
@@ -432,6 +466,7 @@ class QuickRunPanelState internal constructor(
 
     private suspend fun removeSessionLocked(quickRunId: String, session: QuickRunSession) {
         withContext(NonCancellable) { session.close() }
+        endDebugLocked(quickRunId)
         sessionsById.remove(quickRunId)
         transientTargets.remove(quickRunId)
         mutableSessions.remove(session)
@@ -463,6 +498,7 @@ class QuickRunPanelState internal constructor(
                 }
             }
         }
+        debugWatchers.keys.toList().forEach { endDebugLocked(it) }
         sessionsById.clear()
         transientTargets.clear()
         mutableSessions.clear()
@@ -476,6 +512,29 @@ private fun removeShutdownHook(hook: Thread) {
     } catch (_: IllegalStateException) {
         // The JVM is already shutting down; the registered hook is running cleanup.
     }
+}
+
+/** A debug run just started: its program waits on [port] for a debugger, and [workspaceRoot] holds its sources. */
+data class QuickRunDebugLaunch(
+    val sessionId: String,
+    val port: Int,
+    val language: CodeLanguage,
+    val workspaceRoot: File,
+)
+
+/**
+ * What the host does about the debug runs of its Quick Runs, so the Quick Runs don't depend on the debugger. A run's
+ * tab id is its [QuickRunDebugLaunch.sessionId]; a restart reports [onClosed] for the old launch before [onLaunch] for the new one.
+ */
+interface QuickRunDebugListener {
+    /** The program of a debug run was started; attach to it. */
+    fun onLaunch(launch: QuickRunDebugLaunch)
+
+    /** The process of [sessionId] has ended, was stopped, or failed to start. */
+    fun onProcessEnded(sessionId: String)
+
+    /** The tab of [sessionId] closed or restarted, or the workspace changed. */
+    fun onClosed(sessionId: String)
 }
 
 internal sealed interface QuickRunDialogRequest {
@@ -494,8 +553,11 @@ internal sealed interface QuickRunStartRequest {
     /** A saved Quick Run picked in the Run menu. */
     class Saved(val quickRunId: String) : QuickRunStartRequest
 
-    /** The target at [offset] in [file], from the editor or the file tree; null runs the file's primary target. */
-    class Target(val file: File, val offset: Int?) : QuickRunStartRequest
+    /**
+     * The target at [offset] in [file], from the editor or the file tree; null runs the file's primary target. A
+     * [isDebug] run waits for a debugger.
+     */
+    class Target(val file: File, val offset: Int?, val isDebug: Boolean = false) : QuickRunStartRequest
 }
 
 internal enum class QuickRunLaunchAction(val analyticsValue: String) {
@@ -508,6 +570,7 @@ internal data class QuickRunLaunch(
     val action: QuickRunLaunchAction,
     val targetKind: RunTargetKind? = null,
     val buildSystemId: String? = null,
+    val isDebug: Boolean = false,
 ) {
     /** Only the kinds of launch, target and build tool; never names, commands, environment or paths. */
     val analyticsProperties: Map<String, String>
@@ -516,6 +579,7 @@ internal data class QuickRunLaunch(
             put("origin", if (targetKind == null) "saved" else "target")
             targetKind?.let { put("kind", it.name.lowercase()) }
             buildSystemId?.let { put("build", it) }
+            if (targetKind != null) put("mode", if (isDebug) "debug" else "run")
         }
 
     companion object {
@@ -563,16 +627,20 @@ internal fun QuickRunPanelState.quickRunMenuState(): QuickRunMenuState {
     )
 }
 
-/** Quick Runs of one Agent host, following [activeWorkspace]; sessions stop when the host leaves the composition. */
+/**
+ * Quick Runs of one Agent host, following [activeWorkspace]; sessions stop when the host leaves the composition.
+ * [debugListener] hears about the host's debug runs.
+ */
 @Composable
-fun rememberQuickRunPanelState(activeWorkspace: ActiveWorkspace): QuickRunPanelState {
+fun rememberQuickRunPanelState(activeWorkspace: ActiveWorkspace, debugListener: QuickRunDebugListener? = null): QuickRunPanelState {
     val windowId = LocalAskimoWindowId.current.value
     val storeScope = remember(activeWorkspace) { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
-    val state = remember(activeWorkspace, windowId) {
+    val state = remember(activeWorkspace, windowId, debugListener) {
         QuickRunPanelState(
             quickRunStore = QuickRunStore(WorkspaceStateStore.shared, activeWorkspace.workspace, storeScope),
             activeWorkspace = activeWorkspace.workspace,
             windowId = windowId,
+            debugListener = debugListener,
         )
     }
     DisposableEffect(state) {

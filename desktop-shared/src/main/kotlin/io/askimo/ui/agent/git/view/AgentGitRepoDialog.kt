@@ -91,6 +91,8 @@ private val OUTPUT_WRITE_ACTIONS = setOf(
     GitWriteAction.SKIP,
     GitWriteAction.ABORT,
     GitWriteAction.DELETE_BRANCH,
+    GitWriteAction.PUSH_TAG,
+    GitWriteAction.DELETE_TAG,
 )
 
 /**
@@ -250,6 +252,8 @@ internal fun agentGitRepoDialog(
                     gitRebaseDialog(rebase, writes, result.value, uncommitted, block)
                 }
                 writes.deleteBranchRequest?.let { gitDeleteBranchDialog(it, writes, result.value, block) }
+                writes.pushTagRequest?.let { gitPushTagDialog(it, writes, result.value, block) }
+                writes.deleteTagRequest?.let { gitDeleteTagDialog(it, writes, result.value, block) }
             }
         }
     }

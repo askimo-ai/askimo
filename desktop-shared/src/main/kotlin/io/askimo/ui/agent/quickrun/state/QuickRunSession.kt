@@ -27,6 +27,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -68,8 +71,18 @@ internal class QuickRunSession(
         private set
     val workspaceRoot: File = workspaceRoot.absoluteFile.normalize()
 
-    var status by mutableStateOf<QuickRunStatus>(QuickRunStatus.Starting)
-        private set
+    private val statusState = mutableStateOf<QuickRunStatus>(QuickRunStatus.Starting)
+    private val mutableStatuses = MutableStateFlow<QuickRunStatus>(QuickRunStatus.Starting)
+
+    var status: QuickRunStatus
+        get() = statusState.value
+        private set(value) {
+            statusState.value = value
+            mutableStatuses.value = value
+        }
+
+    /** [status] as a flow, for code that isn't composing. */
+    val statuses: StateFlow<QuickRunStatus> = mutableStatuses.asStateFlow()
 
     var runCount by mutableIntStateOf(0)
         private set

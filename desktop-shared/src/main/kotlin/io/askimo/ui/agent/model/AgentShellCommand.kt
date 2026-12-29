@@ -34,6 +34,12 @@ enum class AgentShellCommand {
     /** Run the target at the editor caret as a temporary Quick Run. */
     RUN_AT_CARET,
 
+    /** Run the target at the editor caret with a debugger attached. */
+    DEBUG_AT_CARET,
+
+    /** Open the dialog that lists the workspace's breakpoints, to turn them on or off or remove them. */
+    VIEW_BREAKPOINTS,
+
     /** Pick a folder and open it as this host's workspace. */
     OPEN_WORKSPACE,
 

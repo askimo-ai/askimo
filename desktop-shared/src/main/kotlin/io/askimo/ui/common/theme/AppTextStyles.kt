@@ -273,6 +273,15 @@ object AppTextStyles {
         @Composable get() = MaterialTheme.typography.bodyMedium
 
     /**
+     * Body text — compact. Use for the names in a secondary list that sits below a [body] list, such as the tags and
+     * stashes under the branches in the Git repository dialog, so it reads as less prominent without being dimmed.
+     *
+     * Typography: `bodySmall`
+     */
+    val bodyCompact: TextStyle
+        @Composable get() = MaterialTheme.typography.bodySmall
+
+    /**
      * Text typed into the chat and agent input boxes. Same size as [body] inside
      * [transcriptTheme], so a message keeps its size once sent, even though the input box
      * itself sits outside the transcript.

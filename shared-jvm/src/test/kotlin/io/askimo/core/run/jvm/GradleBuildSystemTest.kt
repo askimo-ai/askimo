@@ -5,6 +5,8 @@
 package io.askimo.core.run.jvm
 
 import io.askimo.core.run.BuildProject
+import io.askimo.core.run.RunMode
+import io.askimo.core.run.RunPlan
 import io.askimo.core.run.RunTargetKind
 import io.askimo.core.run.RunUnavailable
 import io.askimo.core.run.jvm.JvmRunFixtures.executable
@@ -24,6 +26,10 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class GradleBuildSystemTest {
+    private companion object {
+        const val DEBUG_PORT = 50123
+    }
+
     @TempDir
     lateinit var tmp: Path
 
@@ -197,6 +203,75 @@ class GradleBuildSystemTest {
         val classKey = gradle.plan(target(file, RunTargetKind.TEST_CLASS, "FooTest"), project).ready().key
         assertEquals(classKey, gradle.plan(target(file, RunTargetKind.TEST_CLASS, "FooTest"), project).ready().key)
         assertNotEquals(classKey, gradle.plan(target(file, RunTargetKind.TEST_METHOD, "FooTest", "a"), project).ready().key)
+    }
+
+    private fun debugPlan(file: Path, kind: RunTargetKind, qualifiedName: String, member: String? = null, springBoot: Boolean = false): RunPlan {
+        val gradle = gradle()
+        return gradle.plan(target(file, kind, qualifiedName, member, springBoot = springBoot), requireNotNull(gradle.locate(file)), RunMode.Debug(DEBUG_PORT)).ready()
+    }
+
+    @Test
+    fun `debugs a test with the debug port and its module, so only that module's test JVM waits`() {
+        val file = write(multiModule("app"), "src/test/kotlin/com/acme/FooTest.kt")
+        val plan = debugPlan(file, RunTargetKind.TEST_METHOD, "com.acme.FooTest", "adds")
+        assertEquals(
+            listOf(
+                "./gradlew", "-I", initScript.toString(), "-Paskimo.run.testLogging=true",
+                "-Paskimo.run.project=:app", "-Paskimo.run.debugPort=$DEBUG_PORT",
+                ":app:cleanTest", ":app:test", "--tests", "com.acme.FooTest.adds",
+            ),
+            plan.steps.single(),
+        )
+        assertEquals(DEBUG_PORT, plan.debugPort)
+    }
+
+    @Test
+    fun `debugs a main with the debug port after its module, whichever task runs it`() {
+        val module = multiModule("app", "plugins { application }\napplication {\n    mainClass.set(\"com.acme.AppKt\")\n}\n")
+        val file = write(module, "src/main/kotlin/com/acme/App.kt")
+        val prefix = listOf("./gradlew", "-I", initScript.toString(), "-Paskimo.run.project=:app", "-Paskimo.run.debugPort=$DEBUG_PORT")
+        assertEquals(prefix + ":app:run", debugPlan(file, RunTargetKind.APPLICATION, "com.acme.AppKt").steps.single())
+        assertEquals(
+            prefix + listOf(":app:askimoRun", "-Paskimo.run.mainClass=com.acme.OtherKt", "-Paskimo.run.sourceSet=main"),
+            debugPlan(file, RunTargetKind.APPLICATION, "com.acme.OtherKt").steps.single(),
+        )
+    }
+
+    @Test
+    fun `debugs a Spring Boot application with bootRun`() {
+        val module = multiModule("api", "plugins {\n    id(\"org.springframework.boot\") version \"3.5.0\"\n}\n")
+        val file = write(module, "src/main/kotlin/com/acme/Api.kt")
+        assertEquals(
+            listOf("./gradlew", "-I", initScript.toString(), "-Paskimo.run.project=:api", "-Paskimo.run.debugPort=$DEBUG_PORT", ":api:bootRun"),
+            debugPlan(file, RunTargetKind.APPLICATION, "com.acme.ApiKt", springBoot = true).steps.single(),
+        )
+    }
+
+    @Test
+    fun `a run plan has no debug port and a debug plan has its own key`() {
+        val file = write(multiModule("app"), "src/test/kotlin/FooTest.kt")
+        val gradle = gradle()
+        val project = requireNotNull(gradle.locate(file))
+        val run = gradle.plan(target(file, RunTargetKind.TEST_CLASS, "FooTest"), project).ready()
+        assertNull(run.debugPort)
+        assertTrue(run.steps.single().none { it.startsWith("-Paskimo.run.debugPort") })
+        assertNotEquals(run.key, debugPlan(file, RunTargetKind.TEST_CLASS, "FooTest").key)
+    }
+
+    @Test
+    fun `refuses to debug where Run is unavailable`() {
+        val module = multiModule("app", "plugins { id(\"com.android.application\") }")
+        val gradle = gradle()
+        val file = write(module, "src/androidTest/java/FooTest.java")
+        val result = gradle.plan(target(file, RunTargetKind.TEST_CLASS, "FooTest"), requireNotNull(gradle.locate(file)), RunMode.Debug(DEBUG_PORT))
+        assertEquals(RunUnavailable(JvmRunMessages.ANDROID_TEST, listOf("androidTest")), result.reason())
+    }
+
+    @Test
+    fun `the init script waits for a debugger on the loopback address only`() {
+        val script = Files.readString(GradleInitScript { tmp.resolve("init") }.ensure())
+        assertTrue("address=127.0.0.1:\${askimoDebugPort}" in script)
+        assertTrue("address=*" !in script && "address=0.0.0.0" !in script)
     }
 
     @Test

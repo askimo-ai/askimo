@@ -6,6 +6,7 @@ package io.askimo.core.run.jvm.gradle
 
 import io.askimo.core.run.BuildProject
 import io.askimo.core.run.BuildSystem
+import io.askimo.core.run.RunMode
 import io.askimo.core.run.RunPlan
 import io.askimo.core.run.RunPlanResult
 import io.askimo.core.run.RunTarget
@@ -13,6 +14,7 @@ import io.askimo.core.run.RunTargetKind
 import io.askimo.core.run.RunUnavailable
 import io.askimo.core.run.jvm.JvmRunMessages
 import io.askimo.core.run.jvm.JvmTargetExtras
+import io.askimo.core.run.runPlanKey
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.isDirectory
@@ -63,25 +65,26 @@ class GradleBuildSystem(
         return module?.let { BuildProject(ID, it, it) }
     }
 
-    override fun plan(target: RunTarget, project: BuildProject): RunPlanResult {
+    override fun plan(target: RunTarget, project: BuildProject, mode: RunMode): RunPlanResult {
         val fileName = target.file.fileName.toString()
         val module = readModule(target.file, project)
             ?: return RunPlanResult.Unavailable(RunUnavailable(JvmRunMessages.UNKNOWN_SOURCE_SET, listOf(fileName)))
         val choice = if (target.kind == RunTargetKind.APPLICATION) {
-            mainArguments(target, module, fileName)
+            mainArguments(target, module, fileName, mode)
         } else {
-            testArguments(target, module, fileName)
+            testArguments(target, module, fileName, mode)
         }
         return when (choice) {
             is Choice.Blocked -> RunPlanResult.Unavailable(choice.reason)
 
             is Choice.Arguments -> RunPlanResult.Ready(
                 RunPlan(
-                    key = listOf(ID, project.root, target.kind, target.qualifiedName, target.member.orEmpty()).joinToString("|"),
+                    key = runPlanKey(project, target, mode),
                     name = target.displayName,
                     steps = listOf(launcher(project.root) + choice.values),
                     workingDirectory = project.root,
                     buildSystemId = ID,
+                    debugPort = (mode as? RunMode.Debug)?.port,
                 ),
             )
         }
@@ -110,7 +113,7 @@ class GradleBuildSystem(
         )
     }
 
-    private fun testArguments(target: RunTarget, module: Module, fileName: String): Choice {
+    private fun testArguments(target: RunTarget, module: Module, fileName: String, mode: RunMode): Choice {
         val task = when {
             module.isMultiplatform -> multiplatformTestTask(module, fileName)
             module.isAndroid -> androidTestTask(module, fileName)
@@ -125,12 +128,24 @@ class GradleBuildSystem(
                 "-I",
                 initScript.ensure().toString(),
                 "-Paskimo.run.testLogging=true",
+            ) + testDebugProperties(module, mode) + listOf(
                 module.task("clean" + taskName.replaceFirstChar { it.uppercaseChar() }),
                 module.task(taskName),
                 "--tests",
                 filter,
             ),
         )
+    }
+
+    /** In debug mode the init script must know the module, so that only its test JVM waits for the debugger. */
+    private fun testDebugProperties(module: Module, mode: RunMode): List<String> = when (mode) {
+        RunMode.Run -> emptyList()
+        is RunMode.Debug -> listOf("-Paskimo.run.project=${module.projectPath}") + debugPortProperty(mode)
+    }
+
+    private fun debugPortProperty(mode: RunMode): List<String> = when (mode) {
+        RunMode.Run -> emptyList()
+        is RunMode.Debug -> listOf("-Paskimo.run.debugPort=${mode.port}")
     }
 
     private fun multiplatformTestTask(module: Module, fileName: String): Choice {
@@ -156,8 +171,8 @@ class GradleBuildSystem(
         }
     }
 
-    private fun mainArguments(target: RunTarget, module: Module, fileName: String): Choice {
-        val common = listOf("-I", initScript.ensure().toString(), "-Paskimo.run.project=${module.projectPath}")
+    private fun mainArguments(target: RunTarget, module: Module, fileName: String, mode: RunMode): Choice {
+        val common = listOf("-I", initScript.ensure().toString(), "-Paskimo.run.project=${module.projectPath}") + debugPortProperty(mode)
         val isBootApplication = (target.extras as? JvmTargetExtras)?.isSpringBootApplication == true
         return when {
             module.isMultiplatform -> multiplatformMainArguments(target, module)?.let { Choice.Arguments(common + it) }

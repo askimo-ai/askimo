@@ -63,6 +63,17 @@ internal class GitSwitchFlow(private val writes: GitWriteCoordinator) {
     var newBranchStart by mutableStateOf<String?>(null)
         private set
 
+    /**
+     * What the new branch starts from when it is not what is checked out, such as a tag, for the dialog's title; its
+     * switch moves `HEAD`, so it asks about the changes first, with this count. Null for New Branch from `HEAD`.
+     */
+    private var newBranchFrom by mutableStateOf<NewBranchElsewhere?>(null)
+
+    /** The label the New Branch dialog starts from; null when it starts from what is checked out. */
+    val newBranchFromLabel: String? get() = newBranchFrom?.label
+
+    private class NewBranchElsewhere(val label: String, val uncommitted: VcsRepoResult<Int>?)
+
     /** Switches to [branch], asking first when the working tree may have changes; the current branch does nothing. */
     fun switchTo(branch: VcsBranch, uncommitted: VcsRepoResult<Int>?) {
         if (branch.isCurrent) return
@@ -77,6 +88,16 @@ internal class GitSwitchFlow(private val writes: GitWriteCoordinator) {
     /** Asks for the name of a new branch at [head]. */
     fun startNewBranch(head: String) {
         newBranchStart = head
+        newBranchFrom = null
+    }
+
+    /**
+     * Asks for the name of a new branch at [oid], which [label] names, such as a tag. The switch moves `HEAD` there,
+     * so, while the working tree may have changes ([uncommitted]), it then asks how to switch, as [switchTo] does.
+     */
+    fun startNewBranchAt(oid: String, label: String, uncommitted: VcsRepoResult<Int>?) {
+        newBranchStart = oid
+        newBranchFrom = NewBranchElsewhere(label, uncommitted)
     }
 
     fun confirm(stashFirst: Boolean) {
@@ -87,13 +108,21 @@ internal class GitSwitchFlow(private val writes: GitWriteCoordinator) {
 
     fun create(name: String) {
         val start = newBranchStart ?: return
+        val from = newBranchFrom
         newBranchStart = null
-        writes.switchBranch(VcsSwitchTarget.New(name, start), stashFirst = false)
+        newBranchFrom = null
+        val target = VcsSwitchTarget.New(name, start)
+        if (from != null && writes.mayHaveChanges(from.uncommitted)) {
+            choice = GitSwitchChoice(target, name, isCountKnown = from.uncommitted is VcsRepoResult.Ok)
+        } else {
+            writes.switchBranch(target, stashFirst = false)
+        }
     }
 
     fun dismiss() {
         choice = null
         newBranchStart = null
+        newBranchFrom = null
     }
 }
 
@@ -113,7 +142,7 @@ internal fun gitSwitchDialogs(flow: GitSwitchFlow, state: AgentGitRepoState, sum
             (branches as? VcsRepoResult.Ok)?.value.orEmpty().filterNot { it.isRemote }.mapTo(HashSet()) { it.ref.shortName }
         }
         gitNewBranchDialog(
-            from = gitBranchLogLabel(summary),
+            from = flow.newBranchFromLabel ?: gitBranchLogLabel(summary),
             localNames = localNames,
             isEnabled = block == null,
             onCreate = flow::create,

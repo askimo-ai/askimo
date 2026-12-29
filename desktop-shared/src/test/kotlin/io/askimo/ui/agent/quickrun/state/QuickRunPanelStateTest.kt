@@ -36,6 +36,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 
 class QuickRunPanelStateTest {
 
@@ -256,9 +257,10 @@ class QuickRunPanelStateTest {
             val started = QuickRunLaunch(QuickRunLaunchAction.START, RunTargetKind.APPLICATION, "gradle")
             assertEquals(listOf(started), harness.launches.toList())
             assertEquals(
-                mapOf("action" to "start", "origin" to "target", "kind" to "application", "build" to "gradle"),
+                mapOf("action" to "start", "origin" to "target", "mode" to "run", "kind" to "application", "build" to "gradle"),
                 started.analyticsProperties,
             )
+            assertTrue(harness.debugEvents.isEmpty())
             assertTrue(harness.panel.quickRuns.value.items.isEmpty())
 
             harness.quickRunStore.save(listOf(quickRun("saved", longRunningCommand())))
@@ -362,6 +364,95 @@ class QuickRunPanelStateTest {
         }
     }
 
+    @Test
+    fun `debugging a target gets its own tab and tells the listener to attach, restart, end and close`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newHarness(tempDir, this@QuickRunPanelStateTest)
+        try {
+            awaitReady(harness)
+            val app = harness.writeGradleApp()
+            harness.panel.runTarget(QuickRunStartRequest.Target(app, offset = null)).join()
+            val runId = harness.panel.sessions.single().quickRun.id
+
+            harness.panel.runTarget(QuickRunStartRequest.Target(app, offset = null, isDebug = true)).join()
+            val session = harness.panel.sessions.single { it.quickRun.id != runId }
+            val id = session.quickRun.id
+            assertTrue(id.startsWith("debug-"))
+            assertEquals(LocalizationManager.getString("quickRun.debug.tabTitle", "App"), session.quickRun.name)
+            assertTrue(harness.panel.isDebugSession(id))
+            assertFalse(harness.panel.isDebugSession(runId))
+            assertEquals(setOf(runId, id), harness.panel.transientSessionIds)
+            assertEquals(id, harness.panel.selectedSessionId)
+            assertEquals(listOf("launch:$id:$FAKE_DEBUG_PORT:JAVA:workspace-a"), harness.debugEvents.toList())
+            val debugLaunch = QuickRunLaunch(QuickRunLaunchAction.START, RunTargetKind.APPLICATION, "gradle", isDebug = true)
+            assertEquals(debugLaunch, harness.launches.last())
+            assertEquals("debug", debugLaunch.analyticsProperties["mode"])
+
+            harness.panel.requestAddQuickRun(fromSessionId = id)
+            assertEquals(QuickRunDialogRequest.Add, harness.panel.dialogRequest)
+
+            await { session.status == QuickRunStatus.Running }
+            harness.panel.runTarget(QuickRunStartRequest.Target(app, offset = null, isDebug = true)).join()
+            assertEquals(1, harness.debugEvents.size)
+
+            harness.panel.restart(id).join()
+            assertEquals(
+                listOf("launch:$id:$FAKE_DEBUG_PORT:JAVA:workspace-a", "closed:$id", "launch:$id:${FAKE_DEBUG_PORT + 1}:JAVA:workspace-a"),
+                harness.debugEvents.filterNot { it.startsWith("ended:") },
+            )
+            assertEquals(QuickRunLaunchAction.RESTART, harness.launches.last().action)
+
+            harness.debugEvents.clear()
+            val restarted = harness.panel.sessions.single { it.quickRun.id == id }
+            await { restarted.status == QuickRunStatus.Running }
+            harness.panel.stop(id).join()
+            await { "ended:$id" in harness.debugEvents }
+
+            harness.panel.closeSession(id).join()
+            assertEquals("closed:$id", harness.debugEvents.last())
+            assertEquals(listOf(runId), harness.panel.sessions.map { it.quickRun.id })
+        } finally {
+            closeHarness(harness)
+        }
+    }
+
+    @Test
+    fun `a debug run that can't be planned fails in its tab and never tells the listener`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newHarness(tempDir, this@QuickRunPanelStateTest, FakeRunSupport(canDebug = false))
+        try {
+            awaitReady(harness)
+            val app = harness.writeGradleApp()
+
+            harness.panel.runTarget(QuickRunStartRequest.Target(app, offset = null, isDebug = true)).join()
+            val session = harness.panel.sessions.single()
+            await { session.status is QuickRunStatus.Failed }
+
+            assertEquals(QuickRunStatus.Failed(LocalizationManager.getString("quickRun.debug.unsupported", "App.java")), session.status)
+            assertTrue(session.quickRun.id.startsWith("debug-"))
+            assertTrue(harness.debugEvents.isEmpty())
+            assertTrue(harness.launches.isEmpty())
+        } finally {
+            closeHarness(harness)
+        }
+    }
+
+    @Test
+    fun `closing the workspace lets go of every debug run`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newHarness(tempDir, this@QuickRunPanelStateTest)
+        try {
+            awaitReady(harness)
+            harness.panel.runTarget(QuickRunStartRequest.Target(harness.writeGradleApp(), offset = null, isDebug = true)).join()
+            val id = harness.panel.sessions.single().quickRun.id
+
+            val rootB = Files.createDirectories(tempDir.resolve("workspace-b")).toFile().canonicalFile
+            harness.activeWorkspace.value = harness.databaseManager.getWorkspaceRepository().upsertByPath(rootB)
+            await { harness.panel.sessions.isEmpty() }
+
+            assertTrue("closed:$id" in harness.debugEvents)
+        } finally {
+            closeHarness(harness)
+        }
+    }
+
     private data class Harness(
         val databaseManager: DatabaseManager,
         val scope: CoroutineScope,
@@ -372,11 +463,12 @@ class QuickRunPanelStateTest {
         val root: File,
         val runSupport: FakeRunSupport,
         val documents: FakeTargetDocuments,
+        val debugEvents: MutableList<String>,
     ) {
         fun writeGradleApp(withBuild: Boolean = true): File = writeJavaApp(root, withBuild)
     }
 
-    private fun newHarness(tempDir: Path, testInstance: Any): Harness {
+    private fun newHarness(tempDir: Path, testInstance: Any, runSupport: FakeRunSupport = FakeRunSupport()): Harness {
         val databaseManager = DatabaseManager.getInMemoryTestInstance(testInstance)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val root = Files.createDirectories(tempDir.resolve("workspace-a")).toFile().canonicalFile
@@ -388,7 +480,8 @@ class QuickRunPanelStateTest {
             scope,
         )
         val launches = Collections.synchronizedList(mutableListOf<QuickRunLaunch>())
-        val runSupport = FakeRunSupport()
+        val debugEvents = Collections.synchronizedList(mutableListOf<String>())
+        val ports = AtomicInteger(FAKE_DEBUG_PORT)
         val documents = FakeTargetDocuments()
         val panel = QuickRunPanelState(
             quickRunStore = quickRunStore,
@@ -414,9 +507,22 @@ class QuickRunPanelStateTest {
             },
             installShutdownHook = false,
             onLaunch = { launches.add(it) },
-            targetPlanner = fakeTargetPlanner(runSupport, documents),
+            targetPlanner = fakeTargetPlanner(runSupport, documents) { ports.getAndIncrement() },
+            debugListener = object : QuickRunDebugListener {
+                override fun onLaunch(launch: QuickRunDebugLaunch) {
+                    debugEvents += "launch:${launch.sessionId}:${launch.port}:${launch.language}:${launch.workspaceRoot.name}"
+                }
+
+                override fun onProcessEnded(sessionId: String) {
+                    debugEvents += "ended:$sessionId"
+                }
+
+                override fun onClosed(sessionId: String) {
+                    debugEvents += "closed:$sessionId"
+                }
+            },
         )
-        return Harness(databaseManager, scope, activeWorkspace, quickRunStore, panel, launches, root, runSupport, documents)
+        return Harness(databaseManager, scope, activeWorkspace, quickRunStore, panel, launches, root, runSupport, documents, debugEvents)
     }
 
     private suspend fun closeHarness(harness: Harness) {

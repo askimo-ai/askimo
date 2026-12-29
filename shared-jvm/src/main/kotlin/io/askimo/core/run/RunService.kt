@@ -4,6 +4,7 @@
  */
 package io.askimo.core.run
 
+import io.askimo.core.debug.DebugAdapter
 import io.askimo.core.language.CodeLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,7 +29,21 @@ class RunService(factories: List<RunSupportFactory>) {
         }
     }
 
+    private val debugAdapters: Map<CodeLanguage, DebugAdapter> = buildMap {
+        for (factory in factories.filter { it.debugLanguages.isNotEmpty() }) {
+            require(factory.languages.containsAll(factory.debugLanguages)) { "${factory.id} can debug a language it can't run." }
+            val adapter = requireNotNull(factory.createDebugAdapter()) { "${factory.id} can debug but made no debug adapter." }
+            factory.debugLanguages.forEach { put(it, adapter) }
+        }
+    }
+
     fun supports(language: CodeLanguage?): Boolean = language != null && language in families
+
+    /** Whether targets in [language] can run in [RunMode.Debug]. */
+    fun supportsDebug(language: CodeLanguage?): Boolean = language != null && language in debugAdapters
+
+    /** The adapter that attaches to a program planned in [RunMode.Debug], or null when [language] can't debug. */
+    fun debugAdapter(language: CodeLanguage?): DebugAdapter? = language?.let(debugAdapters::get)
 
     /** The targets in [file], whose current text is [text]. Empty when its language can't run. */
     fun targets(file: Path, text: String): List<RunTarget> {
@@ -56,10 +71,12 @@ class RunService(factories: List<RunSupportFactory>) {
         }
     }
 
-    suspend fun plan(target: RunTarget, project: BuildProject): RunPlanResult = withContext(Dispatchers.IO) {
+    /** The plan that runs [target] in [project]. [mode] must be [RunMode.Run] unless [supportsDebug] holds for the target's language. */
+    suspend fun plan(target: RunTarget, project: BuildProject, mode: RunMode = RunMode.Run): RunPlanResult = withContext(Dispatchers.IO) {
         val family = requireNotNull(families[target.language]) { "${target.language} can't run." }
+        require(mode !is RunMode.Debug || supportsDebug(target.language)) { "${target.language} can't debug." }
         val buildSystem = family.buildSystems.first { it.id == project.buildSystemId }
-        buildSystem.plan(target, project)
+        buildSystem.plan(target, project, mode)
     }
 
     companion object {

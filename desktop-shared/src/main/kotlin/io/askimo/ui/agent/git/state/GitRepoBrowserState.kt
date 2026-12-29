@@ -13,6 +13,7 @@ import io.askimo.core.vcs.VcsCommit
 import io.askimo.core.vcs.VcsRepoResult
 import io.askimo.core.vcs.VcsRepoSummary
 import io.askimo.core.vcs.VcsStash
+import io.askimo.core.vcs.VcsTag
 
 /** What the Repository dialog's History column shows, picked in its Branches column. */
 internal sealed interface GitRepoBranchSelection {
@@ -21,6 +22,9 @@ internal sealed interface GitRepoBranchSelection {
 
     /** Another branch, local or remote: its commits. It is only viewed; double-clicking it switches to it. */
     data class Branch(val branch: VcsBranch) : GitRepoBranchSelection
+
+    /** A tag: its target commit and its history. */
+    data class Tag(val tag: VcsTag) : GitRepoBranchSelection
 
     /** A stash: its changes, like a commit's, with Apply, Pop and Drop. */
     data class Stash(val stash: VcsStash) : GitRepoBranchSelection
@@ -141,11 +145,15 @@ internal class GitRepoBrowserState(view: AgentGitRepoView?, hasFolder: Boolean) 
     }
 
     /**
-     * Keeps the selection in step with the loaded [branches] and [stashes]: a branch or stash takes its reloaded entry,
-     * and the checked-out branch is shown again when the selected branch is gone or has become the current one, or the
-     * selected stash is gone. A list that is not loaded changes nothing.
+     * Keeps the selection in step with the loaded [branches], [tags] and [stashes]: a selection takes its reloaded
+     * entry, and the checked-out branch is shown again when the selected branch is gone or has become current, or the
+     * selected tag or stash is gone. A list that is not loaded changes nothing.
      */
-    fun settle(branches: VcsRepoResult<List<VcsBranch>>?, stashes: VcsRepoResult<List<VcsStash>>?) {
+    fun settle(
+        branches: VcsRepoResult<List<VcsBranch>>?,
+        tags: VcsRepoResult<List<VcsTag>>?,
+        stashes: VcsRepoResult<List<VcsStash>>?,
+    ) {
         when (val current = selection) {
             GitRepoBranchSelection.Head -> Unit
 
@@ -153,6 +161,12 @@ internal class GitRepoBrowserState(view: AgentGitRepoView?, hasFolder: Boolean) 
                 val list = (branches as? VcsRepoResult.Ok)?.value ?: return
                 val fresh = list.firstOrNull { it.ref.fullName == current.branch.ref.fullName && !it.isCurrent }
                 selection = fresh?.let(GitRepoBranchSelection::Branch) ?: GitRepoBranchSelection.Head
+            }
+
+            is GitRepoBranchSelection.Tag -> {
+                val list = (tags as? VcsRepoResult.Ok)?.value ?: return
+                selection = list.firstOrNull { it.fullName == current.tag.fullName }
+                    ?.let(GitRepoBranchSelection::Tag) ?: GitRepoBranchSelection.Head
             }
 
             is GitRepoBranchSelection.Stash -> {

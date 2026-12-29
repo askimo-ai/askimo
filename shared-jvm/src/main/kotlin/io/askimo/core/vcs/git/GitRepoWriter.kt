@@ -277,6 +277,54 @@ internal class GitRepoWriter(
     }
 
     /**
+     * `git push <remote> refs/tags/<name>`, never forced: git refuses when [remote] has the tag at another commit. Like a
+     * push, it may wait for a silent `pre-push` hook, and SSH runs in batch mode.
+     */
+    suspend fun pushTag(repoRoot: Path, remote: String, name: String, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = onWriteThread("push tag", repoRoot) { root ->
+        if (!isTagName(root, name) || !isRemote(root, remote)) {
+            log.warn("[git-write] push tag in {}: {} on {} is not a valid tag and remote", root, name, remote)
+            VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
+        } else {
+            val args = listOf("push", remote, "$TAGS_PREFIX$name")
+            log.debug("[git-write] push tag in {}: {} to {}", root, name, remote)
+            val outcome = runner.write(root, listOf("push", "--progress", remote, "$TAGS_PREFIX$name"), PUSH_IDLE_TIMEOUT_MILLIS, idle = true, env = remoteEnvironment(root), onOutput = onOutput)
+            resultOf(outcome, terminalCommand(listOf("git") + args), PUSH_IDLE_TIMEOUT_MILLIS, idle = true)
+        }
+    }
+
+    /** `git tag -d <name>`; a missing tag is git's to report. */
+    suspend fun deleteTag(repoRoot: Path, name: String): VcsWriteResult = onWriteThread("delete tag", repoRoot) { root ->
+        if (!isTagName(root, name)) {
+            log.warn("[git-write] delete tag in {}: {} is not a valid tag name", root, name)
+            VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
+        } else {
+            val args = listOf("tag", "-d", name)
+            log.debug("[git-write] delete tag in {}: {}", root, name)
+            val outcome = runner.write(root, args, DELETE_BRANCH_TIMEOUT_MILLIS, idle = false)
+            resultOf(outcome, terminalCommand(listOf("git") + args), DELETE_BRANCH_TIMEOUT_MILLIS, idle = false)
+        }
+    }
+
+    /** `git push --delete <remote> refs/tags/<name>`; one already gone gets only a warning. Runs like [pushTag]. */
+    suspend fun deleteRemoteTag(repoRoot: Path, remote: String, name: String, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = onWriteThread("delete remote tag", repoRoot) { root ->
+        if (!isTagName(root, name) || !isRemote(root, remote)) {
+            log.warn("[git-write] delete remote tag in {}: {} on {} is not a valid tag and remote", root, name, remote)
+            VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
+        } else {
+            val args = listOf("push", "--delete", remote, "$TAGS_PREFIX$name")
+            log.debug("[git-write] delete remote tag in {}: {} on {}", root, name, remote)
+            val outcome = runner.write(root, args, PUSH_IDLE_TIMEOUT_MILLIS, idle = true, env = remoteEnvironment(root), onOutput = onOutput)
+            resultOf(outcome, terminalCommand(listOf("git") + args), PUSH_IDLE_TIMEOUT_MILLIS, idle = true)
+        }
+    }
+
+    /** Whether [name] is a tag name git accepts, and can't be read as an option. */
+    private fun isTagName(root: Path, name: String): Boolean = name.isNotEmpty() && !name.startsWith('-') && check(root, listOf("check-ref-format", "$TAGS_PREFIX$name")) != null
+
+    /** Whether [remote] is a configured remote. */
+    private fun isRemote(root: Path, remote: String): Boolean = !remote.startsWith('-') && check(root, REMOTE_LIST_ARGS)?.lines().orEmpty().any { it.trim() == remote }
+
+    /**
      * The remote and the branch name on it of the remote-tracking branch [fullName], as git's default fetch refspec
      * names them: the configured remote whose `refs/remotes/<remote>/` holds it (a remote's name may have a `/`), and
      * the rest, which must be a branch name. Null when no remote holds it, or, after a hand-edited config, two do: git
@@ -528,6 +576,7 @@ internal class GitRepoWriter(
         private const val RESTORE_TIMEOUT_MILLIS = 300_000L
         private const val GIT_DIR = ".git"
         private const val REMOTES_PREFIX = "refs/remotes/"
+        private const val TAGS_PREFIX = "refs/tags/"
         private val REMOTE_LIST_ARGS = listOf("remote")
 
         /** `git branch -d` changes one ref; only a `reference-transaction` hook could make it slow. */

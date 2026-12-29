@@ -7,8 +7,14 @@
 //   askimo.run.sourceSet=main    a Java source set, or
 //   askimo.run.kmpTarget=jvm     a Kotlin Multiplatform JVM target and
 //   askimo.run.compilation=main  its compilation
+//   askimo.run.debugPort=N       with askimo.run.project: the program's JVM, and its test JVM, wait for a debugger
+//                                on 127.0.0.1:N before running
 
 def askimoProperties = gradle.startParameter.projectProperties
+def askimoDebugPort = askimoProperties['askimo.run.debugPort']
+if (askimoDebugPort != null && !(askimoDebugPort ==~ /\d{1,5}/)) {
+    throw new GradleException("askimo.run.debugPort must be a port number, not '${askimoDebugPort}'.")
+}
 
 if (askimoProperties['askimo.run.testLogging'] == 'true') {
     allprojects {
@@ -33,6 +39,18 @@ if (askimoRunProject != null) {
         }
         project.tasks.withType(JavaExec).configureEach {
             standardInput = System.in
+        }
+        if (askimoDebugPort != null) {
+            def askimoDebugAgent = "-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:${askimoDebugPort}"
+            project.tasks.withType(JavaExec).configureEach {
+                jvmArgs askimoDebugAgent
+            }
+            project.tasks.withType(Test).configureEach {
+                jvmArgs askimoDebugAgent
+                // One test JVM, because two would fight for the one port.
+                maxParallelForks = 1
+                forkEvery = 0
+            }
         }
         if (askimoMainClass == null) {
             return

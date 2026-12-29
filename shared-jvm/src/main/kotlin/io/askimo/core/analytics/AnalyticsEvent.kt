@@ -263,12 +263,12 @@ enum class AnalyticsEvent(
      * User started or restarted a Quick Run process in the Agent view: a saved Quick Run, or a main or test run
      * from the editor or the file tree.
      * Properties: `action=start|restart`, `origin=saved|target`, and for targets
-     * `kind=application|test_class|test_method` and `build=gradle|maven`. Never includes class names, the command,
-     * environment, or paths.
+     * `mode=run|debug`, `kind=application|test_class|test_method` and `build=gradle|maven`. Never includes class
+     * names, the command, environment, or paths.
      */
     QUICK_RUN_STARTED(
         "quick_run_started",
-        "Quick Run process started. Properties: action, origin, kind, build.",
+        "Quick Run process started. Properties: action, origin, mode, kind, build.",
     ),
 
     // ── Agent windows ────────────────────────────────────────────────────────

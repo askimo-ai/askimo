@@ -40,6 +40,8 @@ fun agentWorkspaceHost(
                 externalOpenRequest = host.shell.openRequest,
                 consumeExternalOpenRequest = host.shell::consumeOpenRequest,
                 quickRunPanelState = host.quickRuns,
+                breakpointStore = host.breakpoints,
+                debugPanelState = host.debug,
                 onShowQuickRuns = host.terminal::showQuickRuns,
                 onMenuStateChange = host.shell::updateMenuState,
             )
@@ -52,6 +54,7 @@ fun agentWorkspaceHost(
                 onPendingCommandConsumed = host::consumePendingTerminalCommand,
                 openDirectoryRequest = host.terminalDirectoryRequest,
                 quickRunPanelState = host.quickRuns,
+                debugPanelState = host.debug,
                 modifier = Modifier.fillMaxWidth(),
             )
         }

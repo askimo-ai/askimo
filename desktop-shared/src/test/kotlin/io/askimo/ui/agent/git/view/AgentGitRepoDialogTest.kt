@@ -39,6 +39,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
@@ -80,6 +81,7 @@ import io.askimo.ui.agent.git.model.HEAD_OID
 import io.askimo.ui.agent.git.model.MERGE_COMMIT
 import io.askimo.ui.agent.git.model.OLDER_COMMIT
 import io.askimo.ui.agent.git.model.STASHES
+import io.askimo.ui.agent.git.model.TAGS
 import io.askimo.ui.agent.git.model.WORKTREE
 import io.askimo.ui.agent.git.model.fakeBranch
 import io.askimo.ui.agent.git.model.fakeCommit
@@ -486,6 +488,26 @@ class AgentGitRepoDialogTest {
     }
 
     @Test
+    fun `tags appear above stashes and selecting one shows its target history`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openBranches()
+        onNodeWithTag(GIT_REPO_BRANCHES_LIST_TEST_TAG).performScrollToNode(hasTestTag(tagRow("refs/tags/release/v2.0")))
+        waitUntil(timeoutMillis = 5_000) { exists(tagRow("refs/tags/release/v2.0")) }
+        assertTrue(onNodeWithText("Tags").getBoundsInRoot().top < onNodeWithText("Stashes").getBoundsInRoot().top)
+        onNodeWithTag(tagRow("refs/tags/release/v2.0")).performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("release/v2.0")
+                .filter(hasAnyAncestor(hasTestTag(GIT_REPO_HISTORY_COLUMN_TEST_TAG)))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(VcsLogQuery(tempDir, TAGS[0].oid, exclude = null, folder = null), vcs.repository.logQueries.last())
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_REPO_COMMIT_FILES_TEST_TAG) }
+        textIn(GIT_REPO_FILES_COLUMN_TEST_TAG, MERGE_COMMIT.subject).assertExists()
+    }
+
+    @Test
     fun `a stash in the sidebar shows as one entry with Apply, Pop and Drop, and its files against the commit it was saved on`(@TempDir tempDir: Path) = runComposeUiTest {
         val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
         setContent { themed { dialog(tempDir, vcs) } }
@@ -512,6 +534,39 @@ class AgentGitRepoDialogTest {
         onNodeWithTag(GIT_STASH_DROP_CONFIRM_TEST_TAG).performClick()
         waitUntil(timeoutMillis = 5_000) { hasText("Dropped the stash") }
         assertEquals(listOf<VcsStashCommand>(VcsStashCommand.Drop(STASHES[0])), vcs.repository.stashCommands)
+    }
+
+    @Test
+    fun `dropping a stash keeps the Branches column scrolled where it was`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        repository.branchList = BRANCHES + (1..40).map { fakeBranch("topic-$it", "refs/heads/topic-$it", isRemote = false) }
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openBranches()
+        onNodeWithTag(GIT_REPO_BRANCHES_LIST_TEST_TAG).performScrollToNode(hasTestTag(stashRow(1)))
+        waitUntil(timeoutMillis = 5_000) { exists(stashRow(1)) }
+        assertFalse(exists(branchRow("refs/heads/feature")))
+
+        onNodeWithTag(stashRow(1)).performClick()
+        waitUntil(timeoutMillis = 5_000) { exists("$GIT_STASH_DROP_TEST_TAG-1") }
+        onNodeWithTag("$GIT_STASH_DROP_TEST_TAG-1").performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Drop stash@{1}?") }
+        repository.stashList = VcsRepoResult.Ok(STASHES.take(1))
+        val gate = CompletableDeferred<Unit>()
+        repository.listGate = gate
+        onNodeWithTag(GIT_STASH_DROP_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Dropped the stash") }
+        // While the lists reload, the loaded ones stay, and so does the scroll position.
+        waitForIdle()
+        assertTrue(exists(stashRow(0)), "the column stays at its bottom while the lists reload")
+        assertFalse(exists(branchRow("refs/heads/feature")))
+        repository.listGate = null
+        gate.complete(Unit)
+        waitUntil(timeoutMillis = 5_000) { !exists(stashRow(1)) }
+        waitForIdle()
+        assertTrue(exists(stashRow(0)), "the column stays at its bottom")
+        assertFalse(exists(branchRow("refs/heads/feature")))
     }
 
     @Test
@@ -1830,6 +1885,102 @@ class AgentGitRepoDialogTest {
     }
 
     @Test
+    fun `a tag's menu pushes it to the remote after asking, and has New Branch, Copy and Delete`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openBranches()
+        scrollToTag("refs/tags/v1.0")
+
+        onNodeWithTag(tagRow("refs/tags/v1.0")).performMouseInput { moveTo(center) }
+        waitUntil(timeoutMillis = 5_000) { exists(tagMenu("refs/tags/v1.0")) }
+        onNodeWithTag(tagMenu("refs/tags/v1.0")).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Push Tag to origin…") }
+        listOf("New Branch from v1.0…", "Copy Name", "Copy Commit ID", "Delete Tag…").forEach { onNodeWithText(it).assertExists() }
+        onNodeWithText("Push Tag to origin…").performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_PUSH_TAG_DIALOG_TEST_TAG) }
+        onNodeWithText("Push v1.0 to origin?").assertExists()
+        assertTrue(repository.tagWrites.isEmpty())
+        onNodeWithTag(GIT_PUSH_TAG_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Pushed v1.0 to origin") }
+        onNodeWithTag(GIT_PUSH_TAG_DIALOG_TEST_TAG).assertDoesNotExist()
+        assertEquals(listOf("push origin v1.0"), repository.tagWrites.toList())
+    }
+
+    @Test
+    fun `Delete Tag deletes the local tag, and the remote one first when asked to, and says so when only the remote one went`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openBranches()
+
+        openDeleteTag("refs/tags/release/v2.0")
+        onNodeWithText("Delete tag release/v2.0?").assertExists()
+        onNodeWithTag(GIT_DELETE_TAG_LOCAL_TEST_TAG).assertIsOn().performClick()
+        onNodeWithTag(GIT_DELETE_TAG_REMOTE_TEST_TAG).assertIsOff()
+        onNodeWithTag(GIT_DELETE_TAG_CONFIRM_TEST_TAG).assertIsNotEnabled()
+        onNodeWithTag(GIT_DELETE_TAG_LOCAL_TEST_TAG).performClick()
+        onNodeWithTag(GIT_DELETE_TAG_REMOTE_TEST_TAG).performClick()
+        onNodeWithTag(GIT_DELETE_TAG_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Deleted tag release/v2.0 here and from origin") }
+        assertEquals(listOf("delete origin release/v2.0", "delete release/v2.0"), repository.tagWrites.toList())
+        waitUntil(timeoutMillis = 5_000) { !exists(tagRow("refs/tags/release/v2.0")) }
+
+        repository.deleteTagResult = VcsWriteResult.Failed("error: tag 'v1.0' not found.", "git tag -d v1.0")
+        openDeleteTag("refs/tags/v1.0")
+        onNodeWithTag(GIT_DELETE_TAG_REMOTE_TEST_TAG).performClick()
+        onNodeWithTag(GIT_DELETE_TAG_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Deleted v1.0 from origin, but not the local tag") }
+        assertEquals(listOf("delete origin v1.0", "delete v1.0"), repository.tagWrites.drop(2))
+    }
+
+    @Test
+    fun `without a remote, a tag's Push is disabled and Delete Tag offers only the local tag`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        repository.tagRemoteResult = VcsRepoResult.Ok(null)
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openBranches()
+        scrollToTag("refs/tags/v1.0")
+
+        onNodeWithTag(tagRow("refs/tags/v1.0")).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Push Tag…") }
+        onNodeWithText("Push Tag…").performClick()
+        assertFalse(exists(GIT_PUSH_TAG_DIALOG_TEST_TAG))
+        onNodeWithText("Delete Tag…").performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_DELETE_TAG_DIALOG_TEST_TAG) }
+        assertFalse(exists(GIT_DELETE_TAG_REMOTE_TEST_TAG))
+        onNodeWithTag(GIT_DELETE_TAG_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Deleted tag v1.0") }
+        assertEquals(listOf("delete v1.0"), repository.tagWrites.toList())
+    }
+
+    @Test
+    fun `a tag's New Branch creates the branch at the tag's commit, asking first with changes`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openBranches()
+        scrollToTag("refs/tags/v1.0")
+
+        onNodeWithTag(tagRow("refs/tags/v1.0")).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("New Branch from v1.0…") }
+        onNodeWithText("New Branch from v1.0…").performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_NEW_BRANCH_NAME_TEST_TAG) }
+        onNodeWithText("New Branch from v1.0").assertExists()
+        onNodeWithTag(GIT_NEW_BRANCH_NAME_TEST_TAG).performTextReplacement("hotfix")
+        onNodeWithTag(GIT_NEW_BRANCH_CREATE_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_SWITCH_KEEP_CHANGES_TEST_TAG) }
+        assertTrue(vcs.repository.switchTargets.isEmpty())
+        onNodeWithTag(GIT_SWITCH_KEEP_CHANGES_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Switched to hotfix") }
+        assertEquals(listOf<VcsSwitchTarget>(VcsSwitchTarget.New("hotfix", TAGS[1].oid)), vcs.repository.switchTargets)
+    }
+
+    @Test
     fun `a branch that diverged from its upstream lists the upstream's own commits in a group that opens on a click, and marks its unpushed commits`(@TempDir tempDir: Path) = runComposeUiTest {
         val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
         val repository = vcs.repository
@@ -1998,6 +2149,21 @@ class AgentGitRepoDialogTest {
         waitUntil(timeoutMillis = 5_000) { exists(GIT_DELETE_BRANCH_DIALOG_TEST_TAG) }
     }
 
+    /** Scrolls the Branches column to the tag [fullName]'s row. */
+    private fun ComposeUiTest.scrollToTag(fullName: String) {
+        onNodeWithTag(GIT_REPO_BRANCHES_LIST_TEST_TAG).performScrollToNode(hasTestTag(tagRow(fullName)))
+        waitUntil(timeoutMillis = 5_000) { exists(tagRow(fullName)) }
+    }
+
+    /** Opens the Delete Tag dialog from the menu of the tag [fullName]'s row. */
+    private fun ComposeUiTest.openDeleteTag(fullName: String) {
+        scrollToTag(fullName)
+        onNodeWithTag(tagRow(fullName)).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Delete Tag…") }
+        onNodeWithText("Delete Tag…").performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_DELETE_TAG_DIALOG_TEST_TAG) }
+    }
+
     /** The local branch `topic`, which tracks `origin/topic`, and `origin/topic`. */
     private fun topicAndUpstream() = listOf(
         fakeBranch("topic", "refs/heads/topic", isRemote = false).copy(upstream = "origin/topic"),
@@ -2005,6 +2171,10 @@ class AgentGitRepoDialogTest {
     )
 
     private fun branchRow(fullName: String) = "$GIT_REPO_BRANCH_ROW_TEST_TAG-$fullName"
+
+    private fun tagRow(fullName: String) = "$GIT_REPO_TAG_ROW_TEST_TAG-$fullName"
+
+    private fun tagMenu(fullName: String) = "$GIT_REPO_TAG_MENU_TEST_TAG-$fullName"
 
     private fun branchSwitch(fullName: String) = "$GIT_REPO_BRANCH_SWITCH_TEST_TAG-$fullName"
 

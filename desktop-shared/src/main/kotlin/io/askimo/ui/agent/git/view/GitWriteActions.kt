@@ -337,6 +337,22 @@ private fun gitWriteDoneText(success: GitWriteSuccess, summary: VcsRepoSummary):
             stringResource("agents.workspace.gitRepo.deleteBranch.done", local ?: remote.orEmpty())
         }
     }
+
+    GitWriteAction.PUSH_TAG -> stringResource("agents.workspace.gitRepo.pushTag.done", success.tag.orEmpty(), success.remote.orEmpty())
+
+    GitWriteAction.DELETE_TAG -> gitDeleteTagDoneText(success)
+}
+
+/** Delete Tag's caption: the local tag, the remote one, or both. */
+@Composable
+private fun gitDeleteTagDoneText(success: GitWriteSuccess): String {
+    val tag = success.tag.orEmpty()
+    val remote = success.remote
+    return when {
+        remote == null -> stringResource("agents.workspace.gitRepo.deleteTag.done", tag)
+        success.hasDeletedRemote -> stringResource("agents.workspace.gitRepo.deleteTag.doneBoth", tag, remote)
+        else -> stringResource("agents.workspace.gitRepo.deleteTag.doneRemote", tag, remote)
+    }
 }
 
 /**
@@ -473,8 +489,14 @@ private fun gitWriteFailureNote(text: String) {
 private fun gitWriteFailureTitle(failure: GitWriteFailure): String = when (failure) {
     is GitWriteFailure.Git -> when {
         failure.hasPulled -> stringResource("agents.workspace.gitRepo.pull.restoreFailed")
+
         failure.hasCommitted -> stringResource("agents.workspace.gitRepo.commit.pushFailed")
+
+        failure.hasDeletedRemote && failure.action == GitWriteAction.DELETE_TAG ->
+            stringResource("agents.workspace.gitRepo.deleteTag.localFailed", failure.tag.orEmpty(), failure.remote.orEmpty())
+
         failure.hasDeletedRemote -> stringResource("agents.workspace.gitRepo.deleteBranch.localFailed", failure.remoteBranch.orEmpty())
+
         else -> stringResource("agents.workspace.gitRepo.write.failed")
     }
 

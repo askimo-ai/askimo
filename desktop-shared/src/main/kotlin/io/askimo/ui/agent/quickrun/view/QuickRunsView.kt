@@ -6,22 +6,30 @@ package io.askimo.ui.agent.quickrun.view
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -45,8 +53,11 @@ import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.askimo.ui.agent.quickrun.model.QuickRun
 import io.askimo.ui.agent.quickrun.state.QuickRunPanelState
@@ -67,6 +78,7 @@ import io.askimo.ui.common.ui.panelTab
 import io.askimo.ui.common.ui.panelTabRow
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.common.window.LocalAskimoWindowId
+import java.awt.Cursor
 import java.awt.Color as AwtColor
 
 @Composable
@@ -76,6 +88,8 @@ internal fun quickRunsView(
     foregroundColor: AwtColor,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    hasSessionDetail: (sessionId: String) -> Boolean = { false },
+    sessionDetail: @Composable (sessionId: String) -> Unit = {},
 ) {
     val quickRuns = state.recentQuickRuns()
     val areQuickRunsReady by state.quickRunsReady.collectAsState()
@@ -99,35 +113,49 @@ internal fun quickRunsView(
         )
 
         if (selectedSession != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .background(backgroundComposeColor)
-                    .testTag("quick-run-output"),
-            ) {
-                val widget = selectedSession.widget
-                if (widget != null) {
-                    androidx.compose.runtime.key(selectedSession.quickRun.id, selectedSession.runCount) {
-                        freezableContent(
-                            frozen = TerminalFreeze.isActive(LocalAskimoWindowId.current),
-                            snapshot = { widget.component.snapshot() },
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            SwingPanel(
-                                factory = {
-                                    widget.component.apply { background = backgroundColor }
-                                },
-                                modifier = Modifier.fillMaxSize(),
+            val detailSessionId = selectedSession.quickRun.id.takeIf(hasSessionDetail)
+            // The detail sits beside the terminal and never over it: the terminal is a Swing component, which draws above Compose.
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                var detailWidth by remember { mutableStateOf(DEFAULT_SESSION_DETAIL_WIDTH) }
+                val maxDetailWidth = (maxWidth - MIN_TERMINAL_WIDTH).coerceAtLeast(MIN_SESSION_DETAIL_WIDTH)
+                Row(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(backgroundComposeColor)
+                            .testTag("quick-run-output"),
+                    ) {
+                        val widget = selectedSession.widget
+                        if (widget != null) {
+                            androidx.compose.runtime.key(selectedSession.quickRun.id, selectedSession.runCount) {
+                                freezableContent(
+                                    frozen = TerminalFreeze.isActive(LocalAskimoWindowId.current),
+                                    snapshot = { widget.component.snapshot() },
+                                    modifier = Modifier.fillMaxSize(),
+                                ) {
+                                    SwingPanel(
+                                        factory = {
+                                            widget.component.apply { background = backgroundColor }
+                                        },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = statusText(selectedSession),
+                                style = AppTextStyles.bodySecondary,
+                                modifier = Modifier.align(Alignment.Center),
                             )
                         }
                     }
-                } else {
-                    Text(
-                        text = statusText(selectedSession),
-                        style = AppTextStyles.bodySecondary,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
+                    if (detailSessionId != null) {
+                        splitHandle(onDrag = { delta -> detailWidth = (detailWidth - delta).coerceIn(MIN_SESSION_DETAIL_WIDTH, maxDetailWidth) })
+                        Box(modifier = Modifier.width(detailWidth.coerceIn(MIN_SESSION_DETAIL_WIDTH, maxDetailWidth)).fillMaxHeight()) {
+                            sessionDetail(detailSessionId)
+                        }
+                    }
                 }
             }
             quickRunStatusLine(selectedSession)
@@ -144,6 +172,39 @@ internal fun quickRunsView(
             )
         }
     }
+}
+
+private val DEFAULT_SESSION_DETAIL_WIDTH = 520.dp
+private val MIN_SESSION_DETAIL_WIDTH = 280.dp
+private val MIN_TERMINAL_WIDTH = 240.dp
+
+/** The drag handle between the terminal and the detail beside it; [onDrag] gets how far it moved to the right. */
+@Composable
+private fun splitHandle(onDrag: (Dp) -> Unit) {
+    val density = LocalDensity.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    var isDragging by remember { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .width(4.dp)
+            .fillMaxHeight()
+            .background(if (isHovered || isDragging) AppColors.resizeHandleHoverColor() else MaterialTheme.colorScheme.outlineVariant)
+            .hoverable(interactionSource)
+            .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR)))
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { isDragging = true },
+                    onDragEnd = { isDragging = false },
+                    onDragCancel = { isDragging = false },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        onDrag(with(density) { amount.x.toDp() })
+                    },
+                )
+            }
+            .testTag("quick-run-split-handle"),
+    )
 }
 
 /**
@@ -181,7 +242,7 @@ internal fun quickRunsHeader(
                         onSelect = { state.selectSession(id) },
                         onClose = { state.closeSession(id) },
                         modifier = Modifier.testTag("quick-run-tab-$id"),
-                        leading = { statusDot(statusColor(session.status)) },
+                        leading = { sessionLeading(session.status, isDebug = state.isDebugSession(id)) },
                         closeModifier = Modifier.testTag("quick-run-close-$id"),
                     )
                 }
@@ -192,7 +253,7 @@ internal fun quickRunsHeader(
                 val canStop = selectedSession.status == QuickRunStatus.Starting ||
                     selectedSession.status == QuickRunStatus.Running
                 val selectedId = selectedSession.quickRun.id
-                if (selectedId in state.transientSessionIds && selectedSession.quickRun.command.isNotBlank()) {
+                if (selectedId in state.transientSessionIds && !state.isDebugSession(selectedId) && selectedSession.quickRun.command.isNotBlank()) {
                     panelAction(
                         icon = Icons.Default.Save,
                         contentDescription = stringResource("quickRun.action.saveAs"),
@@ -328,6 +389,20 @@ private fun quickRunStartChip(quickRun: QuickRun, onClick: () -> Unit) {
 }
 
 private val QuickRunChipLabelMaxWidth = 200.dp
+
+@Composable
+private fun sessionLeading(status: QuickRunStatus, isDebug: Boolean) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall), verticalAlignment = Alignment.CenterVertically) {
+        if (isDebug) {
+            Icon(
+                imageVector = Icons.Default.BugReport,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp).testTag("quick-run-debug-icon"),
+            )
+        }
+        statusDot(statusColor(status))
+    }
+}
 
 @Composable
 private fun statusDot(color: Color) {
