@@ -8,6 +8,9 @@ import io.askimo.core.language.CodeLanguage
 import io.askimo.core.run.RunTarget
 import io.askimo.core.run.RunTargetDetector
 import io.askimo.core.run.RunTargetKind
+import java.io.IOException
+import java.io.UncheckedIOException
+import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -47,6 +50,51 @@ class JvmRunTargetDetector : RunTargetDetector {
         }
         collectTopLevelMain(outline, fileName.substringBeforeLast('.'), isKotlin = language == CodeLanguage.KOTLIN, scope)
         return scope.targets.sortedWith(compareBy<RunTarget> { it.range.first }.thenByDescending { it.range.last })
+    }
+
+    /**
+     * A folder is a test folder when it is a test source set (`src/test`, `src/jvmTest`, `src/testDebug`) or a
+     * package folder under its `java` or `kotlin` root, and it holds at least one Java or Kotlin file. The package
+     * is read from the folder names, as Gradle and Maven do for a filter.
+     */
+    override fun detectTestFolder(directory: Path, module: Path): RunTarget? {
+        val folder = directory.toAbsolutePath().normalize()
+        val moduleRoot = module.toAbsolutePath().normalize()
+        if (!folder.startsWith(moduleRoot) || !Files.isDirectory(folder)) return null
+        val names = moduleRoot.relativize(folder).map { it.toString() }
+        if (names.size < 2 || names[0] != "src" || !isTestSourceSet(names[1])) return null
+        if (names.size > 2 && names[2] != "java" && names[2] != "kotlin") return null
+        val packageNames = names.drop(3)
+        if (!packageNames.all(::isPackageName) || !hasSources(folder)) return null
+        val sourceSet = names[1]
+        val isKotlin = if (names.size > 2) names[2] == "kotlin" else Files.isDirectory(folder.resolve("kotlin"))
+        return RunTarget(
+            kind = RunTargetKind.TEST_DIRECTORY,
+            file = folder,
+            language = if (isKotlin) CodeLanguage.KOTLIN else CodeLanguage.JAVA,
+            displayName = packageNames.lastOrNull() ?: sourceSet,
+            qualifiedName = packageNames.joinToString("."),
+            range = IntRange.EMPTY,
+            nameOffset = 0,
+        )
+    }
+
+    private fun isTestSourceSet(name: String): Boolean = name == "test" || name.endsWith("Test") || TEST_PREFIXED_SOURCE_SET.matches(name)
+
+    private fun isPackageName(name: String): Boolean = name.isNotEmpty() &&
+        Character.isJavaIdentifierStart(name.first()) &&
+        name.all { Character.isJavaIdentifierPart(it) }
+
+    private fun hasSources(folder: Path): Boolean = try {
+        Files.walk(folder).use { entries ->
+            entries.limit(MAX_FOLDER_ENTRIES).anyMatch { Files.isRegularFile(it) && it.fileName.toString().substringAfterLast('.', "") in SOURCE_EXTENSIONS }
+        }
+    } catch (_: IOException) {
+        false
+    } catch (_: UncheckedIOException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 
     private fun collectType(path: TypePath, disabled: Boolean, scope: Scope) {
@@ -247,6 +295,9 @@ class JvmRunTargetDetector : RunTargetDetector {
             "FunSpec", "StringSpec", "DescribeSpec", "BehaviorSpec", "ShouldSpec", "WordSpec", "FreeSpec",
             "FeatureSpec", "ExpectSpec", "AnnotationSpec",
         )
+        private val SOURCE_EXTENSIONS = setOf("java", "kt")
+        private val TEST_PREFIXED_SOURCE_SET = Regex("test[A-Z].*")
+        private const val MAX_FOLDER_ENTRIES = 10_000L
         private const val SPRING_BOOT_APPLICATION = "SpringBootApplication"
         private const val JVM_STATIC = "JvmStatic"
         private val JAVA_LANG_PREFIX = listOf("java", ".", "lang", ".")

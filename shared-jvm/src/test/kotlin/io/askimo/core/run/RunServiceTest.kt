@@ -90,6 +90,22 @@ class RunServiceTest {
     }
 
     @Test
+    fun `finds the test folder target and the build of a folder`() = runBlocking {
+        write("pom.xml", "<project/>")
+        write("src/test/java/com/acme/FooTest.java")
+        write("src/main/java/com/acme/App.java")
+        val folder = tmp.resolve("src/test/java/com/acme")
+        val project = requireNotNull(service.locateFolder(folder))
+        assertEquals(BuildProject("maven", tmp, tmp), project)
+        val target = requireNotNull(service.testFolderTarget(folder, project))
+        assertEquals(RunTargetKind.TEST_DIRECTORY, target.kind)
+        assertEquals("com.acme", target.qualifiedName)
+        assertNull(service.testFolderTarget(tmp.resolve("src/main/java/com/acme"), project))
+        val plan = assertIs<RunPlanResult.Ready>(service.plan(target, project)).plan
+        assertEquals(listOf("mvn", "test", "-Dtest=com.acme.**", "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false"), plan.steps.single())
+    }
+
+    @Test
     fun `debugging is supported for Java and Kotlin`() {
         assertTrue(service.supportsDebug(CodeLanguage.JAVA) && service.supportsDebug(CodeLanguage.KOTLIN))
         assertTrue(!service.supportsDebug(CodeLanguage.PYTHON) && !service.supportsDebug(null))

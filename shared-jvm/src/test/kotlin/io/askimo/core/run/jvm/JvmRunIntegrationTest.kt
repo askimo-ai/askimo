@@ -143,6 +143,38 @@ class JvmRunIntegrationTest {
     }
 
     @Test
+    fun `gradle and maven run the tests of a package folder with its sub-packages, but not a sibling package`() {
+        val gradleRoot = tmp.resolve("gradle-folders")
+        copyWrapper(gradleRoot)
+        write(gradleRoot, "settings.gradle", "rootProject.name = 'demo'\n")
+        write(gradleRoot, "build.gradle", GRADLE_JAVA_BUILD)
+        packageTests(gradleRoot)
+        runFolder(gradleRoot.resolve("src/test/java/demo/sub")).expect("ran:sub;", "ran:deep;").reject("ran:subway;", "ran:other;")
+        runFolder(gradleRoot.resolve("src/test/java")).expect("ran:sub;", "ran:deep;", "ran:subway;", "ran:other;")
+
+        val mavenRoot = tmp.resolve("maven-folders")
+        write(mavenRoot, "pom.xml", mavenPom("folders", dependencies = JUNIT_DEPENDENCY))
+        packageTests(mavenRoot)
+        runFolder(mavenRoot.resolve("src/test/java/demo/sub")).expect("ran:sub;", "ran:deep;").reject("ran:subway;", "ran:other;")
+        runFolder(mavenRoot.resolve("src/test")).expect("ran:sub;", "ran:deep;", "ran:subway;", "ran:other;")
+    }
+
+    @Test
+    fun `maven runs a package folder of one module without the tests of its dependencies`() {
+        val root = tmp.resolve("maven-folder-multi")
+        write(root, "pom.xml", mavenPom("parent", packaging = "pom", modules = listOf("core", "app")))
+        write(root, "core/pom.xml", mavenPom("core", parent = true, dependencies = JUNIT_DEPENDENCY))
+        packageTests(root.resolve("core"))
+        val appDependencies = "$JUNIT_DEPENDENCY\n        <dependency>\n            <groupId>$GROUP_ID</groupId>\n            <artifactId>core</artifactId>\n            <version>1.0</version>\n        </dependency>"
+        write(root, "app/pom.xml", mavenPom("app", parent = true, dependencies = appDependencies))
+        write(root, "app/src/test/java/demo/sub/AppSubTest.java", javaTest("demo.sub", "AppSubTest", "ran:app-sub;"))
+
+        val outcome = runFolder(root.resolve("app/src/test/java/demo/sub"))
+        assertTrue("-pl app" in outcome.command, outcome.command)
+        outcome.expect("ran:app-sub;").reject("ran:sub;", "ran:deep;")
+    }
+
+    @Test
     fun `gradle and maven debug plans stop at a breakpoint in a main and in a test, then run on`() {
         val gradleRoot = tmp.resolve("gradle-debug")
         copyWrapper(gradleRoot)
@@ -251,6 +283,27 @@ class JvmRunIntegrationTest {
         } finally {
             session.close()
         }
+    }
+
+    private fun javaTest(packageName: String, className: String, token: String): String = "package $packageName;\n\n" +
+        "import org.junit.jupiter.api.Test;\n\n" +
+        "class $className {\n    @Test\n    void works() {\n        System.out.println(\"$token\");\n    }\n}\n"
+
+    /** Tests in `demo.sub`, `demo.sub.deep`, `demo.subway` and `demo.other`, each printing its own token. */
+    private fun packageTests(root: Path) {
+        mapOf("sub" to "SubTest", "sub.deep" to "DeepTest", "subway" to "SubwayTest", "other" to "OtherTest").forEach { (suffix, className) ->
+            write(root, "src/test/java/demo/${suffix.replace('.', '/')}/$className.java", javaTest("demo.$suffix", className, "ran:${suffix.substringAfterLast('.')};"))
+        }
+    }
+
+    private fun runFolder(directory: Path): Outcome {
+        val project = runBlocking { service.locateFolder(directory) } ?: fail("No build for ${directory.fileName}")
+        val target = service.testFolderTarget(directory, project) ?: fail("${directory.fileName} isn't a test folder")
+        val plan = when (val result = runBlocking { service.plan(target, project) }) {
+            is RunPlanResult.Ready -> result.plan
+            is RunPlanResult.Unavailable -> fail("Can't run ${target.displayName}: ${result.reason}")
+        }
+        return shell(RunCommandRenderer.render(plan.steps, ShellSyntax.POSIX), plan.workingDirectory)
     }
 
     private fun run(file: Path, stdin: String = "", mode: RunMode = RunMode.Run, session: DebugSession? = null, select: (RunTarget) -> Boolean): Outcome {

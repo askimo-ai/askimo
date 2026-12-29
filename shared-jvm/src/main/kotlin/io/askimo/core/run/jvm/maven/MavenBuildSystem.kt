@@ -45,15 +45,17 @@ class MavenBuildSystem(private val isWindows: Boolean) : BuildSystem {
 
     override fun plan(target: RunTarget, project: BuildProject, mode: RunMode): RunPlanResult {
         val fileName = target.file.fileName.toString()
+        val isFolder = target.kind == RunTargetKind.TEST_DIRECTORY
+        val minDepth = if (isFolder) MIN_FOLDER_DEPTH else MIN_SOURCE_DEPTH
         val relative = project.module.relativize(target.file.toAbsolutePath().normalize())
-        val sourceSet = relative.takeIf { it.nameCount >= MIN_SOURCE_DEPTH && it.getName(0).toString() == "src" }?.getName(1)?.toString()
+        val sourceSet = relative.takeIf { it.nameCount >= minDepth && it.getName(0).toString() == "src" }?.getName(1)?.toString()
         if (sourceSet != MAIN && sourceSet != TEST) return unavailable(JvmRunMessages.UNKNOWN_SOURCE_SET, fileName)
         val modulePath = project.root.relativize(project.module).joinToString("/") { it.name }
-        val steps = if (target.kind == RunTargetKind.APPLICATION) {
-            mainSteps(target, project, modulePath, sourceSet, mode)
-        } else {
-            if (sourceSet == MAIN) return unavailable(JvmRunMessages.TESTS_IN_MAIN, fileName)
-            listOf(testArguments(target, modulePath, mode))
+        val steps = when {
+            target.kind == RunTargetKind.APPLICATION -> mainSteps(target, project, modulePath, sourceSet, mode)
+            sourceSet == MAIN -> return unavailable(JvmRunMessages.TESTS_IN_MAIN, fileName)
+            isFolder -> folderTestSteps(target, modulePath, mode)
+            else -> listOf(testArguments(target, modulePath, mode))
         }
         val launcher = launcher(project.root)
         return RunPlanResult.Ready(
@@ -74,13 +76,28 @@ class MavenBuildSystem(private val isWindows: Boolean) : BuildSystem {
         val className = extras?.takeIf { it.isNested }?.topLevelClass ?: target.qualifiedName
         val method = target.member?.takeIf { extras?.isNested != true }
         val filter = className + method?.let { "#" + it.replace(UNSAFE_TEST_NAME, "*") }.orEmpty()
-        return projectArguments(modulePath, alsoMake = true) + listOf(
-            "test",
-            "-Dtest=$filter",
-            "-Dsurefire.failIfNoSpecifiedTests=false",
-            "-DfailIfNoTests=false",
-        ) + if (mode is RunMode.Debug) listOf("-Dmaven.surefire.debug=${mode.jvmAgentOption}") else emptyList()
+        return projectArguments(modulePath, alsoMake = true) + surefireArguments(filter, mode)
     }
+
+    /**
+     * `-Dtest=pkg.**` selects the package and its sub-packages; no filter runs the whole module. In a multi-module
+     * build the module's dependencies are installed first rather than built with `-am test`, which would also run
+     * their tests, since such a filter can match them too.
+     */
+    private fun folderTestSteps(target: RunTarget, modulePath: String, mode: RunMode): List<List<String>> {
+        val filter = target.qualifiedName.takeIf { it.isNotEmpty() }?.let { "$it.**" }
+        val test = surefireArguments(filter, mode)
+        if (modulePath.isEmpty()) return listOf(test)
+        return listOf(
+            projectArguments(modulePath, alsoMake = true) + listOf("install", "-DskipTests"),
+            projectArguments(modulePath, alsoMake = false) + test,
+        )
+    }
+
+    private fun surefireArguments(filter: String?, mode: RunMode): List<String> = listOf("test") +
+        listOfNotNull(filter?.let { "-Dtest=$it" }) +
+        listOf("-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false") +
+        if (mode is RunMode.Debug) listOf("-Dmaven.surefire.debug=${mode.jvmAgentOption}") else emptyList()
 
     private fun mainSteps(target: RunTarget, project: BuildProject, modulePath: String, sourceSet: String, mode: RunMode): List<List<String>> {
         val isTest = sourceSet == TEST
@@ -145,6 +162,9 @@ class MavenBuildSystem(private val isWindows: Boolean) : BuildSystem {
 
         /** `src`, the source set and at least one more part: `src/main/java/App.java`. */
         private const val MIN_SOURCE_DEPTH = 3
+
+        /** `src` and the source set: `src/test`, a whole test source set. */
+        private const val MIN_FOLDER_DEPTH = 2
 
         private val MODULES = Regex("<modules>")
         private val SPRING_BOOT_PLUGIN = Regex("<artifactId>\\s*spring-boot-maven-plugin\\s*</artifactId>")

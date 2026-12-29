@@ -8,12 +8,21 @@ import io.askimo.core.language.CodeLanguage
 import io.askimo.core.run.RunTarget
 import io.askimo.core.run.RunTargetDetector
 import io.askimo.core.run.RunTargetDetectorContract
+import io.askimo.core.run.RunTargetKind
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class JvmRunTargetDetectorTest : RunTargetDetectorContract() {
+    @TempDir
+    lateinit var tmp: Path
+
+    private val module: Path get() = tmp.resolve("app")
+
     override val detector: RunTargetDetector = JvmRunTargetDetector()
     override val otherLanguage: CodeLanguage = CodeLanguage.PYTHON
     override val samples: Map<String, String> = mapOf(
@@ -31,6 +40,68 @@ class JvmRunTargetDetectorTest : RunTargetDetectorContract() {
 
     private fun List<RunTarget>.summary(): List<String> = map { target ->
         listOfNotNull(target.kind.name, target.displayName, target.qualifiedName, target.member).joinToString(" | ")
+    }
+
+    private fun sources(relative: String, vararg names: String): Path {
+        val folder = Files.createDirectories(module.resolve(relative))
+        names.forEach { Files.writeString(folder.resolve(it), "") }
+        return folder
+    }
+
+    @Test
+    fun `offers a package folder under a test source set, read from the folder names`() {
+        val packageFolder = sources("src/test/java/com/acme/util", "UtilTest.java")
+        val target = requireNotNull(detector.detectTestFolder(packageFolder, module))
+        assertEquals(RunTargetKind.TEST_DIRECTORY, target.kind)
+        assertEquals(packageFolder, target.file)
+        assertEquals("util", target.displayName)
+        assertEquals("com.acme.util", target.qualifiedName)
+        assertEquals(CodeLanguage.JAVA, target.language)
+        assertNull(target.member)
+        assertTrue(target.range.isEmpty())
+
+        val kotlin = requireNotNull(detector.detectTestFolder(sources("src/jvmTest/kotlin/com/acme", "A.kt"), module))
+        assertEquals("com.acme", kotlin.qualifiedName)
+        assertEquals(CodeLanguage.KOTLIN, kotlin.language)
+        val parent = requireNotNull(detector.detectTestFolder(module.resolve("src/test/java/com"), module))
+        assertEquals("com", parent.qualifiedName)
+    }
+
+    @Test
+    fun `offers a whole test source set, named after it`() {
+        sources("src/test/kotlin/com/acme", "A.kt")
+        sources("src/jvmTest/kotlin", "B.kt")
+        sources("src/testDebug/java", "C.java")
+        sources("src/integrationTest/java/it", "D.java")
+        fun detect(relative: String) = requireNotNull(detector.detectTestFolder(module.resolve(relative), module))
+        assertEquals(listOf("test", "jvmTest", "testDebug", "integrationTest"), listOf("src/test", "src/jvmTest", "src/testDebug/java", "src/integrationTest").map { detect(it).displayName })
+        assertEquals(listOf("", "", "", ""), listOf("src/test", "src/jvmTest/kotlin", "src/testDebug", "src/integrationTest/java").map { detect(it).qualifiedName })
+        assertEquals(CodeLanguage.KOTLIN, detect("src/test").language)
+        assertEquals(CodeLanguage.JAVA, detect("src/testDebug").language)
+    }
+
+    @Test
+    fun `offers nothing for main sources, resources, other folders or folders without sources`() {
+        val folders = listOf(
+            sources("src/main/java/com/acme", "App.java"),
+            sources("src/test/resources/data", "A.java"),
+            sources("src/test/java/com/not-a-package", "A.java"),
+            sources("src/test/java/com/acme/empty", "notes.txt", "build.kts"),
+            sources("src/test/java/com/acme/none"),
+            sources("scripts", "A.java"),
+            module,
+        )
+        folders.forEach { assertNull(detector.detectTestFolder(it, module), "$it") }
+        assertNull(detector.detectTestFolder(tmp.resolve("other/src/test/java"), module))
+        assertNull(detector.detectTestFolder(Files.writeString(module.resolve("src/test/java/com/acme/A.java"), ""), module))
+        assertNull(detector.detectTestFolder(module.resolve("src/test/java/com/acme/missing"), module))
+    }
+
+    @Test
+    fun `finds a test folder's tests in its sub-packages`() {
+        sources("src/test/java/com/acme/deep/er", "DeepTest.java")
+        val target = requireNotNull(detector.detectTestFolder(module.resolve("src/test/java/com/acme"), module))
+        assertEquals("com.acme", target.qualifiedName)
     }
 
     @Test

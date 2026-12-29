@@ -35,6 +35,8 @@ fun runPlanKey(project: BuildProject, target: RunTarget, mode: RunMode): String 
     target.kind,
     target.qualifiedName,
     target.member.orEmpty(),
+    // A package name alone doesn't tell the same package in two modules, or two modules' whole test source sets, apart.
+    target.file.takeIf { target.kind == RunTargetKind.TEST_DIRECTORY },
     "debug".takeIf { mode is RunMode.Debug },
 ).joinToString("|")
 

@@ -67,7 +67,8 @@ class GradleBuildSystem(
 
     override fun plan(target: RunTarget, project: BuildProject, mode: RunMode): RunPlanResult {
         val fileName = target.file.fileName.toString()
-        val module = readModule(target.file, project)
+        val minDepth = if (target.kind == RunTargetKind.TEST_DIRECTORY) MIN_FOLDER_DEPTH else MIN_SOURCE_DEPTH
+        val module = readModule(target.file, project, minDepth)
             ?: return RunPlanResult.Unavailable(RunUnavailable(JvmRunMessages.UNKNOWN_SOURCE_SET, listOf(fileName)))
         val choice = if (target.kind == RunTargetKind.APPLICATION) {
             mainArguments(target, module, fileName, mode)
@@ -90,9 +91,9 @@ class GradleBuildSystem(
         }
     }
 
-    private fun readModule(file: Path, project: BuildProject): Module? {
+    private fun readModule(file: Path, project: BuildProject, minDepth: Int): Module? {
         val relative = project.module.relativize(file.toAbsolutePath().normalize())
-        if (relative.nameCount < MIN_SOURCE_DEPTH || relative.getName(0).toString() != "src") return null
+        if (relative.nameCount < minDepth || relative.getName(0).toString() != "src") return null
         val buildText = BUILD_FILES.map { project.module.resolve(it) }.firstOrNull { Files.isRegularFile(it) }?.readText().orEmpty()
         val sourceRoot = project.module.resolve("src")
         val sourceSetDirectories = if (sourceRoot.isDirectory()) {
@@ -122,7 +123,6 @@ class GradleBuildSystem(
         }
         if (task !is Choice.Arguments) return task
         val taskName = task.values.single()
-        val filter = target.qualifiedName + target.member?.let { ".${testNamePattern(it)}" }.orEmpty()
         return Choice.Arguments(
             listOf(
                 "-I",
@@ -131,10 +131,16 @@ class GradleBuildSystem(
             ) + testDebugProperties(module, mode) + listOf(
                 module.task("clean" + taskName.replaceFirstChar { it.uppercaseChar() }),
                 module.task(taskName),
-                "--tests",
-                filter,
-            ),
+            ) + testFilter(target)?.let { listOf("--tests", it) }.orEmpty(),
         )
+    }
+
+    /** The `--tests` pattern; null runs the whole test task, as for a whole test source set. */
+    private fun testFilter(target: RunTarget): String? = when (target.kind) {
+        RunTargetKind.TEST_DIRECTORY -> target.qualifiedName.takeIf { it.isNotEmpty() }?.let { "$it.*" }
+
+        RunTargetKind.APPLICATION, RunTargetKind.TEST_CLASS, RunTargetKind.TEST_METHOD ->
+            target.qualifiedName + target.member?.let { ".${testNamePattern(it)}" }.orEmpty()
     }
 
     /** In debug mode the init script must know the module, so that only its test JVM waits for the debugger. */
@@ -266,6 +272,9 @@ class GradleBuildSystem(
 
         /** `src`, the source set and at least one more part: `src/main/App.kt`. */
         private const val MIN_SOURCE_DEPTH = 3
+
+        /** `src` and the source set: `src/test`, a whole test source set. */
+        private const val MIN_FOLDER_DEPTH = 2
 
         private val BUILD_FILES = listOf("build.gradle.kts", "build.gradle")
         private val SETTINGS_FILES = listOf("settings.gradle.kts", "settings.gradle")

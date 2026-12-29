@@ -43,6 +43,16 @@ internal object JvmRunFixtures {
         extras = JvmTargetExtras(qualifiedName.substringBefore('$'), nested, springBoot),
     )
 
+    fun folderTarget(directory: Path, qualifiedName: String = "", language: CodeLanguage = CodeLanguage.JAVA): RunTarget = RunTarget(
+        kind = RunTargetKind.TEST_DIRECTORY,
+        file = directory,
+        language = language,
+        displayName = qualifiedName.substringAfterLast('.').ifEmpty { directory.fileName.toString() },
+        qualifiedName = qualifiedName,
+        range = IntRange.EMPTY,
+        nameOffset = 0,
+    )
+
     fun RunPlanResult.ready(): RunPlan = (this as? RunPlanResult.Ready)?.plan ?: error("Expected a plan, got $this")
 
     fun RunPlanResult.reason(): RunUnavailable = (this as? RunPlanResult.Unavailable)?.reason ?: error("Expected unavailable, got $this")

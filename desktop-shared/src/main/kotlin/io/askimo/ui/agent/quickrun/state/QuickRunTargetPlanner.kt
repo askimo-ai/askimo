@@ -44,8 +44,11 @@ internal data class QuickRunTargetKey(
         get() = (if (isDebug) "debug-" else "run-") +
             sha1("${file.path}|${kind?.name.orEmpty()}|$qualifiedName|${member.orEmpty()}").take(SESSION_ID_HEX_LENGTH)
 
-    /** The tab's title: the target's name, marked when it is a debug run. */
-    fun title(name: String = displayName): String = if (isDebug) LocalizationManager.getString("quickRun.debug.tabTitle", name) else name
+    /** The tab's title: the target's name, said as the tests in a folder for [RunTargetKind.TEST_DIRECTORY], marked when it is a debug run. */
+    fun title(name: String = displayName): String {
+        val label = if (kind == RunTargetKind.TEST_DIRECTORY) LocalizationManager.getString("quickRun.run.testsIn", name) else name
+        return if (isDebug) LocalizationManager.getString("quickRun.debug.tabTitle", label) else label
+    }
 
     fun matches(target: RunTarget): Boolean = kind != null &&
         target.kind == kind &&
@@ -104,13 +107,27 @@ internal class QuickRunTargetPlanner(
     private val shellSyntax: () -> ShellSyntax = { ShellSyntax.of(getShellCommand(), ProcessBuilderExt.isWindows()) },
     private val debugPort: () -> Int = DebugPort::free,
 ) {
-    /** The target at [offset] in the text the editor shows, else the file's primary target. */
+    /**
+     * The target at [offset] in the text the editor shows, else the file's primary target. For a folder, the
+     * tests in it when it is a test folder.
+     */
     suspend fun keyAt(file: File, offset: Int?, isDebug: Boolean = false): QuickRunTargetKey = withContext(Dispatchers.IO) {
         val normalized = file.absoluteFile.normalize()
-        val text = documents.currentText(normalized)?.normalizeLineEndings()
-        val target = text?.let { runService.targetAt(runService.targets(normalized.toPath(), it), offset) }
+        val target = if (normalized.isDirectory) {
+            testFolderTarget(normalized)
+        } else {
+            documents.currentText(normalized)?.let { text ->
+                runService.targetAt(runService.targets(normalized.toPath(), text.normalizeLineEndings()), offset)
+            }
+        }
         target?.let { QuickRunTargetKey(normalized, it.kind, it.qualifiedName, it.member, it.displayName, isDebug) }
             ?: QuickRunTargetKey(normalized, kind = null, qualifiedName = "", member = null, displayName = normalized.name, isDebug = isDebug)
+    }
+
+    private suspend fun testFolderTarget(directory: File): RunTarget? {
+        val path = directory.toPath()
+        val project = runService.locateFolder(path) ?: return null
+        return runService.testFolderTarget(path, project)
     }
 
     /** Never throws for problems in the user's project; they come back as [QuickRunTargetRun.failure]. */
@@ -118,7 +135,8 @@ internal class QuickRunTargetPlanner(
 
     private suspend fun prepareOnIo(key: QuickRunTargetKey): QuickRunTargetRun {
         val fileName = key.file.name
-        val project = runService.locate(key.file.toPath())
+        val isFolder = key.kind == RunTargetKind.TEST_DIRECTORY
+        val project = (if (isFolder) runService.locateFolder(key.file.toPath()) else runService.locate(key.file.toPath()))
             ?: return key.failure(key.file.parentFile, LocalizationManager.getString("quickRun.run.noBuild", fileName))
         val buildRoot = project.root.toFile()
         val unsaved = documents.saveDirty(project.root)
@@ -126,9 +144,13 @@ internal class QuickRunTargetPlanner(
             val unsavedName = unsaved.first().fileName.toString()
             return key.failure(buildRoot, LocalizationManager.getString("quickRun.run.saveFailed", unsavedName))
         }
-        val text = documents.diskText(key.file)?.normalizeLineEndings()
-        val target = text?.let { runService.targets(key.file.toPath(), it).firstOrNull(key::matches) }
-            ?: return key.failure(buildRoot, LocalizationManager.getString("quickRun.run.noTarget", fileName))
+        val target = if (isFolder) {
+            runService.testFolderTarget(key.file.toPath(), project)?.takeIf(key::matches)
+        } else {
+            documents.diskText(key.file)?.let { text ->
+                runService.targets(key.file.toPath(), text.normalizeLineEndings()).firstOrNull(key::matches)
+            }
+        } ?: return key.failure(buildRoot, LocalizationManager.getString("quickRun.run.noTarget", fileName))
         if (key.isDebug && !runService.supportsDebug(target.language)) {
             return key.failure(buildRoot, LocalizationManager.getString("quickRun.debug.unsupported", fileName))
         }

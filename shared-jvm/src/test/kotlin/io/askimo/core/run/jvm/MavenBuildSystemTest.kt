@@ -10,6 +10,7 @@ import io.askimo.core.run.RunPlan
 import io.askimo.core.run.RunTargetKind
 import io.askimo.core.run.RunUnavailable
 import io.askimo.core.run.jvm.JvmRunFixtures.executable
+import io.askimo.core.run.jvm.JvmRunFixtures.folderTarget
 import io.askimo.core.run.jvm.JvmRunFixtures.ready
 import io.askimo.core.run.jvm.JvmRunFixtures.reason
 import io.askimo.core.run.jvm.JvmRunFixtures.target
@@ -17,6 +18,7 @@ import io.askimo.core.run.jvm.JvmRunFixtures.write
 import io.askimo.core.run.jvm.maven.MavenBuildSystem
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -42,6 +44,8 @@ class MavenBuildSystemTest {
     }
 
     private fun plan(file: Path, kind: RunTargetKind, qualifiedName: String, member: String? = null, nested: Boolean = false, springBoot: Boolean = false): RunPlan = maven.plan(target(file, kind, qualifiedName, member, nested, springBoot), requireNotNull(maven.locate(file))).ready()
+
+    private fun folderPlan(directory: Path, packageName: String): RunPlan = maven.plan(folderTarget(directory, packageName), requireNotNull(maven.locate(directory))).ready()
 
     @Test
     fun `locates the module and climbs to the aggregator that lists modules`() {
@@ -174,6 +178,44 @@ class MavenBuildSystemTest {
         val file = write(root, "src/test/java/FooTest.java")
         val windows = MavenBuildSystem(isWindows = true)
         assertEquals(".\\mvnw.cmd", windows.plan(target(file, RunTargetKind.TEST_CLASS, "FooTest"), requireNotNull(windows.locate(file))).ready().steps.single().first())
+    }
+
+    @Test
+    fun `runs a package folder and its sub-packages, or a whole module's tests`() {
+        write(root, "pom.xml", "<project/>")
+        val packageFolder = Files.createDirectories(root.resolve("src/test/java/com/acme"))
+        assertEquals(listOf("mvn", "test", "-Dtest=com.acme.**") + testFlags, folderPlan(packageFolder, "com.acme").steps.single())
+        assertEquals(listOf("mvn", "test") + testFlags, folderPlan(root.resolve("src/test"), "").steps.single())
+    }
+
+    @Test
+    fun `installs the module's dependencies instead of running their tests when a folder runs in a multi-module build`() {
+        val module = multiModule()
+        val folder = Files.createDirectories(module.resolve("src/test/java/com/acme"))
+        val plan = folderPlan(folder, "com.acme")
+        assertEquals(
+            listOf(
+                listOf("mvn", "-pl", "core", "-am", "install", "-DskipTests"),
+                listOf("mvn", "-pl", "core", "test", "-Dtest=com.acme.**") + testFlags,
+            ),
+            plan.steps,
+        )
+        assertEquals(root, plan.workingDirectory)
+        assertEquals(listOf("mvn", "-pl", "core", "test") + testFlags, folderPlan(module.resolve("src/test"), "").steps.last())
+    }
+
+    @Test
+    fun `debugs a folder in the forked test JVM and refuses folders outside src test`() {
+        write(root, "pom.xml", "<project/>")
+        val folder = Files.createDirectories(root.resolve("src/test/java/com/acme"))
+        val debug = maven.plan(folderTarget(folder, "com.acme"), requireNotNull(maven.locate(folder)), RunMode.Debug(DEBUG_PORT)).ready()
+        assertEquals(listOf("mvn", "test", "-Dtest=com.acme.**") + testFlags + "-Dmaven.surefire.debug=$agent", debug.steps.single())
+        assertEquals(DEBUG_PORT, debug.debugPort)
+
+        val main = Files.createDirectories(root.resolve("src/main/java/com/acme"))
+        assertEquals(RunUnavailable(JvmRunMessages.TESTS_IN_MAIN, listOf("acme")), maven.plan(folderTarget(main, "com.acme"), requireNotNull(maven.locate(main))).reason())
+        val integration = Files.createDirectories(root.resolve("src/it"))
+        assertEquals(RunUnavailable(JvmRunMessages.UNKNOWN_SOURCE_SET, listOf("it")), maven.plan(folderTarget(integration), requireNotNull(maven.locate(integration))).reason())
     }
 
     @Test

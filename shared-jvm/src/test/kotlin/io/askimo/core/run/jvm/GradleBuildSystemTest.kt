@@ -10,6 +10,7 @@ import io.askimo.core.run.RunPlan
 import io.askimo.core.run.RunTargetKind
 import io.askimo.core.run.RunUnavailable
 import io.askimo.core.run.jvm.JvmRunFixtures.executable
+import io.askimo.core.run.jvm.JvmRunFixtures.folderTarget
 import io.askimo.core.run.jvm.JvmRunFixtures.ready
 import io.askimo.core.run.jvm.JvmRunFixtures.reason
 import io.askimo.core.run.jvm.JvmRunFixtures.target
@@ -54,6 +55,11 @@ class GradleBuildSystemTest {
     private fun reason(file: Path, kind: RunTargetKind, qualifiedName: String = "com.acme.X"): RunUnavailable {
         val gradle = gradle()
         return gradle.plan(target(file, kind, qualifiedName), requireNotNull(gradle.locate(file))).reason()
+    }
+
+    private fun folderSteps(directory: Path, packageName: String): List<String> {
+        val gradle = gradle()
+        return gradle.plan(folderTarget(directory, packageName), requireNotNull(gradle.locate(directory))).ready().steps.single()
     }
 
     @Test
@@ -193,6 +199,49 @@ class GradleBuildSystemTest {
         assertEquals(":app:testReleaseUnitTest", steps(write(module, "src/testRelease/java/FooTest.java"), RunTargetKind.TEST_CLASS, "FooTest")[5])
         assertEquals(RunUnavailable(JvmRunMessages.ANDROID_TEST, listOf("androidTest")), reason(write(module, "src/androidTest/java/FooTest.java"), RunTargetKind.TEST_CLASS))
         assertEquals(RunUnavailable(JvmRunMessages.ANDROID_APP), reason(write(module, "src/main/java/Main.java"), RunTargetKind.APPLICATION))
+    }
+
+    @Test
+    fun `runs the tests of a package folder and its sub-packages, or a whole source set`() {
+        val module = multiModule("app")
+        val prefix = listOf("./gradlew", "-I", initScript.toString(), "-Paskimo.run.testLogging=true", ":app:cleanTest", ":app:test")
+        val packageFolder = Files.createDirectories(module.resolve("src/test/kotlin/com/acme"))
+        assertEquals(prefix + listOf("--tests", "com.acme.*"), folderSteps(packageFolder, "com.acme"))
+        assertEquals(prefix, folderSteps(module.resolve("src/test"), ""))
+        assertEquals(prefix, folderSteps(Files.createDirectories(module.resolve("src/test/kotlin")), ""))
+    }
+
+    @Test
+    fun `runs a folder's tests with the source set's own task`() {
+        val module = multiModule("shared", "plugins { kotlin(\"multiplatform\") }")
+        listOf("commonMain", "jvmMain").forEach { Files.createDirectories(module.resolve("src/$it")) }
+        assertEquals(listOf(":shared:cleanJvmTest", ":shared:jvmTest", "--tests", "com.acme.*"), folderSteps(Files.createDirectories(module.resolve("src/jvmTest/kotlin/com/acme")), "com.acme").drop(4))
+        assertEquals(listOf(":shared:cleanJvmTest", ":shared:jvmTest"), folderSteps(Files.createDirectories(module.resolve("src/commonTest")), "").drop(4))
+
+        val android = multiModule("app", "plugins { id(\"com.android.application\") }")
+        assertEquals(":app:testDebugUnitTest", folderSteps(Files.createDirectories(android.resolve("src/test/java/com/acme")), "com.acme")[5])
+    }
+
+    @Test
+    fun `refuses folders in main or in device-only source sets`() {
+        val module = multiModule("app", "plugins { id(\"com.android.application\") }")
+        val gradle = gradle()
+        val deviceTests = Files.createDirectories(module.resolve("src/androidTest/java/com/acme"))
+        assertEquals(RunUnavailable(JvmRunMessages.ANDROID_TEST, listOf("androidTest")), gradle.plan(folderTarget(deviceTests, "com.acme"), requireNotNull(gradle.locate(deviceTests))).reason())
+        val main = Files.createDirectories(module.resolve("src/main/java/com/acme"))
+        assertEquals(RunUnavailable(JvmRunMessages.TESTS_IN_MAIN, listOf("acme")), gradle.plan(folderTarget(main, "com.acme"), requireNotNull(gradle.locate(main))).reason())
+        val outside = Files.createDirectories(module.resolve("scripts"))
+        assertEquals(RunUnavailable(JvmRunMessages.UNKNOWN_SOURCE_SET, listOf("scripts")), gradle.plan(folderTarget(outside), requireNotNull(gradle.locate(outside))).reason())
+    }
+
+    @Test
+    fun `keys a folder plan by its folder`() {
+        val first = multiModule("app")
+        val second = Files.createDirectories(root.resolve("lib/src/test/kotlin"))
+        write(root, "lib/build.gradle.kts")
+        val gradle = gradle()
+        fun key(directory: Path) = gradle.plan(folderTarget(directory), requireNotNull(gradle.locate(directory))).ready().key
+        assertNotEquals(key(first.resolve("src/test")), key(second.parent))
     }
 
     @Test

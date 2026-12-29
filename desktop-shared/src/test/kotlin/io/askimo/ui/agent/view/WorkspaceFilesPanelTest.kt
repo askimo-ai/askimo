@@ -172,6 +172,43 @@ class WorkspaceFilesPanelTest {
     }
 
     @Test
+    fun `a test folder offers Run Tests, and a main folder doesn't`(@TempDir tempDir: Path) {
+        Files.writeString(tempDir.resolve("build.gradle"), "")
+        val src = Files.createDirectories(tempDir.resolve("src")).toFile()
+        val tests = Files.createDirectories(src.toPath().resolve("test/java/demo")).parent.parent.toFile()
+        Files.writeString(src.toPath().resolve("test/java/demo/AppTest.java"), "")
+        val main = Files.createDirectories(src.toPath().resolve("main/java/demo")).parent.parent.toFile()
+        Files.writeString(src.toPath().resolve("main/java/demo/App.java"), "")
+        val runs = CopyOnWriteArrayList<File>()
+
+        runComposeUiTest {
+            setContent {
+                askimoTheme(lightColorScheme(), FontSettings()) {
+                    workspaceFilesPanel(
+                        workDir = tempDir.toFile(),
+                        vcs = NoOpWorkspaceVcsStatusProvider,
+                        onOpenFile = {},
+                        onRunTarget = { runs += it },
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { exists(src) }
+            onNodeWithTag(tag(src)).performMouseInput { click() }
+            waitUntil(timeoutMillis = 5_000) { exists(tests) && exists(main) }
+
+            onNodeWithTag(tag(tests)).performMouseInput { rightClick() }
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("workspace-run-folder-tests").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithText("Run Tests in \"test\"").performClick()
+            assertEquals(listOf(tests), runs.toList())
+
+            onNodeWithTag(tag(main)).performMouseInput { rightClick() }
+            onNodeWithText("Rename").assertExists()
+            waitForIdle()
+            assertTrue(onAllNodesWithTag("workspace-run-folder-tests").fetchSemanticsNodes().isEmpty())
+        }
+    }
+
+    @Test
     fun `a file with a Java target offers Debug under Run`(@TempDir tempDir: Path) {
         Files.writeString(tempDir.resolve("build.gradle"), "")
         val app = Files.writeString(tempDir.resolve("App.java"), "public class App {\n    public static void main(String[] args) {\n    }\n}\n").toFile()
