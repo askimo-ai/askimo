@@ -704,7 +704,7 @@ private fun voiceProviderSelector(
                     ) {
                         Text(
                             text = stringResource("settings.voice.provider.${selected.name.lowercase()}"),
-                            style = AppTextStyles.body,
+                            style = AppTextStyles.menuItem,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).padding(end = Spacing.small),
@@ -713,6 +713,7 @@ private fun voiceProviderSelector(
                             Icons.Default.Edit,
                             contentDescription = "Change provider",
                             tint = AppTextStyles.primaryContent,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -728,11 +729,10 @@ private fun voiceProviderSelector(
                             Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
                                 Text(
                                     text = stringResource("settings.voice.provider.${provider.name.lowercase()}"),
-                                    style = AppTextStyles.body,
                                 )
                                 Text(
                                     text = stringResource("settings.voice.provider.${provider.name.lowercase()}.description"),
-                                    style = AppTextStyles.caption,
+                                    style = AppTextStyles.hint,
                                 )
                             }
                         },
@@ -790,7 +790,7 @@ private fun voiceOptionSelector(
                 ) {
                     Text(
                         text = selected.replaceFirstChar { it.uppercase() },
-                        style = AppTextStyles.body,
+                        style = AppTextStyles.menuItem,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(end = Spacing.small),
@@ -799,6 +799,7 @@ private fun voiceOptionSelector(
                         Icons.Default.Edit,
                         contentDescription = "Change voice",
                         tint = AppTextStyles.primaryContent,
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
@@ -812,7 +813,6 @@ private fun voiceOptionSelector(
                         text = {
                             Text(
                                 text = option.replaceFirstChar { it.uppercase() },
-                                style = AppTextStyles.body,
                             )
                         },
                         onClick = { onSelect(option) },

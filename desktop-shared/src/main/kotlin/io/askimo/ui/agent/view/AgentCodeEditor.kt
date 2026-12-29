@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -127,10 +128,12 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import io.askimo.core.config.AppConfig
 import io.askimo.core.event.EventSeverity
+import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.language.CodeLanguage
 import io.askimo.core.logging.currentFileLogger
 import io.askimo.core.navigation.CodeSymbols
 import io.askimo.core.navigation.SymbolHint
+import io.askimo.core.run.RunService
 import io.askimo.core.search.workspace.TextEdit
 import io.askimo.core.search.workspace.WorkspaceReplaceEdits
 import io.askimo.core.vcs.VcsBlame
@@ -245,6 +248,7 @@ internal fun agentCodeEditor(
     onFormatRequestHandled: (Long) -> Unit = {},
     onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)? = null,
     onPreviewDefinition: (suspend (AgentEditorNavigationTarget) -> DefinitionPreview)? = null,
+    onRunTarget: ((File, Int?) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val document by session.state.collectAsState()
@@ -305,6 +309,7 @@ internal fun agentCodeEditor(
             onFormatRequestHandled = onFormatRequestHandled,
             onNavigate = onNavigate,
             onPreviewDefinition = onPreviewDefinition,
+            onRunTarget = onRunTarget,
             modifier = modifier,
         )
     }
@@ -364,6 +369,7 @@ private fun editableDocument(
     onFormatRequestHandled: (Long) -> Unit,
     onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)?,
     onPreviewDefinition: (suspend (AgentEditorNavigationTarget) -> DefinitionPreview)?,
+    onRunTarget: ((File, Int?) -> Unit)?,
     modifier: Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -458,6 +464,8 @@ private fun editableDocument(
     val findUsagesShortcut = KeyMapManager.AppShortcut.FIND_USAGES.getDisplayString()
     val formatDocumentLabel = stringResource("menu.format.document")
     val formatDocumentShortcut = KeyMapManager.AppShortcut.FORMAT_DOCUMENT.getDisplayString()
+    val runTargets = rememberRunTargets(path, editorText, language, isEnabled = onRunTarget != null)
+    val runAtCaretShortcut = KeyMapManager.AppShortcut.RUN_AT_CARET.getDisplayString()
     val fileMenuItems = rememberAgentFileContextMenuItems(
         onAddFileToAgent = onAddFileToAgent,
         canAddFileToAgent = canAddFileToAgent,
@@ -479,7 +487,7 @@ private fun editableDocument(
         return true
     }
 
-    LaunchedEffect(path, editorText, editorSelection) {
+    LaunchedEffect(path, editorText, editorSelection, runTargets) {
         val offset = editorSelection.start.coerceIn(0, editorText.length)
         val lineIndex = logicalLineAt(editorLineStarts, offset).coerceIn(0, editorLineStarts.lastIndex)
         onCursorChange(
@@ -488,8 +496,18 @@ private fun editableDocument(
                 line = lineIndex + 1,
                 column = offset - editorLineStarts[lineIndex] + 1,
                 selection = currentSelection(),
+                offset = offset,
+                runTarget = RunService.shared.targetAt(runTargets, offset),
             ),
         )
+    }
+
+    fun runAtCaret(): Boolean {
+        val run = onRunTarget ?: return false
+        val offset = textState.selection.start
+        if (RunService.shared.targetAt(runTargets, offset) == null) return false
+        run(File(path), offset)
+        return true
     }
 
     LaunchedEffect(document.text, document.isLoaded) {
@@ -1120,6 +1138,9 @@ private fun editableDocument(
                             shouldSwallowTypedFormatKey
                         }
 
+                        shortcut == KeyMapManager.AppShortcut.RUN_AT_CARET ->
+                            !isSearchFieldFocused && !isReplaceFieldFocused && runAtCaret()
+
                         shortcut == KeyMapManager.AppShortcut.CLOSE_SEARCH -> if (isSearchVisible) {
                             closeSearch()
                             true
@@ -1742,6 +1763,17 @@ private fun editableDocument(
                                 items = {
                                     buildList<ContextMenuItem> {
                                         val menuOffset = contextMenuOffset ?: textState.selection.start
+                                        val runTarget = RunService.shared.targetAt(runTargets, menuOffset)
+                                        if (onRunTarget != null && runTarget != null) {
+                                            add(
+                                                AppContextMenuItem(
+                                                    label = LocalizationManager.getString("menu.run.target", runTarget.displayName),
+                                                    icon = Icons.Default.PlayArrow,
+                                                    shortcut = runAtCaretShortcut,
+                                                    group = RUN_CONTEXT_MENU_GROUP,
+                                                ) { onRunTarget(File(path), menuOffset) },
+                                            )
+                                        }
                                         if (onNavigate != null && isSymbolAt(menuOffset)) {
                                             val anchor = contextMenuAnchor.takeIf { contextMenuOffset != null }
                                             add(
@@ -1848,6 +1880,14 @@ private fun editableDocument(
                                                             }
                                                         }
                                                     }
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        // Remembers where a right-click landed, for the menu's navigation and Run items.
+                                        .then(
+                                            if (onNavigate != null || onRunTarget != null) {
+                                                Modifier
                                                     .pointerInput(path) {
                                                         awaitEachGesture {
                                                             var event = awaitPointerEvent(PointerEventPass.Initial)
@@ -1867,7 +1907,8 @@ private fun editableDocument(
                                                                         contextMenuAnchor = anchor
                                                                     }
 
-                                                                    event.buttons.isPrimaryPressed &&
+                                                                    currentOnNavigate != null &&
+                                                                        event.buttons.isPrimaryPressed &&
                                                                         event.keyboardModifiers.isNavigationClick() &&
                                                                         offset != null &&
                                                                         isSymbolAt(offset) -> {
@@ -2014,6 +2055,7 @@ private fun editableDocument(
 
 private const val NAVIGATION_CONTEXT_MENU_GROUP = "navigation"
 private const val FORMAT_CONTEXT_MENU_GROUP = "format"
+private const val RUN_CONTEXT_MENU_GROUP = "run"
 
 /** ⌘-click on macOS and Ctrl-click elsewhere goes to the definition, as in IntelliJ and VS Code. */
 private fun PointerKeyboardModifiers.isNavigationClick(): Boolean = KeyMapManager.modifierScheme.isPrimaryPressed(this)

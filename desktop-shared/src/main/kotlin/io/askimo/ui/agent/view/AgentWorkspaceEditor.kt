@@ -165,6 +165,7 @@ internal fun agentWorkspaceEditor(
     onFormatAvailabilityChange: (Boolean) -> Unit = {},
     onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)? = null,
     onPreviewDefinition: (suspend (AgentEditorNavigationTarget) -> DefinitionPreview)? = null,
+    onRunTarget: ((File, Int?) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val vcsSnapshot by vcs.snapshot.collectAsState()
@@ -880,6 +881,7 @@ internal fun agentWorkspaceEditor(
                         onFormatRequestHandled = onFormatRequestHandled,
                         onNavigate = onNavigate,
                         onPreviewDefinition = onPreviewDefinition,
+                        onRunTarget = onRunTarget,
                     ),
                     modifier = Modifier.fillMaxSize(),
                 )

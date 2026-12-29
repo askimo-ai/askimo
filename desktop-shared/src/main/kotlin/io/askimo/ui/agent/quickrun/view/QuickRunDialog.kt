@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.askimo.ui.agent.quickrun.model.EnvVar
 import io.askimo.ui.agent.quickrun.model.QUICK_RUN_MAX_ENV_COUNT
+import io.askimo.ui.agent.quickrun.model.QUICK_RUN_MAX_NAME_LENGTH
 import io.askimo.ui.agent.quickrun.model.QuickRun
 import io.askimo.ui.agent.quickrun.model.QuickRunState
 import io.askimo.ui.agent.quickrun.model.QuickRunValidationError
@@ -79,33 +80,36 @@ internal fun quickRunDialog(
     val quickRuns by state.quickRuns.collectAsState()
     val root = state.workspaceRoot ?: return
     val existing = when (request) {
-        QuickRunDialogRequest.Add -> null
+        QuickRunDialogRequest.Add, is QuickRunDialogRequest.AddFrom -> null
         is QuickRunDialogRequest.Edit -> quickRuns.items.firstOrNull { it.id == request.quickRunId }
         is QuickRunDialogRequest.Delete -> quickRuns.items.firstOrNull { it.id == request.quickRunId }
-    } ?: if (request !is QuickRunDialogRequest.Add) {
+    } ?: if (request is QuickRunDialogRequest.Edit || request is QuickRunDialogRequest.Delete) {
         state.dismissQuickRunDialog()
         return
     } else {
         null
     }
     val isDeleteOnly = request is QuickRunDialogRequest.Delete
+    // Add from a temporary run starts with its values; saved unchanged, the run's tab becomes the new Quick Run's tab.
+    val template = (request as? QuickRunDialogRequest.AddFrom)?.quickRun
+    val prefill = existing ?: template?.let { it.copy(name = it.name.take(QUICK_RUN_MAX_NAME_LENGTH)) }
 
     val scope = rememberCoroutineScope()
     val id = existing?.id ?: remember { newQuickRunId() }
-    var name by remember(id) { mutableStateOf(existing?.name.orEmpty()) }
-    var command by remember(id) { mutableStateOf(existing?.command.orEmpty()) }
+    var name by remember(id) { mutableStateOf(prefill?.name.orEmpty()) }
+    var command by remember(id) { mutableStateOf(prefill?.command.orEmpty()) }
     var workingDirectory by remember(id, root) {
         mutableStateOf(
-            existing?.let { quickRun ->
+            prefill?.let { quickRun ->
                 runCatching { resolveQuickRunWorkingDirectory(quickRun.workingDirectory, root).absolutePath }
                     .getOrElse { quickRun.workingDirectory }
             }
                 ?: root.absolutePath,
         )
     }
-    var useShellEnvironment by remember(id) { mutableStateOf(existing?.useShellEnvironment != false) }
-    var env by remember(id) { mutableStateOf(existing?.env.orEmpty()) }
-    var envText by remember(id) { mutableStateOf(formatQuickRunEnv(existing?.env.orEmpty())) }
+    var useShellEnvironment by remember(id) { mutableStateOf(prefill?.useShellEnvironment != false) }
+    var env by remember(id) { mutableStateOf(prefill?.env.orEmpty()) }
+    var envText by remember(id) { mutableStateOf(formatQuickRunEnv(prefill?.env.orEmpty())) }
     var isEditingEnv by remember(id) { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
@@ -140,7 +144,7 @@ internal fun quickRunDialog(
         isSaving = true
         scope.launch {
             try {
-                state.saveQuickRun(candidate)
+                state.saveQuickRun(candidate, replacingSessionId = (request as? QuickRunDialogRequest.AddFrom)?.sessionId)
                 if (runAfterSave) {
                     state.startAndJoin(id, background, foreground)
                     onShowQuickRuns()

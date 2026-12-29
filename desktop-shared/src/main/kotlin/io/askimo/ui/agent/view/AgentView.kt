@@ -404,7 +404,8 @@ fun agentsView(
                 }
             }
 
-            val activeSelection = editorCursor?.takeIf { it.path == tabs.activePath }?.selection
+            val activeCursor = editorCursor?.takeIf { it.path == tabs.activePath }
+            val activeSelection = activeCursor?.selection
             // Not keyed by workspace: the editor stays composed across a switch and only reports changes.
             var isEditorFindAvailable by remember { mutableStateOf(false) }
             var isEditorFormatAvailable by remember { mutableStateOf(false) }
@@ -428,6 +429,7 @@ fun agentsView(
                     isFilesPanelVisible = isWorkspaceExpanded,
                     isAgentPanelVisible = isChatPanelExpanded,
                     hasGitRepository = gitRepoRoots.isNotEmpty(),
+                    runTargetLabel = activeCursor?.runTarget?.let { stringResource("menu.run.target", it.displayName) },
                     quickRuns = quickRunMenu,
                 ),
                 onMenuStateChange,
@@ -714,6 +716,10 @@ fun agentsView(
 
                         AgentShellCommand.FORMAT_DOCUMENT -> editorFormatRequest = ++lastEditorFormatRequestId
 
+                        AgentShellCommand.RUN_AT_CARET -> activeCursor?.takeIf { it.runTarget != null }?.let { cursor ->
+                            quickRunPanelState?.requestRunTarget(File(cursor.path), cursor.offset)
+                        }
+
                         AgentShellCommand.FIND_IN_FILES,
                         AgentShellCommand.REPLACE_IN_FILES,
                         -> {
@@ -883,6 +889,7 @@ fun agentsView(
                                     onRunInTerminal(repoRoot.toFile(), command, title)
                                 }
                             },
+                            onRunTarget = quickRunPanelState?.let { quickRuns -> { file -> quickRuns.requestRunTarget(file, null) } },
                         )
 
                         Box(
@@ -944,6 +951,7 @@ fun agentsView(
                                 onFormatAvailabilityChange = { isEditorFormatAvailable = it },
                                 onNavigate = ::onEditorNavigate,
                                 onPreviewDefinition = navigationController::previewDefinition,
+                                onRunTarget = quickRunPanelState?.let { quickRuns -> quickRuns::requestRunTarget },
                             )
                             navigationController.chooser?.let { chooser ->
                                 definitionChooserPopup(

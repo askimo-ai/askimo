@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,7 +30,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -39,10 +42,10 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -68,6 +72,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
@@ -81,6 +86,8 @@ import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
@@ -92,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import io.askimo.core.agent.service.WorkspaceFileOperations
 import io.askimo.core.agent.service.WorkspaceWatcher
 import io.askimo.core.logging.currentFileLogger
+import io.askimo.core.run.RunTarget
 import io.askimo.core.util.suspendRunCatching
 import io.askimo.core.vcs.NoOpWorkspaceVcsRepository
 import io.askimo.core.vcs.VcsFileStatus
@@ -174,6 +182,7 @@ private data class WorkspaceRenderItem(val node: WorkspaceNode, val depth: Int)
  *   click on a branch chip opens the Repository dialog.
  * @param onShowGitBranchLog If provided, the `Git ▸` submenu offers the branch log of the given
  *   repository root in a terminal.
+ * @param onRunTarget      If provided, a file's menu offers Run for its primary target when it has one and a build.
  */
 @Composable
 internal fun workspaceFilesPanel(
@@ -191,6 +200,7 @@ internal fun workspaceFilesPanel(
     onFindInFolder: ((File) -> Unit)? = null,
     onOpenGitRepository: ((AgentGitRepoDialogRequest) -> Unit)? = null,
     onShowGitBranchLog: ((repoRoot: Path) -> Unit)? = null,
+    onRunTarget: ((File) -> Unit)? = null,
 ) {
     var rootChildren by remember(workDir, refreshKey) { mutableStateOf<List<WorkspaceNode>>(emptyList()) }
     var isLoading by remember(workDir, refreshKey) { mutableStateOf(true) }
@@ -620,25 +630,23 @@ internal fun workspaceFilesPanel(
                             }
                         }
                         dropdownMenu(expanded = isHeaderMenuExpanded, onDismissRequest = { isHeaderMenuExpanded = false }) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource("agents.view.workspace.new.folder")) },
+                            AppComponents.menuItem(
+                                text = { AppComponents.menuItemLabel(stringResource("agents.view.workspace.new.folder")) },
                                 leadingIcon = { Icon(Icons.Default.CreateNewFolder, null, modifier = Modifier.size(16.dp)) },
                                 onClick = {
                                     newItemTarget = Pair(workDir, true)
                                     newItemName = ""
                                     isHeaderMenuExpanded = false
                                 },
-                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                             )
-                            DropdownMenuItem(
-                                text = { Text(stringResource("agents.view.workspace.new.file")) },
+                            AppComponents.menuItem(
+                                text = { AppComponents.menuItemLabel(stringResource("agents.view.workspace.new.file")) },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, modifier = Modifier.size(16.dp)) },
                                 onClick = {
                                     newItemTarget = Pair(workDir, false)
                                     newItemName = ""
                                     isHeaderMenuExpanded = false
                                 },
-                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                             )
                         }
                     } // closes Box
@@ -805,6 +813,7 @@ internal fun workspaceFilesPanel(
                                     },
                                     onOpenTerminal = onOpenTerminal,
                                     onFindInFolder = onFindInFolder,
+                                    onRunTarget = onRunTarget,
                                     gitDecoration = vcsSnapshot.decorationFor(item.node, isWorkspaceRoot = item.node == rootNode),
                                     gitMenu = if (gitRepository != null && onOpenGitRepository != null && item.node is WorkspaceFolderNode) {
                                         val folder = item.node.file.toPath().toAbsolutePath().normalize()
@@ -891,8 +900,14 @@ private fun workspaceNodeRow(
     gitDecoration: WorkspaceGitDecoration = WorkspaceGitDecoration.NONE,
     gitMenu: WorkspaceGitMenuTarget? = null,
     onBranchClick: ((VcsRepoInfo) -> Unit)? = null,
+    onRunTarget: ((File) -> Unit)? = null,
 ) {
     var isContextMenuVisible by remember { mutableStateOf(false) }
+    // Detected when a file's menu opens; Run appears once the file has a target and a build.
+    val runFile = if (onRunTarget != null && isContextMenuVisible && !isRenaming) (node as? WorkspaceFileNode)?.file else null
+    val runTarget by produceState<RunTarget?>(null, runFile) {
+        value = runFile?.let { findPrimaryRunTarget(it) }
+    }
     val renameFocusRequester = remember { FocusRequester() }
     val currentOnPress by rememberUpdatedState(onPress)
     // Shared and remembered: without an explicit source, `Modifier.onClick` resets its gesture
@@ -1109,84 +1124,71 @@ private fun workspaceNodeRow(
         ) {
             if (isMultiSelected && selectedCount > 1) {
                 // ── Bulk action menu for the active multi-selection ─────
-                DropdownMenuItem(
-                    text = { Text(stringResource("agents.view.workspace.delete.selected", selectedCount.toString()), color = MaterialTheme.colorScheme.error) },
+                AppComponents.menuItem(
+                    text = { AppComponents.menuItemLabel(stringResource("agents.view.workspace.delete.selected", selectedCount.toString()), color = MaterialTheme.colorScheme.error) },
                     leadingIcon = { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
                     onClick = {
                         onRequestDelete(node)
                         isContextMenuVisible = false
                     },
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                 )
             } else {
                 when (node) {
                     is WorkspaceFolderNode -> {
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workspace.new.file.here")) },
+                        AppComponents.menuItem(
+                            text = { AppComponents.menuItemLabel(stringResource("agents.view.workspace.new.file.here")) },
                             leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, modifier = Modifier.size(16.dp)) },
                             onClick = {
                                 onNewFileHere(node.file)
                                 isContextMenuVisible = false
                             },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         )
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workspace.new.subfolder")) },
+                        AppComponents.menuItem(
+                            text = { AppComponents.menuItemLabel(stringResource("agents.view.workspace.new.subfolder")) },
                             leadingIcon = { Icon(Icons.Default.CreateNewFolder, null, modifier = Modifier.size(16.dp)) },
                             onClick = {
                                 onNewSubfolderHere(node.file)
                                 isContextMenuVisible = false
                             },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         )
                         HorizontalDivider()
                         if (!isWorkspaceRoot) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource("action.rename")) },
+                            AppComponents.menuItem(
+                                text = { AppComponents.menuItemLabel(stringResource("action.rename")) },
                                 leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null, modifier = Modifier.size(16.dp)) },
                                 onClick = {
                                     onStartRename(node)
                                     isContextMenuVisible = false
                                 },
-                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                             )
                         }
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workdir.open")) },
-                            leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                val _ = runCatching { Desktop.getDesktop().open(node.file) }
-                                isContextMenuVisible = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        workspaceOpenInMenu(
+                            items = listOf(
+                                WorkspaceOpenInItem(fileManagerLabelKey(), Icons.Default.FolderOpen) {
+                                    val _ = runCatching { Desktop.getDesktop().open(node.file) }
+                                },
+                                WorkspaceOpenInItem("agents.view.workspace.open.in.terminal", Icons.Default.Terminal) {
+                                    onOpenTerminal(node.file)
+                                },
+                            ),
+                            onDismissMenu = { isContextMenuVisible = false },
                         )
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workspace.open.terminal")) },
-                            leadingIcon = { Icon(Icons.Default.Terminal, null, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                onOpenTerminal(node.file)
-                                isContextMenuVisible = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workspace.copy.path")) },
+                        AppComponents.menuItem(
+                            text = { AppComponents.menuItemLabel(stringResource("agents.view.workspace.copy.path")) },
                             leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
                             onClick = {
                                 workspaceCopyToClipboard(node.file.absolutePath)
                                 isContextMenuVisible = false
                             },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         )
                         if (onFindInFolder != null) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource("agents.search.findInFolder")) },
+                            AppComponents.menuItem(
+                                text = { AppComponents.menuItemLabel(stringResource("agents.search.findInFolder")) },
                                 leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(16.dp)) },
                                 onClick = {
                                     onFindInFolder(node.file)
                                     isContextMenuVisible = false
                                 },
-                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                             )
                         }
                         gitMenu?.let { target ->
@@ -1198,84 +1200,79 @@ private fun workspaceNodeRow(
                         }
                         if (!isWorkspaceRoot) {
                             HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
+                            AppComponents.menuItem(
+                                text = { AppComponents.menuItemLabel(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
                                 leadingIcon = { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
                                 onClick = {
                                     onRequestDelete(node)
                                     isContextMenuVisible = false
                                 },
-                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                             )
                         }
                     }
 
                     is WorkspaceFileNode -> {
-                        DropdownMenuItem(
-                            text = { Text(stringResource("action.rename")) },
+                        val target = runTarget
+                        if (onRunTarget != null && target != null) {
+                            AppComponents.menuItem(
+                                text = { AppComponents.menuItemLabel(stringResource("menu.run.target", target.displayName)) },
+                                leadingIcon = { Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp)) },
+                                onClick = {
+                                    onRunTarget(node.file)
+                                    isContextMenuVisible = false
+                                },
+                                modifier = Modifier.testTag("workspace-run-target"),
+                            )
+                            HorizontalDivider()
+                        }
+                        AppComponents.menuItem(
+                            text = { AppComponents.menuItemLabel(stringResource("action.rename")) },
                             leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, null, modifier = Modifier.size(16.dp)) },
                             onClick = {
                                 onStartRename(node)
                                 isContextMenuVisible = false
                             },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         )
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workspace.duplicate")) },
+                        AppComponents.menuItem(
+                            text = { AppComponents.menuItemLabel(stringResource("agents.view.workspace.duplicate")) },
                             leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
                             onClick = {
                                 onDuplicate(node)
                                 isContextMenuVisible = false
                             },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         )
                         HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workspace.open.file")) },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                Platform.openWithDefaultApp(node.file)
-                                isContextMenuVisible = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workspace.open.folder")) },
-                            leadingIcon = { Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(16.dp)) },
-                            onClick = {
+                        workspaceOpenInMenu(
+                            items = listOf(
+                                WorkspaceOpenInItem("agents.view.workspace.open.in.defaultApp", Icons.AutoMirrored.Filled.InsertDriveFile) {
+                                    Platform.openWithDefaultApp(node.file)
+                                },
                                 // Selects the file in Finder or Explorer; Linux opens its folder.
-                                Platform.openInFileManager(node.file)
-                                isContextMenuVisible = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                                WorkspaceOpenInItem(fileManagerLabelKey(), Icons.Default.FolderOpen) {
+                                    Platform.openInFileManager(node.file)
+                                },
+                                WorkspaceOpenInItem("agents.view.workspace.open.in.terminal", Icons.Default.Terminal) {
+                                    node.file.parentFile?.let(onOpenTerminal)
+                                },
+                            ),
+                            onDismissMenu = { isContextMenuVisible = false },
                         )
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workspace.open.terminal")) },
-                            leadingIcon = { Icon(Icons.Default.Terminal, null, modifier = Modifier.size(16.dp)) },
-                            onClick = {
-                                node.file.parentFile?.let(onOpenTerminal)
-                                isContextMenuVisible = false
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource("agents.view.workspace.copy.path")) },
+                        AppComponents.menuItem(
+                            text = { AppComponents.menuItemLabel(stringResource("agents.view.workspace.copy.path")) },
                             leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
                             onClick = {
                                 workspaceCopyToClipboard(node.file.absolutePath)
                                 isContextMenuVisible = false
                             },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         )
                         HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
+                        AppComponents.menuItem(
+                            text = { AppComponents.menuItemLabel(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
                             leadingIcon = { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) },
                             onClick = {
                                 onRequestDelete(node)
                                 isContextMenuVisible = false
                             },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         )
                     }
                 }
@@ -1379,6 +1376,59 @@ private fun loadWorkspaceChildren(dir: File): List<WorkspaceNode> {
 
 internal fun workspaceCopyToClipboard(text: String) {
     val _ = runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) }
+}
+
+/** The Open In item that names the system file manager: Finder on macOS, Explorer on Windows, File Manager elsewhere. */
+internal fun fileManagerLabelKey(): String = when {
+    Platform.isMac -> "agents.view.workspace.open.in.finder"
+    Platform.isWindows -> "agents.view.workspace.open.in.explorer"
+    else -> "agents.view.workspace.open.in.fileManager"
+}
+
+private class WorkspaceOpenInItem(
+    val labelKey: String,
+    val icon: ImageVector,
+    val onClick: () -> Unit,
+)
+
+/**
+ * The `Open In ▸` item of a workspace context menu, with [items] in its submenu. Each item closes the submenu and calls
+ * [onDismissMenu] to close the context menu before it acts.
+ */
+@Composable
+private fun workspaceOpenInMenu(
+    items: List<WorkspaceOpenInItem>,
+    onDismissMenu: () -> Unit,
+) {
+    var isSubmenuVisible by remember { mutableStateOf(false) }
+    var itemWidth by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
+    Box {
+        AppComponents.menuItem(
+            text = { AppComponents.menuItemLabel(stringResource("agents.view.workspace.open.in")) },
+            leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(16.dp)) },
+            trailingIcon = { Icon(Icons.Default.ChevronRight, null, modifier = Modifier.size(16.dp)) },
+            onClick = { isSubmenuVisible = !isSubmenuVisible },
+            modifier = Modifier.onGloballyPositioned { coordinates -> itemWidth = with(density) { coordinates.size.width.toDp() } },
+        )
+        if (isSubmenuVisible) {
+            Box(modifier = Modifier.offset(x = itemWidth, y = -Spacing.small)) {
+                dropdownMenu(expanded = true, onDismissRequest = { isSubmenuVisible = false }) {
+                    items.forEach { item ->
+                        AppComponents.menuItem(
+                            text = { AppComponents.menuItemLabel(stringResource(item.labelKey)) },
+                            leadingIcon = { Icon(item.icon, null, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                isSubmenuVisible = false
+                                onDismissMenu()
+                                item.onClick()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** The workspace root row also gets the branch chip of a repository that contains the workspace. */

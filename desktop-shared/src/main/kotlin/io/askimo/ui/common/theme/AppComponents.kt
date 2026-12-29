@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
@@ -76,6 +77,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.MenuItemColors
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -530,27 +532,42 @@ object AppComponents {
     }
 
     /**
-     * Density-scaled minimum height for dropdown/menu items.
-     *
-     * Material3's [DropdownMenuItem] enforces its own fixed 48.dp minimum height, which
-     * silently swallows any [Spacing]-based vertical `contentPadding`. Combining this scaled
-     * `heightIn(min = ...)` with density-aware content padding forces the row to actually
-     * grow/shrink with [LocalLayoutDensity] instead of always sitting at the M3 default.
+     * Density-scaled minimum height for dropdown/menu items: a compact desktop row (28.dp at the comfortable density)
+     * that grows and shrinks with [LocalLayoutDensity], instead of Material3's fixed 48.dp touch target.
      */
     val menuItemMinHeight: Dp
-        @Composable get() = 48.dp * LocalLayoutDensity.current.scale
+        @Composable get() = 28.dp * LocalLayoutDensity.current.scale
 
     /** Density-aware content padding for dropdown/menu items, scaling with [LocalLayoutDensity]. */
     val menuItemContentPadding: PaddingValues
-        @Composable get() = PaddingValues(horizontal = Spacing.medium, vertical = Spacing.small)
+        @Composable get() = PaddingValues(horizontal = Spacing.medium, vertical = Spacing.extraSmall)
 
     /**
-     * The standard [DropdownMenuItem] for this app — always density-aware via
-     * [menuItemMinHeight]/[menuItemContentPadding], and always shows a hand [PointerIcon]
-     * on hover.
+     * Narrowest a menu row gets, scaled with the user's font size. A menu is as wide as its widest row, between this
+     * and [menuItemMaxWidth].
+     */
+    val menuItemMinWidth: Dp
+        @Composable get() = 240.dp * LocalFontScale.current
+
+    /**
+     * Widest a menu row gets, scaled with the user's font size. A longer label is cut with "…" (see [menuItemLabel]),
+     * and the shortcut or submenu arrow stays visible on the right.
+     */
+    val menuItemMaxWidth: Dp
+        @Composable get() = 360.dp * LocalFontScale.current
+
+    /**
+     * The standard menu row for this app: [AppTextStyles.menuItem] text, density-aware via
+     * [menuItemMinHeight]/[menuItemContentPadding], between [menuItemMinWidth] and [menuItemMaxWidth] wide, and a hand
+     * [PointerIcon] on hover.
      *
-     * Use this instead of a raw [DropdownMenuItem] anywhere in the app that renders items
-     * inside a dropdown menu — e.g. session/project action menus.
+     * The label takes the space left after [leadingIcon] and [trailingIcon], so a shortcut or submenu arrow in
+     * [trailingIcon] always stays visible on the right; render the label with [menuItemLabel] to keep it on one line.
+     * [trailingIcon] lays out its content in a row, so it can hold a count next to an arrow.
+     *
+     * Use this instead of a raw [DropdownMenuItem] anywhere in the app that renders items inside a dropdown or context
+     * menu. Material3's [DropdownMenuItem] can't do it: it forces 14sp text, a 48.dp minimum height and a 280.dp
+     * maximum width.
      */
     @Composable
     fun menuItem(
@@ -563,18 +580,62 @@ object AppComponents {
         colors: MenuItemColors = MenuDefaults.itemColors(),
         contentPadding: PaddingValues = menuItemContentPadding,
     ) {
-        DropdownMenuItem(
-            text = text,
-            onClick = onClick,
+        Row(
             modifier = modifier
-                .heightIn(min = menuItemMinHeight)
-                .pointerHoverIcon(PointerIcon.Hand),
-            leadingIcon = leadingIcon,
-            trailingIcon = trailingIcon,
-            enabled = enabled,
-            colors = colors,
-            contentPadding = contentPadding,
-        )
+                .clickable(enabled = enabled, onClick = onClick)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .fillMaxWidth()
+                .sizeIn(minWidth = menuItemMinWidth, maxWidth = menuItemMaxWidth, minHeight = menuItemMinHeight)
+                .padding(contentPadding),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ProvideTextStyle(AppTextStyles.menuItem) {
+                if (leadingIcon != null) {
+                    CompositionLocalProvider(
+                        LocalContentColor provides if (enabled) colors.leadingIconColor else colors.disabledLeadingIconColor,
+                    ) {
+                        Box(
+                            modifier = Modifier.widthIn(min = 16.dp * LocalFontScale.current),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            leadingIcon()
+                        }
+                    }
+                    Spacer(Modifier.width(Spacing.small))
+                }
+                CompositionLocalProvider(
+                    LocalContentColor provides if (enabled) colors.textColor else colors.disabledTextColor,
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        text()
+                    }
+                }
+                if (trailingIcon != null) {
+                    Spacer(Modifier.width(Spacing.large))
+                    CompositionLocalProvider(
+                        LocalContentColor provides if (enabled) colors.trailingIconColor else colors.disabledTrailingIconColor,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            trailingIcon()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * A one-line label for [menuItem], cut with "…" when the menu reaches [menuItemMaxWidth].
+     *
+     * @param text The label.
+     * @param color The label color, e.g. the error color of a delete action; by default the menu's text color.
+     */
+    @Composable
+    fun menuItemLabel(
+        text: String,
+        color: Color = Color.Unspecified,
+    ) {
+        Text(text = text, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 
     // Material3's DropdownMenu hardcodes 8.dp of internal vertical padding with no way to
@@ -589,6 +650,7 @@ object AppComponents {
         }
     }
 
+    /** The app's dropdown menu: popup colors, a border, and items in the compact [appMenuTheme] text. */
     @Composable
     fun dropdownMenu(
         expanded: Boolean,
@@ -600,19 +662,21 @@ object AppComponents {
         if (expanded) freezeTerminalWhileShown()
         val border = AppColors.popupBorderStroke()
         appPopupTheme {
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = onDismissRequest,
-                offset = offset,
-                modifier = modifier
-                    .border(
-                        width = border.width,
-                        brush = border.brush,
-                        shape = RoundedCornerShape(4.dp),
-                    )
-                    .then(dropdownVerticalPaddingFix),
-                content = content,
-            )
+            appMenuTheme {
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = onDismissRequest,
+                    offset = offset,
+                    modifier = modifier
+                        .border(
+                            width = border.width,
+                            brush = border.brush,
+                            shape = RoundedCornerShape(4.dp),
+                        )
+                        .then(dropdownVerticalPaddingFix),
+                    content = content,
+                )
+            }
         }
     }
 
@@ -1712,7 +1776,7 @@ object AppComponents {
                     ) {
                         Text(
                             text = displayName(displayedValue),
-                            style = AppTextStyles.body,
+                            style = AppTextStyles.menuItem,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).padding(end = Spacing.small),
@@ -1721,6 +1785,7 @@ object AppComponents {
                             Icons.Default.Edit,
                             contentDescription = "Change $label",
                             tint = AppTextStyles.primaryContent,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -1731,7 +1796,7 @@ object AppComponents {
                 ) {
                     options.forEachIndexed { index, option ->
                         themedDropdownMenuItem(
-                            text = { Text(text = displayName(option), style = AppTextStyles.body) },
+                            text = { Text(text = displayName(option)) },
                             onClick = {
                                 displayedValue = option
                                 onValueChange(option)

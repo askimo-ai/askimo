@@ -483,7 +483,7 @@ private fun modelListColumn(
                                                 horizontalArrangement = Arrangement.spacedBy(Spacing.small),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                Text(pinnedModel.displayName, style = AppTextStyles.body, modifier = Modifier.weight(1f, fill = false))
+                                                Text(pinnedModel.displayName, modifier = Modifier.weight(1f, fill = false))
                                                 Box(
                                                     modifier = Modifier
                                                         .background(
@@ -532,7 +532,7 @@ private fun modelListColumn(
                                     val isCurrent = dto.modelId == currentModel &&
                                         state.pendingInstanceId == currentInstanceId
                                     AppComponents.themedDropdownMenuItem(
-                                        text = { Text(dto.displayName, style = AppTextStyles.body) },
+                                        text = { Text(dto.displayName) },
                                         onClick = {
                                             state.commitSelection(state.pendingInstanceId, dto.modelId)
                                             onModelSelected()

@@ -186,27 +186,34 @@ internal fun agentGitMenuEntries(
 }
 
 /**
- * The whole Run menu, which exists only where there are Quick Runs: one item per Quick Run, most recently run first and
- * marked ● while running, then Stop All and Add. Everything waits until the workspace's Quick Runs have loaded.
+ * The whole Run menu, which exists only where there are Quick Runs: Run at Caret for the target at the editor caret (or
+ * a disabled Run Current File), then one item per Quick Run, most recently run first and marked ● while running, then
+ * Stop All and Add. Everything waits until the workspace's Quick Runs have loaded.
  */
 internal fun agentRunMenuEntries(
     state: AgentMenuState,
-    actions: QuickRunMenuActions,
+    actions: AgentMenuActions,
+    quickRunActions: QuickRunMenuActions,
     label: (String) -> String,
 ): List<MenuEntry> {
     val quickRuns = state.quickRuns
+    val runAtCaret = MenuEntry.Action(
+        label = state.runTargetLabel ?: label("menu.run.current.file"),
+        shortcut = AppShortcut.RUN_AT_CARET,
+        isEnabled = quickRuns.isReady && state.runTargetLabel != null,
+    ) { actions.onCommand(AgentShellCommand.RUN_AT_CARET) }
     val items = quickRuns.items.map { item ->
         val name = if (item.isRunning) "$RUNNING_MARK ${item.name}" else item.name
-        MenuEntry.Action(name, isEnabled = quickRuns.isReady) { actions.onRun(item.id) }
+        MenuEntry.Action(name, isEnabled = quickRuns.isReady) { quickRunActions.onRun(item.id) }
     }.ifEmpty {
         listOf(MenuEntry.Action(label("menu.run.empty"), isEnabled = false) {})
     }
-    return items + listOf(
+    return listOf(runAtCaret, MenuEntry.Separator) + items + listOf(
         MenuEntry.Separator,
         MenuEntry.Action(label("menu.run.stop.all"), isEnabled = quickRuns.isReady && quickRuns.hasRunning) {
-            actions.onStopAll()
+            quickRunActions.onStopAll()
         },
-        MenuEntry.Action(label("menu.run.add"), isEnabled = quickRuns.isReady) { actions.onAdd() },
+        MenuEntry.Action(label("menu.run.add"), isEnabled = quickRuns.isReady) { quickRunActions.onAdd() },
     )
 }
 
@@ -217,7 +224,7 @@ private const val RUNNING_MARK = "●"
  * and can add only Shift, so shortcuts with Alt or Ctrl, or without the primary modifier, get none.
  */
 internal fun AppShortcut.awtMenuShortcut(): MenuShortcut? = if (isPrimaryModifierRequired && !isAltRequired && !isCtrlRequired) {
-    MenuShortcut(key.nativeKeyCode, isShiftRequired)
+    MenuShortcut(platformKey.nativeKeyCode, isShiftRequired)
 } else {
     null
 }

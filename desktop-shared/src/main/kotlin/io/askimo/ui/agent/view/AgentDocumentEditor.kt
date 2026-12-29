@@ -8,6 +8,7 @@ import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
@@ -82,6 +83,8 @@ internal data class AgentDocumentEditorContext(
     val onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)? = null,
     /** What Go to Definition would find, for the ⌘/Ctrl-hover tooltip; null shows no preview. */
     val onPreviewDefinition: (suspend (AgentEditorNavigationTarget) -> DefinitionPreview)? = null,
+    /** Runs the target at an offset in a file (null: its primary target); null where Run isn't offered. */
+    val onRunTarget: ((File, Int?) -> Unit)? = null,
 )
 
 internal interface AgentDocumentEditor {
@@ -100,9 +103,9 @@ internal interface AgentDocumentEditor {
 internal const val AGENT_CONTEXT_MENU_GROUP = "agent"
 
 /**
- * The editor's file items: Add to Chat, then, as in the workspace panel's menu, Open File, Open Containing Folder,
- * Open in Terminal and Copy Path, then the `Git ▸` submenu. The open and copy items show when [file] is set; Open File
- * opens the saved file, so unsaved edits are not in it.
+ * The editor's file items: Add to Chat, then, as in the workspace panel's menu, the `Open In ▸` submenu (Default App,
+ * Finder/Explorer/File Manager, Terminal) and Copy Path, then the `Git ▸` submenu. Copy Path and the first two Open In
+ * items show when [file] is set; Default App opens the saved file, so unsaved edits are not in it.
  */
 @Composable
 internal fun rememberAgentFileContextMenuItems(
@@ -119,9 +122,10 @@ internal fun rememberAgentFileContextMenuItems(
     canAddDiffToAgent: Boolean = true,
 ): () -> List<ContextMenuItem> {
     val addFileLabel = stringResource("agents.attach.file.add")
-    val openFileLabel = stringResource("agents.view.workspace.open.file")
-    val openFolderLabel = stringResource("agents.view.workspace.open.folder")
-    val openTerminalLabel = stringResource("agents.view.workspace.open.terminal")
+    val openInLabel = stringResource("agents.view.workspace.open.in")
+    val defaultAppLabel = stringResource("agents.view.workspace.open.in.defaultApp")
+    val fileManagerLabel = stringResource(fileManagerLabelKey())
+    val terminalLabel = stringResource("agents.view.workspace.open.in.terminal")
     val copyPathLabel = stringResource("agents.view.workspace.copy.path")
     val gitMenuLabel = stringResource("agents.editor.git.menu")
     val annotateBlameLabel = stringResource("agents.editor.gitBlame.annotate")
@@ -142,9 +146,10 @@ internal fun rememberAgentFileContextMenuItems(
     val canCurrentlyAddDiffToAgent by rememberUpdatedState(canAddDiffToAgent)
     return remember(
         addFileLabel,
-        openFileLabel,
-        openFolderLabel,
-        openTerminalLabel,
+        openInLabel,
+        defaultAppLabel,
+        fileManagerLabel,
+        terminalLabel,
         copyPathLabel,
         gitMenuLabel,
         annotateBlameLabel,
@@ -168,31 +173,20 @@ internal fun rememberAgentFileContextMenuItems(
                     )
                 }
                 val shownFile = currentFile?.absoluteFile
-                if (shownFile != null) {
+                val openInItems = openInContextMenuItems(
+                    file = shownFile,
+                    onOpenTerminal = currentOnOpenTerminal,
+                    defaultAppLabel = defaultAppLabel,
+                    fileManagerLabel = fileManagerLabel,
+                    terminalLabel = terminalLabel,
+                )
+                if (openInItems.isNotEmpty()) {
                     add(
-                        AppContextMenuItem(
-                            label = openFileLabel,
-                            icon = Icons.AutoMirrored.Filled.InsertDriveFile,
+                        AppContextSubmenuItem(
+                            label = openInLabel,
+                            items = openInItems,
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
                             group = "file",
-                            onClick = { Platform.openWithDefaultApp(shownFile) },
-                        ),
-                    )
-                    add(
-                        AppContextMenuItem(
-                            label = openFolderLabel,
-                            icon = Icons.Default.FolderOpen,
-                            group = "file",
-                            onClick = { Platform.openInFileManager(shownFile) },
-                        ),
-                    )
-                }
-                currentOnOpenTerminal?.let { onClick ->
-                    add(
-                        AppContextMenuItem(
-                            label = openTerminalLabel,
-                            icon = Icons.Default.Terminal,
-                            group = "file",
-                            onClick = onClick,
                         ),
                     )
                 }
@@ -266,6 +260,35 @@ internal fun rememberAgentFileContextMenuItems(
                 }
             }
         }
+    }
+}
+
+/** The `Open In ▸` items: Default App and the file manager while there is a [file], and Terminal with [onOpenTerminal]. */
+private fun openInContextMenuItems(
+    file: File?,
+    onOpenTerminal: (() -> Unit)?,
+    defaultAppLabel: String,
+    fileManagerLabel: String,
+    terminalLabel: String,
+): List<AppContextMenuItem> = buildList {
+    if (file != null) {
+        add(
+            AppContextMenuItem(
+                label = defaultAppLabel,
+                icon = Icons.AutoMirrored.Filled.InsertDriveFile,
+                onClick = { Platform.openWithDefaultApp(file) },
+            ),
+        )
+        add(
+            AppContextMenuItem(
+                label = fileManagerLabel,
+                icon = Icons.Default.FolderOpen,
+                onClick = { Platform.openInFileManager(file) },
+            ),
+        )
+    }
+    onOpenTerminal?.let { onClick ->
+        add(AppContextMenuItem(label = terminalLabel, icon = Icons.Default.Terminal, onClick = onClick))
     }
 }
 

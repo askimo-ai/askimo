@@ -150,14 +150,14 @@ class AgentMenusTest {
         val runActions = QuickRunMenuActions(onRun = { calls += "run:$it" }, onStopAll = { calls += "stop" }, onAdd = { calls += "add" })
         val items = listOf(QuickRunMenuItem("a", "Build", isRunning = false), QuickRunMenuItem("b", "Serve", isRunning = true))
 
-        val entries = agentRunMenuEntries(AgentMenuState(quickRuns = QuickRunMenuState(isReady = true, items = items)), runActions) { it }
+        // The first two entries are Run at Caret and its divider.
+        fun runMenu(quickRuns: QuickRunMenuState) = agentRunMenuEntries(AgentMenuState(quickRuns = quickRuns), actions, runActions) { it }.drop(2)
+
+        val entries = runMenu(QuickRunMenuState(isReady = true, items = items))
         entries.filterIsInstance<MenuEntry.Action>().forEach { it.onClick() }
-        val idle = agentRunMenuEntries(
-            AgentMenuState(quickRuns = QuickRunMenuState(isReady = true, items = items.map { it.copy(isRunning = false) })),
-            runActions,
-        ) { it }
-        val loading = agentRunMenuEntries(AgentMenuState(quickRuns = QuickRunMenuState(items = items)), runActions) { it }
-        val empty = agentRunMenuEntries(AgentMenuState(quickRuns = QuickRunMenuState(isReady = true)), runActions) { it }
+        val idle = runMenu(QuickRunMenuState(isReady = true, items = items.map { it.copy(isRunning = false) }))
+        val loading = runMenu(QuickRunMenuState(items = items))
+        val empty = runMenu(QuickRunMenuState(isReady = true))
 
         assertEquals(
             listOf("Build", "● Serve", MenuEntry.Separator, "menu.run.stop.all", "menu.run.add"),
@@ -173,6 +173,28 @@ class AgentMenusTest {
     }
 
     @Test
+    fun `run menu starts with Run at Caret for the target at the caret, else a disabled Run Current File`() {
+        val runActions = QuickRunMenuActions(onRun = {}, onStopAll = {}, onAdd = {})
+        val ready = QuickRunMenuState(isReady = true)
+        fun runMenu(state: AgentMenuState) = agentRunMenuEntries(state, actions, runActions) { it }
+
+        val withTarget = runMenu(AgentMenuState(runTargetLabel = "Run \"App\"", quickRuns = ready))
+        val run = withTarget.first() as MenuEntry.Action
+        run.onClick()
+        val noTarget = runMenu(AgentMenuState(quickRuns = ready)).first() as MenuEntry.Action
+        val loading = runMenu(AgentMenuState(runTargetLabel = "Run \"App\"")).first() as MenuEntry.Action
+
+        assertEquals("Run \"App\"", run.label)
+        assertEquals(AppShortcut.RUN_AT_CARET, run.shortcut)
+        assertTrue(run.isEnabled)
+        assertEquals(MenuEntry.Separator, withTarget[1])
+        assertEquals(listOf(AgentShellCommand.RUN_AT_CARET), commands)
+        assertEquals("menu.run.current.file", noTarget.label)
+        assertFalse(noTarget.isEnabled)
+        assertFalse(loading.isEnabled)
+    }
+
+    @Test
     fun `native accelerators exist only for primary-modifier shortcuts without alt or ctrl`() {
         val close = AppShortcut.CLOSE_AGENT_TAB.awtMenuShortcut()
         val reopen = AppShortcut.REOPEN_CLOSED_AGENT_TAB.awtMenuShortcut()
@@ -182,6 +204,7 @@ class AgentMenusTest {
         assertEquals(true, reopen?.usesShiftModifier())
         assertNull(AppShortcut.FIND_USAGES.awtMenuShortcut())
         assertNull(AppShortcut.FORMAT_DOCUMENT.awtMenuShortcut())
+        assertNull(AppShortcut.RUN_AT_CARET.awtMenuShortcut())
         assertNull(AppShortcut.NEXT_AGENT_TAB.awtMenuShortcut())
         assertNull(AppShortcut.REVEAL_OPEN_AGENT_FILE.awtMenuShortcut())
     }

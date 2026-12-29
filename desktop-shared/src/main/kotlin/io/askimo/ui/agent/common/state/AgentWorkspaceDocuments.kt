@@ -396,6 +396,16 @@ internal object AgentWorkspaceDocumentSessions {
             .map { (key, session) -> key to session }
     }
 
+    /**
+     * Saves every session with unsaved edits at or below [path], open in a tab or not. Returns the
+     * paths that couldn't be saved (a conflict with the disk or a write error).
+     */
+    suspend fun saveDirtyAtOrBelow(path: String): List<Path> = buildList {
+        for ((key, session) in sessionsAtOrBelow(path)) {
+            if (session.state.value.isDirty && session.saveNow() != AgentWorkspaceSaveResult.SAVED) add(Path.of(key))
+        }
+    }
+
     fun removeAtOrBelow(path: String) {
         val root = File(path).toPath().toAbsolutePath().normalize()
         sessions.keys.filter { Path.of(it).toAbsolutePath().normalize().startsWith(root) }

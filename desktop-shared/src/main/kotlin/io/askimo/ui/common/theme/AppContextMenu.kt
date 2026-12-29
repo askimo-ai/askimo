@@ -161,13 +161,12 @@ private fun contextMenuEntries(
                 AppComponents.menuItem(
                     text = {
                         if (description == null) {
-                            Text(item.label)
+                            AppComponents.menuItemLabel(item.label)
                         } else {
                             Column {
-                                Text(item.label)
+                                AppComponents.menuItemLabel(item.label)
                                 Text(
                                     text = description,
-                                    style = AppTextStyles.caption,
                                     color = LocalContentColor.current.copy(alpha = DESCRIPTION_ALPHA),
                                 )
                             }
@@ -191,7 +190,7 @@ private fun contextMenuEntries(
                         }
 
                         shortcut != null -> {
-                            { Text(shortcut, style = AppTextStyles.hint) }
+                            { Text(shortcut, style = AppTextStyles.hint, maxLines = 1, softWrap = false) }
                         }
 
                         else -> null

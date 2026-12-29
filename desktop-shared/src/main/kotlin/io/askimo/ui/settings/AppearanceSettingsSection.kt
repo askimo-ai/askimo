@@ -1155,7 +1155,7 @@ private fun uiScaleSection() {
                         ) {
                             Text(
                                 text = selectedOption?.label ?: currentScale?.let { "${it * 100}%" } ?: systemDefaultLabel,
-                                style = AppTextStyles.body,
+                                style = AppTextStyles.menuItem,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f).padding(end = Spacing.small),
@@ -1164,6 +1164,7 @@ private fun uiScaleSection() {
                                 Icons.Default.Edit,
                                 contentDescription = "Change scale",
                                 tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
@@ -1174,7 +1175,7 @@ private fun uiScaleSection() {
                     ) {
                         scaleOptions.forEachIndexed { index, option ->
                             AppComponents.themedDropdownMenuItem(
-                                text = { Text(text = option.label, style = AppTextStyles.body) },
+                                text = { Text(text = option.label) },
                                 onClick = {
                                     currentScale = option.value
                                     AccountPreferences.device().setUiScale(option.value)
@@ -1322,7 +1323,7 @@ private fun languageSelectionCard() {
                         ) {
                             Text(
                                 text = availableLanguages[currentLocale] ?: currentLocale.displayName,
-                                style = AppTextStyles.body,
+                                style = AppTextStyles.menuItem,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f).padding(end = Spacing.small),
@@ -1331,6 +1332,7 @@ private fun languageSelectionCard() {
                                 Icons.Default.Edit,
                                 contentDescription = "Change language",
                                 tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
@@ -1342,7 +1344,7 @@ private fun languageSelectionCard() {
                         val languages = availableLanguages.entries.toList()
                         languages.forEachIndexed { index, (locale, name) ->
                             AppComponents.themedDropdownMenuItem(
-                                text = { Text(text = name, style = AppTextStyles.body) },
+                                text = { Text(text = name) },
                                 onClick = {
                                     ThemePreferences.setLocale(locale)
                                     isLanguageDropdownExpanded = false
@@ -1434,7 +1436,7 @@ private fun preferredAIResponseLanguageField(availableLanguages: Map<Locale, Str
                         ) {
                             Text(
                                 text = aiLangDisplayText,
-                                style = AppTextStyles.body,
+                                style = AppTextStyles.menuItem,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f).padding(end = Spacing.small),
@@ -1443,6 +1445,7 @@ private fun preferredAIResponseLanguageField(availableLanguages: Map<Locale, Str
                                 Icons.Default.Edit,
                                 contentDescription = "Change AI response language",
                                 tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
@@ -1452,7 +1455,7 @@ private fun preferredAIResponseLanguageField(availableLanguages: Map<Locale, Str
                     onDismissRequest = { isAiLanguageDropdownExpanded = false },
                 ) {
                     AppComponents.themedDropdownMenuItem(
-                        text = { Text(stringResource("settings.ai.response.language.auto"), style = AppTextStyles.body) },
+                        text = { Text(stringResource("settings.ai.response.language.auto")) },
                         onClick = {
                             AppConfig.updateField("chat.defaultResponseAILocale", "")
                             isAiLanguageDropdownExpanded = false
@@ -1463,7 +1466,7 @@ private fun preferredAIResponseLanguageField(availableLanguages: Map<Locale, Str
                     val langs = availableLanguages.entries.toList()
                     langs.forEachIndexed { index, (locale, name) ->
                         AppComponents.themedDropdownMenuItem(
-                            text = { Text(name, style = AppTextStyles.body) },
+                            text = { Text(name) },
                             onClick = {
                                 AppConfig.updateField("chat.defaultResponseAILocale", locale.toString())
                                 isAiLanguageDropdownExpanded = false
@@ -1535,18 +1538,23 @@ private fun fontSettingsCard() {
                         ) {
                             Text(
                                 currentFontSettings.fontSize.displayName,
-                                style = AppTextStyles.body,
+                                style = AppTextStyles.menuItem,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f).padding(end = Spacing.small),
                             )
-                            Icon(Icons.Default.Edit, contentDescription = "Change size", tint = MaterialTheme.colorScheme.onSurface)
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = "Change size",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp),
+                            )
                         }
                     }
                     AppComponents.dropdownMenu(expanded = isFontSizeDropdownExpanded, onDismissRequest = { isFontSizeDropdownExpanded = false }) {
                         FontSize.entries.forEachIndexed { index, fontSize ->
                             AppComponents.themedDropdownMenuItem(
-                                text = { Text(fontSize.displayName, style = AppTextStyles.body) },
+                                text = { Text(fontSize.displayName) },
                                 onClick = {
                                     ThemePreferences.setFontSettings(currentFontSettings.copy(fontSize = fontSize))
                                     isFontSizeDropdownExpanded = false
@@ -1581,18 +1589,23 @@ private fun fontSettingsCard() {
                         ) {
                             Text(
                                 currentFontSettings.lineSpacing.displayName,
-                                style = AppTextStyles.body,
+                                style = AppTextStyles.menuItem,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f).padding(end = Spacing.small),
                             )
-                            Icon(Icons.Default.Edit, contentDescription = "Change line spacing", tint = MaterialTheme.colorScheme.onSurface)
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = "Change line spacing",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp),
+                            )
                         }
                     }
                     AppComponents.dropdownMenu(expanded = isLineSpacingDropdownExpanded, onDismissRequest = { isLineSpacingDropdownExpanded = false }) {
                         LineSpacing.entries.forEachIndexed { index, spacing ->
                             AppComponents.themedDropdownMenuItem(
-                                text = { Text(spacing.displayName, style = AppTextStyles.body) },
+                                text = { Text(spacing.displayName) },
                                 onClick = {
                                     ThemePreferences.setFontSettings(currentFontSettings.copy(lineSpacing = spacing))
                                     isLineSpacingDropdownExpanded = false
@@ -1640,12 +1653,17 @@ private fun fontFamilySelector(
                 ) {
                     Text(
                         selectedFontFamily,
-                        style = AppTextStyles.body,
+                        style = AppTextStyles.menuItem,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(end = Spacing.small),
                     )
-                    Icon(Icons.Default.Edit, contentDescription = "Change font", tint = MaterialTheme.colorScheme.onSurface)
+                    Icon(
+                        Icons.Default.Edit,
+                        contentDescription = "Change font",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
             }
             AppComponents.dropdownMenu(expanded = isDropdownExpanded, onDismissRequest = { isDropdownExpanded = false }) {
@@ -1654,7 +1672,7 @@ private fun fontFamilySelector(
                         text = {
                             Text(
                                 text = fontFamily,
-                                style = AppTextStyles.body.copy(fontFamily = previewResolver(fontFamily)),
+                                style = AppTextStyles.menuItem.copy(fontFamily = previewResolver(fontFamily)),
                             )
                         },
                         onClick = {

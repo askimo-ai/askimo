@@ -1295,6 +1295,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                     AppShortcut.GO_TO_DEFINITION,
                                     AppShortcut.FIND_USAGES,
                                     AppShortcut.FORMAT_DOCUMENT,
+                                    AppShortcut.RUN_AT_CARET,
                                     AppShortcut.NAVIGATE_TO_BOOKMARKS,
                                     AppShortcut.NEW_TERMINAL,
                                     AppShortcut.EXPORT_BACKUP,

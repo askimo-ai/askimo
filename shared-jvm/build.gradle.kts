@@ -105,6 +105,10 @@ tasks.test {
     // Find in Files tests that run ripgrep need a binary: -Paskimo.search.rg=<path> or ASKIMO_SEARCH_RG.
     val ripgrep = providers.gradleProperty("askimo.search.rg").orElse(providers.environmentVariable("ASKIMO_SEARCH_RG")).orNull
     if (ripgrep != null) systemProperty("askimo.search.rg", ripgrep)
+
+    // Quick Run integration tests run real Gradle and Maven builds: -Paskimo.run.integration=true.
+    val runIntegration = providers.gradleProperty("askimo.run.integration").orNull
+    if (runIntegration != null) systemProperty("askimo.run.integration", runIntegration)
 }
 kotlin {
     jvmToolchain((property("jvmVersion") as String).toInt())

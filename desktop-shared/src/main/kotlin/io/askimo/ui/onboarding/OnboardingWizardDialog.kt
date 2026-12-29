@@ -320,12 +320,13 @@ private fun onboardingStepLanguage(
                         ) {
                             Text(
                                 text = availableLanguages[selectedLocale] ?: selectedLocale.displayName,
-                                style = AppTextStyles.body,
+                                style = AppTextStyles.menuItem,
                             )
                             Icon(
                                 Icons.Default.Edit,
                                 contentDescription = null,
                                 tint = AppColors.secondaryIconColor(),
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
@@ -339,7 +340,6 @@ private fun onboardingStepLanguage(
                                 text = {
                                     Text(
                                         text = displayName,
-                                        style = AppTextStyles.body,
                                     )
                                 },
                                 onClick = {

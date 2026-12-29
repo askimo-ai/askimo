@@ -195,7 +195,7 @@ private fun proxyConfigurationCard() {
                             ) {
                                 Text(
                                     text = stringResource("settings.proxy.type.${proxyType.name.lowercase()}"),
-                                    style = AppTextStyles.body,
+                                    style = AppTextStyles.menuItem,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f).padding(end = Spacing.small),
@@ -204,6 +204,7 @@ private fun proxyConfigurationCard() {
                                     Icons.Default.Edit,
                                     contentDescription = "Change proxy type",
                                     tint = AppTextStyles.secondaryContent,
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                         }
@@ -222,11 +223,10 @@ private fun proxyConfigurationCard() {
                                     ) {
                                         Text(
                                             text = stringResource("settings.proxy.type.${type.name.lowercase()}"),
-                                            style = AppTextStyles.body,
                                         )
                                         Text(
                                             text = stringResource("settings.proxy.type.${type.name.lowercase()}.description"),
-                                            style = AppTextStyles.caption,
+                                            style = AppTextStyles.hint,
                                         )
                                     }
                                 },

@@ -404,7 +404,7 @@ private fun providerModelSelectorField(
                 ) {
                     Text(
                         text = displayText,
-                        style = AppTextStyles.body,
+                        style = AppTextStyles.menuItem,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(end = Spacing.small),

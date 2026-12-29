@@ -135,7 +135,7 @@ fun composeTopMenuBar(
         agent?.let { agentGitMenuEntries(agentMenuState, it, agentLabel) }
     }
     val agentRunEntries = remember(agent, agentMenuState, locale) {
-        agent?.quickRuns?.let { agentRunMenuEntries(agentMenuState, it, agentLabel) }
+        agent?.quickRuns?.let { quickRuns -> agentRunMenuEntries(agentMenuState, agent, quickRuns, agentLabel) }
     }
 
     Column(modifier = Modifier.fillMaxWidth().background(AppColors.sidebarSurfaceColor())) {

@@ -31,6 +31,9 @@ enum class AgentShellCommand {
     /** Format the document open in the editor. */
     FORMAT_DOCUMENT,
 
+    /** Run the target at the editor caret as a temporary Quick Run. */
+    RUN_AT_CARET,
+
     /** Pick a folder and open it as this host's workspace. */
     OPEN_WORKSPACE,
 

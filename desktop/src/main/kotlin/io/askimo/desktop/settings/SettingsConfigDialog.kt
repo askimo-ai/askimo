@@ -37,6 +37,7 @@ import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.theme.appMenuTheme
 import kotlinx.coroutines.flow.drop
 
 @Composable
@@ -98,26 +99,27 @@ fun settingsConfigDialog(
                                     expanded = isExpanded,
                                     onDismissRequest = { isExpanded = false },
                                 ) {
-                                    field.options.forEach { option ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Column {
-                                                    Text(
-                                                        text = option.label,
-                                                        style = AppTextStyles.body,
-                                                    )
-                                                    Text(
-                                                        text = option.description,
-                                                        style = AppTextStyles.caption,
-                                                    )
-                                                }
-                                            },
-                                            onClick = {
-                                                viewModel.updateSettingsField(field.name, option.value)
-                                                isExpanded = false
-                                            },
-                                            contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
-                                        )
+                                    appMenuTheme {
+                                        field.options.forEach { option ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Column {
+                                                        Text(
+                                                            text = option.label,
+                                                        )
+                                                        Text(
+                                                            text = option.description,
+                                                            style = AppTextStyles.hint,
+                                                        )
+                                                    }
+                                                },
+                                                onClick = {
+                                                    viewModel.updateSettingsField(field.name, option.value)
+                                                    isExpanded = false
+                                                },
+                                                contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                                            )
+                                        }
                                     }
                                 }
                             }

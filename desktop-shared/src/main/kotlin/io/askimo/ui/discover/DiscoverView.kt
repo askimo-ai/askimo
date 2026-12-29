@@ -350,7 +350,6 @@ private fun headerSection(
                         ) {
                             Text(
                                 text = stringResource("discover.customize.show_token_usage"),
-                                style = AppTextStyles.body,
                             )
                             Spacer(modifier = Modifier.width(Spacing.large))
                             Switch(
@@ -410,7 +409,7 @@ private fun actionsSection(
                             AppComponents.menuItem(
                                 text = {
                                     themedTooltip(text = workspace.path) {
-                                        Text(workspace.name, style = AppTextStyles.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(workspace.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 },
                                 leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(18.dp)) },
@@ -423,7 +422,7 @@ private fun actionsSection(
                         }
                         if (viewModel.recentWorkspaces.isNotEmpty()) HorizontalDivider()
                         AppComponents.menuItem(
-                            text = { Text(stringResource("discover.action.open_folder"), style = AppTextStyles.body) },
+                            text = { Text(stringResource("discover.action.open_folder")) },
                             leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
                             onClick = {
                                 dismiss()
@@ -448,7 +447,7 @@ private fun actionsSection(
                             { dismiss ->
                                 recentPlans.forEach { plan ->
                                     AppComponents.menuItem(
-                                        text = { Text(plan.name, style = AppTextStyles.body, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        text = { Text(plan.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                         leadingIcon = { Text(plan.icon.ifBlank { "📋" }) },
                                         onClick = {
                                             dismiss()
@@ -459,7 +458,7 @@ private fun actionsSection(
                                 }
                                 HorizontalDivider()
                                 AppComponents.menuItem(
-                                    text = { Text(stringResource("discover.action.browse_plans"), style = AppTextStyles.body) },
+                                    text = { Text(stringResource("discover.action.browse_plans")) },
                                     leadingIcon = { Icon(Icons.Default.GridView, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                     onClick = {
                                         dismiss()
@@ -941,7 +940,7 @@ fun tokenUsageSectionHeader(
                         TokenUsagePeriod.PastMonth,
                     ).forEach { period ->
                         DropdownMenuItem(
-                            text = { Text(stringResource(period.labelKey), style = AppTextStyles.body) },
+                            text = { Text(stringResource(period.labelKey)) },
                             onClick = {
                                 onSelectPreset(period)
                                 isMenuVisible = false
@@ -950,7 +949,7 @@ fun tokenUsageSectionHeader(
                         )
                     }
                     DropdownMenuItem(
-                        text = { Text(stringResource("discover.tokens.period.custom"), style = AppTextStyles.body) },
+                        text = { Text(stringResource("discover.tokens.period.custom")) },
                         onClick = {
                             onSelectCustom()
                             isMenuVisible = false

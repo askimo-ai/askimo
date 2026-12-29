@@ -563,7 +563,6 @@ internal fun workspaceMenu(
                             Column {
                                 Text(
                                     entry.workspace.name,
-                                    style = AppTextStyles.body,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )

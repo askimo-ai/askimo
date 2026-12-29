@@ -19,6 +19,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -37,6 +38,7 @@ import io.askimo.ui.agent.git.state.AgentGitRepoAction
 import io.askimo.ui.agent.git.state.AgentGitRepoDialogRequest
 import io.askimo.ui.agent.git.state.AgentGitRepoView
 import io.askimo.ui.agent.git.view.GIT_BRANCH_CHIP_TEST_TAG
+import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -133,6 +135,78 @@ class WorkspaceFilesPanelTest {
             waitUntil(timeoutMillis = 5_000) { !child.exists() }
             waitUntil(timeoutMillis = 5_000) { !exists(child) }
             assertTrue(exists(sibling))
+        }
+    }
+
+    @Test
+    fun `a file with something to run offers Run first, and other files don't`(@TempDir tempDir: Path) {
+        Files.writeString(tempDir.resolve("build.gradle"), "")
+        val app = Files.writeString(tempDir.resolve("App.java"), "public class App {\n    public static void main(String[] args) {\n    }\n}\n").toFile()
+        val notes = Files.writeString(tempDir.resolve("notes.txt"), "").toFile()
+        val runs = CopyOnWriteArrayList<File>()
+
+        runComposeUiTest {
+            setContent {
+                askimoTheme(lightColorScheme(), FontSettings()) {
+                    workspaceFilesPanel(
+                        workDir = tempDir.toFile(),
+                        vcs = NoOpWorkspaceVcsStatusProvider,
+                        onOpenFile = {},
+                        onRunTarget = { runs += it },
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { exists(app) && exists(notes) }
+
+            onNodeWithTag(tag(app)).performMouseInput { rightClick() }
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag("workspace-run-target").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithText("Run \"App\"").performClick()
+            assertEquals(listOf(app), runs.toList())
+
+            onNodeWithTag(tag(notes)).performMouseInput { rightClick() }
+            onNodeWithText("Rename").assertExists()
+            waitForIdle()
+            assertTrue(onAllNodesWithTag("workspace-run-target").fetchSemanticsNodes().isEmpty())
+        }
+    }
+
+    @Test
+    fun `Open In groups the open items of files and folders in a submenu`(@TempDir tempDir: Path) {
+        val folder = Files.createDirectories(tempDir.resolve("src")).toFile()
+        val file = Files.writeString(tempDir.resolve("notes.txt"), "").toFile()
+        val terminals = CopyOnWriteArrayList<File>()
+        lateinit var fileManagerLabel: String
+
+        runComposeUiTest {
+            setContent {
+                fileManagerLabel = stringResource(fileManagerLabelKey())
+                askimoTheme(lightColorScheme(), FontSettings()) {
+                    workspaceFilesPanel(
+                        workDir = tempDir.toFile(),
+                        vcs = NoOpWorkspaceVcsStatusProvider,
+                        onOpenFile = {},
+                        onOpenTerminal = { terminals += it },
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { exists(folder) && exists(file) }
+
+            onNodeWithTag(tag(file)).performMouseInput { rightClick() }
+            onNodeWithText("Open In").assertExists()
+            assertTrue(onAllNodesWithText("Terminal").fetchSemanticsNodes().isEmpty())
+            onNodeWithText("Open In").performClick()
+            onNodeWithText("Default App").assertExists()
+            onNodeWithText(fileManagerLabel).assertExists()
+            onNodeWithText("Terminal").performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Open In").fetchSemanticsNodes().isEmpty() }
+            assertEquals(listOf(tempDir.toFile()), terminals.toList())
+
+            onNodeWithTag(tag(folder)).performMouseInput { rightClick() }
+            onNodeWithText("Open In").performClick()
+            onNodeWithText(fileManagerLabel).assertExists()
+            assertTrue(onAllNodesWithText("Default App").fetchSemanticsNodes().isEmpty())
+            onNodeWithText("Terminal").performClick()
+            assertEquals(listOf(tempDir.toFile(), folder), terminals.toList())
         }
     }
 

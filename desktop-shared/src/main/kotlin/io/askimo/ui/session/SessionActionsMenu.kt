@@ -36,7 +36,6 @@ import io.askimo.core.event.internal.SessionsRefreshEvent
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppComponents.dropdownMenu
 import io.askimo.ui.common.theme.AppComponents.menuItem
-import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.shell.DeveloperModePreferences
 
 /**
@@ -133,7 +132,6 @@ fun sessionActionsMenu(
                 text = {
                     Text(
                         text = stringResource("session.export"),
-                        style = AppTextStyles.body,
                     )
                 },
                 onClick = {
@@ -152,7 +150,6 @@ fun sessionActionsMenu(
                 text = {
                     Text(
                         text = stringResource("action.rename"),
-                        style = AppTextStyles.body,
                     )
                 },
                 onClick = {
@@ -172,7 +169,6 @@ fun sessionActionsMenu(
                 text = {
                     Text(
                         text = if (isStarred) stringResource("session.unstar") else stringResource("session.star"),
-                        style = AppTextStyles.body,
                     )
                 },
                 onClick = {
@@ -258,7 +254,6 @@ fun sessionActionsMenu(
                     text = {
                         Text(
                             text = stringResource("developer.menu.show.session.summary"),
-                            style = AppTextStyles.body,
                         )
                     },
                     onClick = {
@@ -279,7 +274,6 @@ fun sessionActionsMenu(
                 text = {
                     Text(
                         text = stringResource("action.delete"),
-                        style = AppTextStyles.body,
                     )
                 },
                 onClick = {

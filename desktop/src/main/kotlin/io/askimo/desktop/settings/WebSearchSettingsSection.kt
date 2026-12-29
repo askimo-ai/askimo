@@ -256,7 +256,7 @@ private fun webSearchConfigCard() {
                             ) {
                                 Text(
                                     text = stringResource("settings.web_search.backend.${backend.name.lowercase()}"),
-                                    style = AppTextStyles.body,
+                                    style = AppTextStyles.menuItem,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f).padding(end = Spacing.small),
@@ -265,6 +265,7 @@ private fun webSearchConfigCard() {
                                     Icons.Default.Edit,
                                     contentDescription = "Change backend",
                                     tint = AppTextStyles.primaryContent,
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                         }
@@ -281,11 +282,10 @@ private fun webSearchConfigCard() {
                                     Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
                                         Text(
                                             text = stringResource("settings.web_search.backend.${b.name.lowercase()}"),
-                                            style = AppTextStyles.body,
                                         )
                                         Text(
                                             text = stringResource("settings.web_search.backend.${b.name.lowercase()}.description"),
-                                            style = AppTextStyles.caption,
+                                            style = AppTextStyles.hint,
                                         )
                                     }
                                 },

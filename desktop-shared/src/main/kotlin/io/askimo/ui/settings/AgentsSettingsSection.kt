@@ -1220,7 +1220,7 @@ private fun skillsTreePanel(
                         onDismissRequest = { isAddMenuVisible = false },
                     ) {
                         DropdownMenuItem(
-                            text = { Text(stringResource("settings.agents.new.skill"), style = AppTextStyles.body) },
+                            text = { Text(stringResource("settings.agents.new.skill")) },
                             onClick = {
                                 isAddMenuVisible = false
                                 onNewSkill()
@@ -1230,7 +1230,7 @@ private fun skillsTreePanel(
                         )
                         HorizontalDivider()
                         DropdownMenuItem(
-                            text = { Text(stringResource("settings.agents.import.github"), style = AppTextStyles.body) },
+                            text = { Text(stringResource("settings.agents.import.github")) },
                             onClick = {
                                 isAddMenuVisible = false
                                 onImportFromGitHub()
@@ -1239,7 +1239,7 @@ private fun skillsTreePanel(
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         )
                         DropdownMenuItem(
-                            text = { Text(stringResource("settings.agents.import.zip"), style = AppTextStyles.body) },
+                            text = { Text(stringResource("settings.agents.import.zip")) },
                             onClick = {
                                 isAddMenuVisible = false
                                 onImportFromZip()
@@ -1450,7 +1450,7 @@ private fun skillTreeNodeItem(
                                 onDismissRequest = { isAddMenuVisible = false },
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text(stringResource("settings.agents.add.file"), style = AppTextStyles.body) },
+                                    text = { Text(stringResource("settings.agents.add.file")) },
                                     leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp)) },
                                     onClick = {
                                         isAddMenuVisible = false
@@ -1459,7 +1459,7 @@ private fun skillTreeNodeItem(
                                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                                 )
                                 DropdownMenuItem(
-                                    text = { Text(stringResource("settings.agents.add.folder"), style = AppTextStyles.body) },
+                                    text = { Text(stringResource("settings.agents.add.folder")) },
                                     leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp)) },
                                     onClick = {
                                         isAddMenuVisible = false

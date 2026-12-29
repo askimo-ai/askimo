@@ -24,10 +24,8 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Upload
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,8 +34,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -75,14 +71,12 @@ internal fun workspaceGitMenuSection(
 
     HorizontalDivider()
     Box {
-        DropdownMenuItem(
-            text = { Text(stringResource("agents.workspace.git.menu")) },
+        AppComponents.menuItem(
+            text = { AppComponents.menuItemLabel(stringResource("agents.workspace.git.menu")) },
             leadingIcon = { Icon(Icons.AutoMirrored.Filled.CallSplit, null, modifier = Modifier.size(16.dp)) },
             trailingIcon = { Icon(Icons.Default.ChevronRight, null, modifier = Modifier.size(16.dp)) },
             onClick = { isSubmenuVisible = !isSubmenuVisible },
-            modifier = Modifier
-                .pointerHoverIcon(PointerIcon.Hand)
-                .onGloballyPositioned { coordinates -> itemWidth = with(density) { coordinates.size.width.toDp() } },
+            modifier = Modifier.onGloballyPositioned { coordinates -> itemWidth = with(density) { coordinates.size.width.toDp() } },
         )
         if (isSubmenuVisible) {
             Box(modifier = Modifier.offset(x = itemWidth, y = -Spacing.small)) {
@@ -165,10 +159,9 @@ internal data class WorkspaceGitMenuTarget(
 
 @Composable
 private fun workspaceGitMenuItem(labelKey: String, icon: ImageVector, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(stringResource(labelKey)) },
+    AppComponents.menuItem(
+        text = { AppComponents.menuItemLabel(stringResource(labelKey)) },
         leadingIcon = { Icon(icon, null, modifier = Modifier.size(16.dp)) },
         onClick = onClick,
-        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
     )
 }

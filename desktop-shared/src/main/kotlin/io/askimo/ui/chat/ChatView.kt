@@ -826,13 +826,12 @@ fun chatView(
                                                             )
                                                             Text(
                                                                 text = stringResource("chat.bookmarks.popover.empty.title"),
-                                                                style = AppTextStyles.body,
                                                                 color = MaterialTheme.colorScheme.onSurface,
                                                             )
                                                         }
                                                         Text(
                                                             text = stringResource("chat.bookmarks.popover.empty.hint"),
-                                                            style = AppTextStyles.caption,
+                                                            style = AppTextStyles.hint,
                                                         )
                                                     }
                                                 },
@@ -918,7 +917,6 @@ fun chatView(
                                                                 ) {
                                                                     Text(
                                                                         text = msg.content.take(120),
-                                                                        style = AppTextStyles.body,
                                                                         color = MaterialTheme.colorScheme.onSurface,
                                                                         maxLines = 3,
                                                                         overflow = TextOverflow.Ellipsis,

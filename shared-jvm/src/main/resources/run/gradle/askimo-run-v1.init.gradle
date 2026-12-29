@@ -1,0 +1,67 @@
+// Askimo Quick Runs. Askimo passes this script with -I when it runs a main or a test, and rewrites it when it
+// changes, so edits here are lost. It never changes the build: it only reads the -Paskimo.run.* properties below.
+//
+//   askimo.run.testLogging=true  print each test's result and output
+//   askimo.run.project=:path     the project whose program runs; its JavaExec tasks read the terminal's input
+//   askimo.run.mainClass=X       also register askimoRun, which runs X from one of:
+//   askimo.run.sourceSet=main    a Java source set, or
+//   askimo.run.kmpTarget=jvm     a Kotlin Multiplatform JVM target and
+//   askimo.run.compilation=main  its compilation
+
+def askimoProperties = gradle.startParameter.projectProperties
+
+if (askimoProperties['askimo.run.testLogging'] == 'true') {
+    allprojects {
+        tasks.withType(Test).configureEach {
+            testLogging {
+                events 'passed', 'skipped', 'failed', 'standard_out', 'standard_error'
+                exceptionFormat = 'full'
+            }
+        }
+    }
+}
+
+def askimoRunProject = askimoProperties['askimo.run.project']
+if (askimoRunProject != null) {
+    def askimoMainClass = askimoProperties['askimo.run.mainClass']
+    def askimoSourceSet = askimoProperties['askimo.run.sourceSet'] ?: 'main'
+    def askimoKmpTarget = askimoProperties['askimo.run.kmpTarget']
+    def askimoCompilation = askimoProperties['askimo.run.compilation'] ?: 'main'
+    allprojects { project ->
+        if (project.path != askimoRunProject) {
+            return
+        }
+        project.tasks.withType(JavaExec).configureEach {
+            standardInput = System.in
+        }
+        if (askimoMainClass == null) {
+            return
+        }
+        project.afterEvaluate {
+            project.tasks.register('askimoRun', JavaExec) { task ->
+                task.group = 'application'
+                task.description = 'Runs a main class for Askimo Quick Runs.'
+                task.mainClass.set(askimoMainClass)
+                if (askimoKmpTarget != null) {
+                    def kotlin = project.extensions.findByName('kotlin')
+                    def target = kotlin?.targets?.findByName(askimoKmpTarget)
+                    if (target == null) {
+                        throw new GradleException("Askimo can't find the Kotlin target '${askimoKmpTarget}' in ${project.path}.")
+                    }
+                    def compilation = target.compilations.findByName(askimoCompilation)
+                    if (compilation == null) {
+                        throw new GradleException("Askimo can't find the compilation '${askimoCompilation}' of the Kotlin target '${askimoKmpTarget}' in ${project.path}.")
+                    }
+                    task.classpath = project.files(compilation.output.allOutputs, compilation.runtimeDependencyFiles)
+                } else {
+                    def sourceSets = project.extensions.findByName('sourceSets')
+                    def sourceSet = sourceSets?.findByName(askimoSourceSet)
+                    if (sourceSet == null) {
+                        throw new GradleException("Askimo can't find the source set '${askimoSourceSet}' in ${project.path}.")
+                    }
+                    task.classpath = sourceSet.runtimeClasspath
+                }
+            }
+        }
+    }
+}

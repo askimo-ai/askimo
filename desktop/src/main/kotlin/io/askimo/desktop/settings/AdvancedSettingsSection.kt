@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
@@ -253,7 +254,7 @@ private fun ragConfigurationSection() {
                             ) {
                                 Text(
                                     text = stringResource("settings.rag.citation.style.${citationStyle.name.lowercase()}"),
-                                    style = AppTextStyles.body,
+                                    style = AppTextStyles.menuItem,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f).padding(end = Spacing.small),
@@ -262,6 +263,7 @@ private fun ragConfigurationSection() {
                                     Icons.Default.Edit,
                                     contentDescription = "Change citation style",
                                     tint = AppTextStyles.primaryContent,
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                         }
@@ -278,11 +280,10 @@ private fun ragConfigurationSection() {
                                     Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
                                         Text(
                                             text = stringResource("settings.rag.citation.style.${style.name.lowercase()}"),
-                                            style = AppTextStyles.body,
                                         )
                                         Text(
                                             text = stringResource("settings.rag.citation.style.${style.name.lowercase()}.description"),
-                                            style = AppTextStyles.caption,
+                                            style = AppTextStyles.hint,
                                         )
                                     }
                                 },

@@ -193,6 +193,25 @@ class KeyMapManagerTest {
     }
 
     @Test
+    fun `Run at Caret is Ctrl+Shift+F10 on Windows and Linux and Ctrl+Shift+R on macOS, apart from Replace in Files`() {
+        val standard = keyEvent(Key.F10, ctrl = true, shift = true)
+        val ctrlShiftR = keyEvent(Key.R, ctrl = true, shift = true)
+        assertEquals(KeyMapManager.AppShortcut.RUN_AT_CARET, KeyMapManager.handleKeyEvent(standard, AppMode.AGENT))
+        assertNull(KeyMapManager.handleKeyEvent(standard, AppMode.CHAT))
+        assertEquals(KeyMapManager.AppShortcut.REPLACE_IN_FILES, KeyMapManager.handleKeyEvent(ctrlShiftR, AppMode.AGENT))
+        assertEquals("Ctrl+Shift+F10", KeyMapManager.AppShortcut.RUN_AT_CARET.getDisplayString())
+
+        KeyMapManager.modifierScheme = MacKeyModifierScheme
+        assertEquals(KeyMapManager.AppShortcut.RUN_AT_CARET, KeyMapManager.handleKeyEvent(ctrlShiftR, AppMode.AGENT))
+        assertEquals(
+            KeyMapManager.AppShortcut.REPLACE_IN_FILES,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.R, meta = true, shift = true), AppMode.AGENT),
+        )
+        assertNull(KeyMapManager.handleKeyEvent(standard, AppMode.AGENT))
+        assertEquals("⌃⇧R", KeyMapManager.AppShortcut.RUN_AT_CARET.getDisplayString())
+    }
+
+    @Test
     fun `function keys are labelled by name`() {
         assertEquals("Alt+F7", KeyMapManager.AppShortcut.FIND_USAGES.getDisplayString())
         assertEquals("Alt+F1", KeyMapManager.AppShortcut.REVEAL_OPEN_AGENT_FILE.getDisplayString())
