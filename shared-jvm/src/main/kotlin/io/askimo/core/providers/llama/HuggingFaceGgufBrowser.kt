@@ -30,7 +30,7 @@ import java.nio.charset.StandardCharsets
  * is what's shown by default (most-downloaded GGUF repos overall); [search] additionally powers
  * the explicit search box.
  *
- * Results are converted to ordinary [LlamaModelEntry] values — [LlamaServerProcessManager] and
+ * Results are converted to ordinary [LlamaModelEntry] values — [io.askimo.core.providers.local.LocalAIProcessManager] and
  * [LlamaModelDownloader] don't need to know a model came from a live search vs. the static
  * catalog; both resolve purely by file name on disk (see [LlamaModelEntry]'s class docs).
  */

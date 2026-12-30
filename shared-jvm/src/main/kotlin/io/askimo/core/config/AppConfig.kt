@@ -477,7 +477,7 @@ data class ModelsConfig(
 
 /**
  * Persisted state for Askimo's built-in local LLM engine (see
- * [io.askimo.core.providers.llama.LlamaServerProcessManager]), so the model that was actually
+ * [io.askimo.core.providers.local.LocalAIProcessManager]), so the model that was actually
  * resident in the previous session is automatically reloaded the next time the app starts
  */
 data class LocalLlmConfig(
@@ -506,7 +506,7 @@ data class LocalLlmConfig(
      * layers × heads) — directly relevant on CPU-only hardware where KV cache, not compute, is
      * often the real limiter on how large [ctxSize] can safely go. `f16` (no quantization) is the
      * safe default; llama-server requires `--flash-attn` whenever either cache type is
-     * non-`f16` — see [io.askimo.core.providers.llama.LlamaServerProcessManager] for where that's
+     * non-`f16` — see [io.askimo.core.providers.llama.LlamaBackend] for where that's
      * applied automatically.
      */
     val cacheTypeK: String = "f16",
@@ -534,7 +534,7 @@ data class LocalLlmConfig(
      * supported builds/hardware. Default `true` since it's effectively a free speedup when
      * supported; llama-server silently falls back to standard attention if unsupported. **Always**
      * forced on regardless of this value whenever [cacheTypeK] or [cacheTypeV] is non-`f16`
-     * (hard llama-server requirement — see [io.askimo.core.providers.llama.LlamaServerProcessManager]).
+     * (hard llama-server requirement — see [io.askimo.core.providers.llama.LlamaBackend]).
      */
     @param:JsonProperty("flash_attn") val isFlashAttnEnabled: Boolean = true,
     /**
@@ -555,7 +555,7 @@ data class LocalLlmConfig(
     /**
      * Number of parallel request slots within a single `llama-server` child process
      * (`--parallel` / `-np`). Only relevant if more than one chat session ever hits the *same*
-     * chat-slot process concurrently — see [io.askimo.core.providers.llama.LlamaServerProcessManager]'s
+     * chat-slot process concurrently — see [io.askimo.core.providers.local.LocalAIProcessManager]'s
      * class doc for why chat vs. embedding contention is already eliminated by splitting into two
      * processes; this controls contention *within* one of those two processes. Default `1`
      * (serialize concurrent requests) since most desktop usage is single-session.

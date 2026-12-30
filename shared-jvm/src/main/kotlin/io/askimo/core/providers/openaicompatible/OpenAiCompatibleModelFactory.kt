@@ -13,7 +13,7 @@ import io.askimo.core.providers.ModelCategory
 import io.askimo.core.providers.ModelDTO
 import io.askimo.core.providers.ModelProvider
 import io.askimo.core.providers.ProviderModelUtils
-import io.askimo.core.providers.llama.LlamaServerProcessManager
+import io.askimo.core.providers.local.LocalAIProcessManager
 import io.askimo.core.util.ApiKeyUtils.safeApiKey
 import io.askimo.core.util.createJdkHttpClientBuilder
 import io.askimo.core.util.toJdkVersion
@@ -44,13 +44,13 @@ class OpenAiCompatibleModelFactory : OpenAiCompatibleChatModelFactory<OpenAiComp
      * For every template except [OpenAiCompatibleTemplate.ASKIMO_LOCAL_LLM], this is simply the
      * persisted [OpenAiCompatibleSettings.baseUrl].
      *
-     * [OpenAiCompatibleTemplate.ASKIMO_LOCAL_LLM] is special: [LlamaServerProcessManager] binds
+     * [OpenAiCompatibleTemplate.ASKIMO_LOCAL_LLM] is special: [LocalAIProcessManager] binds
      * its reverse proxy to a freshly chosen free port on every app launch (to avoid clashing with
      * a user-run Ollama/LM Studio). The persisted `baseUrl` is just a stale snapshot of that port,
-     * so this always reads the *live* [LlamaServerProcessManager.proxyBaseUrl] instead.
+     * so this always reads the *live* [LocalAIProcessManager.proxyBaseUrl] instead.
      */
     private fun effectiveBaseUrl(settings: OpenAiCompatibleSettings): String = if (settings.isTemplate && settings.templateName == OpenAiCompatibleTemplate.ASKIMO_LOCAL_LLM.name) {
-        LlamaServerProcessManager.proxyBaseUrl
+        LocalAIProcessManager.proxyBaseUrl
     } else {
         settings.baseUrl
     }

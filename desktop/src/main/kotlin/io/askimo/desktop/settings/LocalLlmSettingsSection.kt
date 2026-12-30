@@ -69,8 +69,8 @@ import io.askimo.core.providers.llama.LlamaModelEntry
 import io.askimo.core.providers.llama.LlamaServerCatalog
 import io.askimo.core.providers.llama.LlamaServerDownloader
 import io.askimo.core.providers.llama.LlamaServerPlatform
-import io.askimo.core.providers.llama.LlamaServerProcessManager
 import io.askimo.core.providers.llama.ModelRamFit
+import io.askimo.core.providers.local.LocalAIProcessManager
 import io.askimo.core.providers.openaicompatible.OpenAiCompatibleSettings
 import io.askimo.core.providers.openaicompatible.OpenAiCompatibleTemplate
 import io.askimo.core.util.AskimoHome
@@ -213,14 +213,14 @@ private fun localLlmBinaryCard() {
     // Starts the reverse-proxy as soon as the engine is enabled — no model needed, just makes the
     // provider connectable via GET /models (see startProxy). Also best-effort warms up the last
     // session's resident model in the background; model loading itself stays automatic/lazy via
-    // real requests (see LlamaServerProcessManager.ensureModelLoaded). No-op if that model is no
+    // real requests (see LocalAIProcessManager.ensureModelLoaded). No-op if that model is no
     // longer downloaded.
     LaunchedEffect(platform, isDownloaded) {
         if (platform != null && isDownloaded) {
-            LlamaServerProcessManager.startProxy()
+            LocalAIProcessManager.startProxy()
 
             val lastFileName = AppConfig.localLlm.lastSelectedModelFileName
-            if (lastFileName != null && LlamaServerProcessManager.status.value.modelFileName != lastFileName) {
+            if (lastFileName != null && LocalAIProcessManager.status.value.modelFileName != lastFileName) {
                 val entry = LlamaModelCatalog.fromFileName(lastFileName)
                     ?: LlamaModelEntry(
                         fileName = lastFileName,
@@ -230,7 +230,7 @@ private fun localLlmBinaryCard() {
                         isEmbedding = AppConfig.localLlm.isLastSelectedModelEmbedding,
                     )
                 if (LlamaModelDownloader.isDownloaded(entry)) {
-                    val _ = suspendRunCatching { LlamaServerProcessManager.loadModel(entry) }
+                    val _ = suspendRunCatching { LocalAIProcessManager.loadModel(entry) }
                 }
             }
         }
@@ -270,7 +270,7 @@ private fun localLlmBinaryCard() {
                                 // fire-and-forget races shutdown (on Windows especially, the
                                 // executable stays locked until the process fully exits).
                                 scope.launch {
-                                    LlamaServerProcessManager.stopProxy()
+                                    LocalAIProcessManager.stopProxy()
                                     LlamaServerDownloader.delete(platform)
                                     isDownloaded = false
                                     installedVersion = null
@@ -292,7 +292,7 @@ private fun localLlmBinaryCard() {
                 HorizontalDivider()
 
                 if (isDownloaded) {
-                    val proxyStatus by LlamaServerProcessManager.proxyStatus.collectAsState()
+                    val proxyStatus by LocalAIProcessManager.proxyStatus.collectAsState()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -329,7 +329,7 @@ private fun localLlmBinaryCard() {
                             enabled = !isDownloading,
                             onClick = {
                                 scope.launch {
-                                    LlamaServerProcessManager.stopProxy()
+                                    LocalAIProcessManager.stopProxy()
                                     LlamaServerDownloader.delete(platform)
                                     isDownloaded = false
                                     installedVersion = null
@@ -556,7 +556,7 @@ private fun localLlmCacheTypeField(
  * Not split into "chat" vs "embedding" sections: a model's role is decided by which field
  * (`defaultModel`/`utilityModel`/`embeddingModel`) it's assigned to in Settings > AI Provider.
  * [LlamaModelEntry.isEmbedding]/[LlamaModelEntry.poolingType] are just process-launch metadata
- * (`--pooling`, child-process slot — see [LlamaServerProcessManager]), shown as a small badge.
+ * (`--pooling`, child-process slot — see [LocalAIProcessManager]), shown as a small badge.
  */
 @Composable
 private fun localLlmModelsCard() {
@@ -644,7 +644,7 @@ private fun localLlmModelsCard() {
     // through Settings > AI Provider > Add Provider. Guarded by autoFinishHandled so this only
     // ever fires once per composition — repeat model downloads shouldn't re-trigger it, and
     // skipped entirely if an instance already exists (see autoFinishLocalLlmProviderSetup).
-    val proxyStatus by LlamaServerProcessManager.proxyStatus.collectAsState()
+    val proxyStatus by LocalAIProcessManager.proxyStatus.collectAsState()
     var isAutoFinishHandled by remember { mutableStateOf(false) }
     var hasAutoFinishSucceeded by remember { mutableStateOf(false) }
     LaunchedEffect(proxyStatus.isRunning, downloadedEntries) {
@@ -815,7 +815,7 @@ internal fun autoFinishLocalLlmProviderSetup(chatEntry: LlamaModelEntry): Boolea
 
     val template = OpenAiCompatibleTemplate.ASKIMO_LOCAL_LLM
     val settings = OpenAiCompatibleSettings(
-        baseUrl = LlamaServerProcessManager.proxyBaseUrl,
+        baseUrl = LocalAIProcessManager.proxyBaseUrl,
         apiMode = template.apiMode,
         httpVersion = template.httpVersion,
         isTemplate = true,
@@ -988,7 +988,7 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
 
                 // Which model is actually used is picked in Settings > AI Provider's picker;
                 // loading into memory is automatic/lazy on first request (see
-                // LlamaServerProcessManager.ensureModelLoaded) — this row only manages disk state.
+                // LocalAIProcessManager.ensureModelLoaded) — this row only manages disk state.
                 isDownloaded -> OutlinedButton(
                     enabled = !isDeleting,
                     onClick = {
@@ -996,7 +996,7 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
                             isDeleting = true
                             deleteError = null
                             try {
-                                LlamaServerProcessManager.deleteModel(entry)
+                                LocalAIProcessManager.deleteModel(entry)
                                 isDownloaded = false
                                 onModelDeleted()
                             } catch (e: CancellationException) {

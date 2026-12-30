@@ -38,7 +38,7 @@ import io.askimo.core.providers.llama.LlamaModelEntry
 import io.askimo.core.providers.llama.LlamaServerCatalog
 import io.askimo.core.providers.llama.LlamaServerDownloader
 import io.askimo.core.providers.llama.LlamaServerPlatform
-import io.askimo.core.providers.llama.LlamaServerProcessManager
+import io.askimo.core.providers.local.LocalAIProcessManager
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
@@ -105,11 +105,11 @@ fun localLlmQuickSetupDialog(onDismiss: () -> Unit, onOpenFullSettings: () -> Un
 
     LaunchedEffect(platform, isBinaryDownloaded) {
         if (platform != null && isBinaryDownloaded) {
-            LlamaServerProcessManager.startProxy()
+            LocalAIProcessManager.startProxy()
         }
     }
 
-    val proxyStatus by LlamaServerProcessManager.proxyStatus.collectAsState()
+    val proxyStatus by LocalAIProcessManager.proxyStatus.collectAsState()
 
     // ── Phase 2: recommended models ─────────────────────────────────────────────────────────
     var recommendedModels by remember { mutableStateOf<List<LlamaModelEntry>>(emptyList()) }

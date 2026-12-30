@@ -79,7 +79,7 @@ object LlamaModelDownloader {
     /**
      * Scans [AskimoHome.llamaModelsDir] for every downloaded `.gguf` file and reconstructs a full
      * [LlamaModelEntry] for each one — disk is the source of truth for *whether* a model is
-     * downloaded (same principle as `LlamaServerProcessManager.writeModelsList`), while each
+     * downloaded (same principle as `LlamaBackend.listDownloadedModelNames`), while each
      * file's `<fileName>.json` sidecar (see [metadataPath]) is the source of truth for *what it
      * looks like* (label, Hugging Face repo link, popularity stats). This is what lets Settings >
      * Local LLM always show every downloaded model with its full display info, regardless of
