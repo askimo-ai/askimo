@@ -385,7 +385,6 @@ private fun agentBreadcrumbEntryRow(
         Text(
             text = entry.file.name,
             modifier = Modifier.weight(1f),
-            style = AppTextStyles.bodyCompact,
             color = contentColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

@@ -5,6 +5,7 @@
 package io.askimo.core.chat.repository
 
 import io.askimo.core.chat.domain.ChatSession
+import io.askimo.core.chat.domain.Project
 import io.askimo.core.chat.domain.SESSION_TITLE_MAX_LENGTH
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.util.AskimoHome
@@ -88,6 +89,28 @@ class ChatSessionRepositoryIT {
     fun `should return null for non-existent session`() {
         val result = sessionRepository.getSession("non-existent-id")
         assertNull(result)
+    }
+
+    @Test
+    fun `getSessionsPaged distinguishes an absent project filter from sessions without a project`() {
+        val projects = databaseManager.getProjectRepository()
+        val project = projects.createProject(Project(id = "", name = "Project", knowledgeSources = emptyList()))
+        try {
+            val general = sessionRepository.createSession(ChatSession(id = "", title = "General"))
+            val assigned = sessionRepository.createSession(ChatSession(id = "", title = "Assigned", projectId = project.id))
+
+            fun assertPage(filter: Boolean?, vararg expectedIds: String) {
+                val page = sessionRepository.getSessionsPaged(projectFilter = filter)
+                assertEquals(expectedIds.size, page.totalItems)
+                assertEquals(expectedIds.toSet(), page.items.map { it.id }.toSet())
+            }
+
+            assertPage(null, general.id, assigned.id)
+            assertPage(true, assigned.id)
+            assertPage(false, general.id)
+        } finally {
+            projects.deleteProject(project.id)
+        }
     }
 
     @Test
@@ -195,6 +218,21 @@ class ChatSessionRepositoryIT {
         assertTrue(updated)
         val retrieved = sessionRepository.getSession(session.id)
         assertFalse(retrieved!!.isStarred)
+    }
+
+    @Test
+    fun `upsertFromServer only replaces the starred flag with a newer revision`() {
+        val original = ChatSession(id = "synced", title = "Synced", isStarred = true)
+        val newer = original.copy(updatedAt = original.updatedAt + 1.seconds, isStarred = false)
+
+        sessionRepository.upsertFromServer(listOf(original))
+        assertTrue(sessionRepository.getSession(original.id)!!.isStarred)
+
+        sessionRepository.upsertFromServer(listOf(newer))
+        assertFalse(sessionRepository.getSession(original.id)!!.isStarred)
+
+        sessionRepository.upsertFromServer(listOf(original))
+        assertFalse(sessionRepository.getSession(original.id)!!.isStarred)
     }
 
     @Test

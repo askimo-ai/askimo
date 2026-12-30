@@ -667,7 +667,6 @@ internal fun agentWorkspaceEditor(
                                                         Column(modifier = Modifier.weight(1f)) {
                                                             overflowTooltipText(
                                                                 text = file.name,
-                                                                style = AppTextStyles.caption,
                                                                 color = gitStatusColor(gitStatus) ?: MaterialTheme.colorScheme.onSurface,
                                                                 fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                                                                 maxLines = 1,

@@ -167,7 +167,6 @@ internal fun searchFileRow(
         fileTypeIcon(fileName = name, size = 14.dp)
         overflowTooltipText(
             text = name,
-            style = AppTextStyles.caption,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (replaceState?.isIncluded == false) 0.6f else 1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

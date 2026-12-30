@@ -267,7 +267,7 @@ private fun feedbackScreenHeader(emoji: String, title: String, message: String) 
 private fun feedbackEndButton(label: String, onClick: () -> Unit) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         TextButton(onClick = onClick, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-            Text(text = label, style = AppTextStyles.caption)
+            Text(text = label)
         }
     }
 }
@@ -431,7 +431,7 @@ private fun feedbackActionRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TextButton(onClick = onSkip, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-            Text(text = stringResource("feedback.action.skip"), style = AppTextStyles.caption)
+            Text(text = stringResource("feedback.action.skip"))
         }
         Button(
             onClick = onSend,
@@ -477,7 +477,7 @@ private fun forumNudgeCard(
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onClick, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                    Text(text = buttonLabel, style = AppTextStyles.caption)
+                    Text(text = buttonLabel)
                 }
             }
         }
@@ -585,7 +585,7 @@ fun starPromptDialog(
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onAlreadyStarred, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                        Text(text = stringResource("star.prompt.thanks.done"), style = AppTextStyles.caption)
+                        Text(text = stringResource("star.prompt.thanks.done"))
                     }
                 }
             } else if (isReminderVisible) {
@@ -609,7 +609,7 @@ fun starPromptDialog(
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                        Text(text = stringResource("star.prompt.remind.got.it"), style = AppTextStyles.caption)
+                        Text(text = stringResource("star.prompt.remind.got.it"))
                     }
                 }
             } else {
@@ -661,10 +661,7 @@ fun starPromptDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(onClick = onAlreadyStarred, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                        Text(
-                            text = stringResource("star.prompt.already.starred"),
-                            style = AppTextStyles.caption,
-                        )
+                        Text(text = stringResource("star.prompt.already.starred"))
                     }
                     TextButton(
                         onClick = {
@@ -673,10 +670,7 @@ fun starPromptDialog(
                         },
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                     ) {
-                        Text(
-                            text = stringResource("star.prompt.maybe.later"),
-                            style = AppTextStyles.caption,
-                        )
+                        Text(text = stringResource("star.prompt.maybe.later"))
                     }
                 }
             }
@@ -749,7 +743,7 @@ fun sharePromptDialog(
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = onClose, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                            Text(text = stringResource("star.prompt.thanks.done"), style = AppTextStyles.caption)
+                            Text(text = stringResource("star.prompt.thanks.done"))
                         }
                     }
                 }
@@ -774,7 +768,7 @@ fun sharePromptDialog(
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = onDismiss, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                            Text(text = stringResource("star.prompt.remind.got.it"), style = AppTextStyles.caption)
+                            Text(text = stringResource("star.prompt.remind.got.it"))
                         }
                     }
                 }
@@ -813,10 +807,7 @@ fun sharePromptDialog(
                             },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         ) {
-                            Text(
-                                text = stringResource("star.prompt.maybe.later"),
-                                style = AppTextStyles.caption,
-                            )
+                            Text(text = stringResource("star.prompt.maybe.later"))
                         }
                     }
                 }

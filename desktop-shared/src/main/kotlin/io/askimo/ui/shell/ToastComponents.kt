@@ -183,10 +183,7 @@ private fun toastCard(
                             },
                             contentPadding = PaddingValues(horizontal = Spacing.small, vertical = Spacing.extraSmall),
                         ) {
-                            Text(
-                                text = localizedText(action.label),
-                                style = AppTextStyles.fieldLabel,
-                            )
+                            Text(text = localizedText(action.label))
                         }
                     }
                 }

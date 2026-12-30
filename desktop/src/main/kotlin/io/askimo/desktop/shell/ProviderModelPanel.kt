@@ -856,7 +856,6 @@ internal fun instanceRow(
 
             Text(
                 text = instance.displayName,
-                style = AppTextStyles.caption,
                 color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

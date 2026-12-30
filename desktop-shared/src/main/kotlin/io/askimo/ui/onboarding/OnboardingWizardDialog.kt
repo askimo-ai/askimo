@@ -555,10 +555,7 @@ private fun onboardingStepAnalytics(
             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
         ) {
-            Text(
-                text = stringResource("onboarding.step.analytics.learn_more"),
-                style = AppTextStyles.caption,
-            )
+            Text(text = stringResource("onboarding.step.analytics.learn_more"))
         }
     }
 }

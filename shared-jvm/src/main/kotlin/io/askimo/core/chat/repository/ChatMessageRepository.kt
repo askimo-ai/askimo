@@ -15,6 +15,7 @@ import io.askimo.core.db.DatabaseManager
 import io.askimo.core.db.PaginationDirection
 import io.askimo.core.db.SearchSortBy
 import io.askimo.core.db.sqldelight.Chat_messages
+import io.askimo.core.db.toSqlFlag
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.PushDataToServerEvent
 import io.askimo.core.event.internal.UserMessageAddedEvent
@@ -87,10 +88,10 @@ class ChatMessageRepository internal constructor(
                 role = messageWithInjectedFields.role.value,
                 content = messageWithInjectedFields.content,
                 createdAt = messageWithInjectedFields.createdAt,
-                isOutdated = if (messageWithInjectedFields.isOutdated) 1L else 0L,
+                isOutdated = messageWithInjectedFields.isOutdated.toSqlFlag(),
                 editParentId = messageWithInjectedFields.editParentId,
-                isEdited = if (messageWithInjectedFields.isEdited) 1L else 0L,
-                isFailed = if (messageWithInjectedFields.isFailed) 1L else 0L,
+                isEdited = messageWithInjectedFields.isEdited.toSqlFlag(),
+                isFailed = messageWithInjectedFields.isFailed.toSqlFlag(),
                 inputTokens = messageWithInjectedFields.inputTokens?.toLong(),
                 outputTokens = messageWithInjectedFields.outputTokens?.toLong(),
                 totalTokens = messageWithInjectedFields.totalTokens?.toLong(),
@@ -144,10 +145,10 @@ class ChatMessageRepository internal constructor(
                     role = msg.role.value,
                     content = msg.content,
                     createdAt = msg.createdAt,
-                    isOutdated = if (msg.isOutdated) 1L else 0L,
+                    isOutdated = msg.isOutdated.toSqlFlag(),
                     editParentId = msg.editParentId,
-                    isEdited = if (msg.isEdited) 1L else 0L,
-                    isFailed = if (msg.isFailed) 1L else 0L,
+                    isEdited = msg.isEdited.toSqlFlag(),
+                    isFailed = msg.isFailed.toSqlFlag(),
                     inputTokens = msg.inputTokens?.toLong(),
                     outputTokens = msg.outputTokens?.toLong(),
                     totalTokens = msg.totalTokens?.toLong(),
@@ -541,9 +542,9 @@ class ChatMessageRepository internal constructor(
 
             for (message in safeMessages) {
                 val existing = queries.selectMessageById(message.id).executeAsOneOrNull()
-                val outdatedFlag = if (message.isOutdated) 1L else 0L
-                val editedFlag = if (message.isEdited) 1L else 0L
-                val failedFlag = if (message.isFailed) 1L else 0L
+                val outdatedFlag = message.isOutdated.toSqlFlag()
+                val editedFlag = message.isEdited.toSqlFlag()
+                val failedFlag = message.isFailed.toSqlFlag()
                 val contentJson = encodeChatContentBlocks(message.contentBlocks)
                 val syncedAt = message.createdAt
 

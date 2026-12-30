@@ -7,6 +7,7 @@ package io.askimo.ui.common.theme
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -18,6 +19,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -31,7 +33,7 @@ import kotlin.test.assertTrue
 class TypographyContractTest {
 
     private class Snapshot(
-        val scale: Float,
+        val layoutScale: Float,
         val ambient: TextStyle,
         val styles: Map<String, TextStyle>,
         val popupAmbient: TextStyle?,
@@ -53,7 +55,7 @@ class TypographyContractTest {
         FontSettings(fontSize = FontSize.SMALL),
         FontSettings(fontSize = FontSize.MEDIUM),
         FontSettings(fontSize = FontSize.EXTRA_LARGE),
-        FontSettings(customFontScale = 1.7f),
+        FontSettings(customFontScale = 1.7f, lineSpacing = LineSpacing.RELAXED),
     )
 
     private fun snapshot(settings: FontSettings): Snapshot {
@@ -80,12 +82,11 @@ class TypographyContractTest {
                         )
                     }
                     result = Snapshot(
-                        scale = LocalFontScale.current,
+                        layoutScale = LocalFontScale.current,
                         ambient = LocalTextStyle.current,
                         styles = mapOf(
                             "hint" to AppTextStyles.hint,
                             "caption" to AppTextStyles.caption,
-                            "bodyCompact" to AppTextStyles.bodyCompact,
                             "body" to AppTextStyles.body,
                             "input" to AppTextStyles.input,
                             "sectionTitle" to AppTextStyles.sectionTitle,
@@ -111,11 +112,12 @@ class TypographyContractTest {
         for (settings in scenarios) {
             val s = snapshot(settings)
             val scale = settings.effectiveScale
-            assertEquals(scale, s.scale, "LocalFontScale at scale $scale")
-            assertEquals(12f * scale, s.styles.getValue("body").fontSize.sp(), 0.01f, "body at scale $scale")
+            val body = s.styles.getValue("body")
+            assertEquals(14f * scale, body.fontSize.sp(), 0.01f, "body at scale $scale")
+            assertEquals(20f * scale * settings.lineSpacing.multiplier, body.lineHeight.sp(), 0.01f, "line height at scale $scale")
+            assertEquals(body.fontSize.sp() / 12f, s.layoutScale, 0.01f, "layout relative to Medium at scale $scale")
             assertEquals(11f * scale, s.styles.getValue("hint").fontSize.sp(), 0.01f, "hint at scale $scale")
-            assertEquals(11f * scale, s.styles.getValue("caption").fontSize.sp(), 0.01f, "caption at scale $scale")
-            assertEquals(11f * scale, s.styles.getValue("bodyCompact").fontSize.sp(), 0.01f, "bodyCompact at scale $scale")
+            assertEquals(12f * scale, s.styles.getValue("caption").fontSize.sp(), 0.01f, "caption at scale $scale")
         }
     }
 
@@ -136,7 +138,7 @@ class TypographyContractTest {
             val t = s.transcript
             val at = "at ${settings.effectiveScale}"
             val body = s.styles.getValue("body")
-            assertEquals(12f * settings.effectiveScale * TRANSCRIPT_TEXT_SCALE, t.body.fontSize.sp(), 0.01f, "transcript body $at")
+            assertEquals(body.fontSize.sp() * TRANSCRIPT_TEXT_SCALE, t.body.fontSize.sp(), 0.01f, "transcript body $at")
             assertEquals(
                 body.lineHeight.sp() * TRANSCRIPT_TEXT_SCALE,
                 t.body.lineHeight.sp(),
@@ -186,7 +188,7 @@ class TypographyContractTest {
     fun `sizes never grow against hierarchy`() {
         for (settings in scenarios) {
             val s = snapshot(settings)
-            val sizes = listOf("hint", "caption", "bodyCompact", "body", "sectionTitle", "pageTitle")
+            val sizes = listOf("hint", "caption", "body", "sectionTitle", "pageTitle")
                 .map { s.styles.getValue(it).fontSize.sp() }
             assertEquals(sizes.sorted(), sizes, "role ordering at ${settings.effectiveScale}")
 
@@ -200,11 +202,12 @@ class TypographyContractTest {
 
     private fun renderedFontSize(
         tag: String,
+        settings: FontSettings = FontSettings(),
         content: @Composable () -> Unit,
     ): TextUnit {
         var size: TextUnit = TextUnit.Unspecified
         runComposeUiTest {
-            setContent { askimoTheme(lightColorScheme(), FontSettings()) { content() } }
+            setContent { askimoTheme(lightColorScheme(), settings) { content() } }
             val results = mutableListOf<TextLayoutResult>()
             onNodeWithText(tag, useUnmergedTree = true).fetchSemanticsNode()
                 .config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
@@ -224,6 +227,22 @@ class TypographyContractTest {
     @Test
     fun `unstyled text renders at body size`() {
         assertEquals(bodySize(), renderedFontSize("plain") { Text("plain") })
+    }
+
+    @Test
+    fun `plain text and Material text buttons share the body size`() {
+        val sizes = listOf(
+            FontSettings() to 12.sp,
+            FontSettings(fontSize = FontSize.LARGE) to 14.sp,
+            FontSettings(customFontScale = 1.5f) to 21.sp,
+        )
+        for ((settings, expected) in sizes) {
+            assertEquals(expected, renderedFontSize("plain", settings) { Text("plain") })
+            assertEquals(
+                expected,
+                renderedFontSize("Retry", settings) { TextButton(onClick = {}) { Text("Retry") } },
+            )
+        }
     }
 
     @Test

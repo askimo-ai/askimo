@@ -158,11 +158,7 @@ fun resourceCollectionView(
                             colors = ButtonDefaults.textButtonColors(contentColor = breadcrumbColor),
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         ) {
-                            Text(
-                                text = stringResource("resourcecollections.title"),
-                                style = AppTextStyles.caption,
-                                color = breadcrumbColor,
-                            )
+                            Text(text = stringResource("resourcecollections.title"))
                         }
                     }
 

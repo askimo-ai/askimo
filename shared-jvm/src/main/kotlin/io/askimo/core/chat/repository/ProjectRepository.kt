@@ -12,6 +12,7 @@ import io.askimo.core.db.DatabaseManager
 import io.askimo.core.db.Pageable
 import io.askimo.core.db.resolvePageParams
 import io.askimo.core.db.sqldelight.Projects
+import io.askimo.core.db.toSqlFlag
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.PushDataToServerEvent
 import io.askimo.core.logging.logger
@@ -202,7 +203,7 @@ class ProjectRepository internal constructor(
 
     /** Set (or clear) the starred status of a project. */
     fun starProject(projectId: String, isStarred: Boolean): Boolean {
-        val wasUpdated = queries.starProject(if (isStarred) 1L else 0L, projectId).value > 0
+        val wasUpdated = queries.starProject(isStarred.toSqlFlag(), projectId).value > 0
         if (wasUpdated) EventBus.post(PushDataToServerEvent(reason = "project starred"))
         return wasUpdated
     }

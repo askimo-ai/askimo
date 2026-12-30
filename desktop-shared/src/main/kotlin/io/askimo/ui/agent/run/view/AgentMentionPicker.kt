@@ -114,7 +114,6 @@ private fun agentMentionRow(
         }
         overflowTooltipText(
             text = label,
-            style = AppTextStyles.bodyCompact,
             color = contentColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

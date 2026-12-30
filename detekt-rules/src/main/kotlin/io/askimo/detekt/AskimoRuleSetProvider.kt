@@ -16,8 +16,14 @@ class AskimoRuleSetProvider : RuleSetProvider {
     override fun instance(): RuleSet = RuleSet(
         id = ruleSetId,
         rules = mapOf(
+            RuleName("ButtonLabelTypography") to { config: Config ->
+                ButtonLabelTypography(config)
+            },
             RuleName("DesignDocReference") to { config: Config ->
                 DesignDocReference(config)
+            },
+            RuleName("DialogTitleTypography") to { config: Config ->
+                DialogTitleTypography(config)
             },
             RuleName("HardcodedTypography") to { config: Config ->
                 HardcodedTypography(config)

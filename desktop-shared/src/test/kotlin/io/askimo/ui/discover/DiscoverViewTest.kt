@@ -13,12 +13,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -28,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
 import io.askimo.core.agent.domain.AgentRunRecord
 import io.askimo.core.chat.domain.ChatSession
 import io.askimo.core.db.DatabaseManager
@@ -40,6 +43,7 @@ import io.askimo.ui.common.hasInkOf
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
+import io.askimo.ui.common.theme.createCustomTypography
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -193,6 +197,30 @@ class DiscoverViewTest {
         }
 
         assertEquals(listOf("chat:c1", "agent:$workspacePath:conv1", "plan:blog-post:e1"), opened)
+    }
+
+    @Test
+    fun `recent chat, agent and plan titles all render at body size`() {
+        seedAgentConversation("conv1", "project")
+        seedPlanRun()
+        val bodySize = createCustomTypography(FontSettings()).bodyMedium.fontSize
+
+        runDiscoverTest {
+            val model = viewModel()
+            showDiscover(model)
+            val titles = mapOf(
+                "chat:c1" to chat.title,
+                "agent:conv1" to "Agent conv1",
+                "plan:e1" to model.planRuns.single().plan.name,
+            )
+            titles.forEach { (key, title) ->
+                val row = hasTestTag("discover.recent.$key")
+                val node = onNode(hasText(title) and hasAnyAncestor(row), useUnmergedTree = true).performScrollTo()
+                val layouts = mutableListOf<TextLayoutResult>()
+                node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+                assertEquals(bodySize, layouts.single().layoutInput.style.fontSize, key)
+            }
+        }
     }
 
     @Test

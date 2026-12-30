@@ -461,7 +461,7 @@ internal fun newWorkspaceButton(
                 Icon(Icons.Default.Add, contentDescription = title, modifier = Modifier.size(18.dp))
                 if (!isCompact) {
                     Spacer(Modifier.width(Spacing.extraSmall))
-                    Text(stringResource("agents.view.workspace.switcher.new"), style = AppTextStyles.caption, maxLines = 1)
+                    Text(stringResource("agents.view.workspace.switcher.new"), maxLines = 1)
                 }
                 Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
             }
@@ -797,7 +797,6 @@ private fun workspaceListRow(
             Column {
                 Text(
                     entry.workspace.name,
-                    style = AppTextStyles.bodyCompact,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (selected) AppColors.contentColorFor(tier) else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,

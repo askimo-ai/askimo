@@ -12,6 +12,7 @@ import io.askimo.core.db.DatabaseManager
 import io.askimo.core.db.Pageable
 import io.askimo.core.db.resolvePageParams
 import io.askimo.core.db.sqldelight.Chat_sessions
+import io.askimo.core.db.toSqlFlag
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.PushDataToServerEvent
 import io.askimo.core.logging.logger
@@ -72,7 +73,7 @@ class ChatSessionRepository internal constructor(
             created_at = sessionWithInjectedFields.createdAt,
             updated_at = sessionWithInjectedFields.updatedAt,
             directive_id = sessionWithInjectedFields.directiveId,
-            is_starred = if (sessionWithInjectedFields.isStarred) 1L else 0L,
+            is_starred = sessionWithInjectedFields.isStarred.toSqlFlag(),
             project_id = sessionWithInjectedFields.projectId,
             active_resource_collection_ids = encodeStringListJson(sessionWithInjectedFields.activeResourceCollectionIds),
             enabled_mcp_server_ids = encodeStringListJson(sessionWithInjectedFields.enabledMcpServerIds),
@@ -107,7 +108,7 @@ class ChatSessionRepository internal constructor(
         projectFilter: Boolean? = null,
         sortOrderDesc: Boolean = true,
     ): Pageable<ChatSession> {
-        val filterParam = projectFilter?.let { if (it) 1L else 0L }
+        val filterParam = projectFilter?.toSqlFlag()
 
         val totalItems = queries.countFiltered(filterParam).executeAsOne().toInt()
         val pageParams = resolvePageParams(totalItems, page, pageSize) ?: return Pageable.empty(pageSize)
@@ -200,7 +201,7 @@ class ChatSessionRepository internal constructor(
 
     /** Update the starred status of a session. */
     fun updateSessionStarred(sessionId: String, isStarred: Boolean): Boolean {
-        val wasUpdated = queries.updateStarred(if (isStarred) 1L else 0L, Clock.System.now(), sessionId).value > 0
+        val wasUpdated = queries.updateStarred(isStarred.toSqlFlag(), Clock.System.now(), sessionId).value > 0
         if (wasUpdated) EventBus.post(PushDataToServerEvent(reason = "session starred"))
         return wasUpdated
     }
@@ -318,7 +319,7 @@ class ChatSessionRepository internal constructor(
                             updated_at = session.updatedAt,
                             project_id = session.projectId,
                             directive_id = session.directiveId,
-                            is_starred = if (session.isStarred) 1L else 0L,
+                            is_starred = session.isStarred.toSqlFlag(),
                             active_resource_collection_ids = encodeStringListJson(session.activeResourceCollectionIds),
                             enabled_mcp_server_ids = encodeStringListJson(session.enabledMcpServerIds),
                             synced_at = now,
@@ -331,7 +332,7 @@ class ChatSessionRepository internal constructor(
                             updatedAt = session.updatedAt,
                             projectId = session.projectId,
                             directiveId = session.directiveId,
-                            isStarred = if (session.isStarred) 1L else 0L,
+                            isStarred = session.isStarred.toSqlFlag(),
                             activeIds = encodeStringListJson(session.activeResourceCollectionIds),
                             enabledMcpServerIds = encodeStringListJson(session.enabledMcpServerIds),
                             syncedAt = now,

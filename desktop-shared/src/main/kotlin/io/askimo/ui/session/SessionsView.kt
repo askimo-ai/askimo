@@ -499,7 +499,6 @@ private fun sessionRow(
             sessionTooltip(session = session, modifier = Modifier.weight(1f, fill = false)) {
                 Text(
                     text = session.title,
-                    style = AppTextStyles.bodyCompact,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,

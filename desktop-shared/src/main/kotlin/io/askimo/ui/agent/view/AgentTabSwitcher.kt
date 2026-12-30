@@ -87,7 +87,6 @@ internal fun agentTabSwitcher(
                     Column(modifier = Modifier.weight(1f)) {
                         overflowTooltipText(
                             text = file.name,
-                            style = AppTextStyles.caption,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

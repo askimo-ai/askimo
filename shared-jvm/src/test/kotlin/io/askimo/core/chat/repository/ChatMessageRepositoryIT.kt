@@ -121,6 +121,27 @@ class ChatMessageRepositoryIT {
     }
 
     @Test
+    fun `bulkUpsert round trips message flags and defers messages for missing sessions`() {
+        val message = ChatMessage(
+            id = "synced",
+            sessionId = testSession.id,
+            role = MessageRole.ASSISTANT,
+            content = "First attempt",
+            createdAt = Instant.parse("2024-01-01T00:00:00Z"),
+            isFailed = true,
+        )
+        val deferred = message.copy(id = "deferred", sessionId = "missing")
+
+        messageRepository.bulkUpsert(listOf(deferred, message))
+        assertTrue(messageRepository.getMessages(deferred.sessionId).isEmpty())
+        assertEquals(listOf(message), messageRepository.getMessages(testSession.id))
+
+        val updated = message.copy(isFailed = false, isOutdated = true, isEdited = true)
+        messageRepository.bulkUpsert(listOf(updated))
+        assertEquals(listOf(updated), messageRepository.getMessages(testSession.id))
+    }
+
+    @Test
     fun `should search messages by content`() {
         messageRepository.addMessage(
             ChatMessage(id = "", sessionId = testSession.id, role = MessageRole.USER, content = "Hello world"),

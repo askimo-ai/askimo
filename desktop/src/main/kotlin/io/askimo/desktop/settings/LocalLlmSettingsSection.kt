@@ -1073,7 +1073,7 @@ internal fun downloadProgress(downloadedBytes: Long, totalBytes: Long, onCancel:
         // partial `.part` file on cancellation, so this never leaves stray files on disk.
         if (onCancel != null) {
             OutlinedButton(onClick = onCancel, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                Text(stringResource("action.cancel"), style = AppTextStyles.caption)
+                Text(stringResource("action.cancel"))
             }
         }
     }

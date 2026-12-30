@@ -97,13 +97,14 @@ class ModelClassificationRepositoryIT {
     fun `should update existing classification on save with same id`() {
         val saved = repository.save(ModelClassification(id = "", provider = "openai", modelName = "gpt-4"))
 
-        val updated = saved.copy(description = "Updated description", isImageSupported = true)
+        val updated = saved.copy(description = "Updated description", isImageSupported = true, isSamplingSupported = false)
         repository.save(updated)
 
         val retrieved = repository.getByProviderAndModel("openai", "gpt-4")
         assertNotNull(retrieved)
         assertEquals("Updated description", retrieved.description)
         assertTrue(retrieved.isImageSupported)
+        assertFalse(retrieved.isSamplingSupported)
     }
 
     @Test

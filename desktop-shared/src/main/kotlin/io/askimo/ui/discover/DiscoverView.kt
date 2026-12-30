@@ -1031,7 +1031,7 @@ fun tokenUsageSectionHeader(
                     onClick = { isMenuVisible = true },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                 ) {
-                    Text("$periodLabel ▾", style = AppTextStyles.caption)
+                    Text("$periodLabel ▾")
                 }
                 AppComponents.dropdownMenu(
                     expanded = isMenuVisible,
@@ -1517,6 +1517,11 @@ private fun recentRow(
 }
 
 @Composable
+private fun recentTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text = text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+}
+
+@Composable
 private fun recentChatRow(
     item: DiscoverItem.Chat,
     onOpen: (DiscoverItem) -> Unit,
@@ -1524,7 +1529,7 @@ private fun recentChatRow(
 ) {
     recentRow(item = item, enabled = true, onOpen = onOpen) {
         sessionTooltip(session = item.session, modifier = Modifier.weight(1f, fill = false)) {
-            Text(text = item.session.title, style = AppTextStyles.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            recentTitle(item.session.title)
         }
         if (labels.isNotEmpty()) {
             labelBadgeRow(labels = labels, modifier = Modifier.padding(start = Spacing.extraSmall))
@@ -1539,13 +1544,7 @@ private fun recentAgentRow(
 ) {
     val row = @Composable {
         recentRow(item = item, enabled = item.isFolderPresent, onOpen = onOpen) {
-            Text(
-                text = item.latestTurn.title,
-                style = AppTextStyles.bodyCompact,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
+            recentTitle(item.latestTurn.title, modifier = Modifier.weight(1f, fill = false))
             Text(text = item.workspaceName, style = AppTextStyles.caption, maxLines = 1)
         }
     }
@@ -1558,13 +1557,7 @@ private fun recentPlanRunRow(
     onOpen: (DiscoverItem) -> Unit,
 ) {
     recentRow(item = item, enabled = true, onOpen = onOpen) {
-        Text(
-            text = item.plan.name,
-            style = AppTextStyles.bodyCompact,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
+        recentTitle(item.plan.name, modifier = Modifier.weight(1f, fill = false))
         planStatusBadge(item.execution.status)
     }
 }

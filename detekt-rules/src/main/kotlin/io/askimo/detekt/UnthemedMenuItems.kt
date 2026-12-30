@@ -14,8 +14,8 @@ import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtNamedFunction
 
 /**
- * Flags a `DropdownMenuItem` placed in a raw Material popup, where its label keeps Material's `labelLarge` (14sp)
- * while every menu of the app uses `AppTextStyles.menuItem` (11sp). The app's `dropdownMenu` and `anchoredPopup`
+ * Flags a `DropdownMenuItem` placed in a raw Material popup, where its label keeps Material's `labelLarge`
+ * while every menu of the app uses `AppTextStyles.menuItem`. The app's `dropdownMenu` and `anchoredPopup`
  * apply the menu size, as does `appMenuTheme`.
  *
  * Flagged: `DropdownMenuItem` or `themedDropdownMenuItem` inside a raw `DropdownMenu` or a raw `Popup`, within the
@@ -49,7 +49,7 @@ class UnthemedMenuItems(config: Config = Config.empty) :
         report(
             Finding(
                 entity = Entity.from(expression),
-                message = "`$item` in a raw `$container` is sized by Material (14sp), not the menu text size. " +
+                message = "`$item` in a raw `$container` uses `labelLarge`, not the menu text size. " +
                     "Use `AppComponents.dropdownMenu` or `AppComponents.anchoredPopup`.",
             ),
         )

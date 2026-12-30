@@ -247,10 +247,7 @@ private fun planBackNavigation(onBack: () -> Unit) {
             onClick = onBack,
             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
         ) {
-            Text(
-                text = stringResource("plans.title"),
-                style = AppTextStyles.body,
-            )
+            Text(text = stringResource("plans.title"))
         }
     }
 }
@@ -456,10 +453,7 @@ private fun stepOverviewItem(
             )
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stepId,
-                style = AppTextStyles.fieldLabel,
-            )
+            Text(text = stepId)
             val stepSystem = step.system
             if (!stepSystem.isNullOrBlank()) {
                 Text(
@@ -619,10 +613,7 @@ private fun runErrorCard(
                         modifier = Modifier.size(14.dp),
                     )
                     Spacer(modifier = Modifier.size(Spacing.extraSmall))
-                    Text(
-                        text = stringResource("plans.retry"),
-                        style = AppTextStyles.fieldLabel,
-                    )
+                    Text(text = stringResource("plans.retry"))
                 }
             }
         }
@@ -1132,7 +1123,6 @@ private fun interactiveQuestionPanel(
             ) {
                 Text(
                     text = stringResource("plans.interactive.skip"),
-                    style = AppTextStyles.hint,
                     color = AppColors.cardSecondaryContentColor(MaterialTheme.colorScheme.onTertiaryContainer),
                 )
             }
@@ -1356,7 +1346,7 @@ private fun exportMenu(planName: String, viewModel: PlansViewModel) {
         ) {
             Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(14.dp))
             Spacer(modifier = Modifier.size(4.dp))
-            Text(text = stringResource("plans.export"), style = AppTextStyles.fieldLabel)
+            Text(text = stringResource("plans.export"))
         }
         AppComponents.dropdownMenu(
             expanded = isExportMenuExpanded,

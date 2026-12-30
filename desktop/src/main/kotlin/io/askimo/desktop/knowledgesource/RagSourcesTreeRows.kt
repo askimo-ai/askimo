@@ -141,7 +141,7 @@ internal fun searchResultItem(
 private fun highlightedFileName(fileName: String, query: String) {
     val match = matchRange(fileName, query)
     if (match == null) {
-        Text(text = fileName, style = AppTextStyles.caption, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text = fileName, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
         return
     }
     val emphasis = SpanStyle(background = AppColors.surfaceColor(AppColors.Elevation.RECESSED), fontWeight = FontWeight.SemiBold)
@@ -151,7 +151,7 @@ private fun highlightedFileName(fileName: String, query: String) {
             withStyle(emphasis) { append(fileName.substring(match)) }
             append(fileName.substring(match.last + 1))
         },
-        style = AppTextStyles.caption.copy(color = MaterialTheme.colorScheme.onSurface),
+        style = AppTextStyles.body.copy(color = MaterialTheme.colorScheme.onSurface),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
@@ -278,7 +278,7 @@ private fun folderRow(
                     tint = AppColors.secondaryIconColor(),
                     modifier = Modifier.size(18.dp),
                 )
-                Text(text = node.displayName, style = AppTextStyles.caption, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(text = node.displayName, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (level == 0 && onWatchToggle != null) {
                     watchCheckbox(node.source, onWatchToggle)
                 }
@@ -339,7 +339,7 @@ internal fun fileNodeItem(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(imageVector = Icons.AutoMirrored.Filled.InsertDriveFile, contentDescription = null, tint = AppColors.secondaryIconColor(), modifier = Modifier.size(18.dp))
-                Text(text = node.displayName, style = AppTextStyles.caption, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(text = node.displayName, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 indexStatusBadge(isIndexed = isPathIndexed(node.path, indexedPaths))
                 if (onAddToChat != null) {
                     chatSelectionToggle(isInChatSelection, onAdd = { chatSelection.add(node.path) }, onRemove = { chatSelection.remove(node.path) })
@@ -415,7 +415,7 @@ internal fun urlNodeItem(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(imageVector = Icons.Default.Language, contentDescription = null, tint = AppColors.secondaryIconColor(), modifier = Modifier.size(18.dp))
-                Text(text = node.displayName, style = AppTextStyles.caption, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(text = node.displayName, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
             urlContextMenu(node = node, expanded = isContextMenuVisible, onDismiss = { isContextMenuVisible = false }, onRemove = onRemove)
         }

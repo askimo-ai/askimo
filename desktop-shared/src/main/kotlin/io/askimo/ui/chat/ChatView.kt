@@ -675,6 +675,7 @@ fun chatView(
                                                 shape = RoundedCornerShape(4.dp),
                                                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                                             ) {
+                                                @Suppress("ButtonLabelTypography") // The breadcrumb shows a compact three-letter project badge.
                                                 Text(
                                                     text = project.name.take(3).uppercase(),
                                                     style = AppTextStyles.fieldLabel,
@@ -1620,7 +1621,6 @@ private fun memoryPressureBanner(
                 Text(
                     text = stringResource("memory.pressure.action.compress"),
                     color = fg,
-                    style = AppTextStyles.hint,
                 )
             }
         }

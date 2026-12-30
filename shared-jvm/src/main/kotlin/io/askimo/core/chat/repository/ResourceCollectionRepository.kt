@@ -13,6 +13,7 @@ import io.askimo.core.db.DatabaseManager
 import io.askimo.core.db.Pageable
 import io.askimo.core.db.resolvePageParams
 import io.askimo.core.db.sqldelight.Resource_collections
+import io.askimo.core.db.toSqlFlag
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.PushDataToServerEvent
 import io.askimo.core.logging.logger
@@ -72,7 +73,7 @@ class ResourceCollectionRepository internal constructor(
             knowledgeSourcesConfig = KnowledgeSourceSerializer.serialize(collectionWithId.knowledgeSources),
             createdAt = collectionWithId.createdAt,
             updatedAt = collectionWithId.updatedAt,
-            isSystemCollection = if (collectionWithId.isSystemCollection) 1L else 0L,
+            isSystemCollection = collectionWithId.isSystemCollection.toSqlFlag(),
             indexStatus = collectionWithId.indexStatus.name,
             lastIndexedAt = collectionWithId.lastIndexedAt,
             indexError = collectionWithId.indexError,
@@ -352,7 +353,7 @@ class ResourceCollectionRepository internal constructor(
                         knowledgeSourcesConfig = KnowledgeSourceSerializer.serialize(collection.knowledgeSources),
                         createdAt = collection.createdAt,
                         updatedAt = collection.updatedAt,
-                        isSystemCollection = if (collection.isSystemCollection) 1L else 0L,
+                        isSystemCollection = collection.isSystemCollection.toSqlFlag(),
                         syncedAt = now,
                         origin = ResourceCollectionOrigin.LOCAL.name,
                     )
@@ -364,7 +365,7 @@ class ResourceCollectionRepository internal constructor(
                         knowledgeSourcesConfig = KnowledgeSourceSerializer.serialize(collection.knowledgeSources),
                         updatedAt = collection.updatedAt,
                         syncedAt = now,
-                        isSystemCollection = if (collection.isSystemCollection) 1L else 0L,
+                        isSystemCollection = collection.isSystemCollection.toSqlFlag(),
                         id = collection.id,
                     )
                     log.debug("upsertFromServer: updated collection ${collection.id} (server newer)")
@@ -417,7 +418,7 @@ class ResourceCollectionRepository internal constructor(
                         knowledgeSourcesConfig = emptySourcesConfig,
                         createdAt = collection.createdAt,
                         updatedAt = collection.updatedAt,
-                        isSystemCollection = if (collection.isSystemCollection) 1L else 0L,
+                        isSystemCollection = collection.isSystemCollection.toSqlFlag(),
                         syncedAt = now,
                         origin = collection.origin.name,
                     )

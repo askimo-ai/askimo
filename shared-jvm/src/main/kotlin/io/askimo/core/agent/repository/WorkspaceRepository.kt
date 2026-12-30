@@ -8,6 +8,7 @@ import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.db.AbstractRepository
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.db.sqldelight.Workspaces
+import io.askimo.core.db.toSqlFlag
 import io.askimo.core.logging.logger
 import java.io.File
 import kotlin.time.Clock
@@ -71,7 +72,7 @@ class WorkspaceRepository internal constructor(
             path = workspace.path,
             createdAt = workspace.createdAt,
             lastUsedAt = workspace.lastUsedAt,
-            pinned = if (workspace.isPinned) 1L else 0L,
+            pinned = workspace.isPinned.toSqlFlag(),
         )
         log.debug("Registered new workspace '{}' at '{}'", workspace.name, workspace.path)
         return workspace
@@ -91,7 +92,7 @@ class WorkspaceRepository internal constructor(
 
     /** Pins/unpins a workspace so it always sorts to the top of the list. */
     fun setPinned(id: String, pinned: Boolean) {
-        queries.updateWorkspacePinned(pinned = if (pinned) 1L else 0L, id = id)
+        queries.updateWorkspacePinned(pinned = pinned.toSqlFlag(), id = id)
     }
 
     /** Removes the workspace reference only — does NOT delete the underlying folder on disk. */

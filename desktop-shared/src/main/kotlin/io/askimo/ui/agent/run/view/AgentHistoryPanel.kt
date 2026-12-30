@@ -159,7 +159,6 @@ private fun skillRunHistoryPanelRow(
                 if (record.title.isNotBlank()) {
                     Text(
                         record.title,
-                        style = AppTextStyles.bodyCompact,
                         color = AppColors.secondaryIconColor(),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -330,11 +329,7 @@ internal fun agentRunHistoryList(
                         .fillMaxWidth()
                         .pointerHoverIcon(PointerIcon.Hand),
                 ) {
-                    Text(
-                        stringResource("agents.view.history.show.more", runHistory.size),
-                        style = AppTextStyles.caption,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    Text(stringResource("agents.view.history.show.more", runHistory.size))
                 }
             }
         }

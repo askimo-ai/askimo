@@ -8,6 +8,7 @@ import io.askimo.core.chat.domain.ModelClassification
 import io.askimo.core.db.AbstractRepository
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.db.sqldelight.Model_classifications
+import io.askimo.core.db.toSqlFlag
 import java.util.UUID
 import kotlin.time.Clock
 
@@ -61,13 +62,13 @@ class ModelClassificationRepository internal constructor(
                     id = classificationWithId.id,
                     provider = classificationWithId.provider,
                     modelName = classificationWithId.modelName,
-                    supportsText = if (classificationWithId.isTextSupported) 1L else 0L,
-                    supportsImage = if (classificationWithId.isImageSupported) 1L else 0L,
-                    supportsAudio = if (classificationWithId.isAudioSupported) 1L else 0L,
-                    supportsVideo = if (classificationWithId.isVideoSupported) 1L else 0L,
-                    supportsTools = if (classificationWithId.areToolsSupported) 1L else 0L,
-                    supportsSampling = if (classificationWithId.isSamplingSupported) 1L else 0L,
-                    supportsStreaming = if (classificationWithId.isStreamingSupported) 1L else 0L,
+                    supportsText = classificationWithId.isTextSupported.toSqlFlag(),
+                    supportsImage = classificationWithId.isImageSupported.toSqlFlag(),
+                    supportsAudio = classificationWithId.isAudioSupported.toSqlFlag(),
+                    supportsVideo = classificationWithId.isVideoSupported.toSqlFlag(),
+                    supportsTools = classificationWithId.areToolsSupported.toSqlFlag(),
+                    supportsSampling = classificationWithId.isSamplingSupported.toSqlFlag(),
+                    supportsStreaming = classificationWithId.isStreamingSupported.toSqlFlag(),
                     description = classificationWithId.description,
                     createdAt = classificationWithId.createdAt,
                     updatedAt = classificationWithId.updatedAt,
@@ -76,13 +77,13 @@ class ModelClassificationRepository internal constructor(
                 queries.updateClassification(
                     provider = classificationWithId.provider,
                     modelName = classificationWithId.modelName,
-                    supportsText = if (classificationWithId.isTextSupported) 1L else 0L,
-                    supportsImage = if (classificationWithId.isImageSupported) 1L else 0L,
-                    supportsAudio = if (classificationWithId.isAudioSupported) 1L else 0L,
-                    supportsVideo = if (classificationWithId.isVideoSupported) 1L else 0L,
-                    supportsTools = if (classificationWithId.areToolsSupported) 1L else 0L,
-                    supportsSampling = if (classificationWithId.isSamplingSupported) 1L else 0L,
-                    supportsStreaming = if (classificationWithId.isStreamingSupported) 1L else 0L,
+                    supportsText = classificationWithId.isTextSupported.toSqlFlag(),
+                    supportsImage = classificationWithId.isImageSupported.toSqlFlag(),
+                    supportsAudio = classificationWithId.isAudioSupported.toSqlFlag(),
+                    supportsVideo = classificationWithId.isVideoSupported.toSqlFlag(),
+                    supportsTools = classificationWithId.areToolsSupported.toSqlFlag(),
+                    supportsSampling = classificationWithId.isSamplingSupported.toSqlFlag(),
+                    supportsStreaming = classificationWithId.isStreamingSupported.toSqlFlag(),
                     description = classificationWithId.description,
                     updatedAt = classificationWithId.updatedAt,
                     id = classificationWithId.id,

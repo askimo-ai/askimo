@@ -31,6 +31,7 @@ import io.askimo.core.agent.domain.Workspace
 import io.askimo.ui.agent.model.WorkspaceEntry
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
+import io.askimo.ui.common.theme.createCustomTypography
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -158,6 +159,12 @@ class AgentWorkspaceSwitcherTest {
             val rows = listOf(idle, running, missing).map { onNodeWithTag(workspaceListRowTag(it)).getBoundsInRoot() }
             rows.forEach { assertEquals(list.width, it.width) }
             rows.zipWithNext().forEach { (above, below) -> assertTrue(below.top >= above.bottom) }
+
+            val bodySize = createCustomTypography(FontSettings()).bodyMedium.fontSize
+            listOf(idle, running, missing).forEach { workspace ->
+                val name = textLayout(onNodeWithText(workspace.name, useUnmergedTree = true))
+                assertEquals(bodySize, name.layoutInput.style.fontSize, workspace.name)
+            }
 
             onNodeWithText("Agent running", useUnmergedTree = true).assertExists()
             onNodeWithText("Folder not found", useUnmergedTree = true).assertExists()

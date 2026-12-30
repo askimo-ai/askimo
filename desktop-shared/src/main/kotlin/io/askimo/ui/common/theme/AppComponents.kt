@@ -566,7 +566,7 @@ object AppComponents {
      * [trailingIcon] lays out its content in a row, so it can hold a count next to an arrow.
      *
      * Use this instead of a raw [DropdownMenuItem] anywhere in the app that renders items inside a dropdown or context
-     * menu. Material3's [DropdownMenuItem] can't do it: it forces 14sp text, a 48.dp minimum height and a 280.dp
+     * menu. Material3's [DropdownMenuItem] can't do it: it uses `labelLarge`, a 48.dp minimum height and a 280.dp
      * maximum width.
      */
     @Composable
@@ -1347,8 +1347,8 @@ object AppComponents {
      * upward-opening chip picker, command palette).
      *
      * The content is in [appMenuTheme], so a `DropdownMenuItem` gets the [AppTextStyles.menuItem] size of
-     * [dropdownMenu] instead of Material's 14sp. Text with a token style, and text fields, are not affected, but
-     * Material's `labelLarge` is 11sp here, so a button or a [AppTextStyles.groupTitle] in a popup renders smaller.
+     * [dropdownMenu]. This also changes other `labelLarge` content such as buttons and [AppTextStyles.groupTitle],
+     * but not text fields or other typography slots.
      */
     @Composable
     fun anchoredPopup(

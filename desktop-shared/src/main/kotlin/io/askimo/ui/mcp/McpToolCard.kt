@@ -149,6 +149,7 @@ internal fun toolApprovalPolicyControl(
 }
 
 @Composable
+@Suppress("ButtonLabelTypography") // Both halves of this compact policy toggle use chip labels.
 private fun approvalPolicyButton(
     label: String,
     tooltip: String,

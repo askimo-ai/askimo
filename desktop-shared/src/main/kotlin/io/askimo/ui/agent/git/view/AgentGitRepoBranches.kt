@@ -353,7 +353,6 @@ private fun gitRepoBranchRowContent(
             themedTooltip(text = if (isNameCut) name else "", placement = TooltipPlacement.RIGHT, modifier = Modifier.keepTextInRow(name)) {
                 Text(
                     text = name,
-                    style = AppTextStyles.bodyCompact,
                     fontWeight = if (isCurrent) FontWeight.Bold else null,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -534,7 +533,6 @@ private fun gitRepoStashRow(stash: VcsStash, isSelected: Boolean, onClick: () ->
         themedTooltip(text = if (isMessageCut) stash.message else "", placement = TooltipPlacement.RIGHT, modifier = Modifier.keepTextInRow(stash.message)) {
             Text(
                 text = stash.message,
-                style = AppTextStyles.bodyCompact,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 onTextLayout = { isMessageCut = it.hasVisualOverflow },

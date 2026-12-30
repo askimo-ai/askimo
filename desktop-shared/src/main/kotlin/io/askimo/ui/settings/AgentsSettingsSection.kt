@@ -718,10 +718,7 @@ private fun popularSkillReposList(onImportPopularRepo: (String) -> Unit) {
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(Spacing.micro),
                     ) {
-                        Text(
-                            text = repo.name,
-                            style = AppTextStyles.itemTitle,
-                        )
+                        Text(text = repo.name)
                         Text(
                             text = stringResource(repo.descriptionKey),
                             style = AppTextStyles.caption,
@@ -1526,7 +1523,6 @@ private fun skillCategoryRow(
         )
         Text(
             text = node.name,
-            style = AppTextStyles.fieldLabel,
             color = if (isSkillFolder) AppTextStyles.primaryContent else AppTextStyles.secondaryContent,
             fontWeight = if (isSkillFolder) FontWeight.SemiBold else FontWeight.Normal,
             modifier = Modifier.weight(1f),
@@ -1676,7 +1672,6 @@ private fun skillLeafLabel(node: SkillTreeNode.Leaf, isSelected: Boolean) {
     Column {
         Text(
             text = node.name,
-            style = AppTextStyles.caption,
             fontWeight = if (isSelected || node.isSkillEntry) FontWeight.SemiBold else FontWeight.Normal,
             color = AppTextStyles.primaryContent,
         )

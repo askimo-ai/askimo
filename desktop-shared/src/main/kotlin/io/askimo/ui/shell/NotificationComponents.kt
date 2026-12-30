@@ -467,10 +467,7 @@ fun notificationPopup(
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
-                    Text(
-                        text = stringResource("event.notification.clear.all"),
-                        style = AppTextStyles.fieldLabel,
-                    )
+                    Text(text = stringResource("event.notification.clear.all"))
                 }
             }
         }
@@ -579,7 +576,6 @@ private fun expandErrorButton(expanded: Boolean, onToggle: () -> Unit) {
             } else {
                 stringResource("event.shell.error.cause.show")
             },
-            style = AppTextStyles.hint,
             color = MaterialTheme.colorScheme.error,
         )
     }
@@ -678,7 +674,6 @@ private fun notificationCardHeader(
         ) {
             Text(
                 text = stringResource("event.notification.clear"),
-                style = AppTextStyles.hint,
                 color = contentColor,
             )
         }
@@ -769,11 +764,11 @@ private fun agentSetupButton(event: AgentFailureEvent, command: String, onDismis
         themedTooltip(text = command) {
             if (event.isAuthenticationRequired) {
                 primaryButton(onClick = onClick) {
-                    Text(text = label, style = AppTextStyles.fieldLabel, color = MaterialTheme.colorScheme.onPrimary)
+                    Text(text = label)
                 }
             } else {
                 secondaryButton(onClick = onClick) {
-                    Text(text = label, style = AppTextStyles.fieldLabel)
+                    Text(text = label)
                 }
             }
         }
@@ -838,11 +833,7 @@ private fun updateActions(
                 onDismissPopup()
             },
         ) {
-            Text(
-                text = stringResource("event.update.download"),
-                style = AppTextStyles.fieldLabel,
-                color = MaterialTheme.colorScheme.onPrimary,
-            )
+            Text(text = stringResource("event.update.download"))
         }
     }
 }

@@ -11,6 +11,7 @@ import io.askimo.core.chat.dto.truncatedForStorage
 import io.askimo.core.db.AbstractRepository
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.db.sqldelight.Agent_run_history
+import io.askimo.core.db.toSqlFlag
 import io.askimo.core.logging.Logger
 import io.askimo.core.logging.logger
 import kotlinx.serialization.json.Json
@@ -88,7 +89,7 @@ class AgentRunHistoryRepository internal constructor(
             userInput = record.userInput,
             response = record.response,
             error = record.error,
-            isCancelled = if (record.isCancelled) 1L else 0L,
+            isCancelled = record.isCancelled.toSqlFlag(),
             agentId = record.agentId,
             agentSessionId = record.agentSessionId,
             activityLog = encodeLog(record.activityLog),
@@ -153,7 +154,7 @@ class AgentRunHistoryRepository internal constructor(
      * Pins or unpins every turn of [conversationId]. New turns inherit the pin state on [save].
      */
     fun setPinnedForConversation(conversationId: String, pinned: Boolean) {
-        queries.updatePinnedForConversation(pinned = if (pinned) 1L else 0L, conversationId = conversationId)
+        queries.updatePinnedForConversation(pinned = pinned.toSqlFlag(), conversationId = conversationId)
         log.debug("Set pinned={} for conversation '{}'", pinned, conversationId)
     }
 

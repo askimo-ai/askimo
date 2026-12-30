@@ -491,7 +491,7 @@ internal fun agenticRunArea(
                             },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         ) {
-                            Text(text = stringResource(fixLabelKey), style = AppTextStyles.caption)
+                            Text(text = stringResource(fixLabelKey))
                         }
                     }
                 }
@@ -583,7 +583,7 @@ internal fun agenticRunArea(
                                             }
                                         },
                                     ) {
-                                        Text(stringResource("agents.footer.check.again"), style = AppTextStyles.caption)
+                                        Text(stringResource("agents.footer.check.again"))
                                     }
                                 }
                             }
@@ -1351,7 +1351,6 @@ internal fun skillsContextPill(
                                                 Column {
                                                     Text(
                                                         text = skill.name,
-                                                        style = AppTextStyles.bodyCompact,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
@@ -1429,7 +1428,7 @@ internal fun skillsContextPill(
                     onClick = onNavigateToSkillsSettings,
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                 ) {
-                    Text(text = stringResource("agents.view.manage"), style = AppTextStyles.hint)
+                    Text(text = stringResource("agents.view.manage"))
                 }
             }
         }
@@ -1541,7 +1540,6 @@ private fun androidx.compose.foundation.layout.ColumnScope.agentSlashPickerConte
                                 ) {
                                     Text(
                                         text = "/${entry.name}",
-                                        style = AppTextStyles.bodyCompact,
                                         color = contentColor,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
