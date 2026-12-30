@@ -237,7 +237,7 @@ private fun communityUserProfileSection(
                 ) {
                     Text(
                         text = profile?.name ?: stringResource("user.profile.default_name"),
-                        style = AppTextStyles.body,
+                        style = AppTextStyles.bodyCompact,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                     )

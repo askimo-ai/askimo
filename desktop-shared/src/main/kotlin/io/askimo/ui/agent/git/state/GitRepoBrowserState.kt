@@ -14,7 +14,7 @@ import io.askimo.core.vcs.VcsRepoResult
 import io.askimo.core.vcs.VcsRepoSummary
 import io.askimo.core.vcs.VcsStash
 import io.askimo.core.vcs.VcsTag
-
+import java.nio.file.Path
 /** What the Repository dialog's History column shows, picked in its Branches column. */
 internal sealed interface GitRepoBranchSelection {
     /** The checked-out branch, or the detached `HEAD`: its uncommitted changes, its changes since the base, and its commits. */
@@ -87,6 +87,18 @@ internal class GitRepoBrowserState(view: AgentGitRepoView?, hasFolder: Boolean) 
     var focus by mutableStateOf(
         if (view == AgentGitRepoView.COMPARE || view == AgentGitRepoView.CHANGES) GitRepoColumnFocus.DIFF else GitRepoColumnFocus.BRANCHES,
     )
+
+    /** The file whose history the dialog over the browser shows, from a file row's menu; null while none is open. */
+    var historyFile by mutableStateOf<Path?>(null)
+        private set
+
+    fun showFileHistory(file: Path) {
+        historyFile = file
+    }
+
+    fun closeFileHistory() {
+        historyFile = null
+    }
 
     /** Opens or closes the "Only on <upstream>" group; closing it while one of its commits is shown shows the branch's commits. */
     fun toggleUpstreamOnly() {

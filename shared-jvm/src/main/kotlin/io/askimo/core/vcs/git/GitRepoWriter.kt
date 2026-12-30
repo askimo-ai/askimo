@@ -9,6 +9,7 @@ import io.askimo.core.vcs.VcsOperationStep
 import io.askimo.core.vcs.VcsOutputLine
 import io.askimo.core.vcs.VcsPullMode
 import io.askimo.core.vcs.VcsRef
+import io.askimo.core.vcs.VcsResetMode
 import io.askimo.core.vcs.VcsStash
 import io.askimo.core.vcs.VcsStashCommand
 import io.askimo.core.vcs.VcsSwitchTarget
@@ -120,8 +121,96 @@ internal class GitRepoWriter(
     }
 
     /**
-     * `git rebase` or `git merge` with `--continue`, `--skip` or `--abort`, chosen by the files in the git dir: a rebase
-     * comes first, as for the summary. `git am` uses the rebase folder too and is left to the terminal.
+     * `git cherry-pick <commitOid>`: the commit's changes on top of `HEAD`, as a new commit with the commit's author
+     * and message. [recordOrigin] adds `-x`, which appends "(cherry picked from commit …)" to the message; [noCommit]
+     * adds `-n`, which leaves the changes in the index and the working tree and makes no commit, so [recordOrigin] has
+     * nothing to add to and is ignored. No editor opens ([NO_EDITOR]). Hooks may run, so only [PULL_IDLE_TIMEOUT_MILLIS]
+     * of silence stops git, as for a rebase. Git refuses a merge commit, which needs `-m`, and a pick that would
+     * overwrite uncommitted changes.
+     */
+    suspend fun cherryPick(
+        repoRoot: Path,
+        commitOid: String,
+        recordOrigin: Boolean = false,
+        noCommit: Boolean = false,
+        onOutput: (VcsOutputLine) -> Unit = {},
+    ): VcsWriteResult = onWriteThread("cherry-pick", repoRoot) { root ->
+        if (!commitOid.isObjectId()) {
+            log.warn("[git-write] cherry-pick in {}: {} is not an object id", root, commitOid)
+            UNAVAILABLE
+        } else {
+            val args = buildList {
+                add("cherry-pick")
+                if (noCommit) {
+                    add("--no-commit")
+                } else if (recordOrigin) {
+                    add("-x")
+                }
+                add(commitOid)
+            }
+            log.debug("[git-write] cherry-pick in {}: {}, no commit: {}, record origin: {}", root, commitOid, noCommit, recordOrigin)
+            val outcome = runner.write(root, args, PULL_IDLE_TIMEOUT_MILLIS, idle = true, env = NO_EDITOR, onOutput = onOutput)
+            resultOf(outcome, terminalCommand(listOf("git") + args), PULL_IDLE_TIMEOUT_MILLIS, idle = true)
+        }
+    }
+
+    /**
+     * `git revert <commitOid>`: a new commit on top of `HEAD` that undoes the commit's changes, with the message
+     * `Revert "<subject>"` and the commit's ID. [noCommit] adds `--no-commit`, which leaves the undone changes in the
+     * index and the working tree and makes no commit. Git then leaves `REVERT_HEAD` even when it succeeded, so
+     * `git revert --quit` forgets that, and nothing stays in progress, as for `cherry-pick --no-commit`; the staged
+     * changes, or the conflicts, stay. No editor opens ([NO_EDITOR]). Hooks may run, so only [PULL_IDLE_TIMEOUT_MILLIS]
+     * of silence stops git, as for a rebase. Git refuses a merge commit, which needs `-m`, a revert that would
+     * overwrite uncommitted changes, and one whose changes are in `HEAD` already.
+     */
+    suspend fun revert(
+        repoRoot: Path,
+        commitOid: String,
+        noCommit: Boolean = false,
+        onOutput: (VcsOutputLine) -> Unit = {},
+    ): VcsWriteResult = onWriteThread("revert", repoRoot) { root ->
+        if (!commitOid.isObjectId()) {
+            log.warn("[git-write] revert in {}: {} is not an object id", root, commitOid)
+            UNAVAILABLE
+        } else {
+            val args = listOf("revert", if (noCommit) "--no-commit" else "--no-edit", commitOid)
+            log.debug("[git-write] revert in {}: {}, no commit: {}", root, commitOid, noCommit)
+            val outcome = runner.write(root, args, PULL_IDLE_TIMEOUT_MILLIS, idle = true, env = NO_EDITOR, onOutput = onOutput)
+            if (noCommit) forgetRevert(root)
+            resultOf(outcome, terminalCommand(listOf("git") + args), PULL_IDLE_TIMEOUT_MILLIS, idle = true)
+        }
+    }
+
+    /** After `revert --no-commit`: `git revert --quit` removes `REVERT_HEAD` and leaves the index and the working tree as they are. */
+    private fun forgetRevert(root: Path) {
+        val gitDir = GitRepoLocator.gitDirOf(root)
+        if (gitDir != null && GitOperationFiles.isReverting(gitDir)) {
+            runner.write(root, listOf("revert", "--quit"), PULL_IDLE_TIMEOUT_MILLIS, idle = true, env = NO_EDITOR)
+        }
+    }
+
+    /**
+     * `git reset --soft`, `--mixed` or `--hard <commitOid>`: the checked-out branch goes to the commit, and the index and
+     * the working tree follow as [mode] says. No hook runs, but `--hard` writes files and filters such as Git LFS may run
+     * then, so it gets [RESTORE_TIMEOUT_MILLIS] in all, as a discard does. Git refuses a soft reset in the middle of a
+     * merge, and only moves `HEAD` itself on a detached `HEAD`, which callers should not offer.
+     */
+    suspend fun reset(repoRoot: Path, commitOid: String, mode: VcsResetMode, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = onWriteThread("reset", repoRoot) { root ->
+        if (!commitOid.isObjectId()) {
+            log.warn("[git-write] reset in {}: {} is not an object id", root, commitOid)
+            UNAVAILABLE
+        } else {
+            val args = listOf("reset", resetFlag(mode), commitOid)
+            log.debug("[git-write] reset in {}: {} to {}", root, mode, commitOid)
+            val outcome = runner.write(root, args, RESTORE_TIMEOUT_MILLIS, idle = false, onOutput = onOutput)
+            resultOf(outcome, terminalCommand(listOf("git") + args), RESTORE_TIMEOUT_MILLIS, idle = false)
+        }
+    }
+
+    /**
+     * `git rebase`, `git merge`, `git cherry-pick` or `git revert` with `--continue`, `--skip` or `--abort`, chosen by
+     * the files in the git dir: a rebase comes first, as for the summary, since it leaves the cherry-pick files too.
+     * `git am` uses the rebase folder too and is left to the terminal.
      */
     suspend fun operationStep(repoRoot: Path, step: VcsOperationStep, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = onWriteThread("operation step", repoRoot) { root ->
         val gitDir = GitRepoLocator.gitDirOf(root)
@@ -129,10 +218,12 @@ internal class GitRepoWriter(
             gitDir == null -> null
             GitOperationFiles.isRebasing(gitDir) -> "rebase"
             GitOperationFiles.isMerging(gitDir) && step != VcsOperationStep.SKIP -> "merge"
+            GitOperationFiles.isCherryPicking(gitDir) -> "cherry-pick"
+            GitOperationFiles.isReverting(gitDir) -> "revert"
             else -> null
         }
         if (command == null) {
-            log.info("[git-write] {} in {}: no rebase or merge with that step in progress", step, root)
+            log.info("[git-write] {} in {}: no rebase, merge, cherry-pick or revert with that step in progress", step, root)
             VcsWriteResult.Blocked(VcsWriteBlock.NO_OPERATION)
         } else {
             val args = listOf(command, "--" + step.name.lowercase())
@@ -237,15 +328,31 @@ internal class GitRepoWriter(
     }
 
     /**
-     * `git branch -d <name>`, never `-D`: git refuses while the branch is checked out, or has commits that its
-     * upstream, or without one `HEAD`, does not have, and says so. A missing branch is git's to report too.
+     * `git branch -D <name>`: deletes the branch even when its commits are on no other branch. Git still refuses while
+     * it is checked out here or in another worktree, and says so. A missing branch is git's to report too.
      */
     suspend fun deleteBranch(repoRoot: Path, name: String): VcsWriteResult = onWriteThread("delete branch", repoRoot) { root ->
         if (!isBranchName(root, name)) {
             VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
         } else {
-            val args = listOf("branch", "-d", name)
+            val args = listOf("branch", "-D", name)
             log.debug("[git-write] delete branch in {}: {}", root, name)
+            val outcome = runner.write(root, args, DELETE_BRANCH_TIMEOUT_MILLIS, idle = false)
+            resultOf(outcome, terminalCommand(listOf("git") + args), DELETE_BRANCH_TIMEOUT_MILLIS, idle = false)
+        }
+    }
+
+    /**
+     * `git branch -m <oldName> <newName>`: renames a local branch, the checked-out one too, and moves its reflog and
+     * its `branch.<name>.*` settings along, so an upstream stays set. `-m`, not `-M`: git refuses, changing nothing,
+     * when [newName] is a branch already, and says so. A missing [oldName] is git's to report as well.
+     */
+    suspend fun renameBranch(repoRoot: Path, oldName: String, newName: String): VcsWriteResult = onWriteThread("rename branch", repoRoot) { root ->
+        if (!isBranchName(root, oldName) || !isBranchName(root, newName)) {
+            VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
+        } else {
+            val args = listOf("branch", "-m", oldName, newName)
+            log.debug("[git-write] rename branch in {}: {} to {}", root, oldName, newName)
             val outcome = runner.write(root, args, DELETE_BRANCH_TIMEOUT_MILLIS, idle = false)
             resultOf(outcome, terminalCommand(listOf("git") + args), DELETE_BRANCH_TIMEOUT_MILLIS, idle = false)
         }
@@ -289,6 +396,37 @@ internal class GitRepoWriter(
             log.debug("[git-write] push tag in {}: {} to {}", root, name, remote)
             val outcome = runner.write(root, listOf("push", "--progress", remote, "$TAGS_PREFIX$name"), PUSH_IDLE_TIMEOUT_MILLIS, idle = true, env = remoteEnvironment(root), onOutput = onOutput)
             resultOf(outcome, terminalCommand(listOf("git") + args), PUSH_IDLE_TIMEOUT_MILLIS, idle = true)
+        }
+    }
+
+    /**
+     * `git tag <name> <oid>`, or `git tag -a <name> -m <message> <oid>` when [message] is not blank, so git never opens
+     * an editor. [oid] must be a full object id (`UNAVAILABLE` otherwise) and [name] a tag name git accepts
+     * (`INVALID_NAME`). A name that is taken is git's to refuse.
+     */
+    suspend fun createTag(repoRoot: Path, name: String, oid: String, message: String? = null): VcsWriteResult = onWriteThread("create tag", repoRoot) { root ->
+        when {
+            !oid.isObjectId() -> {
+                log.warn("[git-write] create tag in {}: {} is not an object id", root, oid)
+                UNAVAILABLE
+            }
+
+            !isTagName(root, name) -> {
+                log.warn("[git-write] create tag in {}: {} is not a valid tag name", root, name)
+                VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
+            }
+
+            else -> {
+                val note = message?.run { trim().takeIf { it.isNotEmpty() } }
+                val args = buildList {
+                    addAll(listOf("tag"))
+                    addAll(note?.let { listOf("-a", "-m", it) }.orEmpty())
+                    addAll(listOf(name, oid))
+                }
+                log.debug("[git-write] create tag in {}: {} at {}, annotated: {}", root, name, oid, note != null)
+                val outcome = runner.write(root, args, DELETE_BRANCH_TIMEOUT_MILLIS, idle = false)
+                resultOf(outcome, terminalCommand(listOf("git") + args), DELETE_BRANCH_TIMEOUT_MILLIS, idle = false)
+            }
         }
     }
 
@@ -459,7 +597,7 @@ internal class GitRepoWriter(
         is GitOutcome.Failure -> if (outcome.failure.isExit(1)) "" else null
     }
 
-    /** The arguments after `git switch`; null, with a warning, when a new branch's start is not an object id. */
+    /** The arguments after `git switch`; null, with a warning, when a new branch's start or a commit is not an object id. */
     private fun switchArgs(target: VcsSwitchTarget): List<String>? = when (target) {
         is VcsSwitchTarget.Local -> listOf("--no-guess", target.name)
 
@@ -471,11 +609,19 @@ internal class GitRepoWriter(
             log.warn("[git-write] switch: start point {} is not an object id", target.startOid)
             null
         }
+
+        is VcsSwitchTarget.Detached -> if (target.oid.isObjectId()) {
+            listOf("--detach", target.oid)
+        } else {
+            log.warn("[git-write] switch: commit {} is not an object id", target.oid)
+            null
+        }
     }
 
     private fun hasValidNames(root: Path, target: VcsSwitchTarget): Boolean = when (target) {
         is VcsSwitchTarget.Local -> isBranchName(root, target.name)
         is VcsSwitchTarget.New -> isBranchName(root, target.name)
+        is VcsSwitchTarget.Detached -> true
         is VcsSwitchTarget.Remote -> target.fullName.startsWith(REMOTES_PREFIX) && check(root, listOf("check-ref-format", target.fullName)) != null
     }
 
@@ -556,6 +702,12 @@ internal class GitRepoWriter(
             VcsPullMode.FAST_FORWARD_ONLY -> listOf("--no-rebase", "--ff-only")
             VcsPullMode.MERGE -> listOf("--no-rebase", "--ff", "--no-edit")
             VcsPullMode.REBASE -> listOf("--rebase")
+        }
+
+        private fun resetFlag(mode: VcsResetMode): String = when (mode) {
+            VcsResetMode.SOFT -> "--soft"
+            VcsResetMode.MIXED -> "--mixed"
+            VcsResetMode.HARD -> "--hard"
         }
 
         private const val SWITCH_IDLE_TIMEOUT_MILLIS = 300_000L

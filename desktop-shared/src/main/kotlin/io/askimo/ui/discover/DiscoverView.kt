@@ -1541,7 +1541,7 @@ private fun recentAgentRow(
         recentRow(item = item, enabled = item.isFolderPresent, onOpen = onOpen) {
             Text(
                 text = item.latestTurn.title,
-                style = AppTextStyles.body,
+                style = AppTextStyles.bodyCompact,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
@@ -1560,7 +1560,7 @@ private fun recentPlanRunRow(
     recentRow(item = item, enabled = true, onOpen = onOpen) {
         Text(
             text = item.plan.name,
-            style = AppTextStyles.body,
+            style = AppTextStyles.bodyCompact,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),

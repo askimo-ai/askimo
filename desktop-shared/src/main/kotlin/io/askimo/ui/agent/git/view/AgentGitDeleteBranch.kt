@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
@@ -30,7 +31,6 @@ import io.askimo.core.vcs.VcsRepoSummary
 import io.askimo.ui.agent.git.action.GitWriteBlock
 import io.askimo.ui.agent.git.action.GitWriteCoordinator
 import io.askimo.ui.agent.git.model.GitBranchDeletion
-import io.askimo.ui.agent.git.model.gitBranchLogLabel
 import io.askimo.ui.common.components.dangerButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
@@ -39,25 +39,24 @@ import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 
 internal const val GIT_DELETE_BRANCH_DIALOG_TEST_TAG = "gitDeleteBranchDialog"
-internal const val GIT_DELETE_BRANCH_LOCAL_TEST_TAG = "gitDeleteBranchLocal"
 internal const val GIT_DELETE_BRANCH_REMOTE_TEST_TAG = "gitDeleteBranchRemote"
 internal const val GIT_DELETE_BRANCH_CONFIRM_TEST_TAG = "gitDeleteBranchConfirm"
 
 private val DELETE_BRANCH_DIALOG_WIDTH = 520.dp
+private const val DISABLED_OPTION_ALPHA = 0.5f
 
 /**
- * Asks before Delete Branch, which a branch's menu opens with [request]: a checkbox for the local branch and one
- * for the remote branch it tracks, each only when it exists, the menu's own branch checked. Each says when git refuses:
- * the local branch with commits that aren't on what `git branch -d` checks it against, and the remote one with commits
- * that weren't fetched. Delete closes it and deletes the checked ones, the remote one first; nothing checked, [block]
- * or an operation in progress disables it.
+ * Asks before Delete Branch, which a branch's menu opens with [request]. From a local branch's menu, the local branch
+ * is always deleted, with `git branch -D`, and an unchecked checkbox offers the remote branch it tracks too, when that
+ * exists; deleting the remote one is optional, and when it fails the local one stays deleted. From a remote branch's
+ * menu, only that one is deleted. Delete closes it and deletes them, the local one first; [block] or an operation in
+ * progress disables it.
  */
 @Composable
 internal fun gitDeleteBranchDialog(request: GitBranchDeletion, writes: GitWriteCoordinator, summary: VcsRepoSummary, block: GitWriteBlock?) {
-    var isLocalChecked by remember(request) { mutableStateOf(request.local != null && !request.isFromRemote) }
-    var isRemoteChecked by remember(request) { mutableStateOf(request.remote != null && request.isFromRemote) }
-    val local = request.local?.takeIf { isLocalChecked }
-    val remote = request.remote?.takeIf { isRemoteChecked }
+    val local = request.local
+    var isRemoteChecked by remember(request) { mutableStateOf(false) }
+    val remote = if (local == null) request.remote else request.remote?.takeIf { isRemoteChecked }
     val canDelete = block == null && summary.operation == null && (local != null || remote != null)
     val close = { writes.deleteBranchRequest = null }
     val delete = {
@@ -72,28 +71,19 @@ internal fun gitDeleteBranchDialog(request: GitBranchDeletion, writes: GitWriteC
         title = { Text(stringResource("agents.workspace.gitRepo.deleteBranch.dialogTitle", request.name)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                request.local?.let { branch ->
-                    val name = branch.ref.shortName
-                    gitDeleteBranchOption(
-                        label = stringResource("agents.workspace.gitRepo.deleteBranch.local", name),
-                        text = stringResource(
-                            "agents.workspace.gitRepo.deleteBranch.localText",
-                            name,
-                            request.mergeTarget(isRemoteDeleted = isRemoteChecked, head = gitBranchLogLabel(summary)),
-                        ),
-                        isChecked = isLocalChecked,
-                        onCheckedChange = { isLocalChecked = it },
-                        testTag = GIT_DELETE_BRANCH_LOCAL_TEST_TAG,
-                    )
-                }
-                request.remote?.let { branch ->
-                    gitDeleteBranchOption(
-                        label = stringResource("agents.workspace.gitRepo.deleteBranch.remote", branch.ref.shortName),
-                        text = stringResource("agents.workspace.gitRepo.deleteBranch.remoteText"),
-                        isChecked = isRemoteChecked,
-                        onCheckedChange = { isRemoteChecked = it },
-                        testTag = GIT_DELETE_BRANCH_REMOTE_TEST_TAG,
-                    )
+                if (local == null) {
+                    Text(stringResource("agents.workspace.gitRepo.deleteBranch.remoteOnlyText", request.name), style = AppTextStyles.body)
+                } else {
+                    Text(stringResource("agents.workspace.gitRepo.deleteBranch.localText", local.ref.shortName), style = AppTextStyles.body)
+                    request.remote?.let { branch ->
+                        gitCheckboxOption(
+                            label = stringResource("agents.workspace.gitRepo.deleteBranch.remote", branch.ref.shortName),
+                            text = stringResource("agents.workspace.gitRepo.deleteBranch.remoteText"),
+                            isChecked = isRemoteChecked,
+                            onCheckedChange = { isRemoteChecked = it },
+                            testTag = GIT_DELETE_BRANCH_REMOTE_TEST_TAG,
+                        )
+                    }
                 }
             }
         },
@@ -110,23 +100,31 @@ internal fun gitDeleteBranchDialog(request: GitBranchDeletion, writes: GitWriteC
     )
 }
 
-/** A branch to delete: its checkbox with [label], and below it [text], what git checks first. */
+/** A checkbox with [label] and below it [text]. While not [isEnabled], it is greyed out and cannot be toggled. */
 @Composable
-internal fun gitDeleteBranchOption(label: String, text: String, isChecked: Boolean, onCheckedChange: (Boolean) -> Unit, testTag: String) {
-    Column {
+internal fun gitCheckboxOption(
+    label: String,
+    text: String,
+    isChecked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+    isEnabled: Boolean = true,
+) {
+    val captionColor = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(modifier = Modifier.alpha(if (isEnabled) 1f else DISABLED_OPTION_ALPHA)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .toggleable(value = isChecked, role = Role.Checkbox, onValueChange = onCheckedChange)
-                .pointerHoverIcon(PointerIcon.Hand)
+                .toggleable(value = isChecked, enabled = isEnabled, role = Role.Checkbox, onValueChange = onCheckedChange)
+                .pointerHoverIcon(if (isEnabled) PointerIcon.Hand else PointerIcon.Default)
                 .padding(vertical = Spacing.micro)
                 .testTag(testTag),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.small),
         ) {
-            Checkbox(checked = isChecked, onCheckedChange = null)
+            Checkbox(checked = isChecked, onCheckedChange = null, enabled = isEnabled)
             Text(text = label, style = AppTextStyles.body)
         }
-        Text(text = text, style = AppTextStyles.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text = text, style = AppTextStyles.caption, color = captionColor)
     }
 }

@@ -616,3 +616,7 @@ askimo:
     active: true
   UnsafeLaunchInStreamingCallback:
     active: true
+  UnthemedMenuItems:
+    active: true
+    excludes:
+      - '**/src/test/**'

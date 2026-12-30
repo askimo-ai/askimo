@@ -22,9 +22,14 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.width
+import androidx.compose.ui.window.PopupPositionProvider
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -93,6 +98,27 @@ class AppComponentsMenuItemTest {
         listOf("Past week", "Past month").forEach { label ->
             assertEquals(11.sp, textLayout(onNodeWithText(label, useUnmergedTree = true)).layoutInput.style.fontSize, label)
         }
+    }
+
+    @Test
+    fun `an anchored popup gives its menu items the menu text size`() = runComposeUiTest {
+        val below = object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+            ) = IntOffset.Zero
+        }
+        setContent {
+            askimoTheme(lightColorScheme(), FontSettings()) {
+                AppComponents.anchoredPopup(positionProvider = below, onDismissRequest = {}) {
+                    DropdownMenuItem(text = { Text("Open") }, onClick = {})
+                }
+            }
+        }
+
+        assertEquals(11.sp, textLayout(onNodeWithText("Open", useUnmergedTree = true)).layoutInput.style.fontSize)
     }
 
     private fun textLayout(node: SemanticsNodeInteraction): TextLayoutResult {

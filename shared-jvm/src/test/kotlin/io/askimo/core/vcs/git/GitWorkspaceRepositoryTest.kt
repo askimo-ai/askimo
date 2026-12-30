@@ -23,6 +23,7 @@ import io.askimo.core.vcs.VcsRef
 import io.askimo.core.vcs.VcsRepoOperation
 import io.askimo.core.vcs.VcsRepoResult
 import io.askimo.core.vcs.VcsRepoSummary
+import io.askimo.core.vcs.VcsResetMode
 import io.askimo.core.vcs.VcsStash
 import io.askimo.core.vcs.VcsStashCommand
 import io.askimo.core.vcs.VcsSummaryNote
@@ -61,6 +62,7 @@ import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -990,6 +992,320 @@ class GitWorkspaceRepositoryTest {
     }
 
     @Test
+    fun `cherry-pick makes a new commit with the message and no origin line`() = runBlocking {
+        val picked = cherryPickSource()
+        val before = head(work)
+
+        assertIs<VcsWriteResult.Done>(cherryPick(picked))
+
+        assertNotEquals(picked, head(work))
+        assertEquals(before, git(work, "rev-parse", "HEAD~1").trim())
+        assertEquals("second change", git(work, "log", "-1", "--format=%s").trim())
+        assertFalse("cherry picked from" in git(work, "log", "-1", "--format=%B"))
+        assertEquals("f2\n", work.resolve("f2.txt").readText())
+        assertNull(summary().operation)
+    }
+
+    @Test
+    fun `cherry-pick with record origin adds the cherry picked from line`() = runBlocking {
+        val picked = cherryPickSource()
+
+        val result = cherryPick(picked, recordOrigin = true)
+
+        assertIs<VcsWriteResult.Done>(result)
+        assertTrue("(cherry picked from commit $picked)" in git(work, "log", "-1", "--format=%B"))
+    }
+
+    @Test
+    fun `cherry-pick without a commit stages the changes and ignores record origin`() = runBlocking {
+        val picked = cherryPickSource()
+        val before = head(work)
+
+        assertIs<VcsWriteResult.Done>(cherryPick(picked, recordOrigin = true, noCommit = true))
+
+        assertEquals(before, head(work))
+        assertEquals(listOf("A  f2.txt"), statusLines())
+        assertNull(summary().operation)
+    }
+
+    @Test
+    fun `cherry-pick that conflicts stops in progress, and continue commits it`() = runBlocking {
+        val picked = conflictingPick()
+        val before = head(work)
+
+        val output = CopyOnWriteArrayList<VcsOutputLine>()
+        val failed = assertIs<VcsWriteResult.Failed>(cherryPick(picked, onOutput = output::add))
+
+        assertEquals("git cherry-pick $picked", failed.terminalCommand)
+        assertTrue(output.any { "CONFLICT" in it.text }, output.toString())
+        assertEquals(VcsRepoOperation.CHERRY_PICK, summary().operation)
+        assertTrue("UU a.txt" in statusLines(), statusLines().toString())
+
+        write(work, "a.txt", "resolved\n")
+        assertIs<VcsWriteResult.Done>(markResolved("a.txt"))
+        assertIs<VcsWriteResult.Done>(operationStep(VcsOperationStep.CONTINUE))
+
+        assertNull(summary().operation)
+        assertEquals(before, git(work, "rev-parse", "HEAD~1").trim())
+        assertEquals("feature change", git(work, "log", "-1", "--format=%s").trim())
+        assertEquals("resolved\n", work.resolve("a.txt").readText())
+    }
+
+    @Test
+    fun `cherry-pick that conflicts can be aborted or skipped`() = runBlocking {
+        val picked = conflictingPick()
+        val before = head(work)
+
+        assertIs<VcsWriteResult.Failed>(cherryPick(picked))
+        assertIs<VcsWriteResult.Done>(operationStep(VcsOperationStep.ABORT))
+        assertNull(summary().operation)
+        assertEquals(before, head(work))
+        assertEquals(emptyList(), statusLines())
+
+        assertIs<VcsWriteResult.Failed>(cherryPick(picked))
+        assertIs<VcsWriteResult.Done>(operationStep(VcsOperationStep.SKIP))
+        assertNull(summary().operation)
+        assertEquals(before, head(work))
+        assertEquals(emptyList(), statusLines())
+    }
+
+    @Test
+    fun `cherry-pick of a commit the branch already has stops, and skip leaves nothing in progress`() = runBlocking {
+        val picked = cherryPickSource()
+        assertIs<VcsWriteResult.Done>(cherryPick(picked))
+        val before = head(work)
+
+        assertIs<VcsWriteResult.Failed>(cherryPick(picked))
+        assertEquals(VcsRepoOperation.CHERRY_PICK, summary().operation)
+        assertIs<VcsWriteResult.Done>(operationStep(VcsOperationStep.SKIP))
+
+        assertNull(summary().operation)
+        assertEquals(before, head(work))
+    }
+
+    @Test
+    fun `cherry-pick refuses a merge commit and changes nothing`() = runBlocking {
+        setIdentity()
+        git(work, "switch", "-q", "-c", "side")
+        commit(work, "side change", "side.txt")
+        git(work, "switch", "-q", "main")
+        commit(work, "main change", "m.txt")
+        git(work, "merge", "-q", "--no-ff", "-m", "merge side", "side", env = identity())
+        val merge = head(work)
+        git(work, "switch", "-q", "-c", "other", "HEAD~1")
+        val before = head(work)
+
+        assertIs<VcsWriteResult.Failed>(cherryPick(merge))
+
+        assertEquals(before, head(work))
+        assertNull(summary().operation)
+        assertEquals(emptyList(), statusLines())
+    }
+
+    @Test
+    fun `cherry-pick that would overwrite an uncommitted change is refused and keeps the change`() = runBlocking {
+        val picked = conflictingPick()
+        val before = head(work)
+        write(work, "a.txt", "dirty\n")
+
+        assertIs<VcsWriteResult.Failed>(cherryPick(picked))
+
+        assertEquals(before, head(work))
+        assertNull(summary().operation)
+        assertEquals("dirty\n", work.resolve("a.txt").readText())
+    }
+
+    @Test
+    fun `cherry-pick of something that is not an object id does not run git`() = runBlocking {
+        assertEquals(VcsWriteBlock.UNAVAILABLE, assertIs<VcsWriteResult.Blocked>(cherryPick("feature")).reason)
+        assertEquals(VcsWriteBlock.UNAVAILABLE, assertIs<VcsWriteResult.Blocked>(cherryPick("--abort")).reason)
+    }
+
+    @Test
+    fun `revert makes a commit that undoes the changes, with the message and the commit's id`() = runBlocking {
+        val target = revertTarget()
+        val before = head(work)
+
+        val output = CopyOnWriteArrayList<VcsOutputLine>()
+        assertIs<VcsWriteResult.Done>(revert(target, onOutput = output::add))
+
+        assertEquals(before, git(work, "rev-parse", "HEAD~1").trim())
+        assertEquals("Revert \"add f2\"", git(work, "log", "-1", "--format=%s").trim())
+        assertTrue("This reverts commit $target." in git(work, "log", "-1", "--format=%B"))
+        assertFalse(work.resolve("f2.txt").exists())
+        assertNull(summary().operation)
+        assertEquals(emptyList(), statusLines())
+    }
+
+    @Test
+    fun `revert without a commit stages the changes and leaves nothing in progress`() = runBlocking {
+        val target = revertTarget()
+        val before = head(work)
+
+        assertIs<VcsWriteResult.Done>(revert(target, noCommit = true))
+
+        assertEquals(before, head(work))
+        assertEquals(listOf("D  f2.txt"), statusLines())
+        assertNull(summary().operation)
+        assertFalse(work.resolve(".git/REVERT_HEAD").exists())
+    }
+
+    @Test
+    fun `revert that conflicts stops in progress, and continue commits it`() = runBlocking {
+        val target = conflictingRevert()
+        val before = head(work)
+
+        val output = CopyOnWriteArrayList<VcsOutputLine>()
+        val failed = assertIs<VcsWriteResult.Failed>(revert(target, onOutput = output::add))
+
+        assertTrue(failed.terminalCommand.orEmpty().let { it.startsWith("git revert --no-edit ") && target in it }, failed.terminalCommand)
+        assertTrue(output.any { "CONFLICT" in it.text }, output.toString())
+        assertEquals(VcsRepoOperation.REVERT, summary().operation)
+        assertTrue("UU a.txt" in statusLines(), statusLines().toString())
+
+        write(work, "a.txt", "resolved\n")
+        assertIs<VcsWriteResult.Done>(markResolved("a.txt"))
+        assertIs<VcsWriteResult.Done>(operationStep(VcsOperationStep.CONTINUE))
+
+        assertNull(summary().operation)
+        assertEquals(before, git(work, "rev-parse", "HEAD~1").trim())
+        assertEquals("Revert \"change a\"", git(work, "log", "-1", "--format=%s").trim())
+        assertEquals("resolved\n", work.resolve("a.txt").readText())
+    }
+
+    @Test
+    fun `revert that conflicts can be aborted or skipped`() = runBlocking {
+        val target = conflictingRevert()
+        val before = head(work)
+
+        assertIs<VcsWriteResult.Failed>(revert(target))
+        assertIs<VcsWriteResult.Done>(operationStep(VcsOperationStep.ABORT))
+        assertNull(summary().operation)
+        assertEquals(before, head(work))
+        assertEquals(emptyList(), statusLines())
+
+        assertIs<VcsWriteResult.Failed>(revert(target))
+        assertIs<VcsWriteResult.Done>(operationStep(VcsOperationStep.SKIP))
+        assertNull(summary().operation)
+        assertEquals(before, head(work))
+        assertEquals(emptyList(), statusLines())
+    }
+
+    @Test
+    fun `revert without a commit that conflicts leaves the conflicts and nothing in progress`() = runBlocking {
+        val target = conflictingRevert()
+        val before = head(work)
+
+        val failed = assertIs<VcsWriteResult.Failed>(revert(target, noCommit = true))
+
+        assertTrue(failed.terminalCommand.orEmpty().let { it.startsWith("git revert --no-commit ") && target in it }, failed.terminalCommand)
+        assertEquals(before, head(work))
+        assertNull(summary().operation)
+        assertTrue("UU a.txt" in statusLines(), statusLines().toString())
+    }
+
+    @Test
+    fun `revert of a commit that is undone already fails and leaves nothing in progress`() = runBlocking {
+        val target = revertTarget()
+        assertIs<VcsWriteResult.Done>(revert(target))
+        val before = head(work)
+
+        assertIs<VcsWriteResult.Failed>(revert(target))
+
+        assertEquals(before, head(work))
+        assertNull(summary().operation)
+    }
+
+    @Test
+    fun `revert refuses a merge commit and changes nothing`() = runBlocking {
+        setIdentity()
+        git(work, "switch", "-q", "-c", "side")
+        commit(work, "side change", "side.txt")
+        git(work, "switch", "-q", "main")
+        commit(work, "main change", "m.txt")
+        git(work, "merge", "-q", "--no-ff", "-m", "merge side", "side", env = identity())
+        val merge = head(work)
+
+        assertIs<VcsWriteResult.Failed>(revert(merge))
+
+        assertEquals(merge, head(work))
+        assertNull(summary().operation)
+        assertEquals(emptyList(), statusLines())
+    }
+
+    @Test
+    fun `revert that would overwrite an uncommitted change is refused and keeps the change`() = runBlocking {
+        val target = conflictingRevert()
+        val before = head(work)
+        write(work, "a.txt", "dirty\n")
+
+        assertIs<VcsWriteResult.Failed>(revert(target))
+
+        assertEquals(before, head(work))
+        assertNull(summary().operation)
+        assertEquals("dirty\n", work.resolve("a.txt").readText())
+    }
+
+    @Test
+    fun `revert of something that is not an object id does not run git`() = runBlocking {
+        assertEquals(VcsWriteBlock.UNAVAILABLE, assertIs<VcsWriteResult.Blocked>(revert("main")).reason)
+        assertEquals(VcsWriteBlock.UNAVAILABLE, assertIs<VcsWriteResult.Blocked>(revert("--abort")).reason)
+    }
+
+    @Test
+    fun `soft reset moves the branch and keeps the commits' changes staged`() = runBlocking {
+        val tip = resetScenario()
+
+        assertIs<VcsWriteResult.Done>(reset(base, VcsResetMode.SOFT))
+
+        assertEquals(base, head(work))
+        assertEquals("main", git(work, "branch", "--show-current").trim())
+        assertEquals(listOf("A  f2.txt", "M  a.txt"), statusLines())
+        assertEquals("two\n", work.resolve("a.txt").readText())
+        assertEquals(tip, git(work, "rev-parse", "ORIG_HEAD").trim())
+    }
+
+    @Test
+    fun `mixed reset keeps the commits' changes in the working tree, unstaged`() = runBlocking {
+        resetScenario()
+
+        assertIs<VcsWriteResult.Done>(reset(base, VcsResetMode.MIXED))
+
+        assertEquals(base, head(work))
+        assertEquals(listOf(" M a.txt", "?? f2.txt"), statusLines())
+        assertEquals("two\n", work.resolve("a.txt").readText())
+    }
+
+    @Test
+    fun `hard reset discards tracked changes and leaves untracked files, and the old tip stays reachable`() = runBlocking {
+        val tip = resetScenario()
+        write(work, "a.txt", "dirty\n")
+        write(work, "untracked.txt", "keep\n")
+
+        assertIs<VcsWriteResult.Done>(reset(base, VcsResetMode.HARD))
+
+        assertEquals(base, head(work))
+        assertEquals(listOf("?? untracked.txt"), statusLines())
+        assertEquals("one\n", work.resolve("a.txt").readText())
+        assertFalse(work.resolve("f2.txt").exists())
+        assertEquals(tip, git(work, "rev-parse", "ORIG_HEAD").trim())
+
+        assertIs<VcsWriteResult.Done>(reset(tip, VcsResetMode.HARD))
+
+        assertEquals(tip, head(work))
+        assertEquals("two\n", work.resolve("a.txt").readText())
+    }
+
+    @Test
+    fun `reset to something that is not an object id does not run git`() = runBlocking {
+        val tip = resetScenario()
+
+        assertEquals(VcsWriteBlock.UNAVAILABLE, assertIs<VcsWriteResult.Blocked>(reset("main", VcsResetMode.HARD)).reason)
+        assertEquals(VcsWriteBlock.UNAVAILABLE, assertIs<VcsWriteResult.Blocked>(reset("--hard", VcsResetMode.SOFT)).reason)
+        assertEquals(tip, head(work))
+    }
+
+    @Test
     fun `mark resolved records a deleted file`() = runBlocking {
         setIdentity()
         git(work, "switch", "-q", "-c", "feature")
@@ -1226,6 +1542,43 @@ class GitWorkspaceRepositoryTest {
     }
 
     @Test
+    fun `switch to a commit detaches HEAD there and carries uncommitted changes along`() = runBlocking {
+        commit(work, "second", "b.txt")
+        write(work, "a.txt", "changed\n")
+
+        assertIs<VcsWriteResult.Done>(switchBranch(VcsSwitchTarget.Detached(base)))
+
+        val summary = summary()
+        assertNull(summary.branch)
+        assertEquals(base, summary.headOid)
+        assertFalse(work.resolve("b.txt").exists())
+        assertEquals("changed\n", work.resolve("a.txt").readText())
+    }
+
+    @Test
+    fun `switch to a commit that would overwrite uncommitted changes fails and changes nothing`() = runBlocking {
+        commit(work, "second", "a.txt", "second\n")
+        val second = head(work)
+        write(work, "a.txt", "mine\n")
+
+        val failed = assertIs<VcsWriteResult.Failed>(switchBranch(VcsSwitchTarget.Detached(base)))
+
+        assertTrue(failed.terminalCommand.orEmpty().let { it.startsWith("git switch --detach ") && base in it }, failed.terminalCommand)
+        assertTrue("a.txt" in failed.message, failed.message)
+        assertEquals("main", summary().branch)
+        assertEquals(second, head(work))
+        assertEquals("mine\n", work.resolve("a.txt").readText())
+    }
+
+    @Test
+    fun `switch to a commit runs no git when it is not an object id`() = runBlocking {
+        assertEquals(VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE), switchBranch(VcsSwitchTarget.Detached("HEAD")))
+        assertEquals(VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE), switchBranch(VcsSwitchTarget.Detached("--orphan")))
+
+        assertEquals("main", summary().branch)
+    }
+
+    @Test
     fun `switch runs no git when a branch name or start point is not valid`() = runBlocking {
         git(work, "switch", "-q", "-c", "previous")
         git(work, "switch", "-q", "main")
@@ -1243,26 +1596,52 @@ class GitWorkspaceRepositoryTest {
     }
 
     @Test
-    fun `delete branch deletes a merged branch, and keeps one with commits that are nowhere else and the checked-out one`() = runBlocking {
+    fun `delete branch deletes a merged branch and one with commits that are nowhere else, and keeps the checked-out one`() = runBlocking {
         git(work, "branch", "merged")
         git(work, "switch", "-q", "-c", "topic")
         commit(work, "topic work", "t.txt")
         git(work, "switch", "-q", "main")
 
         assertEquals(VcsWriteResult.Done(), deleteBranch("merged"))
-        val unmerged = assertIs<VcsWriteResult.Failed>(deleteBranch("topic"))
-        assertEquals("git branch -d topic", unmerged.terminalCommand)
-        assertTrue("not fully merged" in unmerged.message, unmerged.message)
-        assertIs<VcsWriteResult.Failed>(deleteBranch("main"))
+        assertEquals(VcsWriteResult.Done(), deleteBranch("topic"))
+        val checkedOut = assertIs<VcsWriteResult.Failed>(deleteBranch("main"))
+        assertEquals("git branch -D main", checkedOut.terminalCommand)
         val invalid = VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
         assertEquals(invalid, deleteBranch("-x"))
         assertEquals(invalid, deleteBranch("@{-1}"))
 
-        assertEquals(listOf("main", "topic"), localBranches())
+        assertEquals(listOf("main"), localBranches())
     }
 
     @Test
-    fun `delete remote branch deletes it and its remote-tracking branch, after which the local branch is checked against HEAD`() = runBlocking {
+    fun `rename branch renames a branch and the checked-out one, which keeps its upstream, and refuses a taken name, a missing branch and a bad name`() = runBlocking {
+        git(work, "branch", "topic")
+        git(work, "branch", "other")
+
+        assertEquals(VcsWriteResult.Done(), renameBranch("topic", "topic-2"))
+        assertEquals(listOf("main", "other", "topic-2"), localBranches())
+
+        git(work, "push", "-q", "-u", "origin", "main")
+        assertEquals(VcsWriteResult.Done(), renameBranch("main", "trunk"))
+        assertEquals("trunk", git(work, "branch", "--show-current").trim())
+        assertEquals("origin/main", git(work, "rev-parse", "--abbrev-ref", "trunk@{upstream}").trim())
+        assertEquals("", git(work, "branch", "--list", "main").trim())
+        assertEquals("origin/main", git(work, "branch", "-r", "--list", "origin/main").trim())
+
+        // -m, not -M: a branch that is there is not overwritten.
+        val taken = assertIs<VcsWriteResult.Failed>(renameBranch("other", "topic-2"))
+        assertEquals("git branch -m other topic-2", taken.terminalCommand)
+        assertIs<VcsWriteResult.Failed>(renameBranch("nope", "elsewhere"))
+        val invalid = VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
+        assertEquals(invalid, renameBranch("other", "my topic"))
+        assertEquals(invalid, renameBranch("other", "-x"))
+        assertEquals(invalid, renameBranch("-x", "elsewhere"))
+
+        assertEquals(listOf("other", "topic-2", "trunk"), localBranches())
+    }
+
+    @Test
+    fun `delete remote branch deletes it and its remote-tracking branch, and keeps the local branch`() = runBlocking {
         git(work, "switch", "-q", "-c", "feature")
         commit(work, "feature work", "f.txt")
         git(work, "push", "-q", "-u", "origin", "feature")
@@ -1274,10 +1653,22 @@ class GitWorkspaceRepositoryTest {
         assertEquals("", remoteHead("feature"))
         assertEquals("", git(work, "branch", "-r", "--list", "origin/feature").trim())
         assertTrue(output.any { "[deleted]" in it.text }, output.toString())
-        // With its upstream gone, git compares the branch with HEAD, which doesn't have its commit, so it stays.
-        val unmerged = assertIs<VcsWriteResult.Failed>(deleteBranch("feature"))
-        assertTrue("not fully merged" in unmerged.message, unmerged.message)
         assertEquals(listOf("feature", "main"), localBranches())
+    }
+
+    @Test
+    fun `delete remote branch still works once the local branch that tracked it is deleted`() = runBlocking {
+        git(work, "switch", "-q", "-c", "feature")
+        commit(work, "feature work", "f.txt")
+        git(work, "push", "-q", "-u", "origin", "feature")
+        git(work, "switch", "-q", "main")
+        val remote = remoteRef("origin/feature")
+
+        assertEquals(VcsWriteResult.Done(), deleteBranch("feature"))
+        assertIs<VcsWriteResult.Done>(deleteRemoteBranch(remote))
+
+        assertEquals("", remoteHead("feature"))
+        assertEquals(listOf("main"), localBranches())
     }
 
     @Test
@@ -1371,6 +1762,57 @@ class GitWorkspaceRepositoryTest {
         assertEquals(invalid, deleteRemoteTag("origin", "bad..name"))
         assertEquals("", remoteTag("v1"))
         assertEquals("v1", git(work, "tag", "--list", "v1").trim())
+    }
+
+    @Test
+    fun `create tag makes a lightweight tag at the commit, or an annotated one with a message`() = runBlocking {
+        setIdentity()
+        val first = head(work)
+        commit(work, "second")
+
+        assertIs<VcsWriteResult.Done>(createTag("v1", first))
+        assertEquals("commit", git(work, "cat-file", "-t", "refs/tags/v1").trim())
+        assertEquals(first, tags().single { it.fullName == "refs/tags/v1" }.oid)
+
+        assertIs<VcsWriteResult.Done>(createTag("v2", first, "Release 2\n\nSecond line"))
+        assertEquals("tag", git(work, "cat-file", "-t", "refs/tags/v2").trim())
+        assertEquals("Release 2", git(work, "for-each-ref", "--format=%(contents:subject)", "refs/tags/v2").trim())
+        assertEquals(first, tags().single { it.fullName == "refs/tags/v2" }.oid)
+
+        assertIs<VcsWriteResult.Done>(createTag("v3", first, "  \n "))
+        assertEquals("commit", git(work, "cat-file", "-t", "refs/tags/v3").trim())
+    }
+
+    @Test
+    fun `create tag refuses a tag that exists, and runs no git for an invalid name or commit`() = runBlocking {
+        val first = head(work)
+        assertIs<VcsWriteResult.Done>(createTag("v1", first))
+        commit(work, "second")
+
+        val taken = assertIs<VcsWriteResult.Failed>(createTag("v1", head(work)))
+        assertTrue("already exists" in taken.message, taken.message)
+        assertTrue(taken.terminalCommand.orEmpty().startsWith("git tag v1 "), taken.terminalCommand)
+        assertEquals(first, tags().single { it.fullName == "refs/tags/v1" }.oid)
+
+        val invalid = VcsWriteResult.Blocked(VcsWriteBlock.INVALID_NAME)
+        assertEquals(invalid, createTag("-x", first))
+        assertEquals(invalid, createTag("bad..name", first))
+        assertEquals(invalid, createTag("", first))
+        val unavailable = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+        assertEquals(unavailable, createTag("v2", "main"))
+        assertEquals(unavailable, createTag("v2", "--all"))
+        assertEquals("v1", git(work, "tag", "--list").trim())
+    }
+
+    @Test
+    fun `a created tag can be published to the remote`() = runBlocking {
+        val tagged = head(work)
+
+        assertIs<VcsWriteResult.Done>(createTag("v1", tagged))
+        assertEquals("", remoteTag("v1"))
+        assertIs<VcsWriteResult.Done>(pushTag("origin", "v1"))
+
+        assertEquals(tagged, remoteTag("v1"))
     }
 
     @Test
@@ -1787,6 +2229,8 @@ class GitWorkspaceRepositoryTest {
 
     private suspend fun deleteBranch(name: String): VcsWriteResult = provider().use { it.repository.deleteBranch(work, name) }
 
+    private suspend fun renameBranch(oldName: String, newName: String): VcsWriteResult = provider().use { it.repository.renameBranch(work, oldName, newName) }
+
     private suspend fun deleteRemoteBranch(ref: VcsRef, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = provider().use {
         it.repository.deleteRemoteBranch(work, ref, onOutput)
     }
@@ -1800,6 +2244,8 @@ class GitWorkspaceRepositoryTest {
     }
 
     private suspend fun deleteTag(name: String): VcsWriteResult = provider().use { it.repository.deleteTag(work, name) }
+
+    private suspend fun createTag(name: String, oid: String, message: String? = null): VcsWriteResult = provider().use { it.repository.createTag(work, name, oid, message) }
 
     private suspend fun deleteRemoteTag(remote: String, name: String): VcsWriteResult = provider().use { it.repository.deleteRemoteTag(work, remote, name) }
 
@@ -1820,6 +2266,57 @@ class GitWorkspaceRepositoryTest {
     }
 
     private suspend fun operationStep(step: VcsOperationStep): VcsWriteResult = provider().use { it.repository.operationStep(work, step) }
+
+    private suspend fun cherryPick(
+        oid: String,
+        recordOrigin: Boolean = false,
+        noCommit: Boolean = false,
+        onOutput: (VcsOutputLine) -> Unit = {},
+    ): VcsWriteResult = provider().use { it.repository.cherryPick(work, oid, recordOrigin, noCommit, onOutput) }
+
+    private suspend fun revert(oid: String, noCommit: Boolean = false, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = provider().use { it.repository.revert(work, oid, noCommit, onOutput) }
+
+    private suspend fun reset(oid: String, mode: VcsResetMode, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult = provider().use { it.repository.reset(work, oid, mode, onOutput) }
+
+    /** "add f2" and "change a" on `main` after the first commit ([base]); returns the new tip. */
+    private fun resetScenario(): String {
+        setIdentity()
+        commit(work, "add f2", "f2.txt", "f2\n")
+        commit(work, "change a", "a.txt", "two\n")
+        return head(work)
+    }
+
+    /** "add f2" on `main`, which adds `f2.txt`, so reverting it applies cleanly; returns its id. */
+    private fun revertTarget(): String {
+        setIdentity()
+        commit(work, "add f2", "f2.txt", "f2\n")
+        return head(work)
+    }
+
+    /** "change a" and then "change a again" on `main`, both to `a.txt`, so reverting the first conflicts; returns its id. */
+    private fun conflictingRevert(): String {
+        setIdentity()
+        commit(work, "change a", "a.txt", "two\n")
+        val target = head(work)
+        commit(work, "change a again", "a.txt", "three\n")
+        return target
+    }
+
+    /** `main` checked out; returns the tip of `feature`, whose "second change" adds `f2.txt` and so applies cleanly. */
+    private fun cherryPickSource(): String {
+        conflictingFeature()
+        val picked = head(work)
+        git(work, "switch", "-q", "main")
+        return picked
+    }
+
+    /** `main` checked out; returns "feature change", which changes `a.txt` as `main` does, so picking it conflicts. */
+    private fun conflictingPick(): String {
+        conflictingFeature()
+        val picked = git(work, "rev-parse", "HEAD~1").trim()
+        git(work, "switch", "-q", "main")
+        return picked
+    }
 
     private suspend fun markResolved(vararg paths: String): VcsWriteResult = provider().use { it.repository.markResolved(work, paths.toList()) }
 

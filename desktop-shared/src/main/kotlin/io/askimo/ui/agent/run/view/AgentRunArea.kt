@@ -1351,7 +1351,7 @@ internal fun skillsContextPill(
                                                 Column {
                                                     Text(
                                                         text = skill.name,
-                                                        style = AppTextStyles.body,
+                                                        style = AppTextStyles.bodyCompact,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
@@ -1541,7 +1541,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.agentSlashPickerConte
                                 ) {
                                     Text(
                                         text = "/${entry.name}",
-                                        style = AppTextStyles.body,
+                                        style = AppTextStyles.bodyCompact,
                                         color = contentColor,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,

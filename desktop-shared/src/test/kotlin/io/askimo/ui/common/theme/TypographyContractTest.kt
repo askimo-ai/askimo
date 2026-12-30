@@ -85,6 +85,7 @@ class TypographyContractTest {
                         styles = mapOf(
                             "hint" to AppTextStyles.hint,
                             "caption" to AppTextStyles.caption,
+                            "bodyCompact" to AppTextStyles.bodyCompact,
                             "body" to AppTextStyles.body,
                             "input" to AppTextStyles.input,
                             "sectionTitle" to AppTextStyles.sectionTitle,
@@ -111,9 +112,10 @@ class TypographyContractTest {
             val s = snapshot(settings)
             val scale = settings.effectiveScale
             assertEquals(scale, s.scale, "LocalFontScale at scale $scale")
-            assertEquals(14f * scale, s.styles.getValue("body").fontSize.sp(), 0.01f, "body at scale $scale")
+            assertEquals(12f * scale, s.styles.getValue("body").fontSize.sp(), 0.01f, "body at scale $scale")
             assertEquals(11f * scale, s.styles.getValue("hint").fontSize.sp(), 0.01f, "hint at scale $scale")
-            assertEquals(12f * scale, s.styles.getValue("caption").fontSize.sp(), 0.01f, "caption at scale $scale")
+            assertEquals(11f * scale, s.styles.getValue("caption").fontSize.sp(), 0.01f, "caption at scale $scale")
+            assertEquals(11f * scale, s.styles.getValue("bodyCompact").fontSize.sp(), 0.01f, "bodyCompact at scale $scale")
         }
     }
 
@@ -128,13 +130,13 @@ class TypographyContractTest {
     }
 
     @Test
-    fun `transcript text is one notch smaller and input matches it`() {
+    fun `transcript text follows the transcript scale and input matches it`() {
         for (settings in scenarios) {
             val s = snapshot(settings)
             val t = s.transcript
             val at = "at ${settings.effectiveScale}"
             val body = s.styles.getValue("body")
-            assertEquals(14f * settings.effectiveScale * TRANSCRIPT_TEXT_SCALE, t.body.fontSize.sp(), 0.01f, "transcript body $at")
+            assertEquals(12f * settings.effectiveScale * TRANSCRIPT_TEXT_SCALE, t.body.fontSize.sp(), 0.01f, "transcript body $at")
             assertEquals(
                 body.lineHeight.sp() * TRANSCRIPT_TEXT_SCALE,
                 t.body.lineHeight.sp(),
@@ -184,7 +186,7 @@ class TypographyContractTest {
     fun `sizes never grow against hierarchy`() {
         for (settings in scenarios) {
             val s = snapshot(settings)
-            val sizes = listOf("hint", "caption", "body", "sectionTitle", "pageTitle")
+            val sizes = listOf("hint", "caption", "bodyCompact", "body", "sectionTitle", "pageTitle")
                 .map { s.styles.getValue(it).fontSize.sp() }
             assertEquals(sizes.sorted(), sizes, "role ordering at ${settings.effectiveScale}")
 

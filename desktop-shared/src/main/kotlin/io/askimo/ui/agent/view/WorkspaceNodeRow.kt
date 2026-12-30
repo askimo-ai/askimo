@@ -317,7 +317,7 @@ private fun RowScope.workspaceRowLabel(
     ) {
         overflowTooltipText(
             text = node.displayName,
-            style = AppTextStyles.caption,
+            style = AppTextStyles.bodyCompact,
             fontWeight = node.nameWeight(),
             color = gitNameColor(decoration) ?: MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -339,7 +339,7 @@ private fun RowScope.workspaceRenameField(
         value = text,
         onValueChange = actions.onRenameTextChange,
         singleLine = true,
-        textStyle = AppTextStyles.caption.copy(
+        textStyle = AppTextStyles.bodyCompact.copy(
             color = MaterialTheme.colorScheme.onSurface,
             fontWeight = node.nameWeight(),
         ),

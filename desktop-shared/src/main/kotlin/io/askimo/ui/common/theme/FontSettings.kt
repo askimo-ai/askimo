@@ -8,10 +8,16 @@ import androidx.compose.material3.Typography
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
 import java.awt.GraphicsEnvironment
 
 val LocalFontScale = compositionLocalOf { 1f }
 val LocalCodeFontFamily = compositionLocalOf<FontFamily> { FontFamily.Monospace }
+
+private val BODY_MEDIUM_SIZE = 12.sp
+private val BODY_SMALL_SIZE = 11.sp
+private val BODY_MEDIUM_LINE_HEIGHT = 16.sp
+private val BODY_SMALL_LINE_HEIGHT = 16.sp
 
 data class FontSettings(
     val uiFontFamily: String = "System Default",
@@ -96,12 +102,19 @@ fun loadCodeFontFamily(fontName: String): FontFamily = when (fontName) {
 
 /**
  * Creates a [Typography] scaled and set to the font in [fontSettings].
+ *
+ * Body text sits one notch below Material's defaults: `bodyMedium` is 12sp (Material: 14) and `bodySmall` is 11sp
+ * (Material: 12), both at scale 1.0. Every other slot keeps Material's size.
  */
 fun createCustomTypography(fontSettings: FontSettings): Typography {
     val fontFamily = loadUiFontFamily(fontSettings.uiFontFamily)
     val scale = fontSettings.effectiveScale
     val lh = fontSettings.lineSpacing.multiplier
-    val base = Typography()
+    val material = Typography()
+    val base = material.copy(
+        bodyMedium = material.bodyMedium.copy(fontSize = BODY_MEDIUM_SIZE, lineHeight = BODY_MEDIUM_LINE_HEIGHT),
+        bodySmall = material.bodySmall.copy(fontSize = BODY_SMALL_SIZE, lineHeight = BODY_SMALL_LINE_HEIGHT),
+    )
     return Typography(
         displayLarge = base.displayLarge.copy(fontFamily = fontFamily, fontSize = base.displayLarge.fontSize * scale, lineHeight = base.displayLarge.lineHeight * lh),
         displayMedium = base.displayMedium.copy(fontFamily = fontFamily, fontSize = base.displayMedium.fontSize * scale, lineHeight = base.displayMedium.lineHeight * lh),

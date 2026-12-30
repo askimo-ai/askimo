@@ -48,39 +48,87 @@ import androidx.compose.ui.unit.sp
  * ## Token hierarchy  (analogous to HTML headings)
  *
  * ```
- * pageTitle        ← headlineSmall  + Bold             (H1 — top of a settings page or full-page view)
- * dialogTitle      ← titleLarge     + SemiBold          (dialog headline — applied by the shared dialogs)
- * viewTitle        ← titleMedium                        (chat / agent run header above the transcript)
- * sectionTitle     ← titleMedium    + SemiBold          (H2 — named group within a page)
- * sectionDescription ← bodySmall    + ambient @ 70 %    (one-liner below a sectionTitle)
- * groupTitle       ← labelLarge                         (H3 — sub-group inside a section)
- * itemTitle        ← titleSmall     + SemiBold          (H3 — list / card item heading)
- * sidebarSectionHeader ← labelSmall + SemiBold          (collapsible sidebar group label)
- * fieldLabel       ← labelMedium                        (H4 — label above a single control)
- * body             ← bodyMedium                         (primary readable text)
- * input            ← body in [transcriptTheme]          (text typed into the chat / agent input)
- * menuItem         ← bodySmall      at 11sp             (dropdown and context menu labels)
- * bodySecondary    ← bodyMedium     + ambient @ 70 %    (supporting / description)
- * caption          ← bodySmall      + ambient @ 70 %    (helper text below a field)
- * hint             ← labelSmall     + ambient @ 60 %    (empty-state, metadata, micro-text)
- * errorText        ← bodySmall      + error (fixed)     (validation error)
- * emptyStateEmoji  ← displayMedium  + ambient @ 70 %    (large emoji in empty screens)
- * avatarLetter     ← displayLarge                       (initial letter inside avatar circles)
- * code             ← labelSmall     + code font         (inline path / key snippet)
- * codeSecondary    ← bodySmall      + code font + ambient @ 70 % (code blocks, stack traces)
- * editor           ← body           + code font         (editable code / text-file body)
- * editorGutter     ← bodySmall      + code font         (line numbers, git blame)
- * heading(level)   ← headlineMedium … titleSmall        (markdown h1–h6)
+ * token                ← typography     sp       modifiers              role
+ * pageTitle            ← headlineSmall  24       + Bold                 (H1 — top of a settings page or full-page view)
+ * dialogTitle          ← titleLarge     22       + SemiBold             (dialog headline — applied by the shared dialogs)
+ * viewTitle            ← titleMedium    16                              (chat / agent run header above the transcript)
+ * sectionTitle         ← titleMedium    16       + SemiBold             (H2 — named group within a page)
+ * sectionDescription   ← bodySmall      11       + ambient @ 70 %       (one-liner below a sectionTitle)
+ * groupTitle           ← labelLarge     14                              (H3 — sub-group inside a section)
+ * itemTitle            ← titleSmall     14       + SemiBold             (H3 — list / card item heading)
+ * sidebarSectionHeader ← labelSmall     11       + SemiBold             (collapsible sidebar group label)
+ * fieldLabel           ← labelMedium    12                              (H4 — label above a single control)
+ * body                 ← bodyMedium     12                              (primary readable text)
+ * bodyCompact          ← bodySmall      11                              (primary text of a list, tree or picker row)
+ * input                ← bodyMedium     12       in [transcriptTheme]   (text typed into the chat / agent input)
+ * menuItem             ← bodySmall      11       + fixed size           (dropdown and context menu labels)
+ * bodySecondary        ← bodyMedium     12       + ambient @ 70 %       (supporting / description)
+ * caption              ← bodySmall      11       + ambient @ 70 %       (helper text below a field)
+ * hint                 ← labelSmall     11       + ambient @ 60 %       (empty-state, metadata, micro-text)
+ * errorText            ← bodySmall      11       + error (fixed)        (validation error)
+ * emptyStateEmoji      ← displayMedium  45       + ambient @ 70 %       (large emoji in empty screens)
+ * avatarLetter         ← displayLarge   57                              (initial letter inside avatar circles)
+ * code                 ← labelSmall     11       + code font            (inline path / key snippet)
+ * codeSecondary        ← bodySmall      11       + code, ambient @ 70 % (code blocks, stack traces)
+ * editor               ← bodyMedium     12       + code font            (editable code / text-file body)
+ * editorGutter         ← bodySmall      11       + code font            (line numbers, git blame)
+ * heading(level)       ← headlineMedium 28 … 14  … titleSmall           (markdown h1–h6)
  * ```
+ *
+ * `sp` is the size at the default font size (scale 1.0); every size, `menuItem`'s included, multiplies by the user's
+ * font scale. Material's body sizes are one notch down: `bodyMedium` is 12 (Material: 14) and `bodySmall` is 11
+ * (Material: 12); see `createCustomTypography`. `input` is body shrunk by [TRANSCRIPT_TEXT_SCALE], which is 1.
+ * `heading(level)` runs from 28 (h1) through 24, 22 and 16 to 14 (h5 and h6).
+ *
+ * ## Which token for which element
+ *
+ * Start here when you add a component. Find the element, use the token. Where the "How" column says
+ * automatic, the shared component already applies the style: write a plain `Text(...)` and do not pass `style`.
+ *
+ * ```
+ * element                                          token                  how
+ * Page heading (settings page, gallery screen)     pageTitle              style =
+ * Dialog title                                     dialogTitle            automatic in the shared dialogs' title slot
+ * Chat / agent header above the transcript         viewTitle              style =
+ * Named group in a page, and its one-liner         sectionTitle           style =  (+ sectionDescription)
+ * Sub-group inside a section                       groupTitle             style =
+ * Heading of a card or list item                   itemTitle              style =
+ * Collapsible sidebar group label                  sidebarSectionHeader   style =
+ * Label above a single control                     fieldLabel             style =
+ * Sentence, field value, dialog text               body                   automatic: the ambient default
+ * Name in a list, tree, table or picker row        bodyCompact            style =
+ * Second line of a row, helper text under a field  caption                style =
+ * Metadata, counter, path, empty-state text        hint                   style =
+ * Label in a chip, or a small button               chipLabel              style =
+ * Digit or glyph in a tiny counter                 badge                  style =
+ * Menu item (dropdown, context, popup menu)        menuItem               automatic in the menu components (below)
+ * Button label                                     labelLarge             automatic in primaryButton and the others
+ * Validation error                                 errorText              style =
+ * Text typed into the chat or agent input          input                  style =
+ * Code, log, diff, editor                          code, codeSecondary, editor, editorGutter, or codeStyle(base)
+ * Markdown heading in rendered content             heading(level)         style =
+ * ```
+ *
+ * **Menus.** The menu text size comes from the container, never from the item. Use [AppComponents.dropdownMenu] for a
+ * dropdown, [AppContextMenuItem]s for a context menu, [AppComponents.menuItem] for a row of your own, and
+ * `anchoredPopup` for a popup of `DropdownMenuItem`s; `anchoredPopup` applies the menu size to the whole popup, so a
+ * Material button or `groupTitle` in it renders at 11sp too. A `DropdownMenuItem` in a raw `DropdownMenu` or `Popup`
+ * renders at Material's 14sp; the `UnthemedMenuItems` detekt rule flags it.
+ *
+ * **No token fits.** Do not write a `.sp` size or pick a `MaterialTheme.typography` slot at the call site (the
+ * `HardcodedTypography` detekt rule fails the build on it). Add a token here, put it in the table above and pin its
+ * size in `TypographyContractTest`.
  *
  * ## Typography contract
  *
- * 1. **Row content.** Primary text in any list row, message or card is [body]; its
- *    secondary line is [caption]. [hint] is only for non-essential decoration (badges,
- *    counters), never for content the user reads to identify an item.
+ * 1. **Row content.** Primary text in a list, tree, table or picker row (the name or title that
+ *    identifies an item) is [bodyCompact]; its secondary line is [caption]. [body] is for
+ *    sentences, field values and dialog text. [hint] is only for non-essential decoration
+ *    (badges, counters, paths), never for content the user reads to identify an item.
  * 2. **Input equals the messages it produces.** Chat and agent messages render inside
- *    [transcriptTheme], which scales every token one notch below the surrounding UI (12sp
- *    body at the default size). Typed text ([input]) uses that same transcript body size.
+ *    [transcriptTheme], which scales every token by [TRANSCRIPT_TEXT_SCALE]. That is 1, so
+ *    conversation text is the same size as the UI (12sp body at the default size). Typed text
+ *    ([input]) uses that same transcript body size, whatever the scale.
  *    Popups, dialogs and tooltips opened from a message return to the app size.
  * 3. **Ambient default is [body].** [askimoTheme], [transcriptTheme] and [appPopupTheme]
  *    provide it, and
@@ -264,8 +312,8 @@ object AppTextStyles {
         @Composable get() = MaterialTheme.typography.labelMedium
 
     /**
-     * Body text — primary. Use for list-item names, selected values, and descriptive
-     * sentences that are the main readable content in a view.
+     * Body text — primary. Use for selected values and descriptive sentences that are the main
+     * readable content in a view. The names in a list, tree or picker use [bodyCompact].
      *
      * Typography: `bodyMedium`
      */
@@ -273,8 +321,9 @@ object AppTextStyles {
         @Composable get() = MaterialTheme.typography.bodyMedium
 
     /**
-     * Body text — compact. Use for the names in a secondary list that sits below a [body] list, such as the tags and
-     * stashes under the branches in the Git repository dialog, so it reads as less prominent without being dimmed.
+     * Body text — compact, one size below [body]. The name or title that identifies an item in a list, tree, table or
+     * picker: branches, commits, sessions, files, workspaces. Same size as [caption] but at full color, so a row's name
+     * stands out from the [caption] or [hint] line under or beside it.
      *
      * Typography: `bodySmall`
      */

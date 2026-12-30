@@ -82,6 +82,7 @@ import io.askimo.ui.agent.git.state.upstreamOnlyCount
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
+import io.askimo.ui.common.theme.AppContextMenuItem
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.TooltipPlacement
@@ -170,6 +171,16 @@ internal fun gitRepoBrowser(
     val shownItem = browser.shownItem(head, uncommitted, hasUpstreamOnly = summary.upstreamOnlyCount() > 0)
     gitRepoBrowserLoads(browser, lists, state, summary, shownItem, folder)
     val showDiff = { browser.focus = GitRepoColumnFocus.DIFF }
+    val menu = GitBranchMenuContext(
+        summary = summary,
+        writes = writes,
+        switch = switch,
+        uncommitted = uncommitted,
+        block = block,
+        onRunInTerminal = onRunInTerminal,
+        branches = (state.branches as? VcsRepoResult.Ok)?.value.orEmpty(),
+        tagRemote = state.tagRemote,
+    )
     gitRepoColumns(
         focus = browser.focus,
         onFocusChange = { browser.focus = it },
@@ -182,21 +193,12 @@ internal fun gitRepoBrowser(
                 switch = switch.takeIf { canWrite },
                 uncommitted = uncommitted,
                 block = block,
-                menu = GitBranchMenuContext(
-                    summary = summary,
-                    writes = writes,
-                    switch = switch,
-                    uncommitted = uncommitted,
-                    block = block,
-                    onRunInTerminal = onRunInTerminal,
-                    branches = (state.branches as? VcsRepoResult.Ok)?.value.orEmpty(),
-                    tagRemote = state.tagRemote,
-                ),
+                menu = menu,
             )
         },
         history = {
             Column(modifier = Modifier.fillMaxSize()) {
-                gitRepoHistoryColumn(browser, lists, state, summary, shownItem, uncommitted, folder, writes, switch, canWrite, block)
+                gitRepoHistoryColumn(browser, lists, state, summary, shownItem, uncommitted, folder, menu, canWrite)
             }
         },
         files = {
@@ -226,7 +228,10 @@ internal fun gitRepoBrowser(
     gitDiscardConfirmation(discard)
 }
 
-/** The History column for the selection. Without [canWrite], while an operation is in progress, it cannot switch or apply. */
+/**
+ * The History column for the selection. Without [canWrite], while an operation is in progress, it cannot switch or
+ * apply. [menu] has the writes, the switch flow and the block, and gives the commits their Cherry-pick menu.
+ */
 @Composable
 private fun ColumnScope.gitRepoHistoryColumn(
     browser: GitRepoBrowserState,
@@ -236,13 +241,14 @@ private fun ColumnScope.gitRepoHistoryColumn(
     shownItem: GitRepoHistoryItem,
     uncommitted: VcsRepoResult<Int>?,
     folder: String?,
-    writes: GitWriteCoordinator,
-    switch: GitSwitchFlow,
+    menu: GitBranchMenuContext,
     canWrite: Boolean,
-    block: GitWriteBlock?,
 ) {
+    val writes = menu.writes
+    val switch = menu.switch
+    val block = menu.block
     when (val selection = browser.selection) {
-        GitRepoBranchSelection.Head -> gitRepoHeadHistory(browser, lists, state, summary, shownItem, uncommitted, folder)
+        GitRepoBranchSelection.Head -> gitRepoHeadHistory(browser, lists, state, summary, shownItem, uncommitted, folder, menu)
 
         is GitRepoBranchSelection.Branch -> gitRepoBranchHistory(
             browser = browser,
@@ -254,6 +260,7 @@ private fun ColumnScope.gitRepoHistoryColumn(
             onSwitch = { switch.switchTo(selection.branch, uncommitted) }.takeIf { canWrite },
             onPush = { writes.isPushDialogOpen = true }.takeIf { canWrite },
             block = block,
+            menu = menu,
         )
 
         is GitRepoBranchSelection.Tag -> gitRepoTagHistory(
@@ -261,6 +268,7 @@ private fun ColumnScope.gitRepoHistoryColumn(
             log = lists.branch,
             tag = selection.tag,
             folder = folder,
+            menu = menu,
         )
 
         is GitRepoBranchSelection.Stash -> gitRepoStashHistory(
@@ -360,7 +368,9 @@ private fun gitRepoBrowserLoads(
 /**
  * The History column for the checked-out branch: its name, the filters, the uncommitted changes and the changes since
  * the base pinned on top, and its commits, those not pushed yet marked ↑. Above them, when its upstream has commits
- * it does not, an "Only on <upstream>" group lists them. Choosing a pinned row or a commit shows it in the Files column.
+ * it does not, an "Only on <upstream>" group lists them, each with a Cherry-pick menu from [menu]; the branch's own
+ * commits have a Revert menu. Choosing a pinned
+ * row or a commit shows it in the Files column.
  */
 @Composable
 private fun ColumnScope.gitRepoHeadHistory(
@@ -371,6 +381,7 @@ private fun ColumnScope.gitRepoHeadHistory(
     shownItem: GitRepoHistoryItem,
     uncommitted: VcsRepoResult<Int>?,
     folder: String?,
+    menu: GitBranchMenuContext,
 ) {
     val head = summary.headOid
     val target = summary.target
@@ -439,9 +450,10 @@ private fun ColumnScope.gitRepoHeadHistory(
             }
         },
         leading = upstream?.takeIf { summary.upstreamOnlyCount() > 0 }?.let { ref ->
-            gitRepoUpstreamOnlyGroup(browser, upstreamOnly, summary, ref.shortName, isSelectionShown = shownItem == GitRepoHistoryItem.UPSTREAM_ONLY)
+            gitRepoUpstreamOnlyGroup(browser, upstreamOnly, summary, ref.shortName, isSelectionShown = shownItem == GitRepoHistoryItem.UPSTREAM_ONLY, menu = menu)
         },
         unpushedHint = { commit -> unpushedHint?.takeIf { commit.id in unpushed } },
+        menuEntries = { commit -> gitHeadCommitMenuEntries(commit, menu) },
     )
 }
 
@@ -457,6 +469,7 @@ private fun gitRepoUpstreamOnlyGroup(
     summary: VcsRepoSummary,
     upstream: String,
     isSelectionShown: Boolean,
+    menu: GitBranchMenuContext,
 ): GitCommitGroup {
     val isOpen = browser.isUpstreamOnlyOpen
     val count = summary.upstreamOnlyCount()
@@ -474,6 +487,7 @@ private fun gitRepoUpstreamOnlyGroup(
             browser.item = GitRepoHistoryItem.UPSTREAM_ONLY
             log.select(commit)
         },
+        menuEntries = { commit -> gitCommitMenuEntries(commit, menu) },
         header = {
             gitRepoPinnedRow(
                 icon = Icons.Default.Cloud,
@@ -525,6 +539,7 @@ private fun ColumnScope.gitRepoBranchHistory(
     onSwitch: (() -> Unit)?,
     onPush: (() -> Unit)?,
     block: GitWriteBlock?,
+    menu: GitBranchMenuContext,
 ) {
     val isSwitchable = remember(branch, branches) {
         (branches as? VcsRepoResult.Ok)?.run { gitSwitchBranches(value).any { it.ref.fullName == branch.ref.fullName } } == true
@@ -547,6 +562,7 @@ private fun ColumnScope.gitRepoBranchHistory(
         isSelectionShown = true,
         onSelect = log::select,
         onMoveSelection = log::moveSelection,
+        menuEntries = { commit -> gitCommitMenuEntries(commit, menu) },
     )
 }
 
@@ -557,6 +573,7 @@ private fun ColumnScope.gitRepoTagHistory(
     log: GitRepoLogState,
     tag: VcsTag,
     folder: String?,
+    menu: GitBranchMenuContext,
 ) {
     gitRepoHistoryTitle(text = tag.name, isCurrent = false)
     if (folder != null) gitRepoHistoryFilters(browser, folder)
@@ -573,12 +590,14 @@ private fun ColumnScope.gitRepoTagHistory(
         isSelectionShown = true,
         onSelect = log::select,
         onMoveSelection = log::moveSelection,
+        menuEntries = { commit -> gitCommitMenuEntries(commit, menu) },
     )
 }
 
 /**
  * A commit list in the History column, with [leading] listed first and the ↑ marks [unpushedHint] gives; Left opens
- * the branches and collapses the diff. Without commits of its own, [emptyText] or why it stopped follows the group.
+ * the branches and collapses the diff. [menuEntries] gives the menu of a commit's row. Without commits of its own,
+ * [emptyText] or why it stopped follows the group.
  */
 @Composable
 private fun ColumnScope.gitRepoCommits(
@@ -590,6 +609,7 @@ private fun ColumnScope.gitRepoCommits(
     onMoveSelection: (Int) -> Unit,
     leading: GitCommitGroup? = null,
     unpushedHint: (VcsCommit) -> String? = { null },
+    menuEntries: (@Composable (VcsCommit) -> List<AppContextMenuItem>)? = null,
 ) {
     if (log.commits.isEmpty() && leading == null) {
         gitRepoEmptyCommitList(log, emptyText)
@@ -605,6 +625,7 @@ private fun ColumnScope.gitRepoCommits(
         onLeft = { browser.focus = GitRepoColumnFocus.BRANCHES },
         leading = leading,
         unpushedHint = unpushedHint,
+        menuEntries = menuEntries,
         footer = {
             if (log.commits.isEmpty()) {
                 gitRepoEmptyCommitList(log, emptyText)
@@ -905,17 +926,18 @@ private fun ColumnScope.gitRepoFilesColumn(
     discard: GitDiscardFlow,
 ) {
     val openFile: (Path) -> Unit = { path -> onOpenFile(path, null) }
+    val showHistory = browser::showFileHistory
     when (val selection = browser.selection) {
-        is GitRepoBranchSelection.Branch -> gitRepoCommitFiles(lists.branch, onShowDiff, openFile) { gitRepoCompactCommitHeader(lists.branch, onOpenCommitInTerminal) }
+        is GitRepoBranchSelection.Branch -> gitRepoCommitFiles(lists.branch, onShowDiff, openFile, showHistory) { gitRepoCompactCommitHeader(lists.branch, onOpenCommitInTerminal) }
 
-        is GitRepoBranchSelection.Tag -> gitRepoCommitFiles(lists.branch, onShowDiff, openFile) { gitRepoCompactCommitHeader(lists.branch, onOpenCommitInTerminal) }
+        is GitRepoBranchSelection.Tag -> gitRepoCommitFiles(lists.branch, onShowDiff, openFile, showHistory) { gitRepoCompactCommitHeader(lists.branch, onOpenCommitInTerminal) }
 
-        is GitRepoBranchSelection.Stash -> gitRepoCommitFiles(lists.stash, onShowDiff, openFile) { gitRepoStashHeader(selection.stash) }
+        is GitRepoBranchSelection.Stash -> gitRepoCommitFiles(lists.stash, onShowDiff, openFile, showHistory) { gitRepoStashHeader(selection.stash) }
 
         GitRepoBranchSelection.Head -> when (shownItem) {
-            GitRepoHistoryItem.COMMIT -> gitRepoCommitFiles(lists.head, onShowDiff, openFile) { gitRepoCompactCommitHeader(lists.head, onOpenCommitInTerminal) }
+            GitRepoHistoryItem.COMMIT -> gitRepoCommitFiles(lists.head, onShowDiff, openFile, showHistory) { gitRepoCompactCommitHeader(lists.head, onOpenCommitInTerminal) }
 
-            GitRepoHistoryItem.UPSTREAM_ONLY -> gitRepoCommitFiles(lists.upstreamOnly, onShowDiff, openFile) {
+            GitRepoHistoryItem.UPSTREAM_ONLY -> gitRepoCommitFiles(lists.upstreamOnly, onShowDiff, openFile, showHistory) {
                 gitRepoCompactCommitHeader(lists.upstreamOnly, onOpenCommitInTerminal)
             }
 
@@ -923,6 +945,7 @@ private fun ColumnScope.gitRepoFilesColumn(
                 state = lists.changes,
                 onOpen = { row -> onOpenFile(lists.changes.repoRoot.resolve(row.path), null) },
                 onShowDiff = onShowDiff,
+                onShowHistory = showHistory,
                 markResolved = markResolved,
                 discard = discard,
             )
@@ -950,6 +973,7 @@ private fun ColumnScope.gitRepoFilesColumn(
                             onAddToAgent = { lists.compare.addToAgent(context, onAddToAgent) },
                             onShowDiff = onShowDiff,
                             onOpenFile = openFile,
+                            onShowHistory = showHistory,
                         )
                     }
                 }

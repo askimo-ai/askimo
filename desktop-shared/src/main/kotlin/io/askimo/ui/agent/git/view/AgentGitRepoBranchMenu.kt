@@ -6,11 +6,16 @@ package io.askimo.ui.agent.git.view
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AltRoute
+import androidx.compose.material.icons.automirrored.filled.CallMerge
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.MoveUp
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.runtime.Composable
@@ -18,11 +23,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import io.askimo.core.vcs.VcsBranch
+import io.askimo.core.vcs.VcsCommit
 import io.askimo.core.vcs.VcsRef
 import io.askimo.core.vcs.VcsRepoResult
 import io.askimo.core.vcs.VcsRepoSummary
 import io.askimo.core.vcs.VcsTag
+import io.askimo.ui.agent.git.action.GitBranchRename
+import io.askimo.ui.agent.git.action.GitCherryPickRequest
 import io.askimo.ui.agent.git.action.GitRebaseRequest
+import io.askimo.ui.agent.git.action.GitResetRequest
+import io.askimo.ui.agent.git.action.GitRevertRequest
+import io.askimo.ui.agent.git.action.GitTagCreation
 import io.askimo.ui.agent.git.action.GitTagDeletion
 import io.askimo.ui.agent.git.action.GitTagPush
 import io.askimo.ui.agent.git.action.GitWriteBlock
@@ -35,7 +46,13 @@ import io.askimo.ui.common.theme.AppContextMenuItem
 
 private const val GROUP_REMOTE = "remote"
 private const val GROUP_SWITCH = "switch"
+private const val GROUP_CHECKOUT = "checkout"
+private const val GROUP_TAG = "tag"
 private const val GROUP_REBASE = "rebase"
+private const val GROUP_CHERRY_PICK = "cherryPick"
+private const val GROUP_REVERT = "revert"
+private const val GROUP_RESET = "reset"
+private const val GROUP_RENAME = "rename"
 private const val GROUP_COPY = "copy"
 private const val GROUP_DELETE = "delete"
 
@@ -61,8 +78,9 @@ internal class GitBranchMenuContext(
  * The menu of [branch]'s row. The checked-out branch: Pull…, Push…, New Branch from it, Rebase onto the target
  * (hidden without one) and Interactive Rebase in Terminal from the merge base with it. Another branch: Switch to it
  * when [isSwitchable], Rebase the checked-out branch onto it, for a local one Switch to it and Rebase It onto the
- * checked-out branch, and Interactive Rebase onto it in Terminal. Every branch: Copy Name; then Delete Branch…, but
- * not for the checked-out one, which git can't delete. A disabled item says why in its description.
+ * checked-out branch, and Interactive Rebase onto it in Terminal. Every local branch: Rename Branch…, the checked-out one
+ * too. Every branch: Copy Name; then Delete Branch…, but not for the checked-out one, which git can't delete. A disabled
+ * item says why in its description.
  */
 @Composable
 internal fun gitBranchMenuEntries(branch: VcsBranch, isSwitchable: Boolean, context: GitBranchMenuContext): List<AppContextMenuItem> {
@@ -70,11 +88,20 @@ internal fun gitBranchMenuEntries(branch: VcsBranch, isSwitchable: Boolean, cont
     val copyName = menuItem(stringResource("agents.workspace.gitRepo.branchMenu.copyName"), Icons.Default.ContentCopy, GROUP_COPY) {
         clipboard.setText(AnnotatedString(branch.ref.shortName))
     }
-    if (branch.isCurrent) return gitCurrentBranchEntries(context) + copyName
+    val rename = menuItem(stringResource("agents.workspace.gitRepo.branchMenu.rename"), Icons.Default.Edit, GROUP_RENAME, gitBranchMenuWriteReason(context)) {
+        context.writes.renameBranchRequest = GitBranchRename(branch)
+    }
+    val renameItems = if (branch.isRemote) emptyList() else listOf(rename)
+    if (branch.isCurrent) return gitCurrentBranchEntries(context) + renameItems + copyName
     val delete = menuItem(stringResource("agents.workspace.gitRepo.branchMenu.delete"), Icons.Default.Delete, GROUP_DELETE, gitBranchMenuWriteReason(context)) {
         context.writes.deleteBranchRequest = gitBranchDeletion(branch, context.branches)
     }
-    return gitOtherBranchEntries(branch, isSwitchable, context) + copyName + delete
+    return buildList {
+        addAll(gitOtherBranchEntries(branch, isSwitchable, context))
+        addAll(renameItems)
+        add(copyName)
+        add(delete)
+    }
 }
 
 /** The menu of the detached `HEAD` row: New Branch from its commit, and Copy Commit ID. */
@@ -116,6 +143,110 @@ internal fun gitTagMenuEntries(tag: VcsTag, context: GitBranchMenuContext): List
             context.writes.deleteTagRequest = GitTagDeletion(tag, remote)
         },
     )
+}
+
+/**
+ * The menu of a commit's row: Checkout Commit, Create Tag…, Cherry-pick onto the checked-out branch, which opens the
+ * Cherry-pick dialog, Reset {branch} to Here…, then Copy Commit ID. Cherry-pick says why it is disabled: no commits yet,
+ * no branch checked out, a merge commit, which git can only pick with a mainline parent (use the terminal), or a write
+ * that can't start.
+ */
+@Composable
+internal fun gitCommitMenuEntries(commit: VcsCommit, context: GitBranchMenuContext): List<AppContextMenuItem> {
+    val summary = context.summary
+    val reason = gitBranchMenuWriteReason(context) ?: when {
+        summary.headOid == null -> stringResource("agents.workspace.gitRepo.noCommits")
+        summary.branch == null -> stringResource("agents.workspace.gitRepo.cherryPick.detached")
+        commit.parentIds.size > 1 -> stringResource("agents.workspace.gitRepo.cherryPick.mergeCommit")
+        else -> null
+    }
+    return listOf(
+        checkoutItem(commit, context),
+        createTagItem(commit, context),
+        menuItem(stringResource("agents.workspace.gitRepo.branchMenu.cherryPick", gitBranchLogLabel(summary)), Icons.AutoMirrored.Filled.CallMerge, GROUP_CHERRY_PICK, reason) {
+            context.writes.cherryPickRequest = GitCherryPickRequest(commit)
+        },
+        resetItem(commit, context),
+        copyIdItem(commit),
+    )
+}
+
+/**
+ * The menu of a row of the checked-out branch's own commits: Checkout Commit, Create Tag…, Revert Commit…, which opens the
+ * Revert dialog, Reset {branch} to Here…, then Copy Commit ID. Revert says why it is disabled: no commits yet, a merge
+ * commit, which git can only revert with a mainline parent (use the terminal), or a write that can't start.
+ */
+@Composable
+internal fun gitHeadCommitMenuEntries(commit: VcsCommit, context: GitBranchMenuContext): List<AppContextMenuItem> {
+    val reason = gitBranchMenuWriteReason(context) ?: when {
+        context.summary.headOid == null -> stringResource("agents.workspace.gitRepo.noCommits")
+        commit.parentIds.size > 1 -> stringResource("agents.workspace.gitRepo.revert.mergeCommit")
+        else -> null
+    }
+    return listOf(
+        checkoutItem(commit, context),
+        createTagItem(commit, context),
+        menuItem(stringResource("agents.workspace.gitRepo.branchMenu.revert"), Icons.AutoMirrored.Filled.Undo, GROUP_REVERT, reason) {
+            context.writes.revertRequest = GitRevertRequest(commit)
+        },
+        resetItem(commit, context),
+        copyIdItem(commit),
+    )
+}
+
+/**
+ * Reset {branch} to Here…, which opens the Reset dialog for [commit]. Disabled while a write can't start, before the
+ * first commit, with no branch checked out, which the dialog's `git reset` would move `HEAD` for, and when the branch is
+ * at [commit] already. A merge commit is fine: the branch just points at it.
+ */
+@Composable
+private fun resetItem(commit: VcsCommit, context: GitBranchMenuContext): AppContextMenuItem {
+    val summary = context.summary
+    val branch = gitBranchLogLabel(summary)
+    val reason = gitBranchMenuWriteReason(context) ?: when {
+        summary.headOid == null -> stringResource("agents.workspace.gitRepo.noCommits")
+        summary.branch == null -> stringResource("agents.workspace.gitRepo.reset.detached")
+        summary.headOid == commit.id -> stringResource("agents.workspace.gitRepo.reset.alreadyHere", branch)
+        else -> null
+    }
+    return menuItem(stringResource("agents.workspace.gitRepo.branchMenu.reset", branch), Icons.Default.RestartAlt, GROUP_RESET, reason) {
+        context.writes.resetRequest = GitResetRequest(commit)
+    }
+}
+
+/** Copy Commit ID: puts [commit]'s full 40-character SHA-1 on the clipboard. It writes nothing, so it is never disabled. */
+@Composable
+private fun copyIdItem(commit: VcsCommit): AppContextMenuItem {
+    val clipboard = LocalClipboardManager.current
+    return menuItem(stringResource("agents.workspace.gitRepo.branchMenu.copyCommitId"), Icons.Default.ContentCopy, GROUP_COPY) {
+        clipboard.setText(AnnotatedString(commit.id))
+    }
+}
+
+/** Create Tag…, which opens the Create Tag dialog for [commit]; disabled while a write can't start. */
+@Composable
+private fun createTagItem(commit: VcsCommit, context: GitBranchMenuContext): AppContextMenuItem = menuItem(
+    stringResource("agents.workspace.gitRepo.branchMenu.createTag"),
+    Icons.Default.LocalOffer,
+    GROUP_TAG,
+    gitBranchMenuWriteReason(context),
+) {
+    context.writes.createTagRequest = GitTagCreation(commit)
+}
+
+/**
+ * Checkout Commit: switches to [commit] with a detached `HEAD`, with no dialog of its own; with uncommitted changes it
+ * asks whether to keep or stash them first, as switching branches does. Disabled while a write can't start, and when
+ * `HEAD` is already detached at the commit.
+ */
+@Composable
+private fun checkoutItem(commit: VcsCommit, context: GitBranchMenuContext): AppContextMenuItem {
+    val summary = context.summary
+    val reason = gitBranchMenuWriteReason(context)
+        ?: stringResource("agents.workspace.gitRepo.checkout.alreadyHere").takeIf { summary.branch == null && summary.headOid == commit.id }
+    return menuItem(stringResource("agents.workspace.gitRepo.branchMenu.checkout"), Icons.AutoMirrored.Filled.AltRoute, GROUP_CHECKOUT, reason) {
+        context.switch.checkout(commit, context.uncommitted)
+    }
 }
 
 /** New Branch from what is checked out, [headOid]; it creates the branch at HEAD and switches to it. */

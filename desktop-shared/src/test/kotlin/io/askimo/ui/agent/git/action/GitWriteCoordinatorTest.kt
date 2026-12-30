@@ -11,6 +11,7 @@ import io.askimo.core.vcs.VcsRebaseProgress
 import io.askimo.core.vcs.VcsRef
 import io.askimo.core.vcs.VcsRepoOperation
 import io.askimo.core.vcs.VcsRepoResult
+import io.askimo.core.vcs.VcsResetMode
 import io.askimo.core.vcs.VcsStashCommand
 import io.askimo.core.vcs.VcsSwitchTarget
 import io.askimo.core.vcs.VcsWriteBlock
@@ -21,6 +22,7 @@ import io.askimo.ui.agent.git.model.BRANCHES
 import io.askimo.ui.agent.git.model.FakeRepoVcs
 import io.askimo.ui.agent.git.model.FakeRepository
 import io.askimo.ui.agent.git.model.HEAD_OID
+import io.askimo.ui.agent.git.model.OLDER_COMMIT
 import io.askimo.ui.agent.git.model.REBASED_HEAD_OID
 import io.askimo.ui.agent.git.model.STASHES
 import kotlinx.coroutines.CompletableDeferred
@@ -529,6 +531,195 @@ class GitWriteCoordinatorTest {
     }
 
     @Test
+    fun `Cherry-pick saves first, passes its options, and says what it picked`(@TempDir tempDir: Path) = runBlocking {
+        val vcs = FakeRepoVcs(tempDir)
+        val repository = vcs.repository
+        val documents = FakeDocuments(unsaved = emptyList())
+        val changed = CopyOnWriteArrayList<Path>()
+
+        coroutineScope {
+            val coordinator = coordinator(vcs, tempDir, documents, onWorkingTreeChanged = { changed.add(it) })
+            val short = OLDER_COMMIT.id.take(7)
+            coordinator.cherryPick(OLDER_COMMIT, recordOrigin = false, noCommit = false)?.join()
+            val success = "[feature abc1234] Fix the parser"
+            assertEquals(GitWriteSuccess(GitWriteAction.CHERRY_PICK, success, branch = "feature", commit = short), coordinator.done)
+            assertEquals(listOf(Triple(OLDER_COMMIT.id, false, false)), repository.cherryPicks)
+            assertEquals(listOf(tempDir), documents.saved)
+            assertEquals(listOf(tempDir), changed)
+
+            coordinator.cherryPick(OLDER_COMMIT, recordOrigin = true, noCommit = true)?.join()
+            assertEquals(GitWriteSuccess(GitWriteAction.CHERRY_PICK, success, branch = "feature", commit = short, isUncommitted = true), coordinator.done)
+            assertEquals(Triple(OLDER_COMMIT.id, true, true), repository.cherryPicks.last())
+        }
+    }
+
+    @Test
+    fun `a cherry-pick that stops is Stopped, and its steps finish or abort it`(@TempDir tempDir: Path) = runBlocking {
+        val vcs = FakeRepoVcs(tempDir)
+        val repository = vcs.repository
+        val documents = FakeDocuments(unsaved = emptyList())
+
+        coroutineScope {
+            val coordinator = coordinator(vcs, tempDir, documents)
+            val conflict = "CONFLICT (content): Merge conflict in a.txt"
+            repository.cherryPickResult = VcsWriteResult.Failed(conflict, "git cherry-pick ${OLDER_COMMIT.id}")
+            repository.afterWrite = { repository.operation = VcsRepoOperation.CHERRY_PICK }
+            coordinator.cherryPick(OLDER_COMMIT, recordOrigin = false, noCommit = false)?.join()
+            assertEquals(GitWriteFailure.Stopped(GitWriteAction.CHERRY_PICK, null, null, conflict, operation = VcsRepoOperation.CHERRY_PICK), coordinator.failure)
+
+            // A Continue that git refuses leaves the cherry-pick in progress: a failure, with Run in Terminal.
+            val unmerged = "error: Committing is not possible because you have unmerged files."
+            repository.stepResult = VcsWriteResult.Failed(unmerged, "git cherry-pick --continue")
+            repository.afterWrite = {}
+            coordinator.operationStep(VcsOperationStep.CONTINUE)?.join()
+            assertEquals(GitWriteFailure.Git(GitWriteAction.CONTINUE, unmerged, "git cherry-pick --continue"), coordinator.failure)
+
+            repository.stepResult = VcsWriteResult.Done()
+            repository.afterWrite = { repository.operation = null }
+            coordinator.operationStep(VcsOperationStep.ABORT)?.join()
+            assertEquals(GitWriteSuccess(GitWriteAction.ABORT, null, operation = VcsRepoOperation.CHERRY_PICK, branch = "feature"), coordinator.done)
+        }
+    }
+
+    @Test
+    fun `a cherry-pick that git refuses or that conflicts without a commit is a failure, not Stopped`(@TempDir tempDir: Path) = runBlocking {
+        val vcs = FakeRepoVcs(tempDir)
+        val repository = vcs.repository
+        val documents = FakeDocuments(unsaved = emptyList())
+
+        coroutineScope {
+            val coordinator = coordinator(vcs, tempDir, documents)
+            val refused = "error: Your local changes to the following files would be overwritten by merge:\n\ta.txt"
+            repository.cherryPickResult = VcsWriteResult.Failed(refused, "git cherry-pick ${OLDER_COMMIT.id}")
+            coordinator.cherryPick(OLDER_COMMIT, recordOrigin = false, noCommit = false)?.join()
+            assertEquals(GitWriteFailure.Git(GitWriteAction.CHERRY_PICK, refused, "git cherry-pick ${OLDER_COMMIT.id}"), coordinator.failure)
+
+            // With no commit git leaves the conflicts in the tree and nothing in progress.
+            coordinator.cherryPick(OLDER_COMMIT, recordOrigin = false, noCommit = true)?.join()
+            assertEquals(
+                GitWriteFailure.Git(GitWriteAction.CHERRY_PICK, refused, "git cherry-pick ${OLDER_COMMIT.id}", isUncommitted = true),
+                coordinator.failure,
+            )
+        }
+    }
+
+    @Test
+    fun `Checkout detaches HEAD at the commit, stashing first only when asked, and says its short id`(@TempDir tempDir: Path) = runBlocking {
+        val vcs = FakeRepoVcs(tempDir)
+        val repository = vcs.repository
+        val documents = FakeDocuments(unsaved = emptyList())
+        val changed = CopyOnWriteArrayList<Path>()
+
+        coroutineScope {
+            val coordinator = coordinator(vcs, tempDir, documents, onWorkingTreeChanged = { changed.add(it) })
+            val short = OLDER_COMMIT.id.take(7)
+            coordinator.checkout(OLDER_COMMIT.id, stashFirst = false)?.join()
+            assertEquals(GitWriteSuccess(GitWriteAction.CHECKOUT, message = null, commit = short), coordinator.done)
+            assertEquals(listOf<VcsSwitchTarget>(VcsSwitchTarget.Detached(OLDER_COMMIT.id)), repository.switchTargets)
+            assertTrue(repository.stashCommands.isEmpty())
+            assertEquals(listOf(tempDir), documents.saved)
+            assertEquals(listOf(tempDir), changed)
+
+            coordinator.checkout(OLDER_COMMIT.id, stashFirst = true)?.join()
+            assertEquals(GitWriteSuccess(GitWriteAction.CHECKOUT, message = null, commit = short, hasStashedChanges = true), coordinator.done)
+            assertEquals(1, repository.stashCommands.size)
+
+            repository.stashResult = VcsWriteResult.Failed("fatal: cannot stash", "git stash push --include-untracked")
+            repository.switchTargets.clear()
+            coordinator.checkout(OLDER_COMMIT.id, stashFirst = true)?.join()
+            assertEquals(GitWriteFailure.Git(GitWriteAction.CHECKOUT, "fatal: cannot stash", "git stash push --include-untracked"), coordinator.failure)
+            assertTrue(repository.switchTargets.isEmpty())
+        }
+    }
+
+    @Test
+    fun `Revert saves first, passes its option, and says what it undid`(@TempDir tempDir: Path) = runBlocking {
+        val vcs = FakeRepoVcs(tempDir)
+        val repository = vcs.repository
+        val documents = FakeDocuments(unsaved = emptyList())
+        val changed = CopyOnWriteArrayList<Path>()
+
+        coroutineScope {
+            val coordinator = coordinator(vcs, tempDir, documents, onWorkingTreeChanged = { changed.add(it) })
+            val short = OLDER_COMMIT.id.take(7)
+            coordinator.revert(OLDER_COMMIT, noCommit = false)?.join()
+            val success = "[feature abc1234] Revert \"Fix the parser\""
+            assertEquals(GitWriteSuccess(GitWriteAction.REVERT, success, branch = "feature", commit = short), coordinator.done)
+            assertEquals(listOf(OLDER_COMMIT.id to false), repository.reverts)
+            assertEquals(listOf(tempDir), documents.saved)
+            assertEquals(listOf(tempDir), changed)
+
+            coordinator.revert(OLDER_COMMIT, noCommit = true)?.join()
+            assertEquals(GitWriteSuccess(GitWriteAction.REVERT, success, branch = "feature", commit = short, isUncommitted = true), coordinator.done)
+            assertEquals(OLDER_COMMIT.id to true, repository.reverts.last())
+        }
+    }
+
+    @Test
+    fun `Reset saves first, passes its mode, and says which commit the branch moved to and where it was`(@TempDir tempDir: Path) = runBlocking {
+        val vcs = FakeRepoVcs(tempDir)
+        val repository = vcs.repository
+        val documents = FakeDocuments(unsaved = emptyList())
+        val changed = CopyOnWriteArrayList<Path>()
+
+        coroutineScope {
+            val coordinator = coordinator(vcs, tempDir, documents, onWorkingTreeChanged = { changed.add(it) })
+            coordinator.reset(OLDER_COMMIT, VcsResetMode.HARD)?.join()
+            val success = GitWriteSuccess(GitWriteAction.RESET, "HEAD is now at eeeeeee Write the guide", branch = "feature", commit = "eeeeeee", previous = "aaaaaaa")
+            assertEquals(success, coordinator.done)
+            assertEquals(listOf(OLDER_COMMIT.id to VcsResetMode.HARD), repository.resets)
+            assertEquals(listOf(tempDir), documents.saved)
+            assertEquals(listOf(tempDir), changed)
+
+            coordinator.reset(OLDER_COMMIT, VcsResetMode.SOFT)?.join()
+            assertEquals(OLDER_COMMIT.id to VcsResetMode.SOFT, repository.resets.last())
+        }
+    }
+
+    @Test
+    fun `a revert that stops is Stopped, and its steps finish or abort it`(@TempDir tempDir: Path) = runBlocking {
+        val vcs = FakeRepoVcs(tempDir)
+        val repository = vcs.repository
+        val documents = FakeDocuments(unsaved = emptyList())
+
+        coroutineScope {
+            val coordinator = coordinator(vcs, tempDir, documents)
+            val conflict = "CONFLICT (content): Merge conflict in a.txt"
+            repository.revertResult = VcsWriteResult.Failed(conflict, "git revert --no-edit ${OLDER_COMMIT.id}")
+            repository.afterWrite = { repository.operation = VcsRepoOperation.REVERT }
+            coordinator.revert(OLDER_COMMIT, noCommit = false)?.join()
+            assertEquals(GitWriteFailure.Stopped(GitWriteAction.REVERT, null, null, conflict, operation = VcsRepoOperation.REVERT), coordinator.failure)
+
+            repository.stepResult = VcsWriteResult.Done()
+            repository.afterWrite = { repository.operation = null }
+            coordinator.operationStep(VcsOperationStep.ABORT)?.join()
+            assertEquals(GitWriteSuccess(GitWriteAction.ABORT, null, operation = VcsRepoOperation.REVERT, branch = "feature"), coordinator.done)
+        }
+    }
+
+    @Test
+    fun `a revert that git refuses or that conflicts without a commit is a failure, not Stopped`(@TempDir tempDir: Path) = runBlocking {
+        val vcs = FakeRepoVcs(tempDir)
+        val repository = vcs.repository
+        val documents = FakeDocuments(unsaved = emptyList())
+
+        coroutineScope {
+            val coordinator = coordinator(vcs, tempDir, documents)
+            val refused = "error: Your local changes to the following files would be overwritten by merge:\n\ta.txt"
+            repository.revertResult = VcsWriteResult.Failed(refused, "git revert --no-edit ${OLDER_COMMIT.id}")
+            coordinator.revert(OLDER_COMMIT, noCommit = false)?.join()
+            assertEquals(GitWriteFailure.Git(GitWriteAction.REVERT, refused, "git revert --no-edit ${OLDER_COMMIT.id}"), coordinator.failure)
+
+            // With no commit git leaves the conflicts in the tree and nothing in progress.
+            coordinator.revert(OLDER_COMMIT, noCommit = true)?.join()
+            assertEquals(
+                GitWriteFailure.Git(GitWriteAction.REVERT, refused, "git revert --no-edit ${OLDER_COMMIT.id}", isUncommitted = true),
+                coordinator.failure,
+            )
+        }
+    }
+
+    @Test
     fun `Force Push forces, and Mark Resolved saves first and marks one file`(@TempDir tempDir: Path) = runBlocking {
         val vcs = FakeRepoVcs(tempDir)
         val repository = vcs.repository
@@ -604,40 +795,68 @@ class GitWriteCoordinatorTest {
     }
 
     @Test
-    fun `Delete Branch deletes the remote branch first, stops when that fails, and says when only the remote one went`(@TempDir tempDir: Path) = runBlocking {
+    fun `Delete Branch deletes the local branch first, stops when that fails, and keeps it deleted when the remote one fails`(@TempDir tempDir: Path) = runBlocking {
         val vcs = FakeRepoVcs(tempDir)
         val repository = vcs.repository
         val documents = FakeDocuments(unsaved = emptyList())
         val changed = CopyOnWriteArrayList<Path>()
         val remote = VcsRef("origin/topic", "refs/remotes/origin/topic", "d".repeat(40))
-        val unmerged = "error: the branch 'topic' is not fully merged"
+        val remoteGone = "error: unable to delete 'topic': remote ref does not exist"
+        val checkedOut = "error: cannot delete branch 'topic' used by worktree at '/elsewhere'"
 
         coroutineScope {
             val coordinator = coordinator(vcs, tempDir, documents, onWorkingTreeChanged = { changed.add(it) })
-            coordinator.deleteBranch("topic", remote)?.join()
-            assertEquals(listOf("refs/remotes/origin/topic", "topic"), repository.deletedBranches.toList())
-            assertEquals(GitWriteSuccess(GitWriteAction.DELETE_BRANCH, message = null, branch = "topic", remoteBranch = "origin/topic", hasDeletedRemote = true), coordinator.done)
-
-            repository.deletedBranches.clear()
-            repository.deleteRemoteBranchResult = VcsWriteResult.Failed("error: unable to delete 'topic': remote ref does not exist", terminalCommand = null)
-            coordinator.deleteBranch("topic", remote)?.join()
-            assertEquals(listOf("refs/remotes/origin/topic"), repository.deletedBranches.toList())
-            val remoteFailure = coordinator.failure as GitWriteFailure.Git
-            assertEquals("origin/topic", remoteFailure.remoteBranch)
-            assertFalse(remoteFailure.hasDeletedRemote)
-
             repository.deleteRemoteBranchResult = VcsWriteResult.Done()
-            repository.deleteBranchResult = VcsWriteResult.Failed(unmerged, "git branch -d topic")
             coordinator.deleteBranch("topic", remote)?.join()
+            assertEquals(listOf("topic", "refs/remotes/origin/topic"), repository.deletedBranches.toList())
+            assertEquals(GitWriteSuccess(GitWriteAction.DELETE_BRANCH, message = null, branch = "topic", remoteBranch = "origin/topic"), coordinator.done)
+
+            // Deleting the remote branch is optional: when it fails, the local one stays deleted and the failure says so.
+            repository.deletedBranches.clear()
+            repository.deleteRemoteBranchResult = VcsWriteResult.Failed(remoteGone, terminalCommand = null)
+            coordinator.deleteBranch("topic", remote)?.join()
+            assertEquals(listOf("topic", "refs/remotes/origin/topic"), repository.deletedBranches.toList())
             assertEquals(
-                GitWriteFailure.Git(GitWriteAction.DELETE_BRANCH, unmerged, "git branch -d topic", remoteBranch = "origin/topic", hasDeletedRemote = true),
+                GitWriteFailure.Git(GitWriteAction.DELETE_BRANCH, remoteGone, terminalCommand = null, remoteBranch = "origin/topic", deletedLocalBranch = "topic"),
                 coordinator.failure,
             )
 
+            // A local failure stops before the remote one.
             repository.deletedBranches.clear()
-            coordinator.deleteBranch("topic", remote = null)?.join()
+            repository.deleteRemoteBranchResult = VcsWriteResult.Done()
+            repository.deleteBranchResult = VcsWriteResult.Failed(checkedOut, "git branch -D topic")
+            coordinator.deleteBranch("topic", remote)?.join()
             assertEquals(listOf("topic"), repository.deletedBranches.toList())
-            assertEquals(GitWriteFailure.Git(GitWriteAction.DELETE_BRANCH, unmerged, "git branch -d topic"), coordinator.failure)
+            assertEquals(GitWriteFailure.Git(GitWriteAction.DELETE_BRANCH, checkedOut, "git branch -D topic"), coordinator.failure)
+
+            // From a remote branch's menu, only the remote one.
+            repository.deletedBranches.clear()
+            coordinator.deleteBranch(local = null, remote)?.join()
+            assertEquals(listOf("refs/remotes/origin/topic"), repository.deletedBranches.toList())
+            assertEquals(GitWriteSuccess(GitWriteAction.DELETE_BRANCH, message = null, remoteBranch = "origin/topic"), coordinator.done)
+            // No file changes, so nothing is saved first and no tab is checked for a missing file.
+            assertTrue(documents.saved.isEmpty())
+            assertTrue(changed.isEmpty())
+        }
+    }
+
+    @Test
+    fun `Rename Branch names both branches in its result, fails with git's message, and saves nothing`(@TempDir tempDir: Path) = runBlocking {
+        val vcs = FakeRepoVcs(tempDir)
+        val repository = vcs.repository
+        val documents = FakeDocuments(unsaved = emptyList())
+        val changed = CopyOnWriteArrayList<Path>()
+        val exists = "fatal: a branch named 'main' already exists"
+
+        coroutineScope {
+            val coordinator = coordinator(vcs, tempDir, documents, onWorkingTreeChanged = { changed.add(it) })
+            coordinator.renameBranch("topic", "topic-2")?.join()
+            assertEquals(listOf("topic -> topic-2"), repository.renamedBranches.toList())
+            assertEquals(GitWriteSuccess(GitWriteAction.RENAME_BRANCH, message = null, branch = "topic-2", previous = "topic"), coordinator.done)
+
+            repository.renameBranchResult = VcsWriteResult.Failed(exists, "git branch -m topic main")
+            coordinator.renameBranch("topic", "main")?.join()
+            assertEquals(GitWriteFailure.Git(GitWriteAction.RENAME_BRANCH, exists, "git branch -m topic main"), coordinator.failure)
             // No file changes, so nothing is saved first and no tab is checked for a missing file.
             assertTrue(documents.saved.isEmpty())
             assertTrue(changed.isEmpty())
@@ -664,6 +883,48 @@ class GitWriteCoordinatorTest {
             coordinator.deleteTag("v1.0", isLocal = false, remote = "origin")?.join()
             assertEquals(listOf("delete origin v1.0", "delete origin v1.0"), repository.tagWrites.toList())
             assertEquals(GitWriteSuccess(GitWriteAction.DELETE_TAG, message = null, tag = "v1.0", remote = "origin"), coordinator.done)
+        }
+    }
+
+    @Test
+    fun `Create Tag creates the tag, and publishing it is optional`(@TempDir tempDir: Path) = runBlocking {
+        val vcs = FakeRepoVcs(tempDir)
+        val repository = vcs.repository
+        val documents = FakeDocuments(unsaved = emptyList())
+        val changed = CopyOnWriteArrayList<Path>()
+        val oid = "e".repeat(40)
+        val rejected = "! [remote rejected] x (permission denied)"
+        val exists = "fatal: tag 'x' already exists"
+
+        coroutineScope {
+            val coordinator = coordinator(vcs, tempDir, documents, onWorkingTreeChanged = { changed.add(it) })
+            coordinator.createTag("x", oid, message = null, remote = null)?.join()
+            assertEquals(listOf("create x $oid"), repository.tagWrites.toList())
+            assertEquals(GitWriteSuccess(GitWriteAction.CREATE_TAG, message = null, tag = "x"), coordinator.done)
+
+            repository.tagWrites.clear()
+            repository.pushTagResult = VcsWriteResult.Done()
+            coordinator.createTag("y", oid, message = "Release y", remote = "origin")?.join()
+            assertEquals(listOf("create y $oid -m Release y", "push origin y"), repository.tagWrites.toList())
+            assertEquals(GitWriteSuccess(GitWriteAction.CREATE_TAG, message = null, tag = "y", remote = "origin"), coordinator.done)
+
+            // The tag stays when publishing fails, and the failure's remote says that the push was the step that failed.
+            repository.tagWrites.clear()
+            repository.pushTagResult = VcsWriteResult.Failed(rejected, "git push origin refs/tags/z")
+            coordinator.createTag("z", oid, message = null, remote = "origin")?.join()
+            assertEquals(listOf("create z $oid", "push origin z"), repository.tagWrites.toList())
+            assertEquals(GitWriteFailure.Git(GitWriteAction.CREATE_TAG, rejected, "git push origin refs/tags/z", tag = "z", remote = "origin"), coordinator.failure)
+            assertTrue(repository.tagList.any { it.fullName == "refs/tags/z" })
+
+            // A tag that cannot be created is not published, and the failure has no remote.
+            repository.tagWrites.clear()
+            repository.createTagResult = VcsWriteResult.Failed(exists, "git tag x $oid")
+            coordinator.createTag("x", oid, message = null, remote = "origin")?.join()
+            assertEquals(listOf("create x $oid"), repository.tagWrites.toList())
+            assertEquals(GitWriteFailure.Git(GitWriteAction.CREATE_TAG, exists, "git tag x $oid", tag = "x"), coordinator.failure)
+            // No file changes, so nothing is saved first and no tab is checked for a missing file.
+            assertTrue(documents.saved.isEmpty())
+            assertTrue(changed.isEmpty())
         }
     }
 

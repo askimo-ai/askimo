@@ -57,10 +57,10 @@ internal const val GIT_OPERATION_CONFIRM_TEST_TAG = "gitOperationConfirm"
 
 /**
  * The banner of the [operation] in progress, which replaces the write actions. A rebase says which step
- * it is at, and that put-aside changes come back when it ends; a merge says to resolve the conflicts. Both get
- * **Continue** and **Abort**, and a rebase **Skip**, unless it is run by `git am`; Continue waits until the loaded
- * list has no [conflicts] (null while it loads, when git decides), and Skip and Abort ask first. [block] disables them.
- * **Open in Terminal** is always there, for the other operations too.
+ * it is at, and that put-aside changes come back when it ends; a merge, a cherry-pick and a revert say to resolve the
+ * conflicts. All four get **Continue** and **Abort**, and all but a merge **Skip**, unless the rebase is run by
+ * `git am`; Continue waits until the loaded list has no [conflicts] (null while it loads, when git decides), and Skip
+ * and Abort ask first. [block] disables them. **Open in Terminal** is always there, for the other operations too.
  */
 @Composable
 internal fun gitRepoOperationBanner(
@@ -74,7 +74,9 @@ internal fun gitRepoOperationBanner(
     val progress = summary.rebase.takeIf { operation == VcsRepoOperation.REBASE }
     val branch = progress?.branch ?: gitBranchLogLabel(summary)
     val isRebase = operation == VcsRepoOperation.REBASE && progress?.isApplyingPatches != true
-    val hasSteps = isRebase || operation == VcsRepoOperation.MERGE
+    val isCherryPick = operation == VcsRepoOperation.CHERRY_PICK
+    val isRevert = operation == VcsRepoOperation.REVERT
+    val hasSteps = isRebase || isCherryPick || isRevert || operation == VcsRepoOperation.MERGE
     var confirming by remember { mutableStateOf<VcsOperationStep?>(null) }
     Card(modifier = Modifier.fillMaxWidth().testTag(GIT_OPERATION_BANNER_TEST_TAG), colors = AppColors.cardColors(AppColors.Elevation.RAISED)) {
         Row(
@@ -102,6 +104,8 @@ internal fun gitRepoOperationBanner(
                 val detail = when {
                     isRebase && progress?.hasAutostash == true -> stringResource("agents.workspace.gitRepo.operation.rebase.autostash")
                     operation == VcsRepoOperation.MERGE -> stringResource("agents.workspace.gitRepo.operation.merge.resolve")
+                    isCherryPick -> stringResource("agents.workspace.gitRepo.operation.cherryPick.resolve")
+                    isRevert -> stringResource("agents.workspace.gitRepo.operation.revert.resolve")
                     else -> null
                 }
                 if (detail != null) Text(text = detail, style = AppTextStyles.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -120,7 +124,7 @@ internal fun gitRepoOperationBanner(
                     },
                     onClick = { writes.operationStep(VcsOperationStep.CONTINUE) },
                 )
-                if (isRebase) gitOperationStepButton(VcsOperationStep.SKIP, writes, block, onClick = { confirming = VcsOperationStep.SKIP })
+                if (isRebase || isCherryPick || isRevert) gitOperationStepButton(VcsOperationStep.SKIP, writes, block, onClick = { confirming = VcsOperationStep.SKIP })
                 gitOperationStepButton(VcsOperationStep.ABORT, writes, block, onClick = { confirming = VcsOperationStep.ABORT })
             }
             TextButton(onClick = onOpenTerminal, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
@@ -171,8 +175,8 @@ private fun gitOperationStepButton(
 
 /**
  * Asks before Skip, which leaves the commit git stopped at out of [branch] with its changes, and before Abort, which
- * puts [branch] back as it was before the rebase or merge; both lose the conflicts resolved so far. Abort is in the
- * danger style.
+ * puts [branch] back as it was before the rebase, merge, cherry-pick or revert; both lose the conflicts resolved so far. Abort
+ * is in the danger style.
  */
 @Composable
 private fun gitOperationStepConfirmation(
@@ -184,7 +188,6 @@ private fun gitOperationStepConfirmation(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val isMerge = operation == VcsRepoOperation.MERGE
     val progress = summary.rebase
     val title: String
     val lines: List<String>
@@ -194,19 +197,29 @@ private fun gitOperationStepConfirmation(
         val oid = progress?.stoppedOid
         title = stringResource("agents.workspace.gitRepo.operation.skip.confirm")
         lines = listOf(
-            if (subject != null && oid != null) {
-                stringResource("agents.workspace.gitRepo.operation.skip.text", subject, oid.take(GIT_SHORT_ID_LENGTH), branch)
-            } else {
-                stringResource("agents.workspace.gitRepo.operation.skip.textNoCommit", branch)
+            when {
+                operation == VcsRepoOperation.CHERRY_PICK -> stringResource("agents.workspace.gitRepo.operation.cherryPick.skip.text", branch)
+                operation == VcsRepoOperation.REVERT -> stringResource("agents.workspace.gitRepo.operation.revert.skip.text", branch)
+                subject != null && oid != null -> stringResource("agents.workspace.gitRepo.operation.skip.text", subject, oid.take(GIT_SHORT_ID_LENGTH), branch)
+                else -> stringResource("agents.workspace.gitRepo.operation.skip.textNoCommit", branch)
             },
         )
         action = stringResource("agents.workspace.gitRepo.operation.skip.action")
     } else {
-        val prefix = if (isMerge) "agents.workspace.gitRepo.operation.merge" else "agents.workspace.gitRepo.operation.rebase"
+        val prefix = when (operation) {
+            VcsRepoOperation.MERGE -> "agents.workspace.gitRepo.operation.merge"
+
+            VcsRepoOperation.CHERRY_PICK -> "agents.workspace.gitRepo.operation.cherryPick"
+
+            VcsRepoOperation.REVERT -> "agents.workspace.gitRepo.operation.revert"
+
+            // A bisect has no steps, so no confirmation opens for it.
+            VcsRepoOperation.REBASE, VcsRepoOperation.BISECT -> "agents.workspace.gitRepo.operation.rebase"
+        }
         title = stringResource("$prefix.abort.confirm")
         lines = listOfNotNull(
             stringResource("$prefix.abort.text", branch),
-            stringResource("agents.workspace.gitRepo.operation.rebase.abort.autostash").takeIf { !isMerge && progress?.hasAutostash == true },
+            stringResource("agents.workspace.gitRepo.operation.rebase.abort.autostash").takeIf { operation == VcsRepoOperation.REBASE && progress?.hasAutostash == true },
         )
         action = stringResource("$prefix.abort.action")
     }

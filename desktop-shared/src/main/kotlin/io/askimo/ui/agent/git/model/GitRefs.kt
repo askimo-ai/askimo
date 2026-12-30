@@ -81,35 +81,27 @@ internal fun gitSwitchBranches(branches: List<VcsBranch>): List<VcsBranch> {
 internal fun gitTrackingBranchName(fullName: String): String = fullName.removePrefix(GIT_REMOTE_REF_PREFIX).substringAfter('/')
 
 /**
- * What Delete Branch offers from one branch's menu: the [local] branch and the [remote] branch it tracks, each
- * null when there is none to delete. [isFromRemote] when the menu was the remote branch's. [localUpstream] is [local]'s
- * upstream while the branch list has it.
+ * What Delete Branch offers from one branch's menu: from a local branch's menu, the [local] branch, always deleted, and
+ * the [remote] branch it tracks while the branch list has it, which the user may delete too; from a remote branch's
+ * menu, only that [remote] branch.
  */
 internal data class GitBranchDeletion(
     val local: VcsBranch?,
     val remote: VcsBranch?,
-    val isFromRemote: Boolean,
-    val localUpstream: String?,
 ) {
     /** The name of the branch whose menu opened it. */
-    val name: String get() = (if (isFromRemote) remote else local)?.run { ref.shortName }.orEmpty()
-
-    /**
-     * What `git branch -d` checks [local] against: its upstream, unless it is gone or [isRemoteDeleted] deletes it
-     * first, else [head], the checked-out branch or commit.
-     */
-    fun mergeTarget(isRemoteDeleted: Boolean, head: String): String = localUpstream?.takeUnless { upstream -> isRemoteDeleted && upstream == remote?.run { ref.shortName } } ?: head
+    val name: String get() = (local ?: remote)?.run { ref.shortName }.orEmpty()
 }
 
 /**
  * Delete Branch's branches from [branch]'s menu, out of [branches]: a local branch and its upstream when the list
- * has it, or a remote branch and the first local branch that tracks it and is not checked out.
+ * has it, or a remote branch alone.
  */
-internal fun gitBranchDeletion(branch: VcsBranch, branches: List<VcsBranch>): GitBranchDeletion {
-    val local = if (branch.isRemote) branches.firstOrNull { !it.isRemote && !it.isCurrent && it.upstream == branch.ref.shortName } else branch
-    val remote = if (branch.isRemote) branch else branch.upstream?.let { upstream -> branches.firstOrNull { it.isRemote && it.ref.shortName == upstream } }
-    val localUpstream = local?.upstream?.takeIf { upstream -> branches.any { it.ref.shortName == upstream } }
-    return GitBranchDeletion(local, remote, isFromRemote = branch.isRemote, localUpstream)
+internal fun gitBranchDeletion(branch: VcsBranch, branches: List<VcsBranch>): GitBranchDeletion = if (branch.isRemote) {
+    GitBranchDeletion(local = null, remote = branch)
+} else {
+    val remote = branch.upstream?.let { upstream -> branches.firstOrNull { it.isRemote && it.ref.shortName == upstream } }
+    GitBranchDeletion(local = branch, remote = remote)
 }
 
 /** "↑2 ↓1": the counts against the upstream that are not zero; null when both are zero or unknown. */

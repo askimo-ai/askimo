@@ -10,6 +10,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -81,6 +84,7 @@ import io.askimo.ui.agent.git.state.GitHistoryStatus
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
+import io.askimo.ui.common.theme.AppContextMenuItem
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.themedTooltip
@@ -93,6 +97,10 @@ internal const val GIT_HISTORY_DETAILS_TEST_TAG = "agentGitHistoryDetails"
 internal const val GIT_HISTORY_DIVIDER_TEST_TAG = "agentGitHistoryDivider"
 internal const val GIT_COMMIT_UNPUSHED_TEST_TAG = "agentGitCommitUnpushed"
 
+/** The ⋮ button of a commit's row has this tag, then `-` and the commit's id. */
+internal const val GIT_COMMIT_MENU_TEST_TAG = "agentGitCommitMenu"
+
+private val COMMIT_MENU_BUTTON_SIZE = 24.dp
 private val HISTORY_LIST_MIN_WIDTH = 220.dp
 private val HISTORY_DETAILS_MIN_WIDTH = 320.dp
 private val HISTORY_LIST_DEFAULT_WIDTH = 340.dp
@@ -250,12 +258,14 @@ internal class GitCommitGroup(
     val onSelect: (VcsCommit) -> Unit,
     val header: @Composable () -> Unit,
     val footer: @Composable () -> Unit,
+    val menuEntries: (@Composable (VcsCommit) -> List<AppContextMenuItem>)? = null,
 )
 
 /**
  * A commit list for the keyboard too: Up and Down move the selection, and Left calls [onLeft] when set. [leading]
  * lists a group first; [unpushedHint] gives the tooltip of a commit's ↑ mark, or null for none. [footer] follows the
- * last commit.
+ * last commit. With [menuEntries], a right-click on a commit opens its menu, and so does its ⋮ button, which shows on
+ * the selected row and on hover; the group has its own.
  */
 @Composable
 internal fun gitCommitList(
@@ -268,6 +278,7 @@ internal fun gitCommitList(
     onLeft: (() -> Unit)? = null,
     leading: GitCommitGroup? = null,
     unpushedHint: (VcsCommit) -> String? = { null },
+    menuEntries: (@Composable (VcsCommit) -> List<AppContextMenuItem>)? = null,
     footer: @Composable () -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -304,6 +315,7 @@ internal fun gitCommitList(
                             focusRequester.requestFocus()
                             leading.onSelect(commit)
                         },
+                        menuEntries = leading.menuEntries?.let { entries -> { entries(commit) } },
                     )
                 }
                 item(key = "${leading.key}:footer") { leading.footer() }
@@ -317,6 +329,7 @@ internal fun gitCommitList(
                         focusRequester.requestFocus()
                         onSelect(commit)
                     },
+                    menuEntries = menuEntries?.let { entries -> { entries(commit) } },
                 )
             }
             item(key = "status") { footer() }
@@ -367,7 +380,8 @@ internal suspend fun LazyListState.reveal(index: Int) {
 /**
  * A commit's row: its short id, a ↑ mark with [unpushedHint] as its tooltip when it is not pushed yet, the merge badge,
  * the subject, the author and time. A commit not pushed yet also has a green bar on its left edge and, unless
- * [selected], a green tint. [isDimmed] fades it, for a commit the listed branch does not have.
+ * [selected], a green tint. [isDimmed] fades it, for a commit the listed branch does not have. With [menuEntries], a
+ * right-click opens the row's menu, and so does its ⋮ button, which shows on the selected row and on hover.
  */
 @Composable
 private fun gitCommitRow(
@@ -376,9 +390,28 @@ private fun gitCommitRow(
     onClick: () -> Unit,
     unpushedHint: String? = null,
     isDimmed: Boolean = false,
+    menuEntries: (@Composable () -> List<AppContextMenuItem>)? = null,
+) {
+    val rowMenu = remember { GitRowMenu() }
+    val menu = rowMenu.takeIf { menuEntries != null }
+    gitRowWithMenu(menu, entries = { menuEntries?.invoke().orEmpty() }, modifier = Modifier.fillMaxWidth()) {
+        gitCommitRowContent(commit, selected, onClick, unpushedHint, isDimmed, menu)
+    }
+}
+
+@Composable
+private fun gitCommitRowContent(
+    commit: VcsCommit,
+    selected: Boolean,
+    onClick: () -> Unit,
+    unpushedHint: String?,
+    isDimmed: Boolean,
+    menu: GitRowMenu?,
 ) {
     val unpushed = AppColors.categoricalColors(AppColors.CategoricalHue.GREEN)
     val isUnpushed = unpushedHint != null
+    val interaction = remember { MutableInteractionSource() }
+    val isHovered by interaction.collectIsHoveredAsState()
     val background = when {
         selected -> MaterialTheme.colorScheme.secondaryContainer
         isUnpushed -> unpushed.softContainer.compositeOver(MaterialTheme.colorScheme.surface)
@@ -389,6 +422,7 @@ private fun gitCommitRow(
             .fillMaxWidth()
             .background(background)
             .then(if (isUnpushed) Modifier.drawBehind { drawRect(unpushed.fill, size = Size(UNPUSHED_BAR_WIDTH.toPx(), size.height)) } else Modifier)
+            .hoverable(interaction)
             .clickable(onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand)
             .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall)
@@ -423,10 +457,17 @@ private fun gitCommitRow(
             }
             Text(
                 text = commit.subject,
-                style = AppTextStyles.body,
+                style = AppTextStyles.bodyCompact,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
+            // The space stays reserved, so the row doesn't change height when the button shows.
+            if (menu != null) {
+                Box(modifier = Modifier.size(COMMIT_MENU_BUTTON_SIZE)) {
+                    if (selected || isHovered) gitRowMenuButton(menu, testTag = "$GIT_COMMIT_MENU_TEST_TAG-${commit.id}")
+                }
+            }
         }
         Text(
             text = "${commit.author} · ${historyDateTimeFormat.format(Instant.ofEpochSecond(commit.authorTime))}",

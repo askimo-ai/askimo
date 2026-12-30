@@ -21,6 +21,7 @@ import io.askimo.core.vcs.VcsRef
 import io.askimo.core.vcs.VcsRepoOperation
 import io.askimo.core.vcs.VcsRepoResult
 import io.askimo.core.vcs.VcsRepoSummary
+import io.askimo.core.vcs.VcsResetMode
 import io.askimo.core.vcs.VcsStash
 import io.askimo.core.vcs.VcsStashCommand
 import io.askimo.core.vcs.VcsSummaryNote
@@ -142,6 +143,12 @@ internal class GitWorkspaceRepository(
 
     override suspend fun rebase(repoRoot: Path, ontoOid: String, branch: String?, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.rebase(repoRoot, ontoOid, branch, onOutput)
 
+    override suspend fun cherryPick(repoRoot: Path, commitOid: String, recordOrigin: Boolean, noCommit: Boolean, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.cherryPick(repoRoot, commitOid, recordOrigin, noCommit, onOutput)
+
+    override suspend fun revert(repoRoot: Path, commitOid: String, noCommit: Boolean, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.revert(repoRoot, commitOid, noCommit, onOutput)
+
+    override suspend fun reset(repoRoot: Path, commitOid: String, mode: VcsResetMode, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.reset(repoRoot, commitOid, mode, onOutput)
+
     override suspend fun operationStep(repoRoot: Path, step: VcsOperationStep, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.operationStep(repoRoot, step, onOutput)
 
     override suspend fun markResolved(repoRoot: Path, paths: List<String>): VcsWriteResult = writer.markResolved(repoRoot, paths)
@@ -152,6 +159,8 @@ internal class GitWorkspaceRepository(
 
     override suspend fun deleteBranch(repoRoot: Path, name: String): VcsWriteResult = writer.deleteBranch(repoRoot, name)
 
+    override suspend fun renameBranch(repoRoot: Path, oldName: String, newName: String): VcsWriteResult = writer.renameBranch(repoRoot, oldName, newName)
+
     override suspend fun deleteRemoteBranch(repoRoot: Path, ref: VcsRef, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.deleteRemoteBranch(repoRoot, ref, onOutput)
 
     override suspend fun tagRemote(repoRoot: Path): VcsRepoResult<String?> = onThread {
@@ -159,6 +168,8 @@ internal class GitWorkspaceRepository(
     }
 
     override suspend fun pushTag(repoRoot: Path, remote: String, name: String, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = writer.pushTag(repoRoot, remote, name, onOutput)
+
+    override suspend fun createTag(repoRoot: Path, name: String, commitOid: String, message: String?): VcsWriteResult = writer.createTag(repoRoot, name, commitOid, message)
 
     override suspend fun deleteTag(repoRoot: Path, name: String): VcsWriteResult = writer.deleteTag(repoRoot, name)
 

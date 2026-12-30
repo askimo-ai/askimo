@@ -6,6 +6,7 @@ package io.askimo.ui.agent.git.view
 
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,6 +15,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -36,7 +39,9 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -51,12 +56,14 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.askimo.core.agent.domain.AgentAttachment
 import io.askimo.core.vcs.VcsCommit
 import io.askimo.core.vcs.VcsDiffSide
 import io.askimo.core.vcs.VcsFileStatus
+import io.askimo.core.vcs.VcsHistoryEnd
 import io.askimo.core.vcs.VcsLogQuery
 import io.askimo.core.vcs.VcsOperationStep
 import io.askimo.core.vcs.VcsOutputLine
@@ -66,6 +73,7 @@ import io.askimo.core.vcs.VcsRef
 import io.askimo.core.vcs.VcsRepoInfo
 import io.askimo.core.vcs.VcsRepoOperation
 import io.askimo.core.vcs.VcsRepoResult
+import io.askimo.core.vcs.VcsResetMode
 import io.askimo.core.vcs.VcsStashCommand
 import io.askimo.core.vcs.VcsStatusSnapshot
 import io.askimo.core.vcs.VcsSwitchTarget
@@ -305,6 +313,80 @@ class AgentGitRepoDialogTest {
         textIn(GIT_REPO_COMMIT_FILES_TEST_TAG, "docs/Old.md → docs/Guide.md").performMouseInput { rightClick() }
         waitUntil(timeoutMillis = 5_000) { hasText("Copy Path") }
         listOf("Open File", "Open with Default App", "Open Containing Folder").forEach { assertFalse(hasText(it), it) }
+    }
+
+    @Test
+    fun `a commit file's menu shows the history of the file in a dialog that Close dismisses`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        vcs.historyCommits = listOf(fakeCommit("c".repeat(40), emptyList(), "Add the entry point"))
+        setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.HISTORY) } }
+        waitUntil(timeoutMillis = 5_000) { hasText("Changed files: 2") }
+
+        textIn(GIT_REPO_COMMIT_FILES_TEST_TAG, "src/Main.kt").performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Show File History") }
+        onNodeWithText("Show File History").assertIsEnabled().performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_FILE_HISTORY_DIALOG_TEST_TAG) }
+        onNodeWithText("History of src/Main.kt").assertExists()
+        waitUntil(timeoutMillis = 5_000) { hasText("Add the entry point") }
+        textIn(GIT_HISTORY_LIST_TEST_TAG, "Add the entry point").assertExists()
+        assertEquals(listOf(tempDir.resolve("src/Main.kt")), vcs.historyRequests.toList())
+
+        onNode(hasContentDescription("Close") and hasAnyAncestor(hasTestTag(GIT_FILE_HISTORY_DIALOG_TEST_TAG))).performClick()
+        waitUntil(timeoutMillis = 5_000) { !exists(GIT_FILE_HISTORY_DIALOG_TEST_TAG) }
+        assertTrue(exists(GIT_REPO_COMMIT_FILES_TEST_TAG), "the Repository dialog stays open")
+    }
+
+    @Test
+    fun `when git cannot list the history of a file, the dialog offers git log for it in the terminal`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        vcs.historyEnd = VcsHistoryEnd.UNAVAILABLE
+        val terminals = CopyOnWriteArrayList<Triple<Path, String, String>>()
+        setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.HISTORY, onRunInTerminal = { root, command, title -> terminals += Triple(root, command, title) }) } }
+        waitUntil(timeoutMillis = 5_000) { hasText("Changed files: 2") }
+
+        textIn(GIT_REPO_COMMIT_FILES_TEST_TAG, "src/Main.kt").performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Show File History") }
+        onNodeWithText("Show File History").performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Git history is unavailable.") }
+        onNode(hasTextMatcher("Open in Terminal") and hasAnyAncestor(hasTestTag(GIT_FILE_HISTORY_DIALOG_TEST_TAG))).performClick()
+        assertEquals(
+            listOf(Triple(tempDir, "git log --follow --stat --format=fuller -- 'src/Main.kt'", "Git History: src/Main.kt")),
+            terminals.toList(),
+        )
+    }
+
+    @Test
+    fun `Show File History on an uncommitted change follows the old name of a rename, and is disabled for a file no commit has`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        vcs.repository.worktree += VcsWorktreeEntry("src/New.kt", previousPath = null, index = 'A', worktree = '.', status = VcsFileStatus.ADDED)
+        setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.CHANGES) } }
+        waitUntil(timeoutMillis = 5_000) { hasText("src/Clash.kt at worktree") }
+
+        textIn(GIT_REPO_CHANGES_LIST_TEST_TAG, "docs/Old.md → docs/Guide.md").performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Show File History") }
+        onNodeWithText("Show File History").assertIsEnabled().performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_FILE_HISTORY_DIALOG_TEST_TAG) }
+        onNodeWithText("History of docs/Old.md").assertExists()
+        assertEquals(listOf(tempDir.resolve("docs/Old.md")), vcs.historyRequests.toList())
+        onNode(hasContentDescription("Close") and hasAnyAncestor(hasTestTag(GIT_FILE_HISTORY_DIALOG_TEST_TAG))).performClick()
+        waitUntil(timeoutMillis = 5_000) { !exists(GIT_FILE_HISTORY_DIALOG_TEST_TAG) }
+
+        // A modified file has history, from either of its rows.
+        changeRow("src/Main.kt", 1).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Show File History") }
+        onNodeWithText("Show File History").assertIsEnabled()
+        assertFalse(hasText("Not in any commit yet"))
+
+        // An untracked file and a staged new file have no commit yet.
+        listOf("notes.txt", "src/New.kt").forEach { path ->
+            onAllNodes(isRoot()).onLast().performMouseInput { click(Offset(1f, 1f)) }
+            waitUntil(timeoutMillis = 5_000) { !hasText("Show File History") }
+            textIn(GIT_REPO_CHANGES_LIST_TEST_TAG, path).performMouseInput { rightClick() }
+            waitUntil(timeoutMillis = 5_000) { hasText("Show File History") }
+            onNodeWithText("Show File History").assertIsNotEnabled()
+            onNodeWithText("Not in any commit yet").assertExists()
+        }
+        assertEquals(1, vcs.historyRequests.size)
     }
 
     @Test
@@ -1676,8 +1758,9 @@ class AgentGitRepoDialogTest {
         // While the agent runs, every write says so; Copy Name still works.
         onNodeWithTag(branchRow("refs/heads/feature")).performMouseInput { rightClick() }
         waitUntil(timeoutMillis = 5_000) { hasText("Rebase onto origin/main…") }
-        assertEquals(5, onAllNodesWithText("Not available while the agent is running").fetchSemanticsNodes().size)
+        assertEquals(6, onAllNodesWithText("Not available while the agent is running").fetchSemanticsNodes().size)
         onNodeWithText("New Branch from feature…").assertIsNotEnabled()
+        onNodeWithText("Rename Branch…").assertIsNotEnabled()
         onNodeWithText("Copy Name").assertIsEnabled()
         onNodeWithText("Interactive Rebase in Terminal").assertIsNotEnabled()
 
@@ -1790,6 +1873,472 @@ class AgentGitRepoDialogTest {
     }
 
     @Test
+    fun `a merge commit's Cherry-pick item is disabled and says to use the terminal`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openMainCommits()
+
+        textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, MERGE_COMMIT.subject).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Cherry-pick onto feature…") }
+        onNodeWithText("Cherry-pick onto feature…").assertIsNotEnabled()
+        onNodeWithText("Use the terminal for a merge commit").assertExists()
+        assertTrue(vcs.repository.cherryPicks.isEmpty())
+    }
+
+    @Test
+    fun `a commit's menu cherry-picks it onto the checked-out branch after asking, and the options start off`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openMainCommits()
+
+        openCherryPick(OLDER_COMMIT)
+        onNodeWithText("Cherry-pick eeeeeee onto feature?").assertExists()
+        onNode(hasTextMatcher(OLDER_COMMIT.subject) and hasAnyAncestor(hasTestTag(GIT_CHERRY_PICK_DIALOG_TEST_TAG))).assertExists()
+        onNodeWithText("Applies the changes of this commit to feature as a new commit, with a new ID.").assertExists()
+        onNodeWithText("You have uncommitted changes. Git refuses if the commit changes the same files; commit or stash them first.").assertExists()
+        onNodeWithTag(GIT_CHERRY_PICK_RECORD_ORIGIN_TEST_TAG).assertIsOff().assertIsEnabled()
+        onNodeWithTag(GIT_CHERRY_PICK_NO_COMMIT_TEST_TAG).assertIsOff()
+
+        // Without a commit there is no message to add a line to, so that option is off and greyed out.
+        onNodeWithTag(GIT_CHERRY_PICK_RECORD_ORIGIN_TEST_TAG).performClick()
+        onNodeWithTag(GIT_CHERRY_PICK_NO_COMMIT_TEST_TAG).performClick()
+        onNodeWithTag(GIT_CHERRY_PICK_RECORD_ORIGIN_TEST_TAG).assertIsOff().assertIsNotEnabled()
+        onNodeWithTag(GIT_CHERRY_PICK_NO_COMMIT_TEST_TAG).performClick()
+        onNodeWithTag(GIT_CHERRY_PICK_RECORD_ORIGIN_TEST_TAG).assertIsOn().assertIsEnabled()
+        assertTrue(repository.cherryPicks.isEmpty())
+
+        onNodeWithTag(GIT_CHERRY_PICK_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Cherry-picked eeeeeee onto feature") }
+        onNodeWithTag(GIT_CHERRY_PICK_DIALOG_TEST_TAG).assertDoesNotExist()
+        assertEquals(listOf(Triple(OLDER_COMMIT.id, true, false)), repository.cherryPicks.toList())
+    }
+
+    @Test
+    fun `the upstream-only group's commits have a Cherry-pick menu on their More button, and without committing says so`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        repository.trackUpstream(ahead = 1, behind = 2)
+        repository.logFor = ::upstreamLog
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_REPO_UPSTREAM_ONLY_TEST_TAG) && hasText(OLDER_COMMIT.subject) }
+        onNodeWithTag(GIT_REPO_UPSTREAM_ONLY_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText(UPSTREAM_ONLY[0].subject) }
+
+        val upstream = "$GIT_COMMIT_MENU_TEST_TAG-${UPSTREAM_ONLY[0].id}"
+        textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, UPSTREAM_ONLY[0].subject).performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(upstream) }
+        onNodeWithTag(upstream).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Cherry-pick onto feature…") }
+        onNodeWithText("Cherry-pick onto feature…").performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_CHERRY_PICK_DIALOG_TEST_TAG) }
+        onNodeWithTag(GIT_CHERRY_PICK_NO_COMMIT_TEST_TAG).performClick()
+        onNodeWithTag(GIT_CHERRY_PICK_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Applied 7777777 to the working tree. Nothing was committed.") }
+        assertEquals(listOf(Triple(UPSTREAM_ONLY[0].id, false, true)), repository.cherryPicks.toList())
+    }
+
+    @Test
+    fun `a cherry-pick that stops at a conflict shows its banner with Continue, Skip and Abort, which ask first`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        repository.cherryPickResult = VcsWriteResult.Failed("CONFLICT (content): Merge conflict in src/Clash.kt", "git cherry-pick ${OLDER_COMMIT.id}")
+        repository.afterWrite = { repository.operation = VcsRepoOperation.CHERRY_PICK }
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openMainCommits()
+        openCherryPick(OLDER_COMMIT)
+        onNodeWithTag(GIT_CHERRY_PICK_CONFIRM_TEST_TAG).performClick()
+
+        waitUntil(timeoutMillis = 5_000) { hasText("Stopped at a conflict. Resolve the files, mark them resolved, then Continue, or Skip this commit.") }
+        onNodeWithText("A cherry-pick is in progress.").assertExists()
+        onNodeWithText("Resolve any conflicts and mark the files resolved, then Continue. If the commit is already in this branch, Skip it.").assertExists()
+        assertFalse(hasText("Git command failed"), "a stop is not a failure")
+        assertEquals(listOf(Triple(OLDER_COMMIT.id, false, false)), repository.cherryPicks.toList())
+
+        onNodeWithTag(operationStep(VcsOperationStep.SKIP)).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Skip this commit?") }
+        onNodeWithText("The commit is left out of feature, with its changes. Conflicts you resolved in it are lost.").assertExists()
+        assertTrue(repository.steps.isEmpty())
+        onNodeWithTag(operationConfirm(VcsOperationStep.SKIP)).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Skipped the commit") }
+
+        repository.afterWrite = { repository.operation = null }
+        onNodeWithTag(operationStep(VcsOperationStep.ABORT)).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Abort the cherry-pick?") }
+        onNodeWithText("feature goes back to where it was before the cherry-pick. Conflicts you resolved are lost.").assertExists()
+        onNodeWithTag(operationConfirm(VcsOperationStep.ABORT)).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Cherry-pick aborted. feature is back where it was.") }
+        waitUntil(timeoutMillis = 5_000) { !exists(GIT_OPERATION_BANNER_TEST_TAG) }
+        assertEquals(listOf(VcsOperationStep.SKIP, VcsOperationStep.ABORT), repository.steps.toList())
+    }
+
+    @Test
+    fun `a refused cherry-pick says nothing was committed, and, applied without committing, where a conflict would be`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        repository.cherryPickResult = VcsWriteResult.Failed("error: your local changes would be overwritten by cherry-pick.", "git cherry-pick ${OLDER_COMMIT.id}")
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openMainCommits()
+
+        openCherryPick(OLDER_COMMIT)
+        onNodeWithTag(GIT_CHERRY_PICK_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_WRITE_FAILURE_TEST_TAG) }
+        onNodeWithText("Nothing was committed. If your uncommitted changes are in the way, commit or stash them, then try again.").assertExists()
+        onNode(hasContentDescription("Close") and hasAnyAncestor(hasTestTag(GIT_WRITE_FAILURE_TEST_TAG))).performClick()
+        waitUntil(timeoutMillis = 5_000) { !exists(GIT_WRITE_FAILURE_TEST_TAG) }
+
+        openCherryPick(OLDER_COMMIT)
+        onNodeWithTag(GIT_CHERRY_PICK_NO_COMMIT_TEST_TAG).performClick()
+        onNodeWithTag(GIT_CHERRY_PICK_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            hasText("Nothing was committed. If git stopped at a conflict, resolve it in the Uncommitted changes list; otherwise commit or stash your own uncommitted changes first.")
+        }
+        assertEquals(listOf(Triple(OLDER_COMMIT.id, false, false), Triple(OLDER_COMMIT.id, false, true)), repository.cherryPicks.toList())
+    }
+
+    @Test
+    fun `a commit of the checked-out branch has a Revert menu, not a Cherry-pick one, and a merge commit's is disabled`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") && hasText(MERGE_COMMIT.subject) }
+
+        textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, MERGE_COMMIT.subject).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Revert Commit…") }
+        onNodeWithText("Revert Commit…").assertIsNotEnabled()
+        onNodeWithText("Use the terminal for a merge commit").assertExists()
+        assertFalse(hasText("Cherry-pick onto feature…"))
+        assertTrue(vcs.repository.reverts.isEmpty())
+    }
+
+    @Test
+    fun `a commit's menu reverts it on the checked-out branch after asking, and not committing starts off`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") && hasText(OLDER_COMMIT.subject) }
+
+        openRevert(OLDER_COMMIT)
+        onNodeWithText("Revert eeeeeee on feature?").assertExists()
+        onNode(hasTextMatcher(OLDER_COMMIT.subject) and hasAnyAncestor(hasTestTag(GIT_REVERT_DIALOG_TEST_TAG))).assertExists()
+        onNodeWithText("Adds a new commit to feature that undoes the changes of this commit. The commit itself stays in the history.").assertExists()
+        onNodeWithText("You have uncommitted changes. Git refuses if the commit changes the same files; commit or stash them first.").assertExists()
+        onNodeWithTag(GIT_REVERT_NO_COMMIT_TEST_TAG).assertIsOff()
+        assertTrue(repository.reverts.isEmpty())
+
+        onNodeWithTag(GIT_REVERT_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Reverted eeeeeee on feature") }
+        onNodeWithTag(GIT_REVERT_DIALOG_TEST_TAG).assertDoesNotExist()
+        assertEquals(listOf(OLDER_COMMIT.id to false), repository.reverts.toList())
+
+        openRevert(OLDER_COMMIT)
+        onNodeWithTag(GIT_REVERT_NO_COMMIT_TEST_TAG).performClick()
+        onNodeWithTag(GIT_REVERT_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Reverted eeeeeee in the working tree. Nothing was committed.") }
+        assertEquals(listOf(OLDER_COMMIT.id to false, OLDER_COMMIT.id to true), repository.reverts.toList())
+    }
+
+    @Test
+    fun `a commit's Reset asks for a mode, starting on Mixed, warns before Hard, and runs the one chosen`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") && hasText(OLDER_COMMIT.subject) }
+
+        openReset(OLDER_COMMIT)
+        onNodeWithText("Reset feature to eeeeeee?").assertExists()
+        onNode(hasTextMatcher(OLDER_COMMIT.subject) and hasAnyAncestor(hasTestTag(GIT_RESET_DIALOG_TEST_TAG))).assertExists()
+        onNodeWithTag(resetMode(VcsResetMode.MIXED)).assertIsSelected()
+        assertFalse(hasText("You have uncommitted changes. A hard reset discards them, and they cannot be restored."))
+        onNodeWithTag(resetMode(VcsResetMode.HARD)).performClick().assertIsSelected()
+        onNodeWithText("You have uncommitted changes. A hard reset discards them, and they cannot be restored.").assertExists()
+        assertTrue(repository.resets.isEmpty())
+
+        onNodeWithTag(GIT_RESET_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Reset feature to eeeeeee. It was at aaaaaaa.") }
+        onNodeWithTag(GIT_RESET_DIALOG_TEST_TAG).assertDoesNotExist()
+        assertEquals(listOf(OLDER_COMMIT.id to VcsResetMode.HARD), repository.resets.toList())
+
+        openReset(OLDER_COMMIT)
+        onNodeWithTag(resetMode(VcsResetMode.MIXED)).assertIsSelected()
+        onNodeWithTag(GIT_RESET_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { repository.resets.size == 2 }
+        assertEquals(OLDER_COMMIT.id to VcsResetMode.MIXED, repository.resets.last())
+
+        openReset(OLDER_COMMIT)
+        onNodeWithText("Cancel").performClick()
+        onNodeWithTag(GIT_RESET_DIALOG_TEST_TAG).assertDoesNotExist()
+        assertEquals(2, repository.resets.size)
+    }
+
+    @Test
+    fun `Reset is disabled on the commit the branch is at already, and with no branch checked out`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir)
+        vcs.repository.head = OLDER_COMMIT.id
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") && hasText(OLDER_COMMIT.subject) }
+
+        textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, OLDER_COMMIT.subject).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Reset feature to Here…") }
+        onNodeWithText("Reset feature to Here…").assertIsNotEnabled()
+        onNodeWithText("feature is already at this commit").assertExists()
+        assertTrue(vcs.repository.resets.isEmpty())
+    }
+
+    @Test
+    fun `Reset on a detached HEAD says to switch to a branch first`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir)
+        vcs.repository.branch = null
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") && hasText(OLDER_COMMIT.subject) }
+
+        textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, OLDER_COMMIT.subject).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Reset aaaaaaa to Here…") }
+        onNodeWithText("Reset aaaaaaa to Here…").assertIsNotEnabled()
+        onNodeWithText("Switch to a branch to reset it").assertExists()
+        assertTrue(vcs.repository.resets.isEmpty())
+    }
+
+    @Test
+    fun `Checkout Commit on a clean working tree detaches HEAD at the commit at once, with no dialog`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        vcs.repository.uncommitted = VcsRepoResult.Ok(0)
+        vcs.repository.worktree = emptyList()
+        val changed = CopyOnWriteArrayList<Path>()
+        setContent { themed { dialog(tempDir, vcs, onWorkingTreeChanged = { changed.add(it) }) } }
+        waitUntil(timeoutMillis = 5_000) { hasText(OLDER_COMMIT.subject) }
+
+        pickCheckout(OLDER_COMMIT)
+        waitUntil(timeoutMillis = 5_000) { hasText("Checked out eeeeeee (detached HEAD)") }
+        onNodeWithText("Check out eeeeeee?").assertDoesNotExist()
+        assertEquals(listOf<VcsSwitchTarget>(VcsSwitchTarget.Detached(OLDER_COMMIT.id)), vcs.repository.switchTargets)
+        assertTrue(vcs.repository.stashCommands.isEmpty())
+        assertEquals(listOf(tempDir), changed)
+    }
+
+    @Test
+    fun `with uncommitted changes Checkout Commit asks first, and stashes them or keeps them`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") && hasText(OLDER_COMMIT.subject) }
+
+        pickCheckout(OLDER_COMMIT)
+        waitUntil(timeoutMillis = 5_000) { hasText("Check out eeeeeee?") }
+        onNodeWithText("You have uncommitted changes.").assertExists()
+        onNodeWithText("Cancel").performClick()
+        waitUntil(timeoutMillis = 5_000) { !hasText("Check out eeeeeee?") }
+        assertTrue(vcs.repository.switchTargets.isEmpty())
+
+        pickCheckout(OLDER_COMMIT)
+        waitUntil(timeoutMillis = 5_000) { hasText("Check out eeeeeee?") }
+        onNodeWithTag(GIT_SWITCH_STASH_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Stashed changes and checked out eeeeeee (detached HEAD)") }
+        assertEquals(listOf<VcsStashCommand>(VcsStashCommand.Push()), vcs.repository.stashCommands)
+        assertEquals(listOf<VcsSwitchTarget>(VcsSwitchTarget.Detached(OLDER_COMMIT.id)), vcs.repository.switchTargets)
+    }
+
+    @Test
+    fun `another branch's commit has Checkout Commit next to Cherry-pick, and keeping the changes checks it out`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openMainCommits()
+
+        textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, OLDER_COMMIT.subject).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Checkout Commit") }
+        onNodeWithText("Cherry-pick onto feature…").assertIsEnabled()
+        onNodeWithText("Checkout Commit").assertIsEnabled().performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Check out eeeeeee?") }
+        onNodeWithTag(GIT_SWITCH_KEEP_CHANGES_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Checked out eeeeeee (detached HEAD)") }
+        assertEquals(listOf<VcsSwitchTarget>(VcsSwitchTarget.Detached(OLDER_COMMIT.id)), vcs.repository.switchTargets)
+        assertTrue(vcs.repository.stashCommands.isEmpty())
+    }
+
+    @Test
+    fun `Checkout Commit is disabled on the commit HEAD is already detached at`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir)
+        vcs.repository.branch = null
+        vcs.repository.head = OLDER_COMMIT.id
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") && hasText(OLDER_COMMIT.subject) }
+
+        textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, OLDER_COMMIT.subject).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Checkout Commit") }
+        onNodeWithText("Checkout Commit").assertIsNotEnabled()
+        onNodeWithText("HEAD is already detached at this commit").assertExists()
+        assertTrue(vcs.repository.switchTargets.isEmpty())
+    }
+
+    @Test
+    fun `Create Tag asks for a valid new name, adds an optional message, and creates the tag without publishing it`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") && hasText(OLDER_COMMIT.subject) }
+
+        openCreateTag(OLDER_COMMIT)
+        onNodeWithText("Create tag at eeeeeee").assertExists()
+        onNodeWithTag(GIT_CREATE_TAG_DIALOG_TEST_TAG).assertExists()
+        onNodeWithText("Message (optional)").assertExists()
+        onNodeWithTag(GIT_CREATE_TAG_CONFIRM_TEST_TAG).assertIsNotEnabled()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_CREATE_TAG_PUBLISH_TEST_TAG) }
+        onNodeWithTag(GIT_CREATE_TAG_PUBLISH_TEST_TAG).assertIsOff()
+
+        // The tag list loads with the dialog, so a name that is taken is refused.
+        onNodeWithTag(GIT_CREATE_TAG_NAME_TEST_TAG).performTextReplacement("v1.0")
+        waitUntil(timeoutMillis = 5_000) { hasText("A tag named v1.0 already exists") }
+        onNodeWithTag(GIT_CREATE_TAG_CONFIRM_TEST_TAG).assertIsNotEnabled()
+        onNodeWithTag(GIT_CREATE_TAG_NAME_TEST_TAG).performTextReplacement("bad..name")
+        waitUntil(timeoutMillis = 5_000) { hasText("Not a valid tag name") }
+        onNodeWithTag(GIT_CREATE_TAG_CONFIRM_TEST_TAG).assertIsNotEnabled()
+
+        onNodeWithTag(GIT_CREATE_TAG_NAME_TEST_TAG).performTextReplacement("  v3.0 ")
+        onNodeWithTag(GIT_CREATE_TAG_CONFIRM_TEST_TAG).assertIsEnabled().performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Created tag v3.0") }
+        onNodeWithTag(GIT_CREATE_TAG_DIALOG_TEST_TAG).assertDoesNotExist()
+        assertEquals(listOf("create v3.0 ${OLDER_COMMIT.id}"), repository.tagWrites.toList())
+    }
+
+    @Test
+    fun `Create Tag with a message and Publish creates an annotated tag and pushes it, and says when only the push failed`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") && hasText(OLDER_COMMIT.subject) }
+
+        openCreateTag(OLDER_COMMIT)
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_CREATE_TAG_PUBLISH_TEST_TAG) }
+        onNodeWithText("Publish the tag to origin").assertExists()
+        onNodeWithTag(GIT_CREATE_TAG_NAME_TEST_TAG).performTextReplacement("v3.0")
+        onNodeWithTag(GIT_CREATE_TAG_MESSAGE_TEST_TAG).performTextReplacement("Release 3.0")
+        onNodeWithTag(GIT_CREATE_TAG_PUBLISH_TEST_TAG).performClick()
+        onNodeWithTag(GIT_CREATE_TAG_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Created tag v3.0 and published it to origin") }
+        assertEquals(listOf("create v3.0 ${OLDER_COMMIT.id} -m Release 3.0", "push origin v3.0"), repository.tagWrites.toList())
+
+        // The tag stays when the push fails, and the title says so.
+        repository.tagWrites.clear()
+        repository.pushTagResult = VcsWriteResult.Failed("! [remote rejected] v4.0 (permission denied)", "git push origin refs/tags/v4.0")
+        openCreateTag(OLDER_COMMIT)
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_CREATE_TAG_PUBLISH_TEST_TAG) }
+        onNodeWithTag(GIT_CREATE_TAG_NAME_TEST_TAG).performTextReplacement("v4.0")
+        onNodeWithTag(GIT_CREATE_TAG_PUBLISH_TEST_TAG).performClick()
+        onNodeWithTag(GIT_CREATE_TAG_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Created v4.0, but could not publish it to origin") }
+        assertEquals(listOf("create v4.0 ${OLDER_COMMIT.id}", "push origin v4.0"), repository.tagWrites.toList())
+        assertTrue(repository.tagList.any { it.fullName == "refs/tags/v4.0" })
+    }
+
+    @Test
+    fun `without a remote Create Tag has no Publish option`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        repository.tagRemoteResult = VcsRepoResult.Ok(null)
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") && hasText(OLDER_COMMIT.subject) }
+
+        openCreateTag(OLDER_COMMIT)
+        onNodeWithTag(GIT_CREATE_TAG_NAME_TEST_TAG).performTextReplacement("v3.0")
+        assertFalse(exists(GIT_CREATE_TAG_PUBLISH_TEST_TAG))
+        onNodeWithTag(GIT_CREATE_TAG_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Created tag v3.0") }
+        assertEquals(listOf("create v3.0 ${OLDER_COMMIT.id}"), repository.tagWrites.toList())
+    }
+
+    @Test
+    fun `a commit of another branch has Create Tag between Checkout Commit and Cherry-pick`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openMainCommits()
+
+        openCreateTag(OLDER_COMMIT)
+        onNodeWithText("Create tag at eeeeeee").assertExists()
+    }
+
+    @Test
+    fun `every commit's menu ends with Copy Commit ID, which copies the full SHA-1, even when Revert is disabled`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val clipboard = RecordingClipboard()
+        setContent { CompositionLocalProvider(LocalClipboardManager provides clipboard) { themed { dialog(tempDir, vcs) } } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") && hasText(MERGE_COMMIT.subject) }
+
+        textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, MERGE_COMMIT.subject).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Copy Commit ID") }
+        onNodeWithText("Revert Commit…").assertIsNotEnabled()
+        onNodeWithText("Copy Commit ID").assertIsEnabled().performClick()
+        assertEquals(MERGE_COMMIT.id, clipboard.getText()?.text)
+
+        openMainCommits()
+        textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, OLDER_COMMIT.subject).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Copy Commit ID") }
+        onNodeWithText("Copy Commit ID").performClick()
+        assertEquals(OLDER_COMMIT.id, clipboard.getText()?.text)
+    }
+
+    @Test
+    fun `a revert that stops at a conflict shows its banner with Continue, Skip and Abort, which ask first`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        repository.revertResult = VcsWriteResult.Failed("CONFLICT (content): Merge conflict in src/Clash.kt", "git revert --no-edit ${OLDER_COMMIT.id}")
+        repository.afterWrite = { repository.operation = VcsRepoOperation.REVERT }
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") && hasText(OLDER_COMMIT.subject) }
+        openRevert(OLDER_COMMIT)
+        onNodeWithTag(GIT_REVERT_CONFIRM_TEST_TAG).performClick()
+
+        waitUntil(timeoutMillis = 5_000) { hasText("Stopped at a conflict. Resolve the files, mark them resolved, then Continue, or Skip this commit.") }
+        onNodeWithText("A revert is in progress.").assertExists()
+        onNodeWithText("Resolve any conflicts and mark the files resolved, then Continue, or Skip this commit.").assertExists()
+        assertFalse(hasText("Git command failed"), "a stop is not a failure")
+        assertEquals(listOf(OLDER_COMMIT.id to false), repository.reverts.toList())
+
+        onNodeWithTag(operationStep(VcsOperationStep.SKIP)).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Skip this commit?") }
+        onNodeWithText("This commit is not reverted in feature. Conflicts you resolved in it are lost.").assertExists()
+        assertTrue(repository.steps.isEmpty())
+        onNodeWithTag(operationConfirm(VcsOperationStep.SKIP)).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Skipped the commit") }
+
+        repository.afterWrite = { repository.operation = null }
+        onNodeWithTag(operationStep(VcsOperationStep.ABORT)).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Abort the revert?") }
+        onNodeWithText("feature goes back to where it was before the revert. Conflicts you resolved are lost.").assertExists()
+        onNodeWithTag(operationConfirm(VcsOperationStep.ABORT)).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Revert aborted. feature is back where it was.") }
+        waitUntil(timeoutMillis = 5_000) { !exists(GIT_OPERATION_BANNER_TEST_TAG) }
+        assertEquals(listOf(VcsOperationStep.SKIP, VcsOperationStep.ABORT), repository.steps.toList())
+    }
+
+    @Test
+    fun `a refused revert says nothing was committed, and, without committing, where a conflict would be`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        repository.revertResult = VcsWriteResult.Failed("error: your local changes would be overwritten by revert.", "git revert --no-edit ${OLDER_COMMIT.id}")
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") && hasText(OLDER_COMMIT.subject) }
+
+        openRevert(OLDER_COMMIT)
+        onNodeWithTag(GIT_REVERT_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_WRITE_FAILURE_TEST_TAG) }
+        onNodeWithText("Nothing was committed. If your uncommitted changes are in the way, commit or stash them, then try again.").assertExists()
+        onNode(hasContentDescription("Close") and hasAnyAncestor(hasTestTag(GIT_WRITE_FAILURE_TEST_TAG))).performClick()
+        waitUntil(timeoutMillis = 5_000) { !exists(GIT_WRITE_FAILURE_TEST_TAG) }
+
+        openRevert(OLDER_COMMIT)
+        onNodeWithTag(GIT_REVERT_NO_COMMIT_TEST_TAG).performClick()
+        onNodeWithTag(GIT_REVERT_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            hasText("Nothing was committed. If git stopped at a conflict, resolve it in the Uncommitted changes list; otherwise commit or stash your own uncommitted changes first.")
+        }
+        assertEquals(listOf(OLDER_COMMIT.id to false, OLDER_COMMIT.id to true), repository.reverts.toList())
+    }
+
+    @Test
     fun `Push from the branch's menu warns when the upstream has new commits, and Force push says what it removes and pushes with a lease`(@TempDir tempDir: Path) = runComposeUiTest {
         val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
         val repository = vcs.repository
@@ -1832,7 +2381,7 @@ class AgentGitRepoDialogTest {
     }
 
     @Test
-    fun `Delete Branch asks which of a branch and its upstream to delete, deletes the remote one first, and is not on the checked-out branch's menu`(@TempDir tempDir: Path) = runComposeUiTest {
+    fun `Delete Branch always deletes the local branch, offers its upstream unchecked, deletes only the remote one from its menu, and is not on the checked-out branch's menu`(@TempDir tempDir: Path) = runComposeUiTest {
         val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
         val repository = vcs.repository
         repository.branchList = BRANCHES + topicAndUpstream()
@@ -1842,33 +2391,33 @@ class AgentGitRepoDialogTest {
 
         openDeleteBranch("refs/heads/topic")
         onNodeWithText("Delete topic?").assertExists()
-        onNodeWithTag(GIT_DELETE_BRANCH_LOCAL_TEST_TAG).assertIsOn()
-        onNodeWithText("Git refuses when topic has commits that aren't on origin/topic, so no work is lost.").assertExists()
-        onNodeWithText("Removes it from the remote for everyone. Git refuses when it has commits you haven't fetched.").assertExists()
-        // Once the upstream goes first, git checks the branch against the checked-out one.
+        onNodeWithText("Deletes the local branch topic, even when it has commits that aren't on any other branch. Those commits are lost with it.").assertExists()
+        onNodeWithText("Also delete the remote branch origin/topic").assertExists()
+        onNodeWithText("Removes it from the remote for everyone. If that fails, the local branch is still deleted.").assertExists()
         onNodeWithTag(GIT_DELETE_BRANCH_REMOTE_TEST_TAG).assertIsOff().performClick().assertIsOn()
-        onNodeWithText("Git refuses when topic has commits that aren't on feature, so no work is lost.").assertExists()
-        // With nothing checked, there is nothing to delete.
-        onNodeWithTag(GIT_DELETE_BRANCH_LOCAL_TEST_TAG).performClick()
-        onNodeWithTag(GIT_DELETE_BRANCH_REMOTE_TEST_TAG).performClick()
-        onNodeWithTag(GIT_DELETE_BRANCH_CONFIRM_TEST_TAG).assertIsNotEnabled()
-        onNodeWithTag(GIT_DELETE_BRANCH_LOCAL_TEST_TAG).performClick()
-        onNodeWithTag(GIT_DELETE_BRANCH_REMOTE_TEST_TAG).performClick()
         assertTrue(repository.deletedBranches.isEmpty())
         onNodeWithTag(GIT_DELETE_BRANCH_CONFIRM_TEST_TAG).performClick()
         waitUntil(timeoutMillis = 5_000) { hasText("Deleted topic and origin/topic") }
         onNodeWithTag(GIT_DELETE_BRANCH_DIALOG_TEST_TAG).assertDoesNotExist()
-        assertEquals(listOf("refs/remotes/origin/topic", "topic"), repository.deletedBranches.toList())
+        assertEquals(listOf("topic", "refs/remotes/origin/topic"), repository.deletedBranches.toList())
         waitUntil(timeoutMillis = 5_000) { !exists(branchRow("refs/heads/topic")) && !exists(branchRow("refs/remotes/origin/topic")) }
 
-        // A remote branch that no local branch tracks offers only itself, checked.
+        // A local branch without an upstream has no checkbox.
+        openDeleteBranch("refs/heads/main")
+        onNodeWithText("Deletes the local branch main, even when it has commits that aren't on any other branch. Those commits are lost with it.").assertExists()
+        assertFalse(exists(GIT_DELETE_BRANCH_REMOTE_TEST_TAG))
+        onNodeWithTag(GIT_DELETE_BRANCH_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Deleted main") }
+        assertEquals(listOf("topic", "refs/remotes/origin/topic", "main"), repository.deletedBranches.toList())
+
+        // A remote branch's menu deletes only it.
         openDeleteBranch("refs/remotes/origin/develop")
         onNodeWithText("Delete origin/develop?").assertExists()
-        assertFalse(exists(GIT_DELETE_BRANCH_LOCAL_TEST_TAG))
-        onNodeWithTag(GIT_DELETE_BRANCH_REMOTE_TEST_TAG).assertIsOn()
+        onNodeWithText("Removes origin/develop from the remote for everyone. Git refuses when it has commits you haven't fetched.").assertExists()
+        assertFalse(exists(GIT_DELETE_BRANCH_REMOTE_TEST_TAG))
         onNodeWithTag(GIT_DELETE_BRANCH_CONFIRM_TEST_TAG).performClick()
         waitUntil(timeoutMillis = 5_000) { hasText("Deleted origin/develop") }
-        assertEquals(listOf("refs/remotes/origin/topic", "topic", "refs/remotes/origin/develop"), repository.deletedBranches.toList())
+        assertEquals(listOf("topic", "refs/remotes/origin/topic", "main", "refs/remotes/origin/develop"), repository.deletedBranches.toList())
 
         onNodeWithTag(branchRow("refs/heads/feature")).performMouseInput { rightClick() }
         waitUntil(timeoutMillis = 5_000) { hasText("Copy Name") }
@@ -1876,35 +2425,102 @@ class AgentGitRepoDialogTest {
     }
 
     @Test
-    fun `Delete Branch says to fetch when the remote branch can't go, and says so when only the remote one went`(@TempDir tempDir: Path) = runComposeUiTest {
+    fun `Delete Branch keeps the upstream when unchecked, keeps the local branch deleted when the remote one fails, and says to fetch`(@TempDir tempDir: Path) = runComposeUiTest {
         val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
         val repository = vcs.repository
-        repository.branchList = BRANCHES + topicAndUpstream()
-        repository.deleteRemoteBranchResult = VcsWriteResult.Failed("! [rejected] topic (stale info)", "git push --delete origin topic")
-        val fetchHint = "Fetch, then try again: origin/topic may already be deleted on the remote, or have new commits."
+        repository.branchList = BRANCHES.map { if (it.ref.shortName == "main") it.copy(upstream = "origin/main") else it } + topicAndUpstream()
         setContent { themed { dialog(tempDir, vcs) } }
         waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
         openBranches()
 
-        // From the remote branch's menu, the local branch that tracks it is offered too, unchecked.
-        openDeleteBranch("refs/remotes/origin/topic")
-        onNodeWithText("Delete origin/topic?").assertExists()
-        onNodeWithTag(GIT_DELETE_BRANCH_REMOTE_TEST_TAG).assertIsOn()
-        onNodeWithTag(GIT_DELETE_BRANCH_LOCAL_TEST_TAG).assertIsOff().performClick()
+        openDeleteBranch("refs/heads/main")
+        onNodeWithTag(GIT_DELETE_BRANCH_REMOTE_TEST_TAG).assertIsOff()
         onNodeWithTag(GIT_DELETE_BRANCH_CONFIRM_TEST_TAG).performClick()
-        waitUntil(timeoutMillis = 5_000) { hasText(fetchHint) }
-        onNodeWithText("Git command failed").assertExists()
-        assertEquals(listOf("refs/remotes/origin/topic"), repository.deletedBranches.toList(), "the local branch stays when the remote one does")
+        waitUntil(timeoutMillis = 5_000) { hasText("Deleted main") }
+        assertEquals(listOf("main"), repository.deletedBranches.toList())
+        waitUntil(timeoutMillis = 5_000) { !exists(branchRow("refs/heads/main")) }
+        assertTrue(exists(branchRow("refs/remotes/origin/main")))
 
-        repository.deleteRemoteBranchResult = VcsWriteResult.Done()
-        repository.deleteBranchResult = VcsWriteResult.Failed("error: the branch 'topic' is not fully merged", "git branch -d topic")
+        repository.deleteRemoteBranchResult = VcsWriteResult.Failed("! [rejected] topic (stale info)", "git push --delete origin topic")
         openDeleteBranch("refs/heads/topic")
         onNodeWithTag(GIT_DELETE_BRANCH_REMOTE_TEST_TAG).performClick()
         onNodeWithTag(GIT_DELETE_BRANCH_CONFIRM_TEST_TAG).performClick()
-        waitUntil(timeoutMillis = 5_000) { hasText("Deleted origin/topic, but not the local branch") }
-        assertFalse(hasText(fetchHint))
-        onNodeWithText("error: the branch 'topic' is not fully merged").assertExists()
-        assertEquals(listOf("refs/remotes/origin/topic", "refs/remotes/origin/topic", "topic"), repository.deletedBranches.toList())
+        waitUntil(timeoutMillis = 5_000) { hasText("Deleted topic, but not origin/topic") }
+        onNodeWithText("Fetch, then try again: origin/topic may already be deleted on the remote, or have new commits.").assertExists()
+        onNodeWithText("! [rejected] topic (stale info)").assertExists()
+        assertEquals(listOf("main", "topic", "refs/remotes/origin/topic"), repository.deletedBranches.toList())
+        waitUntil(timeoutMillis = 5_000) { !exists(branchRow("refs/heads/topic")) }
+        assertTrue(exists(branchRow("refs/remotes/origin/topic")))
+
+        openDeleteBranch("refs/remotes/origin/develop")
+        onNodeWithTag(GIT_DELETE_BRANCH_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Fetch, then try again: origin/develop may already be deleted on the remote, or have new commits.") }
+        onNodeWithText("Git command failed").assertExists()
+        assertEquals(listOf("main", "topic", "refs/remotes/origin/topic", "refs/remotes/origin/develop"), repository.deletedBranches.toList())
+    }
+
+    @Test
+    fun `Rename Branch is on local branches' menus only, refuses the same name, a taken one and a bad one, and renames the branch, the checked-out one too`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        repository.branchList = BRANCHES + topicAndUpstream()
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openBranches()
+
+        openRenameBranch("refs/heads/topic")
+        onNodeWithText("Rename topic").assertExists()
+        onNodeWithText("Only the local branch is renamed. origin/topic on the remote keeps its name, and this branch keeps tracking it.").assertExists()
+        val name = onNodeWithTag(GIT_RENAME_BRANCH_NAME_TEST_TAG)
+        val rename = onNodeWithTag(GIT_RENAME_BRANCH_CONFIRM_TEST_TAG)
+        name.assertTextContains("topic")
+        rename.assertIsNotEnabled()
+        name.performTextReplacement("main")
+        waitUntil(timeoutMillis = 5_000) { hasText("A branch named main already exists") }
+        rename.assertIsNotEnabled()
+        name.performTextReplacement("my topic")
+        waitUntil(timeoutMillis = 5_000) { hasText("Not a valid branch name") }
+        rename.assertIsNotEnabled()
+        name.performKeyInput { pressKey(Key.Enter) }
+        assertTrue(repository.renamedBranches.isEmpty())
+
+        name.performTextReplacement("  topic-2 ")
+        rename.assertIsEnabled().performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Renamed topic to topic-2") }
+        onNodeWithTag(GIT_RENAME_BRANCH_DIALOG_TEST_TAG).assertDoesNotExist()
+        assertEquals(listOf("topic -> topic-2"), repository.renamedBranches.toList())
+        waitUntil(timeoutMillis = 5_000) { exists(branchRow("refs/heads/topic-2")) && !exists(branchRow("refs/heads/topic")) }
+
+        // The checked-out branch can be renamed, and Enter renames.
+        openRenameBranch("refs/heads/feature")
+        onNodeWithText("Rename feature").assertExists()
+        onAllNodesWithText("Only the local branch is renamed", substring = true).assertCountEquals(0)
+        val featureName = onNodeWithTag(GIT_RENAME_BRANCH_NAME_TEST_TAG)
+        featureName.performTextReplacement("feature-2")
+        featureName.performKeyInput { pressKey(Key.Enter) }
+        waitUntil(timeoutMillis = 5_000) { hasText("Renamed feature to feature-2") }
+        assertEquals(listOf("topic -> topic-2", "feature -> feature-2"), repository.renamedBranches.toList())
+
+        onNodeWithTag(branchRow("refs/remotes/origin/develop")).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Copy Name") }
+        assertFalse(hasText("Rename Branch…"), "a remote branch is renamed on its remote, which this does not do")
+    }
+
+    @Test
+    fun `Rename Branch says why git refused`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        val repository = vcs.repository
+        repository.renameBranchResult = VcsWriteResult.Failed("fatal: Branch rename failed", "git branch -m main trunk")
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { isUncommitted("6") }
+        openBranches()
+
+        openRenameBranch("refs/heads/main")
+        onNodeWithTag(GIT_RENAME_BRANCH_NAME_TEST_TAG).performTextReplacement("trunk")
+        onNodeWithTag(GIT_RENAME_BRANCH_CONFIRM_TEST_TAG).performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("Git command failed") }
+        onNodeWithText("fatal: Branch rename failed").assertExists()
+        assertTrue(exists(branchRow("refs/heads/main")))
     }
 
     @Test
@@ -2027,6 +2643,9 @@ class AgentGitRepoDialogTest {
         onNodeWithTag(GIT_REPO_UPSTREAM_ONLY_TEST_TAG).performClick()
         waitUntil(timeoutMillis = 5_000) { hasText(UPSTREAM_ONLY[1].subject) }
         assertEquals(VcsLogQuery(tempDir, UPSTREAM_OID, HEAD_OID, folder = null), repository.logQueries.last())
+        // The pointer rests on the header, and its tooltip would cover the row below until the pointer leaves.
+        onNodeWithTag(GIT_REPO_DIFF_COLUMN_TEST_TAG).performMouseInput { moveTo(center) }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Pull to combine, or Force push to replace them").fetchSemanticsNodes().size == 1 }
         textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, UPSTREAM_ONLY[0].subject).performClick()
         waitUntil(timeoutMillis = 5_000) { hasText("src/Main.kt in 7777") }
 
@@ -2167,6 +2786,55 @@ class AgentGitRepoDialogTest {
         waitUntil(timeoutMillis = 5_000) { exists(GIT_REPO_DIFF_STRIP_TEST_TAG) && exists(branchRow("refs/heads/feature")) }
     }
 
+    /** Opens the Branches column and selects `main`, so History lists its commits, which the checked-out branch can cherry-pick. */
+    private fun ComposeUiTest.openMainCommits() {
+        openBranches()
+        onNodeWithTag(branchRow("refs/heads/main")).performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("main").filter(hasAnyAncestor(hasTestTag(GIT_REPO_HISTORY_COLUMN_TEST_TAG))).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 5_000) { hasText(OLDER_COMMIT.subject) }
+    }
+
+    /** Opens the Cherry-pick dialog from the right-click menu of [commit]'s row in History. */
+    private fun ComposeUiTest.openCherryPick(commit: VcsCommit) {
+        textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, commit.subject).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Cherry-pick onto feature…") }
+        onNodeWithText("Cherry-pick onto feature…").performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_CHERRY_PICK_DIALOG_TEST_TAG) }
+    }
+
+    /** Opens the Revert dialog from the right-click menu of [commit]'s row in the checked-out branch's History. */
+    private fun ComposeUiTest.openRevert(commit: VcsCommit) {
+        textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, commit.subject).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Revert Commit…") }
+        onNodeWithText("Revert Commit…").performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_REVERT_DIALOG_TEST_TAG) }
+    }
+
+    /** Opens the Reset dialog from the right-click menu of [commit]'s row in the checked-out branch's History. */
+    private fun ComposeUiTest.openReset(commit: VcsCommit) {
+        textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, commit.subject).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Reset feature to Here…") }
+        onNodeWithText("Reset feature to Here…").performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_RESET_DIALOG_TEST_TAG) }
+    }
+
+    private fun resetMode(mode: VcsResetMode) = "$GIT_RESET_MODE_TEST_TAG-${mode.name}"
+
+    /** Opens the Create Tag dialog from the right-click menu of [commit]'s row in History. */
+    private fun ComposeUiTest.openCreateTag(commit: VcsCommit) {
+        textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, commit.subject).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Create Tag…") }
+        onNodeWithText("Create Tag…").performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_CREATE_TAG_DIALOG_TEST_TAG) }
+    }
+
+    /** Picks Checkout Commit from the right-click menu of [commit]'s row in History. */
+    private fun ComposeUiTest.pickCheckout(commit: VcsCommit) {
+        textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, commit.subject).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Checkout Commit") }
+        onNodeWithText("Checkout Commit").performClick()
+    }
+
     /** Slides the diff open once the columns show, when it is collapsed, and waits until it has stopped moving. */
     private fun ComposeUiTest.openDiff() {
         waitUntil(timeoutMillis = 5_000) { exists(GIT_REPO_DIFF_STRIP_TEST_TAG) || exists(GIT_REPO_BRANCHES_STRIP_TEST_TAG) }
@@ -2190,6 +2858,15 @@ class AgentGitRepoDialogTest {
         waitUntil(timeoutMillis = 5_000) { hasText("Delete Branch…") }
         onNodeWithText("Delete Branch…").performClick()
         waitUntil(timeoutMillis = 5_000) { exists(GIT_DELETE_BRANCH_DIALOG_TEST_TAG) }
+    }
+
+    /** Opens the Rename Branch dialog from the menu of the branch [fullName]'s row. */
+    private fun ComposeUiTest.openRenameBranch(fullName: String) {
+        waitUntil(timeoutMillis = 5_000) { exists(branchRow(fullName)) }
+        onNodeWithTag(branchRow(fullName)).performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { hasText("Rename Branch…") }
+        onNodeWithText("Rename Branch…").performClick()
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_RENAME_BRANCH_DIALOG_TEST_TAG) }
     }
 
     /** Scrolls the Branches column to the tag [fullName]'s row. */
@@ -2287,6 +2964,16 @@ class AgentGitRepoDialogTest {
     @Composable
     private fun themed(content: @Composable () -> Unit) {
         askimoTheme(lightColorScheme(), FontSettings(), content)
+    }
+
+    private class RecordingClipboard : ClipboardManager {
+        private var copied: AnnotatedString? = null
+
+        override fun setText(annotatedString: AnnotatedString) {
+            copied = annotatedString
+        }
+
+        override fun getText(): AnnotatedString? = copied
     }
 
     @Composable

@@ -141,6 +141,8 @@ internal fun gitWriteStoppedCaption(failure: GitWriteFailure.Stopped) {
 
 @Composable
 private fun gitWriteStoppedText(failure: GitWriteFailure.Stopped): String {
+    if (failure.operation == VcsRepoOperation.CHERRY_PICK) return stringResource("agents.workspace.gitRepo.cherryPick.stopped")
+    if (failure.operation == VcsRepoOperation.REVERT) return stringResource("agents.workspace.gitRepo.revert.stopped")
     val step = failure.step
     val total = failure.total
     return if (step != null && total != null) {
@@ -241,25 +243,36 @@ private fun gitPushButton(writes: GitWriteCoordinator, summary: VcsRepoSummary, 
     }
 }
 
+/** The done text of Switch ("Switched to main") and Checkout ("Checked out abc1234 (detached HEAD)"), after a stash or not. */
+@Composable
+private fun gitSwitchDoneText(success: GitWriteSuccess, summary: VcsRepoSummary): String {
+    val isCheckout = success.action == GitWriteAction.CHECKOUT
+    val target = if (isCheckout) success.commit.orEmpty() else gitBranchLogLabel(summary)
+    val key = when {
+        isCheckout && success.hasStashedChanges -> "agents.workspace.gitRepo.checkout.doneStashed"
+        isCheckout -> "agents.workspace.gitRepo.checkout.done"
+        success.hasStashedChanges -> "agents.workspace.gitRepo.switch.doneStashed"
+        else -> "agents.workspace.gitRepo.switch.done"
+    }
+    return stringResource(key, target)
+}
+
 /**
  * Fetch: "Fetched · ↓3", how far the branch is now behind its upstream, or without one, behind a remote base.
  * Pull: "Pulled from origin/main", with "and restored your changes" after a stash, or "Already up to date with
  * origin/main" when `HEAD` did not move.
  * Switch: "Switched to main", the branch the reloaded summary shows, or `HEAD`'s short id when it is detached.
+ * Checkout: "Checked out abc1234 (detached HEAD)", with "Stashed changes and" before it after a stash.
  * The stash actions say what happened to the stash. Commit: "Committed to main", named like Switch. Push: "Pushed to
  * origin/main", the upstream the reloaded summary shows; after a commit, "Committed and pushed to origin/main". Delete
- * Branch: "Deleted topic and origin/topic", or the one it deleted.
+ * Branch: "Deleted topic and origin/topic", or the one it deleted. Cherry-pick: "Cherry-picked abc1234 onto main", or,
+ * without committing, that the commit's changes are in the working tree. Revert: "Reverted abc1234 on main", or,
+ * without committing, that the commit's changes are undone in the working tree. Reset: "Reset main to abc1234. It was at
+ * def5678.", which names the tip the branch left so that it can be found again.
  */
 @Composable
 private fun gitWriteDoneText(success: GitWriteSuccess, summary: VcsRepoSummary): String = when (success.action) {
-    GitWriteAction.SWITCH -> {
-        val branch = gitBranchLogLabel(summary)
-        if (success.hasStashedChanges) {
-            stringResource("agents.workspace.gitRepo.switch.doneStashed", branch)
-        } else {
-            stringResource("agents.workspace.gitRepo.switch.done", branch)
-        }
-    }
+    GitWriteAction.SWITCH, GitWriteAction.CHECKOUT -> gitSwitchDoneText(success, summary)
 
     GitWriteAction.FETCH -> {
         val behind = if (summary.upstream != null) {
@@ -311,16 +324,29 @@ private fun gitWriteDoneText(success: GitWriteSuccess, summary: VcsRepoSummary):
         }
     }
 
-    GitWriteAction.CONTINUE, GitWriteAction.SKIP -> gitOperationStepDoneText(success, summary)
-
-    GitWriteAction.ABORT -> {
-        val branch = success.branch ?: gitBranchLogLabel(summary)
-        when {
-            success.hasStashConflict -> stringResource("agents.workspace.gitRepo.operation.abortedStashConflict")
-            success.operation == VcsRepoOperation.MERGE -> stringResource("agents.workspace.gitRepo.operation.merge.aborted", branch)
-            else -> stringResource("agents.workspace.gitRepo.operation.rebase.aborted", branch)
+    GitWriteAction.CHERRY_PICK -> {
+        val commit = success.commit.orEmpty()
+        if (success.isUncommitted) {
+            stringResource("agents.workspace.gitRepo.cherryPick.doneNoCommit", commit)
+        } else {
+            stringResource("agents.workspace.gitRepo.cherryPick.done", commit, success.branch ?: gitBranchLogLabel(summary))
         }
     }
+
+    GitWriteAction.REVERT -> {
+        val commit = success.commit.orEmpty()
+        if (success.isUncommitted) {
+            stringResource("agents.workspace.gitRepo.revert.doneNoCommit", commit)
+        } else {
+            stringResource("agents.workspace.gitRepo.revert.done", commit, success.branch ?: gitBranchLogLabel(summary))
+        }
+    }
+
+    GitWriteAction.RESET -> gitResetDoneText(success, summary)
+
+    GitWriteAction.CONTINUE, GitWriteAction.SKIP -> gitOperationStepDoneText(success, summary)
+
+    GitWriteAction.ABORT -> gitOperationAbortedText(success, summary)
 
     GitWriteAction.MARK_RESOLVED -> stringResource("agents.workspace.gitRepo.markResolved.done", success.path.orEmpty())
 
@@ -340,7 +366,36 @@ private fun gitWriteDoneText(success: GitWriteSuccess, summary: VcsRepoSummary):
 
     GitWriteAction.PUSH_TAG -> stringResource("agents.workspace.gitRepo.pushTag.done", success.tag.orEmpty(), success.remote.orEmpty())
 
+    GitWriteAction.RENAME_BRANCH -> stringResource("agents.workspace.gitRepo.renameBranch.done", success.previous.orEmpty(), success.branch.orEmpty())
+
     GitWriteAction.DELETE_TAG -> gitDeleteTagDoneText(success)
+
+    GitWriteAction.CREATE_TAG -> gitCreateTagDoneText(success)
+}
+
+/** Reset's caption: the branch and the commit it stands at now, and the tip it left when that is known. */
+@Composable
+private fun gitResetDoneText(success: GitWriteSuccess, summary: VcsRepoSummary): String {
+    val branch = success.branch ?: gitBranchLogLabel(summary)
+    val commit = success.commit.orEmpty()
+    val previous = success.previous
+    return if (previous == null) {
+        stringResource("agents.workspace.gitRepo.reset.done", branch, commit)
+    } else {
+        stringResource("agents.workspace.gitRepo.reset.doneWas", branch, commit, previous)
+    }
+}
+
+/** Create Tag's caption: the tag created, and the remote it was published to when it was. */
+@Composable
+private fun gitCreateTagDoneText(success: GitWriteSuccess): String {
+    val tag = success.tag.orEmpty()
+    val remote = success.remote
+    return if (remote == null) {
+        stringResource("agents.workspace.gitRepo.createTag.done", tag)
+    } else {
+        stringResource("agents.workspace.gitRepo.createTag.doneAndPublished", tag, remote)
+    }
 }
 
 /** Delete Tag's caption: the local tag, the remote one, or both. */
@@ -355,9 +410,24 @@ private fun gitDeleteTagDoneText(success: GitWriteSuccess): String {
     }
 }
 
+/** Abort that git finished: "Rebase aborted. main is back where it was.", or the same for a merge, a cherry-pick or a revert. */
+@Composable
+private fun gitOperationAbortedText(success: GitWriteSuccess, summary: VcsRepoSummary): String {
+    val branch = success.branch ?: gitBranchLogLabel(summary)
+    return when {
+        success.hasStashConflict -> stringResource("agents.workspace.gitRepo.operation.abortedStashConflict")
+        success.operation == VcsRepoOperation.MERGE -> stringResource("agents.workspace.gitRepo.operation.merge.aborted", branch)
+        success.operation == VcsRepoOperation.CHERRY_PICK -> stringResource("agents.workspace.gitRepo.operation.cherryPick.aborted", branch)
+        success.operation == VcsRepoOperation.REVERT -> stringResource("agents.workspace.gitRepo.operation.revert.aborted", branch)
+        else -> stringResource("agents.workspace.gitRepo.operation.rebase.aborted", branch)
+    }
+}
+
 /**
- * Continue or Skip that git finished: "Rebase finished" or "Merge finished" once the operation has ended, else, when it
- * goes on (an interactive rebase's next `edit`), "Continued" or "Skipped the commit".
+ * Continue or Skip that git finished: "Rebase finished", "Merge finished", "Cherry-pick finished" or "Revert finished"
+ * once the operation has ended, else, when it goes on (an interactive rebase's next `edit`), "Continued" or "Skipped the
+ * commit". Skipping the commit a cherry-pick or a revert stopped at says so too, as it has no other commit to go on
+ * with.
  */
 @Composable
 private fun gitOperationStepDoneText(success: GitWriteSuccess, summary: VcsRepoSummary): String = when {
@@ -365,6 +435,10 @@ private fun gitOperationStepDoneText(success: GitWriteSuccess, summary: VcsRepoS
     summary.operation != null && success.action == GitWriteAction.SKIP -> stringResource("agents.workspace.gitRepo.operation.skipped")
     summary.operation != null -> stringResource("agents.workspace.gitRepo.operation.continued")
     success.operation == VcsRepoOperation.MERGE -> stringResource("agents.workspace.gitRepo.operation.merge.finished")
+    success.operation == VcsRepoOperation.CHERRY_PICK && success.action == GitWriteAction.SKIP -> stringResource("agents.workspace.gitRepo.operation.skipped")
+    success.operation == VcsRepoOperation.CHERRY_PICK -> stringResource("agents.workspace.gitRepo.operation.cherryPick.finished")
+    success.operation == VcsRepoOperation.REVERT && success.action == GitWriteAction.SKIP -> stringResource("agents.workspace.gitRepo.operation.skipped")
+    success.operation == VcsRepoOperation.REVERT -> stringResource("agents.workspace.gitRepo.operation.revert.finished")
     else -> stringResource("agents.workspace.gitRepo.operation.rebase.finished")
 }
 
@@ -375,7 +449,9 @@ private fun gitOperationStepDoneText(success: GitWriteSuccess, summary: VcsRepoS
  * change may have been in the way; a push failed and the upstream has commits the branch doesn't, and when the branch
  * has its own too, it may have been rebased; a force push failed, which it does when the upstream has commits the
  * user hasn't fetched; Delete Branch could not delete the remote branch, which may be gone already or have new
- * commits.
+ * commits; Cherry-pick without committing failed, where git may have stopped at a conflict that left no operation to
+ * continue, or a Cherry-pick failed while the working tree [mayHaveChanges], which may have been in the way; the same
+ * for Revert.
  */
 @Composable
 internal fun gitWriteFailureHint(failure: GitWriteFailure, summary: VcsRepoSummary, mayHaveChanges: Boolean): String? {
@@ -399,8 +475,20 @@ internal fun gitWriteFailureHint(failure: GitWriteFailure, summary: VcsRepoSumma
         failure.action == GitWriteAction.FORCE_PUSH && upstream != null ->
             stringResource("agents.workspace.gitRepo.push.forceHint", upstream)
 
-        failure.action == GitWriteAction.DELETE_BRANCH && remoteBranch != null && !failure.hasDeletedRemote ->
+        failure.action == GitWriteAction.DELETE_BRANCH && remoteBranch != null ->
             stringResource("agents.workspace.gitRepo.deleteBranch.fetchHint", remoteBranch)
+
+        failure.action == GitWriteAction.CHERRY_PICK && failure.isUncommitted ->
+            stringResource("agents.workspace.gitRepo.cherryPick.noCommitHint")
+
+        failure.action == GitWriteAction.CHERRY_PICK && mayHaveChanges && summary.operation == null ->
+            stringResource("agents.workspace.gitRepo.cherryPick.hint")
+
+        failure.action == GitWriteAction.REVERT && failure.isUncommitted ->
+            stringResource("agents.workspace.gitRepo.revert.noCommitHint")
+
+        failure.action == GitWriteAction.REVERT && mayHaveChanges && summary.operation == null ->
+            stringResource("agents.workspace.gitRepo.revert.hint")
 
         else -> null
     }
@@ -495,7 +583,11 @@ private fun gitWriteFailureTitle(failure: GitWriteFailure): String = when (failu
         failure.hasDeletedRemote && failure.action == GitWriteAction.DELETE_TAG ->
             stringResource("agents.workspace.gitRepo.deleteTag.localFailed", failure.tag.orEmpty(), failure.remote.orEmpty())
 
-        failure.hasDeletedRemote -> stringResource("agents.workspace.gitRepo.deleteBranch.localFailed", failure.remoteBranch.orEmpty())
+        failure.action == GitWriteAction.CREATE_TAG && failure.remote != null ->
+            stringResource("agents.workspace.gitRepo.createTag.publishFailed", failure.tag.orEmpty(), failure.remote)
+
+        failure.action == GitWriteAction.DELETE_BRANCH && failure.deletedLocalBranch != null ->
+            stringResource("agents.workspace.gitRepo.deleteBranch.remoteFailed", failure.deletedLocalBranch, failure.remoteBranch.orEmpty())
 
         else -> stringResource("agents.workspace.gitRepo.write.failed")
     }

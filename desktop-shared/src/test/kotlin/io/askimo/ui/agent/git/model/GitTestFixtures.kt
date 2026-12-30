@@ -13,7 +13,9 @@ import io.askimo.core.vcs.VcsCommitPatch
 import io.askimo.core.vcs.VcsCompareTarget
 import io.askimo.core.vcs.VcsDiffSide
 import io.askimo.core.vcs.VcsFileStatus
+import io.askimo.core.vcs.VcsHistoryCursor
 import io.askimo.core.vcs.VcsHistoryEnd
+import io.askimo.core.vcs.VcsHistoryEvent
 import io.askimo.core.vcs.VcsLogEvent
 import io.askimo.core.vcs.VcsLogQuery
 import io.askimo.core.vcs.VcsOperationStep
@@ -24,6 +26,7 @@ import io.askimo.core.vcs.VcsRef
 import io.askimo.core.vcs.VcsRepoOperation
 import io.askimo.core.vcs.VcsRepoResult
 import io.askimo.core.vcs.VcsRepoSummary
+import io.askimo.core.vcs.VcsResetMode
 import io.askimo.core.vcs.VcsStash
 import io.askimo.core.vcs.VcsStashCommand
 import io.askimo.core.vcs.VcsStatusSnapshot
@@ -282,6 +285,21 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
     /** The commit and the branch of each rebase. */
     val rebases = CopyOnWriteArrayList<Pair<String, String?>>()
 
+    @Volatile var cherryPickResult: VcsWriteResult = VcsWriteResult.Done("[feature abc1234] Fix the parser")
+
+    /** The commit, and whether it records the origin and applies without committing, of each cherry-pick. */
+    val cherryPicks = CopyOnWriteArrayList<Triple<String, Boolean, Boolean>>()
+
+    @Volatile var revertResult: VcsWriteResult = VcsWriteResult.Done("[feature abc1234] Revert \"Fix the parser\"")
+
+    /** The commit, and whether it applies without committing, of each revert. */
+    val reverts = CopyOnWriteArrayList<Pair<String, Boolean>>()
+
+    @Volatile var resetResult: VcsWriteResult = VcsWriteResult.Done("HEAD is now at eeeeeee Write the guide")
+
+    /** The commit and the mode of each reset. */
+    val resets = CopyOnWriteArrayList<Pair<String, VcsResetMode>>()
+
     @Volatile var stepResult: VcsWriteResult = VcsWriteResult.Done()
 
     val steps = CopyOnWriteArrayList<VcsOperationStep>()
@@ -305,6 +323,11 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
     /** What Delete Branch deleted, in order: a local branch's name, or a remote-tracking branch's full name. A deletion that succeeds takes it out of [branchList]. */
     val deletedBranches = CopyOnWriteArrayList<String>()
 
+    @Volatile var renameBranchResult: VcsWriteResult = VcsWriteResult.Done()
+
+    /** What Rename Branch renamed, in order, as "old -> new". A rename that succeeds changes the branch's name in [branchList]. */
+    val renamedBranches = CopyOnWriteArrayList<String>()
+
     @Volatile var tagRemoteResult: VcsRepoResult<String?> = VcsRepoResult.Ok("origin")
 
     @Volatile var pushTagResult: VcsWriteResult = VcsWriteResult.Done("To origin\n * [new tag]         v1.0 -> v1.0")
@@ -313,7 +336,12 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
 
     @Volatile var deleteRemoteTagResult: VcsWriteResult = VcsWriteResult.Done("To origin\n - [deleted]         v1.0")
 
-    /** The tag writes, in order: "push <remote> <name>", "delete <name>" or "delete <remote> <name>". A local delete that succeeds takes the tag out of [tagList]. */
+    @Volatile var createTagResult: VcsWriteResult = VcsWriteResult.Done()
+
+    /**
+     * The tag writes, in order: "create <name> <oid>", with " -m <message>" for an annotated tag, "push <remote> <name>", "delete <name>" or
+     * "delete <remote> <name>". A create that succeeds adds the tag to [tagList], and a local delete that succeeds takes it out.
+     */
     val tagWrites = CopyOnWriteArrayList<String>()
 
     override suspend fun repoRootFor(path: Path): Path? {
@@ -420,7 +448,9 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
                 is VcsSwitchTarget.Local -> target.name
                 is VcsSwitchTarget.Remote -> target.fullName.substringAfterLast('/')
                 is VcsSwitchTarget.New -> target.name
+                is VcsSwitchTarget.Detached -> null
             }
+            if (target is VcsSwitchTarget.Detached) head = target.oid
         }
         return result
     }
@@ -484,6 +514,30 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
         return result
     }
 
+    override suspend fun cherryPick(
+        repoRoot: Path,
+        commitOid: String,
+        recordOrigin: Boolean,
+        noCommit: Boolean,
+        onOutput: (VcsOutputLine) -> Unit,
+    ): VcsWriteResult {
+        cherryPicks += Triple(commitOid, recordOrigin, noCommit)
+        afterWrite()
+        return cherryPickResult
+    }
+
+    override suspend fun revert(repoRoot: Path, commitOid: String, noCommit: Boolean, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult {
+        reverts += commitOid to noCommit
+        afterWrite()
+        return revertResult
+    }
+
+    override suspend fun reset(repoRoot: Path, commitOid: String, mode: VcsResetMode, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult {
+        resets += commitOid to mode
+        afterWrite()
+        return resetResult
+    }
+
     override suspend fun operationStep(repoRoot: Path, step: VcsOperationStep, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult {
         steps += step
         afterWrite()
@@ -512,6 +566,17 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
         }
     }
 
+    override suspend fun renameBranch(repoRoot: Path, oldName: String, newName: String): VcsWriteResult {
+        renamedBranches += "$oldName -> $newName"
+        return renameBranchResult.also { result ->
+            if (result is VcsWriteResult.Done) {
+                branchList = branchList.map { branch ->
+                    if (!branch.isRemote && branch.ref.shortName == oldName) branch.copy(ref = branch.ref.copy(shortName = newName, fullName = "refs/heads/$newName")) else branch
+                }
+            }
+        }
+    }
+
     override suspend fun deleteRemoteBranch(repoRoot: Path, ref: VcsRef, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult {
         deletedBranches += ref.fullName
         return deleteRemoteBranchResult.also { result ->
@@ -524,6 +589,13 @@ internal class FakeRepository(private val root: Path) : WorkspaceVcsRepository {
     override suspend fun pushTag(repoRoot: Path, remote: String, name: String, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult {
         tagWrites += "push $remote $name"
         return pushTagResult
+    }
+
+    override suspend fun createTag(repoRoot: Path, name: String, commitOid: String, message: String?): VcsWriteResult {
+        tagWrites += "create $name $commitOid" + message?.let { " -m $it" }.orEmpty()
+        return createTagResult.also { result ->
+            if (result is VcsWriteResult.Done) tagList = tagList + VcsTag(name, "refs/tags/$name", commitOid)
+        }
     }
 
     override suspend fun deleteTag(repoRoot: Path, name: String): VcsWriteResult {
@@ -549,6 +621,21 @@ internal class FakeRepoVcs(
 
     /** Commit, parent and paths of each patch. */
     val patchRequests = CopyOnWriteArrayList<Triple<String, String?, List<String>>>()
+
+    /** The file of each file-history request, the commits that history lists, and how it ends. */
+    val historyRequests = CopyOnWriteArrayList<Path>()
+
+    @Volatile
+    var historyCommits: List<VcsCommit> = emptyList()
+
+    @Volatile
+    var historyEnd = VcsHistoryEnd.COMPLETE
+
+    override fun fileHistory(file: Path, from: VcsHistoryCursor?, limit: Int): Flow<VcsHistoryEvent> = flow {
+        historyRequests.add(file)
+        if (historyCommits.isNotEmpty()) emit(VcsHistoryEvent.Commits(historyCommits, null))
+        emit(VcsHistoryEvent.End(historyEnd, null))
+    }
 
     override suspend fun commitPatch(
         repoRoot: Path,
