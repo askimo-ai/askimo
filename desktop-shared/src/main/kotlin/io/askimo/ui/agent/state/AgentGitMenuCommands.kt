@@ -11,7 +11,6 @@ import io.askimo.ui.agent.model.AgentShellCommand
 import java.nio.file.Path
 
 private val GIT_MENU_VIEWS = mapOf(
-    AgentShellCommand.GIT_BRANCH_COMMITS to AgentGitRepoView.COMMITS,
     AgentShellCommand.GIT_COMPARE to AgentGitRepoView.COMPARE,
     AgentShellCommand.GIT_UNCOMMITTED to AgentGitRepoView.CHANGES,
     AgentShellCommand.GIT_HISTORY to AgentGitRepoView.HISTORY,

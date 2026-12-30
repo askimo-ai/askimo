@@ -64,7 +64,7 @@ fun quickRunMenuActions(quickRuns: QuickRunPanelState): QuickRunMenuActions = Qu
     onAdd = quickRuns::requestAddQuickRun,
 )
 
-/** File menu: Open Workspace…, Switch Workspace ▸, Close Tab, Reopen Closed Tab. */
+/** File menu: Open Workspace…, Clone Git Repository…, Switch Workspace ▸, Close Tab, Reopen Closed Tab. */
 internal fun agentFileMenuEntries(
     state: AgentMenuState,
     actions: AgentMenuActions,
@@ -83,6 +83,7 @@ internal fun agentFileMenuEntries(
     }
     return listOf(
         MenuEntry.Action(label("menu.open.workspace")) { actions.onCommand(AgentShellCommand.OPEN_WORKSPACE) },
+        MenuEntry.Action(label("menu.clone.repository")) { actions.onCommand(AgentShellCommand.CLONE_REPOSITORY) },
         MenuEntry.Submenu(label("menu.switch.workspace"), switchEntries),
         MenuEntry.Separator,
         MenuEntry.Action(label("menu.close.tab"), AppShortcut.CLOSE_AGENT_TAB, isEnabled = state.hasActiveTab) {
@@ -170,7 +171,6 @@ internal fun agentGitMenuEntries(
 
     return listOf(
         action("repository", AgentShellCommand.GIT_REPOSITORY),
-        action("branchCommits", AgentShellCommand.GIT_BRANCH_COMMITS),
         action("compareWithBase", AgentShellCommand.GIT_COMPARE),
         action("uncommitted", AgentShellCommand.GIT_UNCOMMITTED),
         action("repoHistory", AgentShellCommand.GIT_HISTORY),

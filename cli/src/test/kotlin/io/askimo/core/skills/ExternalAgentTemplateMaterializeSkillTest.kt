@@ -143,7 +143,7 @@ class ExternalAgentTemplateMaterializeSkillTest {
             // The test's own source fixture (writeSkill) still writes a lowercase `skill.md` —
             // SkillRepository.SKILL_ENTRY (now the canonical "SKILL.md") is matched
             // case-insensitively when *reading* — but the target agent's native discovery
-            // (Claude Code, Codex, Antigravity) requires the file to literally be named
+            // (Claude Code, GitHub Copilot CLI) requires the file to literally be named
             // `SKILL.md`. On a case-sensitive filesystem a preserved-casing copy would be
             // invisible to it.
             val skill = writeSkill("coding/reviewer")

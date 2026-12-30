@@ -644,7 +644,7 @@ internal class GitWriteCoordinator(
         failure = null
         output = emptyList()
         val job = SupervisorJob().also { writing = it }
-        val collector = GitWriteOutput(action) { output = it }
+        val collector = GitWriteOutput(action.name) { output = it }
         return scope.launch {
             try {
                 val unsaved = if (saveFirst) withContext(NonCancellable) { documents.saveDirty(repoRoot) } else emptyList()

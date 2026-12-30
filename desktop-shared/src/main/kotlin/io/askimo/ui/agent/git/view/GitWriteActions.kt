@@ -527,7 +527,7 @@ private fun gitWriteFailureTitle(failure: GitWriteFailure): String = when (failu
  * the text grows unless the user scrolled up.
  */
 @Composable
-private fun gitWriteOutputText(text: String, modifier: Modifier = Modifier) {
+internal fun gitWriteOutputText(text: String, modifier: Modifier = Modifier) {
     val scrollState = rememberScrollState()
     LaunchedEffect(scrollState) {
         // The maximum is Int.MAX_VALUE until the text is measured.

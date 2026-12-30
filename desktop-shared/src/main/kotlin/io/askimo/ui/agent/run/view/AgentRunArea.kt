@@ -104,11 +104,13 @@ import io.askimo.ui.agent.run.model.AgentMentionItem
 import io.askimo.ui.agent.run.model.agentMentionProviders
 import io.askimo.ui.agent.run.model.agentPickerStatus
 import io.askimo.ui.agent.run.model.agentRunningBadgeAlpha
+import io.askimo.ui.agent.run.model.failedTurnSetupAgent
 import io.askimo.ui.agent.run.model.filterAgentSlashEntries
 import io.askimo.ui.agent.run.model.findAgentMentionToken
 import io.askimo.ui.agent.run.model.findAgentSlashToken
 import io.askimo.ui.agent.run.model.removeAgentMentionToken
 import io.askimo.ui.agent.run.model.replaceAgentSlashToken
+import io.askimo.ui.agent.run.model.selectedAgentSetup
 import io.askimo.ui.agent.run.state.AgentRunViewModel
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
@@ -275,6 +277,8 @@ internal fun agenticRunArea(
         val agent = viewModel.selectedAgent ?: return
         val text = inputText.text.trim()
         if (text.isBlank() || !viewModel.isSelectedAgentReady || viewModel.isRunning) return
+        // Checked before the draft is cleared so the text stays when the mode can't run.
+        if (!viewModel.ensureModeSupported(agent)) return
         if (viewModel.isAutopilotConfirmationNeeded) {
             autopilotConfirmReason = AutopilotConfirmReason.SEND
             return
@@ -570,14 +574,17 @@ internal fun agenticRunArea(
                                     style = AppTextStyles.caption,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                TextButton(
-                                    onClick = {
-                                        viewModel.selectedAgentRaw?.let { agent ->
-                                            viewModel.refreshAgentStates(recheckAgentId = agent.id)
-                                        }
-                                    },
-                                ) {
-                                    Text(stringResource("agents.footer.check.again"), style = AppTextStyles.caption)
+                                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
+                                    viewModel.selectedAgentRaw?.let { agent -> agentSetupButton(agent) }
+                                    TextButton(
+                                        onClick = {
+                                            viewModel.selectedAgentRaw?.let { agent ->
+                                                viewModel.refreshAgentStates(recheckAgentId = agent.id)
+                                            }
+                                        },
+                                    ) {
+                                        Text(stringResource("agents.footer.check.again"), style = AppTextStyles.caption)
+                                    }
                                 }
                             }
                         }
@@ -601,6 +608,7 @@ internal fun agenticRunArea(
                                 thinkingElapsedSeconds = viewModel.elapsedSeconds,
                                 liveTimelineGroups = viewModel.timeline.grouped(),
                                 completedGroupsByMessageId = viewModel.completedGroups,
+                                setupAgent = failedTurnSetupAgent(viewModel.messages, viewModel.selectedAgentRaw),
                             )
                         }
                     } else {
@@ -897,7 +905,7 @@ internal fun agenticRunArea(
                         }
                     }
 
-                    // ── Controls bar: [attach] [mode] [agent] <spacer> [voice] [send] — a
+                    // ── Controls bar: [attach] [mode] [agent] [setup] <spacer> [voice] [send] — a
                     // separate bar below the text, not an overlay on top of it (see above) ──
                     agentInputControlsBar(
                         modifier = Modifier
@@ -1092,6 +1100,8 @@ internal fun agenticRunArea(
                                     }
                                 }
                             }
+
+                            selectedAgentSetup(selectedAgent, selectedAgentReadiness)?.let { agent -> agentSetupIconButton(agent) }
                         },
                         trailing = {
                             // ── Voice input (🎤) — hidden entirely when disabled in Settings > Voice ──

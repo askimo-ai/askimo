@@ -40,18 +40,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import dev.langchain4j.agent.tool.ToolSpecification
-import io.askimo.core.mcp.HttpConfig
-import io.askimo.core.mcp.McpClientFactory
 import io.askimo.core.mcp.McpInstance
 import io.askimo.core.mcp.McpServerDefinition
-import io.askimo.core.mcp.McpServerTemplateRegistry
+import io.askimo.core.mcp.Parameter
 import io.askimo.core.mcp.ParameterType
-import io.askimo.core.mcp.ServerDefinitionSecretManager
-import io.askimo.core.mcp.StdioConfig
-import io.askimo.core.mcp.TransportType
 import io.askimo.core.mcp.config.McpServersConfig
 import io.askimo.ui.common.components.inlineErrorMessage
 import io.askimo.ui.common.components.primaryButton
@@ -62,13 +59,6 @@ import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.koin.java.KoinJavaComponent.get
-import java.time.LocalDateTime
-import java.util.UUID
 
 /**
  * Dialog for creating or editing an MCP server instance.
@@ -80,8 +70,6 @@ import java.util.UUID
  * When [templateDefinition] is null (manual setup or editing an existing instance), the full
  * raw STDIO / HTTP configuration fields are shown.
  */
-private enum class McpDialogAction { TEST, SAVE }
-
 @Composable
 fun addMcpInstanceDialog(
     existingInstance: McpInstance? = null,
@@ -89,579 +77,67 @@ fun addMcpInstanceDialog(
     onDismiss: () -> Unit,
     onSave: (serverId: String, name: String, parameters: Map<String, String>) -> Unit,
 ) {
+    mcpInstanceDialog(
+        existingInstance = existingInstance,
+        templateDefinition = templateDefinition,
+        gateway = KoinMcpConnectionGateway,
+        onDismiss = onDismiss,
+        onSave = onSave,
+    )
+}
+
+@Composable
+internal fun mcpInstanceDialog(
+    existingInstance: McpInstance?,
+    templateDefinition: McpServerDefinition?,
+    gateway: McpConnectionGateway,
+    onDismiss: () -> Unit,
+    onSave: (serverId: String, name: String, parameters: Map<String, String>) -> Unit,
+) {
     val dialogState = rememberDialogState()
     val scope = rememberCoroutineScope()
 
     // Editing an existing instance takes precedence over a template
-    val existingServerDef = remember(existingInstance) {
-        existingInstance?.let { McpServersConfig.get(it.serverId) }
-    }
-
-    // The effective "pre-fill" source: existing def when editing, template when creating from catalog
-    val prefill = existingServerDef ?: templateDefinition
-
-    // Basic fields
-    var instanceName by remember { mutableStateOf(existingInstance?.name ?: templateDefinition?.name.orEmpty()) }
-    var description by remember { mutableStateOf(prefill?.description.orEmpty()) }
-
-    // Template parameter values — keyed by Parameter.key
-    val templateParamValues = remember(templateDefinition) {
-        mutableStateOf(
-            templateDefinition?.parameters.orEmpty().associate { p ->
-                p.key to p.defaultValue.orEmpty()
-            },
+    val form = remember(existingInstance, templateDefinition) {
+        McpInstanceFormState(
+            existingInstance = existingInstance,
+            existingServerDef = existingInstance?.let { McpServersConfig.get(it.serverId) },
+            templateDefinition = templateDefinition,
         )
     }
-
-    // Whether we are in "template mode" (catalog-driven) vs "manual mode"
-    val isTemplateMode = templateDefinition != null && existingInstance == null
-
-    // Whether the user has expanded the Advanced settings section in template mode.
-    // When true, buildServerDefinition uses the raw fields instead of resolving the template.
-    var isAdvancedVisible by remember { mutableStateOf(false) }
-
-    // Transport type: 0 = STDIO, 1 = HTTP
-    var selectedTab by remember {
-        mutableStateOf(
-            if (prefill?.transportType == TransportType.HTTP) 1 else 0,
-        )
-    }
-
-    // STDIO fields — pre-filled from existingServerDef (edit) or from the template (advanced mode)
-    var command by remember {
-        mutableStateOf(
-            existingServerDef?.stdioConfig?.run { commandTemplate.firstOrNull() }
-                ?: templateDefinition?.stdioConfig?.run { commandTemplate.firstOrNull() }.orEmpty(),
-        )
-    }
-    var args by remember {
-        mutableStateOf(
-            existingServerDef?.stdioConfig?.run { commandTemplate.drop(1).joinToString(" ") }
-                ?: templateDefinition?.stdioConfig?.run { commandTemplate.drop(1).joinToString(" ") }.orEmpty(),
-        )
-    }
-    var workingDir by remember {
-        mutableStateOf(
-            existingServerDef?.stdioConfig?.workingDirectory
-                ?: templateDefinition?.stdioConfig?.workingDirectory.orEmpty(),
-        )
-    }
-    var envVars by remember {
-        mutableStateOf(
-            existingServerDef?.stdioConfig?.run { envTemplate.entries.joinToString("\n") { "${it.key}=${it.value}" } }
-                ?: templateDefinition?.stdioConfig?.run { envTemplate.entries.joinToString("\n") { "${it.key}=${it.value}" } }.orEmpty(),
-        )
-    }
-
-    // HTTP fields
-    var url by remember {
-        mutableStateOf(
-            existingServerDef?.httpConfig?.urlTemplate
-                ?: templateDefinition?.httpConfig?.urlTemplate.orEmpty(),
-        )
-    }
-    var headers by remember {
-        mutableStateOf(
-            existingServerDef?.httpConfig?.run { headersTemplate.entries.joinToString("\n") { "${it.key}=${it.value}" } }
-                ?: templateDefinition?.httpConfig?.run { headersTemplate.entries.joinToString("\n") { "${it.key}=${it.value}" } }.orEmpty(),
-        )
-    }
-    var timeoutMs by remember {
-        mutableStateOf(
-            existingServerDef?.httpConfig?.run { timeoutMs.toString() }
-                ?: templateDefinition?.httpConfig?.run { timeoutMs.toString() }
-                ?: "60000",
-        )
-    }
-
-    // MCP protocol version — null means auto-detect (default)
-    var protocolVersion by remember {
-        mutableStateOf(
-            existingServerDef?.protocolVersion
-                ?: templateDefinition?.protocolVersion,
-        )
-    }
-
-    // Connection test state. Tracks which action (test or save) is currently in flight,
-    // so only that button shows a busy state while the other stays disabled but idle.
-    var activeAction by remember { mutableStateOf<McpDialogAction?>(null) }
-    val isTesting = activeAction != null
-    var isTestSuccessful by remember { mutableStateOf<Boolean?>(null) }
-    var availableTools by remember { mutableStateOf<List<ToolSpecification>>(emptyList()) }
-
-    val transportType = if (selectedTab == 0) TransportType.STDIO else TransportType.HTTP
-
-    fun parseEnvironmentVariables(envVarsString: String): Map<String, String> {
-        if (envVarsString.isBlank()) return emptyMap()
-        return envVarsString
-            .split("\n")
-            .mapNotNull { line ->
-                val trimmed = line.trim()
-                if (trimmed.isEmpty() || trimmed.startsWith("#")) {
-                    null
-                } else {
-                    val parts = trimmed.split("=", limit = 2)
-                    if (parts.size == 2) parts[0].trim() to parts[1].trim() else null
-                }
-            }
-            .toMap()
-    }
-
-    // Helper function to parse command line string into list of arguments
-    // Handles spaces and quoted strings properly
-    fun parseCommandLine(commandLine: String): List<String> {
-        if (commandLine.isBlank()) return emptyList()
-
-        val result = mutableListOf<String>()
-        val current = StringBuilder()
-        var isInQuotes = false
-        var quoteChar: Char? = null
-        var i = 0
-
-        while (i < commandLine.length) {
-            val char = commandLine[i]
-
-            when {
-                // Handle quotes
-                (char == '"' || char == '\'') && !isInQuotes -> {
-                    isInQuotes = true
-                    quoteChar = char
-                }
-
-                char == quoteChar && isInQuotes -> {
-                    isInQuotes = false
-                    quoteChar = null
-                }
-
-                // Handle spaces outside quotes
-                char.isWhitespace() && !isInQuotes -> {
-                    if (current.isNotEmpty()) {
-                        result.add(current.toString())
-                        current.clear()
-                    }
-                }
-
-                // Regular character
-                else -> {
-                    current.append(char)
-                }
-            }
-            i++
-        }
-
-        // Add the last argument
-        if (current.isNotEmpty()) {
-            result.add(current.toString())
-        }
-
-        return result
-    }
-
-    // Helper function to build server definition from current form state
-    fun buildServerDefinition(serverId: String): McpServerDefinition = if (isTemplateMode && !isAdvancedVisible) {
-        // Template mode (simple): resolve {{key}} placeholders with user-supplied parameter values
-        McpServerTemplateRegistry.resolve(
-            template = templateDefinition,
-            instanceId = serverId,
-            instanceName = instanceName,
-            paramValues = templateParamValues.value,
-        ).copy(description = description, protocolVersion = protocolVersion)
-    } else if (transportType == TransportType.STDIO) {
-        // Parse the command field as a complete command line
-        val commandList = buildList {
-            addAll(parseCommandLine(command))
-            // If args field is also provided, parse and add those too
-            if (args.isNotBlank()) {
-                addAll(parseCommandLine(args))
-            }
-        }
-        val envMap = parseEnvironmentVariables(envVars)
-
-        McpServerDefinition(
-            id = serverId,
-            name = instanceName,
-            description = description,
-            transportType = TransportType.STDIO,
-            stdioConfig = StdioConfig(
-                commandTemplate = commandList,
-                envTemplate = envMap,
-                workingDirectory = workingDir.ifBlank { null },
-            ),
-            httpConfig = null,
-            protocolVersion = protocolVersion,
-            tags = listOf("global"),
-        )
-    } else {
-        val headersMap = parseEnvironmentVariables(headers)
-        val timeout = timeoutMs.toLongOrNull() ?: 60000L
-
-        McpServerDefinition(
-            id = serverId,
-            name = instanceName,
-            description = description,
-            transportType = TransportType.HTTP,
-            stdioConfig = null,
-            httpConfig = HttpConfig(
-                urlTemplate = url,
-                headersTemplate = headersMap,
-                timeoutMs = timeout,
-            ),
-            protocolVersion = protocolVersion,
-            tags = listOf("global"),
-        )
-    }
-
-    // Test connection method - can be called independently or as part of save
-    suspend fun testConnection(): Result<String> = withContext(Dispatchers.IO) {
-        try {
-            val serverId = existingInstance?.serverId ?: "global-${UUID.randomUUID()}"
-            val serverDef = buildServerDefinition(serverId)
-            val (protectedDef, _) = ServerDefinitionSecretManager.protectSecrets(serverDef)
-            McpServersConfig.add(protectedDef)
-
-            try {
-                val mcpClientFactory = get<McpClientFactory>(McpClientFactory::class.java)
-                val now = LocalDateTime.now()
-                val instance = McpInstance(
-                    id = serverId,
-                    serverId = serverId,
-                    name = instanceName,
-                    parameterValues = emptyMap(),
-                    isEnabled = true,
-                    createdAt = now,
-                    updatedAt = now,
-                )
-
-                val clientResult = mcpClientFactory.createMcpClient(
-                    instance,
-                    "test-connection-$serverId",
-                )
-
-                clientResult.fold(
-                    onSuccess = { mcpClient ->
-                        val tools = mcpClient.listTools()
-                        availableTools = tools
-                        Result.success(serverId)
-                    },
-                    onFailure = { e -> Result.failure(e) },
-                )
-            } finally {
-                if (existingInstance == null) {
-                    McpServersConfig.remove(serverId)
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    val connection = remember(gateway) { McpConnectionState(gateway) }
+    val existingServerId = existingInstance?.serverId
 
     AppComponents.scaffoldDialog(
         onDismissRequest = { /* modal: do not dismiss on outside click */ },
         properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = false),
         onCloseRequest = onDismiss,
         width = 800.dp,
-        title = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
-                Text(
-                    text = stringResource(
-                        if (existingInstance != null) {
-                            "mcp.instance.edit.dialog.title"
-                        } else {
-                            "mcp.instance.add.dialog.title"
-                        },
-                    ),
-                )
-                Text(
-                    text = stringResource(
-                        if (existingInstance != null) {
-                            "mcp.instance.edit.dialog.description"
-                        } else {
-                            "mcp.instance.add.dialog.description"
-                        },
-                    ),
-                    style = AppTextStyles.bodySecondary,
-                )
-            }
-        },
-        stickyHeader = {
-            OutlinedTextField(
-                value = instanceName,
-                onValueChange = { instanceName = it },
-                label = { Text(stringResource("mcp.instance.name")) },
-                placeholder = { Text(stringResource("mcp.instance.name.placeholder")) },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                colors = AppColors.outlinedTextFieldColors(),
-            )
-
-            OutlinedTextField(
-                value = description,
-                onValueChange = { description = it },
-                label = { Text(stringResource("mcp.instance.field.description")) },
-                placeholder = { Text(stringResource("mcp.instance.field.description.placeholder")) },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 2,
-                maxLines = 3,
-                colors = AppColors.outlinedTextFieldColors(),
-            )
-        },
+        title = { mcpDialogTitle(isEditing = existingInstance != null) },
+        stickyHeader = { mcpNameAndDescriptionFields(form) },
         actions = {
             secondaryButton(onClick = onDismiss) {
                 Text(stringResource("dialog.cancel"))
             }
             Spacer(Modifier.width(Spacing.small))
-            secondaryButton(
-                enabled = !isTesting,
-                onClick = {
-                    dialogState.clearError()
-                    isTestSuccessful = null
-                    availableTools = emptyList()
-                    activeAction = McpDialogAction.TEST
-                    scope.launch {
-                        try {
-                            testConnection()
-                                .onSuccess {
-                                    isTestSuccessful = true
-                                }
-                                .onFailure { e ->
-                                    isTestSuccessful = false
-                                    availableTools = emptyList()
-                                    dialogState.setError(e, "Failed to connect to MCP server. Check your configuration.")
-                                }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            isTestSuccessful = false
-                            availableTools = emptyList()
-                            dialogState.setError(e, "Connection test failed")
-                        } finally {
-                            activeAction = null
-                        }
-                    }
-                },
-            ) {
-                if (activeAction == McpDialogAction.TEST) {
-                    AppComponents.loadingSpinner(modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(Spacing.extraSmall))
-                    Text(stringResource("mcp.instance.testing"))
-                } else {
-                    Text(stringResource("mcp.instance.test.connection"))
-                }
+            testConnectionButton(connection) {
+                connection.start(scope, McpDialogAction.TEST, dialogState, form, existingServerId) {}
             }
             Spacer(Modifier.width(Spacing.small))
-            primaryButton(
-                enabled = !isTesting,
-                onClick = {
-                    dialogState.clearError()
-                    isTestSuccessful = null
-                    availableTools = emptyList()
-                    activeAction = McpDialogAction.SAVE
-                    scope.launch {
-                        try {
-                            testConnection()
-                                .onSuccess { serverId ->
-                                    isTestSuccessful = true
-                                    // Connection successful, save permanently with protected secrets
-                                    val serverDef = buildServerDefinition(serverId)
-                                    val (protectedDef, _) = ServerDefinitionSecretManager.protectSecrets(serverDef)
-                                    McpServersConfig.add(protectedDef)
-                                    onSave(serverId, instanceName, emptyMap())
-                                }
-                                .onFailure { e ->
-                                    isTestSuccessful = false
-                                    availableTools = emptyList()
-                                    dialogState.setError(e, "Failed to connect to MCP server. Check your configuration.")
-                                }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            isTestSuccessful = false
-                            availableTools = emptyList()
-                            dialogState.setError(e, "Failed to save MCP instance")
-                        } finally {
-                            activeAction = null
-                        }
-                    }
-                },
-            ) {
-                if (activeAction == McpDialogAction.SAVE) {
-                    AppComponents.loadingSpinner(
-                        modifier = Modifier.size(16.dp),
-                        trackColor = AppColors.onPrimaryTrackColor(),
-                    )
-                    Spacer(Modifier.width(Spacing.extraSmall))
-                    Text(stringResource("mcp.instance.saving"))
-                } else {
-                    Text(stringResource("action.save"))
+            saveButton(connection) {
+                connection.start(scope, McpDialogAction.SAVE, dialogState, form, existingServerId) { serverId ->
+                    // Connection successful, save permanently with protected secrets
+                    gateway.save(form.buildServerDefinition(serverId))
+                    onSave(serverId, form.instanceName, emptyMap())
                 }
             }
         },
     ) {
-        if (isTemplateMode) {
-            // ── Toggle row (always visible in template mode) ───────────────
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { isAdvancedVisible = !isAdvancedVisible }
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .padding(vertical = Spacing.extraSmall),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End,
-            ) {
-                Text(
-                    text = stringResource(
-                        if (isAdvancedVisible) {
-                            "mcp.instance.template.advanced.hide"
-                        } else {
-                            "mcp.instance.template.advanced.show"
-                        },
-                    ),
-                    style = AppTextStyles.fieldLabel,
-                )
-                Icon(
-                    imageVector = if (isAdvancedVisible) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = null,
-                    tint = AppTextStyles.secondaryContent,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-
-            if (!isAdvancedVisible) {
-                // ── Simple view: labeled parameter fields ─────────────────
-                templateParameterFields(
-                    template = templateDefinition,
-                    paramValues = templateParamValues.value,
-                    onParamChange = { key, value ->
-                        templateParamValues.value += key to value
-                    },
-                )
-            } else {
-                // ── Advanced view: full manual dialog fields ──────────────
-                advancedTransportFields(
-                    selectedTab = selectedTab,
-                    onTabChange = { selectedTab = it },
-                    command = command, onCommandChange = { command = it },
-                    args = args, onArgsChange = { args = it },
-                    workingDir = workingDir, onWorkingDirChange = { workingDir = it },
-                    envVars = envVars, onEnvVarsChange = { envVars = it },
-                    url = url, onUrlChange = { url = it },
-                    headers = headers, onHeadersChange = { headers = it },
-                    timeoutMs = timeoutMs, onTimeoutMsChange = { timeoutMs = it },
-                    protocolVersion = protocolVersion, onProtocolVersionChange = { protocolVersion = it },
-                )
-            }
-        } else {
-            advancedTransportFields(
-                selectedTab = selectedTab,
-                onTabChange = { selectedTab = it },
-                command = command, onCommandChange = { command = it },
-                args = args, onArgsChange = { args = it },
-                workingDir = workingDir, onWorkingDirChange = { workingDir = it },
-                envVars = envVars, onEnvVarsChange = { envVars = it },
-                url = url, onUrlChange = { url = it },
-                headers = headers, onHeadersChange = { headers = it },
-                timeoutMs = timeoutMs, onTimeoutMsChange = { timeoutMs = it },
-                protocolVersion = protocolVersion, onProtocolVersionChange = { protocolVersion = it },
-            )
-        }
+        mcpTransportSection(form)
 
         HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.medium))
 
-        // Connection Status Section
-        Text(
-            text = stringResource("mcp.instance.connection.status"),
-            style = AppTextStyles.sectionTitle,
-        )
-
-        Text(
-            text = stringResource("mcp.instance.connection.info"),
-            style = AppTextStyles.caption,
-        )
-
-        // Show test result
-        isTestSuccessful?.let { success ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                modifier = Modifier.padding(vertical = Spacing.small),
-            ) {
-                Text(
-                    text = if (success) "✅" else "❌",
-                    style = AppTextStyles.body,
-                )
-                Text(
-                    text = stringResource(
-                        if (success) {
-                            "mcp.instance.test.success"
-                        } else {
-                            "mcp.instance.test.failed"
-                        },
-                    ),
-                    style = AppTextStyles.body,
-                    color = if (success) {
-                        AppTextStyles.secondaryContent
-                    } else {
-                        MaterialTheme.colorScheme.error
-                    },
-                )
-            }
-        }
-
-        // Display available tools — no nested scroll; the scaffold dialog scrollbar handles it
-        if (availableTools.isNotEmpty()) {
-            HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.medium))
-
-            Text(
-                text = stringResource("mcp.instance.tools.title"),
-                style = AppTextStyles.sectionTitle,
-            )
-
-            Text(
-                text = stringResource("mcp.instance.tools.count", availableTools.size.toString()),
-                style = AppTextStyles.caption,
-                modifier = Modifier.padding(vertical = Spacing.small),
-            )
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = AppColors.surfaceColor(AppColors.Elevation.RAISED),
-                ),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(Spacing.medium),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                ) {
-                    availableTools.forEach { toolSpec ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = toolSpec.name(),
-                                    style = AppTextStyles.body,
-                                )
-                                toolSpec.description()?.let { desc ->
-                                    Text(
-                                        text = desc,
-                                        style = AppTextStyles.caption,
-                                    )
-                                }
-                            }
-                        }
-                        if (toolSpec != availableTools.last()) {
-                            HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.extraSmall))
-                        }
-                    }
-                }
-            }
-        }
+        connectionStatusSection(connection)
 
         // Show error message if any
         dialogState.errorMessage?.let { error ->
@@ -670,7 +146,250 @@ fun addMcpInstanceDialog(
     }
 }
 
+@Composable
+private fun mcpDialogTitle(isEditing: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
+        Text(
+            text = stringResource(
+                if (isEditing) "mcp.instance.edit.dialog.title" else "mcp.instance.add.dialog.title",
+            ),
+        )
+        Text(
+            text = stringResource(
+                if (isEditing) "mcp.instance.edit.dialog.description" else "mcp.instance.add.dialog.description",
+            ),
+            style = AppTextStyles.bodySecondary,
+        )
+    }
+}
+
+@Composable
+private fun mcpNameAndDescriptionFields(form: McpInstanceFormState) {
+    OutlinedTextField(
+        value = form.instanceName,
+        onValueChange = { form.instanceName = it },
+        label = { Text(stringResource("mcp.instance.name")) },
+        placeholder = { Text(stringResource("mcp.instance.name.placeholder")) },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        colors = AppColors.outlinedTextFieldColors(),
+    )
+
+    OutlinedTextField(
+        value = form.description,
+        onValueChange = { form.description = it },
+        label = { Text(stringResource("mcp.instance.field.description")) },
+        placeholder = { Text(stringResource("mcp.instance.field.description.placeholder")) },
+        modifier = Modifier.fillMaxWidth(),
+        minLines = 2,
+        maxLines = 3,
+        colors = AppColors.outlinedTextFieldColors(),
+    )
+}
+
+@Composable
+private fun testConnectionButton(connection: McpConnectionState, onClick: () -> Unit) {
+    secondaryButton(enabled = !connection.isTesting, onClick = onClick) {
+        if (connection.activeAction == McpDialogAction.TEST) {
+            AppComponents.loadingSpinner(modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(Spacing.extraSmall))
+            Text(stringResource("mcp.instance.testing"))
+        } else {
+            Text(stringResource("mcp.instance.test.connection"))
+        }
+    }
+}
+
+@Composable
+private fun saveButton(connection: McpConnectionState, onClick: () -> Unit) {
+    primaryButton(enabled = !connection.isTesting, onClick = onClick) {
+        if (connection.activeAction == McpDialogAction.SAVE) {
+            AppComponents.loadingSpinner(
+                modifier = Modifier.size(16.dp),
+                trackColor = AppColors.onPrimaryTrackColor(),
+            )
+            Spacer(Modifier.width(Spacing.extraSmall))
+            Text(stringResource("mcp.instance.saving"))
+        } else {
+            Text(stringResource("action.save"))
+        }
+    }
+}
+
 /**
+ * The server configuration: raw transport fields in manual mode, or in template mode the labeled
+ * parameter fields with a toggle that swaps them for the raw fields.
+ */
+@Composable
+private fun mcpTransportSection(form: McpInstanceFormState) {
+    val template = form.activeTemplate
+    if (template == null) {
+        transportFields(form)
+        return
+    }
+
+    advancedToggleRow(
+        isAdvancedVisible = form.isAdvancedVisible,
+        onToggle = { form.isAdvancedVisible = !form.isAdvancedVisible },
+    )
+    if (form.isAdvancedVisible) {
+        transportFields(form)
+    } else {
+        templateParameterFields(
+            template = template,
+            paramValues = form.templateParamValues,
+            onParamChange = form::setTemplateParam,
+        )
+    }
+}
+
+@Composable
+private fun advancedToggleRow(isAdvancedVisible: Boolean, onToggle: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .padding(vertical = Spacing.extraSmall),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.End,
+    ) {
+        Text(
+            text = stringResource(
+                if (isAdvancedVisible) "mcp.instance.template.advanced.hide" else "mcp.instance.template.advanced.show",
+            ),
+            style = AppTextStyles.fieldLabel,
+        )
+        Icon(
+            imageVector = if (isAdvancedVisible) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+            contentDescription = null,
+            tint = AppTextStyles.secondaryContent,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+@Composable
+private fun transportFields(form: McpInstanceFormState) {
+    advancedTransportFields(
+        selectedTab = form.selectedTab,
+        onTabChange = { form.selectedTab = it },
+        command = form.command, onCommandChange = { form.command = it },
+        args = form.args, onArgsChange = { form.args = it },
+        workingDir = form.workingDir, onWorkingDirChange = { form.workingDir = it },
+        envVars = form.envVars, onEnvVarsChange = { form.envVars = it },
+        url = form.url, onUrlChange = { form.url = it },
+        headers = form.headers, onHeadersChange = { form.headers = it },
+        timeoutMs = form.timeoutMs, onTimeoutMsChange = { form.timeoutMs = it },
+        protocolVersion = form.protocolVersion, onProtocolVersionChange = { form.protocolVersion = it },
+    )
+}
+
+/** The connection status title, the last test result and the tools the server offered. */
+@Composable
+private fun connectionStatusSection(connection: McpConnectionState) {
+    Text(
+        text = stringResource("mcp.instance.connection.status"),
+        style = AppTextStyles.sectionTitle,
+    )
+
+    Text(
+        text = stringResource("mcp.instance.connection.info"),
+        style = AppTextStyles.caption,
+    )
+
+    connection.isTestSuccessful?.let { success ->
+        testResultRow(success)
+    }
+
+    // No nested scroll; the scaffold dialog scrollbar handles it
+    if (connection.availableTools.isNotEmpty()) {
+        availableToolsSection(connection.availableTools)
+    }
+}
+
+@Composable
+private fun testResultRow(success: Boolean) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+        modifier = Modifier.padding(vertical = Spacing.small),
+    ) {
+        Text(
+            text = if (success) "✅" else "❌",
+            style = AppTextStyles.body,
+        )
+        Text(
+            text = stringResource(
+                if (success) "mcp.instance.test.success" else "mcp.instance.test.failed",
+            ),
+            style = AppTextStyles.body,
+            color = if (success) AppTextStyles.secondaryContent else MaterialTheme.colorScheme.error,
+        )
+    }
+}
+
+@Composable
+private fun availableToolsSection(tools: List<ToolSpecification>) {
+    HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.medium))
+
+    Text(
+        text = stringResource("mcp.instance.tools.title"),
+        style = AppTextStyles.sectionTitle,
+    )
+
+    Text(
+        text = stringResource("mcp.instance.tools.count", tools.size.toString()),
+        style = AppTextStyles.caption,
+        modifier = Modifier.padding(vertical = Spacing.small),
+    )
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = AppColors.surfaceColor(AppColors.Elevation.RAISED),
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(Spacing.medium),
+            verticalArrangement = Arrangement.spacedBy(Spacing.small),
+        ) {
+            tools.forEach { toolSpec ->
+                toolRow(toolSpec)
+                if (toolSpec != tools.last()) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.extraSmall))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun toolRow(toolSpec: ToolSpecification) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = toolSpec.name(),
+                style = AppTextStyles.body,
+            )
+            toolSpec.description()?.let { desc ->
+                Text(
+                    text = desc,
+                    style = AppTextStyles.caption,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Labeled input fields for each parameter of a catalog [template].
  * SECRET parameters show a password visibility toggle.
  */
 @Composable
@@ -680,19 +399,7 @@ private fun templateParameterFields(
     onParamChange: (key: String, value: String) -> Unit,
 ) {
     if (template.parameters.isEmpty()) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-            ),
-        ) {
-            Text(
-                text = stringResource("mcp.instance.template.no.credentials"),
-                style = AppTextStyles.caption,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.padding(Spacing.medium),
-            )
-        }
+        noCredentialsCard()
         return
     }
 
@@ -707,42 +414,67 @@ private fun templateParameterFields(
         )
 
         template.parameters.forEach { param ->
-            val value = paramValues[param.key].orEmpty()
-            val isSecret = param.type == ParameterType.SECRET
-            var isSecretVisible by remember { mutableStateOf(false) }
-
-            OutlinedTextField(
-                value = value,
+            templateParameterField(
+                param = param,
+                value = paramValues[param.key].orEmpty(),
                 onValueChange = { onParamChange(param.key, it) },
-                label = {
-                    Text(
-                        param.label + if (!param.isRequired) stringResource("mcp.instance.template.param.optional") else "",
-                    )
-                },
-                placeholder = param.placeholder?.let { { Text(it) } },
-                supportingText = param.description?.let { desc -> { Text(desc) } },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = isSecret || param.type != ParameterType.PATH,
-                visualTransformation = if (isSecret && !isSecretVisible) {
-                    androidx.compose.ui.text.input.PasswordVisualTransformation()
-                } else {
-                    androidx.compose.ui.text.input.VisualTransformation.None
-                },
-                trailingIcon = if (isSecret) {
-                    {
-                        IconButton(onClick = { isSecretVisible = !isSecretVisible }) {
-                            Icon(
-                                imageVector = if (isSecretVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = if (isSecretVisible) "Hide" else "Show",
-                            )
-                        }
-                    }
-                } else {
-                    null
-                },
-                colors = AppColors.outlinedTextFieldColors(),
             )
         }
+    }
+}
+
+@Composable
+private fun noCredentialsCard() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        ),
+    ) {
+        Text(
+            text = stringResource("mcp.instance.template.no.credentials"),
+            style = AppTextStyles.caption,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(Spacing.medium),
+        )
+    }
+}
+
+@Composable
+private fun templateParameterField(
+    param: Parameter,
+    value: String,
+    onValueChange: (String) -> Unit,
+) {
+    val isSecret = param.type == ParameterType.SECRET
+    var isSecretVisible by remember { mutableStateOf(false) }
+    val optionalSuffix = if (param.isRequired) "" else stringResource("mcp.instance.template.param.optional")
+
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(param.label + optionalSuffix) },
+        placeholder = param.placeholder?.let { { Text(it) } },
+        supportingText = param.description?.let { desc -> { Text(desc) } },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = isSecret || param.type != ParameterType.PATH,
+        visualTransformation = if (isSecret && !isSecretVisible) PasswordVisualTransformation() else VisualTransformation.None,
+        trailingIcon = if (isSecret) {
+            { secretVisibilityToggle(isSecretVisible) { isSecretVisible = !isSecretVisible } }
+        } else {
+            null
+        },
+        colors = AppColors.outlinedTextFieldColors(),
+    )
+}
+
+@Composable
+private fun secretVisibilityToggle(isVisible: Boolean, onToggle: () -> Unit) {
+    IconButton(onClick = onToggle) {
+        Icon(
+            imageVector = if (isVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+            contentDescription = if (isVisible) "Hide" else "Show",
+        )
     }
 }
 

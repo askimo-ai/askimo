@@ -15,21 +15,6 @@ class AgentModeLaunchFlagsTest {
     private val workDir = File("/tmp/askimo-mode-flags")
 
     @Test
-    fun `codex read-only modes use the read-only sandbox instead of bypassing it`() {
-        for (mode in listOf(AgentMode.ASK, AgentMode.PLAN)) {
-            val command = codexCommand(mode)
-            val sandbox = command.indexOf("sandbox_mode=\"read-only\"")
-            assertTrue(sandbox in 0 until command.indexOf("exec"), "$mode: $command")
-            assertTrue("approval_policy=\"never\"" in command, "$mode: $command")
-            assertFalse("--dangerously-bypass-approvals-and-sandbox" in command, "$mode: $command")
-        }
-
-        val autopilot = codexCommand(AgentMode.AUTOPILOT)
-        assertTrue("--dangerously-bypass-approvals-and-sandbox" in autopilot)
-        assertFalse("sandbox_mode=\"read-only\"" in autopilot)
-    }
-
-    @Test
     fun `claude routes permissions to Askimo and only skips them in autopilot`() {
         val ask = claudeCommand(AgentMode.ASK)
         assertEquals("default", ask.valueAfter("--permission-mode"))
@@ -80,11 +65,8 @@ class AgentModeLaunchFlagsTest {
         assertEquals("200000", configured["SKILL_CHAR_BUDGET"])
     }
 
-    private fun codexCommand(mode: AgentMode): List<String> = templateCommand(CodexAgent(), mode)
-
-    private fun claudeCommand(mode: AgentMode): List<String> = templateCommand(ClaudeAgent(), mode)
-
-    private fun templateCommand(agent: ExternalAgentTemplate, mode: AgentMode): List<String> {
+    private fun claudeCommand(mode: AgentMode): List<String> {
+        val agent = ClaudeAgent()
         val method = agent.javaClass.getDeclaredMethod(
             "buildCommand",
             String::class.java,

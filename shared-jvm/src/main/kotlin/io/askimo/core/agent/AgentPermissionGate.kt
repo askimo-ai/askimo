@@ -244,7 +244,7 @@ class AgentPermissionGate(workspaceRoot: File? = null) {
  */
 internal object CommandRuleKeys {
 
-    private val UNSAFE_MARKERS = listOf("$(", "`", "<(", ">(")
+    val UNSAFE_MARKERS = listOf("$(", "`", "<(", ">(")
 
     private val NEVER_REMEMBER = setOf(
         "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "pwsh", "powershell", "cmd", "cmd.exe",
@@ -278,7 +278,7 @@ internal object CommandRuleKeys {
     }
 
     /** Splits on `;`, `&&`, `||`, `|`, `&`, newlines and parentheses outside quotes. */
-    private fun splitSegments(command: String): List<String>? {
+    fun splitSegments(command: String): List<String>? {
         val segments = mutableListOf<String>()
         val current = StringBuilder()
         var quote: Char? = null
@@ -324,7 +324,8 @@ internal object CommandRuleKeys {
         return segments
     }
 
-    private fun tokenize(segment: String): List<String>? {
+    /** Words of [segment] with quotes and escapes removed; `null` when a quote is unbalanced. */
+    fun tokenize(segment: String): List<String>? {
         val tokens = mutableListOf<String>()
         val current = StringBuilder()
         var quote: Char? = null
@@ -333,6 +334,12 @@ internal object CommandRuleKeys {
         while (index < segment.length) {
             val char = segment[index]
             when {
+                // Inside double quotes a backslash only escapes $, `, ", \ and a newline.
+                quote == '"' && char == '\\' && segment.getOrNull(index + 1)?.let { it in "$`\"\\\n" } == true -> {
+                    current.append(segment[index + 1])
+                    index++
+                }
+
                 quote != null -> if (char == quote) quote = null else current.append(char)
 
                 char == '\'' || char == '"' -> {

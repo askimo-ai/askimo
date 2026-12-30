@@ -42,12 +42,12 @@ import io.askimo.core.context.AppContext
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.AgentRunTitleUpdatedEvent
-import io.askimo.core.event.user.AgentFailureEvent
 import io.askimo.core.event.user.AgentFailureOperation
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.currentFileLogger
 import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentSessions
 import io.askimo.ui.agent.common.state.AgentWorkspaceSaveResult
+import io.askimo.ui.agent.run.model.agentFailureEvent
 import io.askimo.ui.agent.run.model.agentModeLabelKey
 import io.askimo.ui.agent.run.model.buildAgenticSystemPrompt
 import io.askimo.ui.agent.run.model.isAuthenticationRequired
@@ -280,6 +280,16 @@ internal class AgentRunViewModel(
         modeNotice = null
     }
 
+    /**
+     * `false` when [agent] supports neither [selectedMode] nor a safer mode; shows a notice asking
+     * for another mode instead of starting a turn that would fail.
+     */
+    fun ensureModeSupported(agent: ExternalAgent): Boolean {
+        if (resolveEffectiveMode(selectedMode, agent.supportedModes) != null) return true
+        modeNotice = LocalizationManager.getString("agents.mode.unavailable", agent.name, modeLabel(selectedMode))
+        return false
+    }
+
     /** Switches to Agent mode and asks the agent to carry out the plan from the last turn. */
     fun implementPlan() {
         val agent = selectedAgent ?: return
@@ -414,18 +424,7 @@ internal class AgentRunViewModel(
             authRequiredAgentIds.add(agent.id)
             agentStateMap = agentStateMap + (agent.id to AgentReadiness.NEEDS_SETUP)
         }
-        EventBus.post(
-            AgentFailureEvent(
-                agentId = agent.id,
-                agentName = agent.name,
-                operation = operation,
-                errorMessage = error.message ?: agent.name,
-                isAuthenticationRequired = isAuthRequired,
-                configurationHint = agent.configurationHint.takeIf { isAuthRequired },
-                configurationCommand = agent.configurationCommand.takeIf { isAuthRequired },
-                workspaceId = workspace.id,
-            ),
-        )
+        EventBus.post(agentFailureEvent(agent, operation, error, workspace.id))
     }
 
     /**
@@ -434,9 +433,7 @@ internal class AgentRunViewModel(
      * reconstruction of history, not a deliberate choice by the user.
      */
     private fun restoreAgentForPreload(agentId: String) {
-        if (allAgents.any { it.id == agentId }) {
-            selectedAgentId = agentId
-        }
+        selectedAgentId = agentId
     }
 
     // ── Conversation state ───────────────────────────────────────────────────
@@ -802,7 +799,7 @@ internal class AgentRunViewModel(
      * passed to the agent by reference — see [AgentAttachmentPrompt].
      */
     fun sendMessage(agent: ExternalAgent, text: String, attachments: List<AgentAttachment> = emptyList()) {
-        if (text.isBlank() || isRunning) return
+        if (text.isBlank() || isRunning || !ensureModeSupported(agent)) return
         val isNewConversation = messages.isEmpty()
         executeAgentic(agent, text, isNewConversation, resolveSendableAttachments(workDir, attachments))
     }
@@ -861,16 +858,20 @@ internal class AgentRunViewModel(
         currentTurnResponse = turns.lastOrNull()?.response.orEmpty()
         activeConversationId = record.conversationId
         conversationTitle = turns.firstOrNull()?.title ?: record.title
-        // Restore the agent's own session id so a follow-up on a re-opened history
-        // entry continues that same conversation rather than starting a new one.
-        activeAgentSessionId = turns.lastOrNull()?.agentSessionId
         // Restore (without persisting to prefs) the exact agent this conversation was run
-        // with, then lock the picker — a history conversation must keep using that agent.
+        // with, plus its session id so a follow-up continues that same conversation, then lock
+        // the picker — a history conversation must keep using that agent.
         val preloadAgentId = turns.lastOrNull()?.agentId ?: turns.firstOrNull()?.agentId
-        if (preloadAgentId != null) {
-            restoreAgentForPreload(preloadAgentId)
+        if (preloadAgentId == null || allAgents.any { it.id == preloadAgentId }) {
+            preloadAgentId?.let(::restoreAgentForPreload)
+            activeAgentSessionId = turns.lastOrNull()?.agentSessionId
+            isAgentSelectionLocked = true
+        } else {
+            // The agent that ran this conversation is no longer supported. Its session id means
+            // nothing to the remaining agents, so a follow-up starts a fresh session with any of them.
+            activeAgentSessionId = null
+            isAgentSelectionLocked = false
         }
-        isAgentSelectionLocked = true
         resetConversationPermissions()
         isRunning = false
         isWaitingForFirstEvent = false
@@ -1111,8 +1112,8 @@ internal class AgentRunViewModel(
             activeAgentSessionId = agent.lastExecutionSessionId ?: resumeSessionId
 
             // Best-effort token usage / duration reported by the agent's own stream for this
-            // turn (e.g. Claude's/Antigravity's "result" event). Null fields are hidden by
-            // MessageComponents' token-usage row — not every agent (e.g. Codex) exposes this.
+            // turn (e.g. Claude's "result" event). Null fields are hidden by
+            // MessageComponents' token-usage row — not every agent exposes this.
             val usage = agent.lastExecutionUsage
 
             // Guarantee a bubble exists even if the run failed before any token/tool/thinking

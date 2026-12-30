@@ -125,9 +125,9 @@ class AgentPermissionGateTest {
 
     @Test
     fun `effective mode never escalates`() {
-        val codex = setOf(AgentMode.ASK, AgentMode.PLAN, AgentMode.AUTOPILOT)
-        assertEquals(AgentMode.PLAN, resolveEffectiveMode(AgentMode.AGENT, codex))
-        assertEquals(AgentMode.AUTOPILOT, resolveEffectiveMode(AgentMode.AUTOPILOT, codex))
+        val withoutAgentMode = setOf(AgentMode.ASK, AgentMode.PLAN, AgentMode.AUTOPILOT)
+        assertEquals(AgentMode.PLAN, resolveEffectiveMode(AgentMode.AGENT, withoutAgentMode))
+        assertEquals(AgentMode.AUTOPILOT, resolveEffectiveMode(AgentMode.AUTOPILOT, withoutAgentMode))
         assertNull(resolveEffectiveMode(AgentMode.AGENT, setOf(AgentMode.AUTOPILOT)))
     }
 

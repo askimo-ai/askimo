@@ -10,8 +10,6 @@ import java.io.BufferedOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.sound.sampled.AudioFormat
-import javax.sound.sampled.AudioSystem
-import javax.sound.sampled.DataLine
 import javax.sound.sampled.LineUnavailableException
 import javax.sound.sampled.TargetDataLine
 
@@ -22,6 +20,8 @@ import javax.sound.sampled.TargetDataLine
  * rather than a raw stack trace.
  */
 class MicrophoneUnavailableException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+private fun createPcmTempFile(): Path = Files.createTempFile("askimo-audio-", ".pcm").also { it.toFile().deleteOnExit() }
 
 /**
  * Captures microphone audio using [javax.sound.sampled] — no extra native dependencies needed.
@@ -46,7 +46,12 @@ class MicrophoneUnavailableException(message: String, cause: Throwable? = null) 
  * Not thread-safe for concurrent start/stop calls from multiple threads — intended to be driven
  * from a single UI-owned coroutine/state machine (see the 🎤 button in `ChatInputField.kt`).
  */
-class AudioRecorder {
+class AudioRecorder internal constructor(
+    private val lineSource: AudioLineSource,
+    private val createTempFile: () -> Path,
+) {
+    constructor() : this(SystemAudioLineSource, ::createPcmTempFile)
+
     private val log = logger<AudioRecorder>()
 
     companion object {
@@ -117,13 +122,29 @@ class AudioRecorder {
     ) {
         check(!isRecording) { "AudioRecorder is already recording" }
 
-        val info = DataLine.Info(TargetDataLine::class.java, format)
-        if (!AudioSystem.isLineSupported(info)) {
+        val targetLine = openMicrophoneLine()
+        openCaptureFile(targetLine)
+
+        line = targetLine
+        val silenceDetector = onSilenceTimeout?.let { SilenceDetector(silenceThreshold, silenceDurationMs, SAMPLE_RATE, it) }
+        captureThread = Thread({ captureLoop(targetLine, onLevel, onPcmChunk, silenceDetector) }, "askimo-audio-recorder").apply {
+            isDaemon = true
+            // Highest priority — this thread must never be starved of CPU by background work
+            // (e.g. live-transcription's periodic whisper_full inference passes), since any
+            // delay here risks dropping/batching audio input at the OS level.
+            priority = Thread.MAX_PRIORITY
+            start()
+        }
+    }
+
+    /** Opens and starts a microphone line in the capture [format]. */
+    private fun openMicrophoneLine(): TargetDataLine {
+        if (!lineSource.isSupported(format)) {
             throw MicrophoneUnavailableException("No microphone input line supports the required audio format")
         }
 
-        val targetLine = try {
-            (AudioSystem.getLine(info) as TargetDataLine).also { dataLine ->
+        return try {
+            lineSource.newLine(format).also { dataLine ->
                 dataLine.open(format)
                 dataLine.start()
             }
@@ -136,9 +157,12 @@ class AudioRecorder {
         } catch (e: SecurityException) {
             throw MicrophoneUnavailableException("Microphone access was denied by the operating system.", e)
         }
+    }
 
+    /** Creates the temp file the capture streams into; closes [targetLine] if that fails. */
+    private fun openCaptureFile(targetLine: TargetDataLine) {
         val tempFile = try {
-            Files.createTempFile("askimo-audio-", ".pcm").also { it.toFile().deleteOnExit() }
+            createTempFile()
         } catch (e: Exception) {
             targetLine.close()
             throw MicrophoneUnavailableException(
@@ -151,65 +175,42 @@ class AudioRecorder {
             pcmFile = tempFile
             fileOut = BufferedOutputStream(Files.newOutputStream(tempFile))
         }
+    }
 
-        line = targetLine
-        captureThread = Thread({
-            val readBuffer = ByteArray(READ_BUFFER_SIZE)
-            // Local to the capture thread only — no synchronization needed.
-            var wasSpeechDetected = false
-            // Accumulated *audio* duration (ms) continuously below silenceThreshold, derived
-            // purely from sample counts at the known SAMPLE_RATE — deliberately NOT wall-clock
-            // time (System.currentTimeMillis()). A wall-clock timer is vulnerable to this
-            // thread's own scheduling jitter: e.g. when live transcription (see onPcmChunk /
-            // StreamingSpeechToTextService) is busy re-running whisper_full on a background
-            // thread, CPU contention can delay this capture thread between reads, which would
-            // inflate a wall-clock timer even though the user never actually stopped talking —
-            // firing onSilenceTimeout mid-sentence. Tracking elapsed audio instead of elapsed
-            // wall-clock time makes the threshold immune to that class of scheduling jitter.
-            var accumulatedSilenceMs = 0.0
-            var hasSilenceTimeoutFired = false
-            val msPerSample = 1000.0 / SAMPLE_RATE
-            try {
-                while (targetLine.isOpen) {
-                    val bytesRead = targetLine.read(readBuffer, 0, readBuffer.size)
-                    if (bytesRead > 0) {
-                        synchronized(writeLock) {
-                            try {
-                                fileOut?.write(readBuffer, 0, bytesRead)
-                            } catch (e: Exception) {
-                                log.warn("Failed writing captured audio to temp file", e)
-                            }
-                        }
-                        val level = PcmAudioEncoder.computeRmsLevel(readBuffer, bytesRead)
-                        onLevel?.invoke(level)
-                        onPcmChunk?.invoke(PcmAudioEncoder.decodeToFloatMono(readBuffer, bytesRead))
-
-                        if (onSilenceTimeout != null && !hasSilenceTimeoutFired) {
-                            if (level >= silenceThreshold) {
-                                wasSpeechDetected = true
-                                accumulatedSilenceMs = 0.0
-                            } else if (wasSpeechDetected) {
-                                // 16-bit samples -> 2 bytes/sample; this chunk's audio duration.
-                                val chunkSampleCount = bytesRead / 2
-                                accumulatedSilenceMs += chunkSampleCount * msPerSample
-                                if (accumulatedSilenceMs >= silenceDurationMs) {
-                                    hasSilenceTimeoutFired = true
-                                    onSilenceTimeout()
-                                }
-                            }
-                        }
-                    }
+    /**
+     * Body of the capture thread: reads chunks until [targetLine] is closed (or a callback
+     * throws), saving each to the temp file and reporting it to the callbacks.
+     */
+    private fun captureLoop(
+        targetLine: TargetDataLine,
+        onLevel: ((Float) -> Unit)?,
+        onPcmChunk: ((FloatArray) -> Unit)?,
+        silenceDetector: SilenceDetector?,
+    ) {
+        val readBuffer = ByteArray(READ_BUFFER_SIZE)
+        try {
+            while (targetLine.isOpen) {
+                val bytesRead = targetLine.read(readBuffer, 0, readBuffer.size)
+                if (bytesRead > 0) {
+                    appendToCaptureFile(readBuffer, bytesRead)
+                    val level = PcmAudioEncoder.computeRmsLevel(readBuffer, bytesRead)
+                    onLevel?.invoke(level)
+                    onPcmChunk?.invoke(PcmAudioEncoder.decodeToFloatMono(readBuffer, bytesRead))
+                    silenceDetector?.onChunk(level, bytesRead)
                 }
-            } catch (e: Exception) {
-                log.debug("Audio capture thread stopped", e)
             }
-        }, "askimo-audio-recorder").apply {
-            isDaemon = true
-            // Highest priority — this thread must never be starved of CPU by background work
-            // (e.g. live-transcription's periodic whisper_full inference passes), since any
-            // delay here risks dropping/batching audio input at the OS level.
-            priority = Thread.MAX_PRIORITY
-            start()
+        } catch (e: Exception) {
+            log.debug("Audio capture thread stopped", e)
+        }
+    }
+
+    private fun appendToCaptureFile(buffer: ByteArray, length: Int) {
+        synchronized(writeLock) {
+            try {
+                fileOut?.write(buffer, 0, length)
+            } catch (e: Exception) {
+                log.warn("Failed writing captured audio to temp file", e)
+            }
         }
     }
 

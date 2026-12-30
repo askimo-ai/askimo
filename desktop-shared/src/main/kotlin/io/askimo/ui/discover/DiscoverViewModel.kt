@@ -41,7 +41,7 @@ import kotlin.coroutines.CoroutineContext
  * @param planDefRepository source of the plan count and the plans behind recent runs.
  * @param agentRunHistoryRepository source of the agent run count and recent agent conversations.
  * @param resourceCollectionRepository source of the resource collection count.
- * @param planExecutionRepository source of the plan run count, recent plan runs and recently run plans.
+ * @param planExecutionRepository source of the recent plan runs and recently run plans.
  * @param workspaceRepository source of workspace names and the most recently used workspace.
  * @param countMcpInstances returns the number of configured MCP instances (used to hide the MCP Explore card).
  * @param loadRecentFilter reads the persisted Recent filter name.
@@ -77,9 +77,6 @@ class DiscoverViewModel(
         private set
 
     var totalResourceCollections by mutableStateOf<Int?>(null)
-        private set
-
-    var totalPlanRuns by mutableStateOf<Int?>(null)
         private set
 
     var mcpInstanceCount by mutableStateOf<Int?>(null)
@@ -133,7 +130,6 @@ class DiscoverViewModel(
                 totalPlans = snapshot.totalPlans
                 totalAgentRuns = snapshot.totalAgentRuns
                 totalResourceCollections = snapshot.totalResourceCollections
-                totalPlanRuns = snapshot.totalPlanRuns
                 mcpInstanceCount = snapshot.mcpInstanceCount
                 agentConversations = snapshot.agentConversations
                 planRuns = snapshot.planRuns
@@ -168,7 +164,6 @@ class DiscoverViewModel(
             totalPlans = planDefRepository.count(),
             totalAgentRuns = agentRunHistoryRepository.countAll(),
             totalResourceCollections = resourceCollectionRepository.countAll(),
-            totalPlanRuns = planExecutionRepository.count(),
             mcpInstanceCount = runCatching(countMcpInstances).getOrDefault(0),
             agentConversations = agentRunHistoryRepository.findRecentConversations(limit).mapNotNull { turn ->
                 workspacesById[turn.workspaceId]?.let { workspace ->
@@ -192,7 +187,6 @@ class DiscoverViewModel(
         val totalPlans: Int,
         val totalAgentRuns: Int,
         val totalResourceCollections: Int,
-        val totalPlanRuns: Int,
         val mcpInstanceCount: Int,
         val agentConversations: List<DiscoverItem.AgentConversation>,
         val planRuns: List<DiscoverItem.PlanRun>,

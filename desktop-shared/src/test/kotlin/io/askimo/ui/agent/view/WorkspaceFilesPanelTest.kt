@@ -347,7 +347,8 @@ class WorkspaceFilesPanelTest {
             onNodeWithText("Git").performClick()
             onNodeWithText("Copy Branch Name").assertDoesNotExist()
             onNodeWithText("Show Branch Log in Terminal").assertDoesNotExist()
-            onNodeWithText("Commits on This Branch").assertExists()
+            onNodeWithText("Repository History").assertExists()
+            onNodeWithText("Commits on This Branch").assertDoesNotExist()
             onNodeWithText("Repository…").performClick()
             assertEquals(listOf(AgentGitRepoDialogRequest(repoRoot)), opened)
             waitUntil(timeoutMillis = 5_000) { !hasText("Git") }

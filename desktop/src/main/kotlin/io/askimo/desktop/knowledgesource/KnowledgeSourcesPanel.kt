@@ -209,94 +209,15 @@ private fun knowledgeSourcesPanelHeader(
     ) {
         // Left side — expandable area, only when sources exist
         if (knowledgeSources.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(
-                        onClick = { onExpandedChange(!isExpanded) },
-                        indication = null,
-                        interactionSource = remember { MutableInteractionSource() },
-                    )
-                    .pointerHoverIcon(PointerIcon.Hand),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.LibraryBooks,
-                    contentDescription = null,
-                    tint = AppTextStyles.primaryContent,
-                    modifier = Modifier.size(20.dp),
-                )
-
-                Text(
-                    text = stringResource("projects.sources.count", knowledgeSources.size),
-                    style = AppTextStyles.body,
-                    fontWeight = FontWeight.SemiBold,
-                )
-
-                // ── Indexed badge ──────────────────────────────────
-                if (indexProgress.isComplete) {
-                    themedTooltip(text = stringResource("project.indexing.ready.tooltip")) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.micro),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            successIcon(size = 14.dp)
-                            Text(
-                                text = stringResource("project.indexing.ready.label"),
-                                style = AppTextStyles.hint,
-                            )
-                        }
-                    }
-                }
-
-                val rotation by animateFloatAsState(
-                    targetValue = if (isExpanded) 180f else 0f,
-                    label = "rotation",
-                )
-
-                Icon(
-                    imageVector = Icons.Default.KeyboardArrowDown,
-                    contentDescription = if (isExpanded) {
-                        stringResource("projects.sources.collapse")
-                    } else {
-                        stringResource("projects.sources.expand")
-                    },
-                    tint = AppTextStyles.primaryContent,
-                    modifier = Modifier.rotate(rotation),
-                )
-
-                themedTooltip(text = stringResource("projects.sources.info.tooltip")) {
-                    Icon(
-                        imageVector = Icons.Default.Info,
-                        contentDescription = null,
-                        tint = AppColors.secondaryIconColor(),
-                        modifier = Modifier
-                            .size(20.dp)
-                            .pointerHoverIcon(PointerIcon.Hand),
-                    )
-                }
-            }
-        } else {
-            // Empty state header
-            Row(
+            expandableHeaderTitle(
+                sourceCount = knowledgeSources.size,
+                isReady = indexProgress.isComplete,
+                isExpanded = isExpanded,
+                onExpandedChange = onExpandedChange,
                 modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.LibraryBooks,
-                    contentDescription = null,
-                    tint = AppTextStyles.primaryContent,
-                    modifier = Modifier.size(20.dp),
-                )
-
-                Text(
-                    text = stringResource("projects.sources.empty.title"),
-                    style = AppTextStyles.body,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+            )
+        } else {
+            emptyHeaderTitle(modifier = Modifier.weight(1f))
         }
 
         // Right side — guide link + optional Add button, always visible
@@ -304,41 +225,156 @@ private fun knowledgeSourcesPanelHeader(
             horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            linkButton(
-                onClick = {
-                    try {
-                        if (Desktop.isDesktopSupported()) {
-                            Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/desktop/rag/"))
-                        }
-                    } catch (_: Exception) {}
-                },
-            ) {
-                Icon(
-                    Icons.Default.Info,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = stringResource("projects.sources.guide"),
-                    style = AppTextStyles.caption,
-                    modifier = Modifier.padding(start = Spacing.extraSmall),
-                )
-            }
+            guideLink()
+            onShowAddDialog?.let { addSourcesButton(it) }
+        }
+    }
+}
 
-            if (onShowAddDialog != null) {
-                themedTooltip(text = stringResource("projects.sources.add.tooltip")) {
-                    IconButton(
-                        onClick = onShowAddDialog,
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = stringResource("projects.sources.add.tooltip"),
-                            tint = AppTextStyles.primaryContent,
-                        )
-                    }
+@Composable
+private fun expandableHeaderTitle(
+    sourceCount: Int,
+    isReady: Boolean,
+    isExpanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .clickable(
+                onClick = { onExpandedChange(!isExpanded) },
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+            )
+            .pointerHoverIcon(PointerIcon.Hand),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Outlined.LibraryBooks,
+            contentDescription = null,
+            tint = AppTextStyles.primaryContent,
+            modifier = Modifier.size(20.dp),
+        )
+
+        Text(
+            text = stringResource("projects.sources.count", sourceCount),
+            style = AppTextStyles.body,
+            fontWeight = FontWeight.SemiBold,
+        )
+
+        if (isReady) {
+            indexedBadge()
+        }
+
+        expandChevron(isExpanded)
+
+        themedTooltip(text = stringResource("projects.sources.info.tooltip")) {
+            Icon(
+                imageVector = Icons.Default.Info,
+                contentDescription = null,
+                tint = AppColors.secondaryIconColor(),
+                modifier = Modifier
+                    .size(20.dp)
+                    .pointerHoverIcon(PointerIcon.Hand),
+            )
+        }
+    }
+}
+
+@Composable
+private fun indexedBadge() {
+    themedTooltip(text = stringResource("project.indexing.ready.tooltip")) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.micro),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            successIcon(size = 14.dp)
+            Text(
+                text = stringResource("project.indexing.ready.label"),
+                style = AppTextStyles.hint,
+            )
+        }
+    }
+}
+
+@Composable
+private fun expandChevron(isExpanded: Boolean) {
+    val rotation by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        label = "rotation",
+    )
+
+    Icon(
+        imageVector = Icons.Default.KeyboardArrowDown,
+        contentDescription = if (isExpanded) {
+            stringResource("projects.sources.collapse")
+        } else {
+            stringResource("projects.sources.expand")
+        },
+        tint = AppTextStyles.primaryContent,
+        modifier = Modifier.rotate(rotation),
+    )
+}
+
+@Composable
+private fun emptyHeaderTitle(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Outlined.LibraryBooks,
+            contentDescription = null,
+            tint = AppTextStyles.primaryContent,
+            modifier = Modifier.size(20.dp),
+        )
+
+        Text(
+            text = stringResource("projects.sources.empty.title"),
+            style = AppTextStyles.body,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+private fun guideLink() {
+    linkButton(
+        onClick = {
+            try {
+                if (Desktop.isDesktopSupported()) {
+                    Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/desktop/rag/"))
                 }
-            }
+            } catch (_: Exception) {}
+        },
+    ) {
+        Icon(
+            Icons.Default.Info,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = stringResource("projects.sources.guide"),
+            style = AppTextStyles.caption,
+            modifier = Modifier.padding(start = Spacing.extraSmall),
+        )
+    }
+}
+
+@Composable
+private fun addSourcesButton(onClick: () -> Unit) {
+    themedTooltip(text = stringResource("projects.sources.add.tooltip")) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = stringResource("projects.sources.add.tooltip"),
+                tint = AppTextStyles.primaryContent,
+            )
         }
     }
 }
@@ -446,134 +482,154 @@ fun knowledgeSourcesIndexProgressIndicator(
     if (!hasKnowledgeSources || !embeddingModelConfigured) return
 
     when (indexProgress.status) {
-        IndexStatus.NOT_STARTED, IndexStatus.QUEUED -> {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = Spacing.small),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AppComponents.loadingSpinner(size = 14.dp)
+        IndexStatus.NOT_STARTED, IndexStatus.QUEUED -> queuedIndicator(indexProgress.blockedByName)
+        IndexStatus.INDEXING -> indexingIndicator(indexProgress)
+        IndexStatus.FAILED -> failedIndicator(indexProgress.error)
+        IndexStatus.READY, IndexStatus.WATCHING -> Unit // no indicator needed
+    }
+}
+
+@Composable
+private fun queuedIndicator(blockedByName: String?) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = Spacing.small),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AppComponents.loadingSpinner(size = 14.dp)
+        Text(
+            text = blockedByName?.let {
+                stringResource("project.indexing.queued", it)
+            } ?: stringResource("project.indexing.waiting"),
+            style = AppTextStyles.caption,
+        )
+    }
+}
+
+@Composable
+private fun indexingIndicator(indexProgress: IndexProgress) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = Spacing.small),
+        verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            indexProgress.resourceIdentifier?.let { resourceIdentifier ->
                 Text(
-                    text = indexProgress.blockedByName?.let {
-                        stringResource("project.indexing.queued", it)
-                    } ?: stringResource("project.indexing.waiting"),
+                    text = stringResource("project.indexing.label", resourceIdentifier),
+                    style = AppTextStyles.caption,
+                )
+            }
+            if (indexProgress.totalFiles > 0) {
+                Text(
+                    text = "${indexProgress.processedFiles} / ${indexProgress.totalFiles} (${indexProgress.progressPercentFormatted}%)",
                     style = AppTextStyles.caption,
                 )
             }
         }
 
-        IndexStatus.INDEXING -> {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = Spacing.small),
-                verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    indexProgress.resourceIdentifier?.let { resourceIdentifier ->
-                        Text(
-                            text = stringResource("project.indexing.label", resourceIdentifier),
-                            style = AppTextStyles.caption,
-                        )
-                    }
-                    if (indexProgress.totalFiles > 0) {
-                        Text(
-                            text = "${indexProgress.processedFiles} / ${indexProgress.totalFiles} (${indexProgress.progressPercentFormatted}%)",
-                            style = AppTextStyles.caption,
-                        )
-                    }
-                }
-
-                if (indexProgress.progressPercent > 0f) {
-                    LinearProgressIndicator(
-                        progress = { indexProgress.progressPercent / 100f },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        trackColor = AppColors.surfaceColor(AppColors.Elevation.RECESSED),
-                    )
-                } else {
-                    LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        trackColor = AppColors.surfaceColor(AppColors.Elevation.RECESSED),
-                    )
-                }
-                indexProgress.currentFile?.let { file ->
-                    val backendElapsedMs = indexProgress.currentFileElapsedMs
-
-                    // Baseline resets per new file.
-                    val baseWallClock = remember(indexProgress.currentFile) { mutableStateOf(System.currentTimeMillis()) }
-                    val baseElapsed = remember(indexProgress.currentFile) { mutableStateOf(0L) }
-                    var liveElapsedMs by remember(indexProgress.currentFile) { mutableStateOf(0L) }
-
-                    // Skip the first backend update so each file's timer starts at zero.
-                    val seenFirstBackendUpdate = remember(indexProgress.currentFile) { mutableStateOf(false) }
-
-                    // Advance the baseline on each new (higher) backend value so the
-                    // displayed elapsed time never goes backwards.
-                    LaunchedEffect(backendElapsedMs) {
-                        if (!seenFirstBackendUpdate.value) {
-                            seenFirstBackendUpdate.value = true
-                        } else if (backendElapsedMs >= baseElapsed.value) {
-                            baseElapsed.value = backendElapsedMs
-                            baseWallClock.value = System.currentTimeMillis()
-                            liveElapsedMs = backendElapsedMs
-                        }
-                    }
-
-                    // Tick every 500 ms to smoothly interpolate between backend updates.
-                    LaunchedEffect(indexProgress.currentFile) {
-                        while (true) {
-                            delay(500.milliseconds)
-                            liveElapsedMs = baseElapsed.value + (System.currentTimeMillis() - baseWallClock.value)
-                        }
-                    }
-
-                    val elapsedText = when {
-                        liveElapsedMs >= 1000 -> " (${LocalizationManager.formatNumber(liveElapsedMs / 1000)}s)"
-                        else -> ""
-                    }
-                    Text(
-                        text = "$file$elapsedText",
-                        style = AppTextStyles.hint,
-                        color = AppColors.secondaryIconColor(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
+        indexingProgressBar(indexProgress.progressPercent)
+        indexProgress.currentFile?.let { file ->
+            currentFileTimer(file, indexProgress.currentFileElapsedMs)
         }
+    }
+}
 
-        IndexStatus.FAILED -> {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = Spacing.small),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Info,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = indexProgress.error
-                        ?: stringResource("project.indexing.failed"),
-                    style = AppTextStyles.errorText,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+@Composable
+private fun indexingProgressBar(progressPercent: Float) {
+    if (progressPercent > 0f) {
+        LinearProgressIndicator(
+            progress = { progressPercent / 100f },
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.onSurface,
+            trackColor = AppColors.surfaceColor(AppColors.Elevation.RECESSED),
+        )
+    } else {
+        LinearProgressIndicator(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.onSurface,
+            trackColor = AppColors.surfaceColor(AppColors.Elevation.RECESSED),
+        )
+    }
+}
+
+/**
+ * The file being indexed plus how long it has been running. The backend reports the elapsed time only
+ * occasionally, so the time is interpolated every 500 ms and never goes backwards.
+ */
+@Composable
+private fun currentFileTimer(file: String, backendElapsedMs: Long) {
+    // Baseline resets per new file.
+    val baseWallClock = remember(file) { mutableStateOf(System.currentTimeMillis()) }
+    val baseElapsed = remember(file) { mutableStateOf(0L) }
+    var liveElapsedMs by remember(file) { mutableStateOf(0L) }
+
+    // Skip the first backend update so each file's timer starts at zero.
+    val seenFirstBackendUpdate = remember(file) { mutableStateOf(false) }
+
+    // Advance the baseline on each new (higher) backend value so the
+    // displayed elapsed time never goes backwards.
+    LaunchedEffect(backendElapsedMs) {
+        if (!seenFirstBackendUpdate.value) {
+            seenFirstBackendUpdate.value = true
+        } else if (backendElapsedMs >= baseElapsed.value) {
+            baseElapsed.value = backendElapsedMs
+            baseWallClock.value = System.currentTimeMillis()
+            liveElapsedMs = backendElapsedMs
         }
+    }
 
-        IndexStatus.READY, IndexStatus.WATCHING -> Unit // no indicator needed
+    // Tick every 500 ms to smoothly interpolate between backend updates.
+    LaunchedEffect(file) {
+        while (true) {
+            delay(500.milliseconds)
+            liveElapsedMs = baseElapsed.value + (System.currentTimeMillis() - baseWallClock.value)
+        }
+    }
+
+    Text(
+        text = "$file${fileElapsedSuffix(liveElapsedMs)}",
+        style = AppTextStyles.hint,
+        color = AppColors.secondaryIconColor(),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/** The " (12s)" suffix after the file name: empty until the file has been running for a full second. */
+internal fun fileElapsedSuffix(elapsedMs: Long): String = when {
+    elapsedMs >= 1000 -> " (${LocalizationManager.formatNumber(elapsedMs / 1000)}s)"
+    else -> ""
+}
+
+@Composable
+private fun failedIndicator(error: String?) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = Spacing.small),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Default.Info,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.error,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = error
+                ?: stringResource("project.indexing.failed"),
+            style = AppTextStyles.errorText,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

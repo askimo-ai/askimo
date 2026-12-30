@@ -58,9 +58,8 @@ internal enum class GitRepoColumnFocus {
  * The Repository dialog's browser: what the Branches column selected, which item of the checked-out branch is shown,
  * the History column's filters, whether its "Only on <upstream>" group is open, and which outer column is open.
  * [hasFolder] says whether the dialog was opened for a folder, which "Only <folder>" filters the commits to. Opened
- * from a `Git ▸` menu item, it starts on that item: [AgentGitRepoView.COMMITS] the commits that are not on the base,
- * [AgentGitRepoView.COMPARE] the changes since the base, [AgentGitRepoView.CHANGES] the uncommitted changes, and
- * [AgentGitRepoView.HISTORY] the commits; without a view, it picks the uncommitted changes when there are some and the
+ * from a `Git ▸` menu item, it starts on that item: [AgentGitRepoView.COMPARE] the changes since the base,
+ * [AgentGitRepoView.CHANGES] the uncommitted changes, and [AgentGitRepoView.HISTORY] the commits; without a view, it picks the uncommitted changes when there are some and the
  * commits otherwise. It opens with the branches open and the diff collapsed until a file is chosen; Compare and
  * Changes, opened to look at changes, open on the diff.
  */
@@ -72,18 +71,9 @@ internal class GitRepoBrowserState(view: AgentGitRepoView?, hasFolder: Boolean) 
     var item by mutableStateOf(
         when (view) {
             null -> null
-            AgentGitRepoView.COMMITS, AgentGitRepoView.HISTORY -> GitRepoHistoryItem.COMMIT
+            AgentGitRepoView.HISTORY -> GitRepoHistoryItem.COMMIT
             AgentGitRepoView.COMPARE -> GitRepoHistoryItem.SINCE_BASE
             AgentGitRepoView.CHANGES -> GitRepoHistoryItem.UNCOMMITTED
-        },
-    )
-
-    /** "Not on <base>" as chosen: on for Commits, off for History, and null until toggled otherwise, so [isNotOnBase] picks. */
-    private var isNotOnBaseChosen by mutableStateOf(
-        when (view) {
-            AgentGitRepoView.COMMITS -> true
-            AgentGitRepoView.HISTORY -> false
-            null, AgentGitRepoView.COMPARE, AgentGitRepoView.CHANGES -> null
         },
     )
 
@@ -97,17 +87,6 @@ internal class GitRepoBrowserState(view: AgentGitRepoView?, hasFolder: Boolean) 
     var focus by mutableStateOf(
         if (view == AgentGitRepoView.COMPARE || view == AgentGitRepoView.CHANGES) GitRepoColumnFocus.DIFF else GitRepoColumnFocus.BRANCHES,
     )
-
-    /**
-     * Whether the checked-out branch's commits of [summary] leave out those on the base, like `git log <base>..HEAD`.
-     * Until it is chosen, it is on unless the base is the branch's own upstream, where it would leave out the same
-     * commits the ↑ marks show.
-     */
-    fun isNotOnBase(summary: VcsRepoSummary): Boolean = isNotOnBaseChosen ?: !summary.isOnBase
-
-    fun toggleNotOnBase(summary: VcsRepoSummary) {
-        isNotOnBaseChosen = !isNotOnBase(summary)
-    }
 
     /** Opens or closes the "Only on <upstream>" group; closing it while one of its commits is shown shows the branch's commits. */
     fun toggleUpstreamOnly() {

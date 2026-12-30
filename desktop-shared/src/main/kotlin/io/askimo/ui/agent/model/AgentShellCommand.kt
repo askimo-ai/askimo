@@ -43,6 +43,9 @@ enum class AgentShellCommand {
     /** Pick a folder and open it as this host's workspace. */
     OPEN_WORKSPACE,
 
+    /** Clone a Git repository and open the new folder as this host's workspace. */
+    CLONE_REPOSITORY,
+
     /** Show every workspace in the switcher's gallery. */
     SHOW_ALL_WORKSPACES,
     CLOSE_TAB,
@@ -63,7 +66,6 @@ enum class AgentShellCommand {
 
     /** The Git menu's items: each opens the Repository dialog on the menu's repository, on a view or with an action. */
     GIT_REPOSITORY,
-    GIT_BRANCH_COMMITS,
     GIT_COMPARE,
     GIT_UNCOMMITTED,
     GIT_HISTORY,

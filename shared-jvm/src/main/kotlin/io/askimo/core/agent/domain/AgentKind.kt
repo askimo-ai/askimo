@@ -4,11 +4,10 @@
  */
 package io.askimo.core.agent.domain
 
-import io.askimo.core.agent.AntigravityAgent
 import io.askimo.core.agent.ClaudeAgent
-import io.askimo.core.agent.CodexAgent
 import io.askimo.core.agent.CopilotAgent
 import io.askimo.core.agent.ExternalAgent
+import io.askimo.core.agent.GooseAgent
 
 /**
  * The closed set of supported external agents.
@@ -21,9 +20,8 @@ enum class AgentKind(
     private val factory: () -> ExternalAgent,
 ) {
     CLAUDE("claude", "CC", ::ClaudeAgent),
-    ANTIGRAVITY("antigravity", "AG", ::AntigravityAgent),
-    CODEX("codex", "CX", ::CodexAgent),
     COPILOT("copilot", "CP", ::CopilotAgent),
+    GOOSE("goose", "GS", ::GooseAgent),
     ;
 
     fun create(): ExternalAgent = factory()

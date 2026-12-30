@@ -23,6 +23,7 @@ import io.askimo.ui.common.preferences.AccountPreferences
 import io.askimo.ui.plan.PlanExportService.ExportMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -338,71 +339,18 @@ class PlansViewModel(
     fun runPlan() {
         val plan = selectedPlan ?: return
 
-        // Validate required inputs + type coercion
-        val errors = mutableMapOf<String, String>()
-        plan.inputs.forEach { input ->
-            val v = inputValues[input.key].orEmpty()
-            if (input.isRequired && v.isBlank()) {
-                errors[input.key] = "${input.label} is required"
-            } else if (input.type == "number" && v.isNotBlank() && v.toDoubleOrNull() == null) {
-                errors[input.key] = "${input.label} must be a number"
-            }
-        }
+        val errors = validatePlanInputs(plan.inputs, inputValues)
         if (errors.isNotEmpty()) {
             inputErrors = errors
             return
         }
 
         scope.launch {
-            isRunning = true
-            runError = null
-            stepProgress = emptyList()
-            activeExecutionId = null
-
-            // Subscribe to step events for this run — filter by executionId once we have it.
-            // We open the collector before starting execution so we never miss the first event.
-            val progressJob = launch {
-                EventBus.internalEvents
-                    .filterIsInstance<PlanStepEvent>()
-                    .collect { event ->
-                        val execId = activeExecutionId
-                        // Accept events that match our active execution, or before we know it yet
-                        // (first Started event tells us the executionId)
-                        if (execId == null || event.executionId == execId) {
-                            if (execId == null) activeExecutionId = event.executionId
-                            // WaitingForInput pauses the executor — surface it for the UI
-                            if (event is PlanStepEvent.WaitingForInput) {
-                                pendingQuestion = event
-                            }
-                            stepProgress = stepProgress + event
-                        }
-                    }
-            }
+            beginRun()
+            val progressJob = collectStepProgress()
 
             try {
-                suspendRunCatching {
-                    withContext(Dispatchers.IO) { planService.run(plan.id, inputValues) }
-                }.fold(
-                    onSuccess = { result ->
-                        result.fold(
-                            onSuccess = { planResult ->
-                                runResult = planResult
-                                val saved = withContext(Dispatchers.IO) {
-                                    planService.getExecution(planResult.executionId)
-                                }
-                                planTotalInputTokens = saved?.totalInputTokens
-                                planTotalOutputTokens = saved?.totalOutputTokens
-                                planTotalTokens = saved?.totalTokens
-                                planTotalDurationMs = saved?.totalDurationMs
-                            },
-                            onFailure = { runError = it.message ?: "Plan failed" },
-                        )
-                    },
-                    onFailure = { error ->
-                        runError = error.message ?: "Unexpected error"
-                        log.error("Plan run failed for '${plan.id}'", error)
-                    },
-                )
+                executeRun(plan)
             } finally {
                 progressJob.cancel()
                 isRunning = false
@@ -416,6 +364,64 @@ class PlansViewModel(
 
             loadExecutionsForPlan(plan.id)
         }
+    }
+
+    private fun beginRun() {
+        isRunning = true
+        runError = null
+        stepProgress = emptyList()
+        activeExecutionId = null
+    }
+
+    /**
+     * Subscribes to step events for the run being started — filtered by executionId once we have it.
+     * It is opened before the execution starts so the first event is never missed.
+     */
+    private fun CoroutineScope.collectStepProgress(): Job = launch {
+        EventBus.internalEvents
+            .filterIsInstance<PlanStepEvent>()
+            .collect { event -> recordStepEvent(event) }
+    }
+
+    private fun recordStepEvent(event: PlanStepEvent) {
+        val execId = activeExecutionId
+        // Accept events that match our active execution, or before we know it yet
+        // (first Started event tells us the executionId)
+        if (execId != null && event.executionId != execId) return
+        if (execId == null) activeExecutionId = event.executionId
+        // WaitingForInput pauses the executor — surface it for the UI
+        if (event is PlanStepEvent.WaitingForInput) {
+            pendingQuestion = event
+        }
+        stepProgress = stepProgress + event
+    }
+
+    private suspend fun executeRun(plan: PlanDef) {
+        suspendRunCatching {
+            withContext(Dispatchers.IO) { planService.run(plan.id, inputValues) }
+        }.fold(
+            onSuccess = { result ->
+                result.fold(
+                    onSuccess = { planResult -> recordRunResult(planResult) },
+                    onFailure = { runError = it.message ?: "Plan failed" },
+                )
+            },
+            onFailure = { error ->
+                runError = error.message ?: "Unexpected error"
+                log.error("Plan run failed for '${plan.id}'", error)
+            },
+        )
+    }
+
+    private suspend fun recordRunResult(planResult: PlanRunResult) {
+        runResult = planResult
+        val saved = withContext(Dispatchers.IO) {
+            planService.getExecution(planResult.executionId)
+        }
+        planTotalInputTokens = saved?.totalInputTokens
+        planTotalOutputTokens = saved?.totalOutputTokens
+        planTotalTokens = saved?.totalTokens
+        planTotalDurationMs = saved?.totalDurationMs
     }
 
     fun clearResult() {

@@ -8,7 +8,7 @@ package io.askimo.core.agent
  * Best-effort token usage / duration metadata captured from an external CLI agent's
  * own stream-json output for a single run.
  *
- * All fields are nullable: agents that don't expose structured usage (e.g. Codex today)
+ * All fields are nullable: agents that don't expose structured usage
  * simply never report it, and the UI hides the metadata row entirely when [totalTokens]
  * is null or zero.
  */
@@ -26,7 +26,7 @@ data class AgentUsage(
  * Generic, defensive extractor for token usage / duration fields out of a stream-json
  * event's parsed field map.
  *
- * Different CLI agents (Claude Code, Cursor, Antigravity, Codex, ...) each use slightly
+ * Different CLI agents (Claude Code, GitHub Copilot CLI, ...) each use slightly
  * different JSON shapes for reporting usage — some nest it under a `"usage"` map, some
  * put duration at the top level, and key names vary (`input_tokens` vs `prompt_tokens`,
  * `duration_ms` vs `duration_seconds`, etc). Rather than hard-coding one exact shape per

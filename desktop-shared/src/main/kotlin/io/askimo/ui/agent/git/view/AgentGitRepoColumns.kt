@@ -118,6 +118,8 @@ private fun lerp(start: GitRepoColumnWidths, stop: GitRepoColumnWidths, fraction
  * the full height. Of the outer columns only the one [focus] names is open, at any width; the other collapses to a thin
  * strip, which slides it open again when clicked and [onFocusChange] gets the other focus; the columns slide between
  * the two layouts. A divider beside a strip does not drag. The widths the user drags to last until the dialog closes.
+ * Branches, History and Files have no padding, so their rows run from divider to divider, and each row or header
+ * insets its own content; the diff keeps a margin on both sides.
  */
 @Composable
 internal fun gitRepoColumns(
@@ -158,7 +160,7 @@ internal fun gitRepoColumns(
                         onClick = { onFocusChange(GitRepoColumnFocus.BRANCHES) },
                     )
                 },
-                content = { Box(modifier = Modifier.fillMaxSize().padding(end = Spacing.small)) { branches() } },
+                content = branches,
             )
             gitRepoColumnDivider(
                 testTag = GIT_REPO_BRANCHES_DIVIDER_TEST_TAG,
@@ -168,7 +170,6 @@ internal fun gitRepoColumns(
                 modifier = Modifier
                     .width(shown.history)
                     .fillMaxHeight()
-                    .padding(horizontal = Spacing.small)
                     .testTag(GIT_REPO_HISTORY_COLUMN_TEST_TAG),
             ) { history() }
             gitRepoColumnDivider(
@@ -179,7 +180,6 @@ internal fun gitRepoColumns(
                 modifier = Modifier
                     .width(shown.files)
                     .fillMaxHeight()
-                    .padding(horizontal = Spacing.small)
                     .testTag(GIT_REPO_FILES_COLUMN_TEST_TAG),
             ) { files() }
             gitRepoColumnDivider(
@@ -202,7 +202,7 @@ internal fun gitRepoColumns(
                         onClick = { onFocusChange(GitRepoColumnFocus.DIFF) },
                     )
                 },
-                content = { Box(modifier = Modifier.fillMaxSize().padding(start = Spacing.small)) { diff() } },
+                content = { Box(modifier = Modifier.fillMaxSize().padding(horizontal = Spacing.small)) { diff() } },
             )
         }
     }

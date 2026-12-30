@@ -68,9 +68,11 @@ data class EventText(
     val arguments: List<String> = emptyList(),
 )
 
+/** A button on a toast; [tooltip] is shown on hover when set, e.g. the command the button runs. */
 data class EventToastAction(
     val label: EventText,
     val event: Event,
+    val tooltip: String? = null,
 )
 
 data class EventToastContent(

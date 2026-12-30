@@ -23,9 +23,11 @@ internal fun gitMenuRepo(roots: List<Path>, activeFile: Path?, lastOpened: Path?
  */
 internal fun gitRepoPickerRoots(roots: List<Path>, current: Path): List<Path> = if (current in roots) roots else roots.plusElement(current).sorted()
 
-/** [repoRoot] as the picker shows it under its name: relative to [workspaceRoot], or whole when it is not below it. */
-internal fun gitRepoPickerPath(repoRoot: Path, workspaceRoot: Path): String = if (repoRoot != workspaceRoot && repoRoot.startsWith(workspaceRoot)) {
-    workspaceRoot.relativize(repoRoot).toString()
-} else {
-    repoRoot.toString()
+/**
+ * [repoRoot]'s path as the picker shows it under its name: relative to [workspaceRoot], or whole when it is not below
+ * it. Null for a repository directly in the workspace, whose relative path is just its name.
+ */
+internal fun gitRepoPickerPath(repoRoot: Path, workspaceRoot: Path): String? = when {
+    repoRoot == workspaceRoot || !repoRoot.startsWith(workspaceRoot) -> repoRoot.toString()
+    else -> workspaceRoot.relativize(repoRoot).takeIf { it.nameCount > 1 }?.toString()
 }

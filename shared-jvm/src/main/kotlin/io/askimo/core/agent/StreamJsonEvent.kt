@@ -8,8 +8,7 @@ package io.askimo.core.agent
  * Parsed representation of a single `stream-json` event line, produced by
  * [ClaudeStreamJsonEventParser].
  *
- * @property type   The event name — from `type` (Claude-style envelopes) or `event`
- *                   (agy's envelope), e.g. `"init"`, `"step_update"`, `"result"`.
+ * @property type   The event name from `type`, e.g. `"system"`, `"assistant"`, `"result"`.
  * @property fields All fields for this event, with any nested `<type>` payload object
  *                   flattened together with top-level extras (e.g. `conversation_id`),
  *                   excluding fields the parser chooses to omit.

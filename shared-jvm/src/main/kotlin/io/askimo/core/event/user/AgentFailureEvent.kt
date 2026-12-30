@@ -13,6 +13,7 @@ import io.askimo.core.event.EventToastContent
 import io.askimo.core.event.EventType
 import io.askimo.core.event.WorkspaceTargetedEvent
 import io.askimo.core.event.internal.RunCodeEvent
+import io.askimo.core.i18n.LocalizationManager
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -24,6 +25,10 @@ enum class AgentFailureOperation {
 /**
  * User-visible failure from an external agent. Notifications are deduplicated by [agentId]
  * so retries update the same card instead of accumulating duplicates.
+ *
+ * When [configurationCommand] is set, the toast and the notification offer a "Set up" action that
+ * runs it in the terminal, whatever the error: [isAuthenticationRequired] only marks failures
+ * known to be about signing in.
  */
 data class AgentFailureEvent(
     val agentId: String,
@@ -60,15 +65,27 @@ data class AgentFailureEvent(
                 arguments = listOf(getDetails()),
             ),
             severity = severity,
-            action = configurationCommand
-                ?.takeIf { isAuthenticationRequired }
-                ?.let { command ->
-                    EventToastAction(
-                        label = EventText("event.agent.open.terminal"),
-                        event = RunCodeEvent(code = command, language = "bash"),
-                    )
-                },
+            action = configurationCommand?.let { command ->
+                EventToastAction(
+                    label = EventText("agents.setup.action", listOf(agentName)),
+                    event = agentSetupRunEvent(agentName, command),
+                    tooltip = command,
+                )
+            },
         )
 
     override fun getDetails(): String = if (isAuthenticationRequired) configurationHint?.takeIf(String::isNotBlank) ?: errorMessage else errorMessage
 }
+
+/**
+ * Runs an agent's setup [command] straight away in a new terminal tab named "Configuring {agent}",
+ * so a program already running in the selected tab does not swallow it. The command comes from the
+ * agent's own definition, never from the user or the model.
+ */
+fun agentSetupRunEvent(agentName: String, command: String, windowId: String? = null): RunCodeEvent = RunCodeEvent(
+    code = command,
+    language = "bash",
+    canExecute = true,
+    windowId = windowId,
+    terminalTitle = LocalizationManager.getString("agents.setup.terminal.title", agentName),
+)

@@ -78,7 +78,8 @@ internal fun agentGitDialog(
     AppComponents.scaffoldDialogFixedBody(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag(GIT_DIALOG_TEST_TAG),
-        bodyBottomPadding = view.bodyBottomPadding(),
+        bodyBottomPadding = view.bodyEdgePadding(),
+        bodyHorizontalPadding = view.bodyEdgePadding(),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
                 Text(
@@ -125,8 +126,8 @@ internal fun agentGitDialog(
     }
 }
 
-/** History's draggable divider runs to the dialog's bottom edge; Changes keeps the usual padding. */
-private fun AgentGitDialogView.bodyBottomPadding(): Dp = when (this) {
+/** History's list and draggable divider run to the dialog's side and bottom edges; Changes keeps the usual padding. */
+private fun AgentGitDialogView.bodyEdgePadding(): Dp = when (this) {
     is AgentGitDialogView.History -> 0.dp
     AgentGitDialogView.Changes -> AppComponents.dialogContentPadding
 }

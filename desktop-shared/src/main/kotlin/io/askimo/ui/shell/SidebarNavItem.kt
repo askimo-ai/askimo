@@ -5,7 +5,6 @@
 package io.askimo.ui.shell
 
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.vector.ImageVector
 import io.askimo.ui.common.theme.AppColors
 
 /**
@@ -17,10 +16,10 @@ import io.askimo.ui.common.theme.AppColors
  *
  * @property id         Stable key — used as a [androidx.compose.runtime.remember] key for hover state.
  * @property labelRes   i18n resource key for the item label and collapsed tooltip.
- * @property icon       Material icon vector.
+ * @property type       The kind of content the item opens. Its icon and color come from [AppColors.ContentType], so
+ *                      the item looks the same as that kind does everywhere else in the app.
  * @property isSelected Whether this item is currently active/highlighted.
  * @property isVisible  When false the item is omitted entirely from the sidebar.
- * @property selectionHue Categorical hue used for the selected icon and row tint.
  * @property onClick    Navigation action invoked when the item is clicked.
  * @property badge      Optional trailing composable rendered inside the item's badge slot
  *                      (expanded sidebar only). Receives [isHovered] so callers can show
@@ -29,10 +28,9 @@ import io.askimo.ui.common.theme.AppColors
 data class SidebarNavItem(
     val id: String,
     val labelRes: String,
-    val icon: ImageVector,
+    val type: AppColors.ContentType,
     val isSelected: Boolean,
     val isVisible: Boolean = true,
-    val selectionHue: AppColors.CategoricalHue? = null,
     val onClick: () -> Unit,
     val badge: (@Composable (isHovered: Boolean) -> Unit)? = null,
 )

@@ -40,6 +40,11 @@ import java.util.concurrent.atomic.AtomicLong
  *                               (outside Autopilot), so the agent can't skip Askimo's approvals.
  * @property shouldCreateSessionWhenLoadFails Start a fresh session when `session/load` fails for a reason
  *                               other than authentication, instead of failing the turn.
+ * @property toolIdentity        Reads the real tool name and kind of a `tool_call` update or a
+ *                               permission request's `toolCall`, for agents that report every call
+ *                               as kind `other`. Drives the permission category, "approve for this
+ *                               session" rules and the tool-call row. `null` keeps the advertised
+ *                               `kind` and `title`.
  */
 internal data class AcpAgentProfile(
     val agentName: String,
@@ -48,7 +53,16 @@ internal data class AcpAgentProfile(
     val nativeModes: Map<AgentMode, String> = emptyMap(),
     val areManualPermissionsRequired: Boolean = false,
     val shouldCreateSessionWhenLoadFails: Boolean = false,
+    val toolIdentity: (JsonObject) -> AcpToolIdentity? = { null },
 )
+
+/**
+ * What an ACP tool call really is, as [AcpAgentProfile.toolIdentity] reads it.
+ *
+ * @property name Stable tool name, used for "approve for this session" rules.
+ * @property kind ACP `ToolKind` (`read`, `edit`, `execute`, `fetch`, `think`, `other`, …).
+ */
+internal data class AcpToolIdentity(val name: String, val kind: String)
 
 /**
  * Synchronous Agent Client Protocol (JSON-RPC over stdio) client. While awaiting a request
@@ -511,13 +525,18 @@ internal class AcpClient(
                 if (thinking.isNotEmpty()) onThinking(thinking)
             }
 
-            "tool_call" -> onToolCall(
-                AgentToolCall(
-                    name = update["title"].stringValue() ?: update["kind"].stringValue() ?: "tool",
-                    rawInput = update["rawInput"]?.takeUnless { it is JsonNull }?.toString(),
-                    display = AcpToolCallDisplays.from(update),
-                ),
-            )
+            "tool_call" -> {
+                val described = profile.toolIdentity(update)
+                    ?.let { JsonObject(update + ("kind" to JsonPrimitive(it.kind))) }
+                    ?: update
+                onToolCall(
+                    AgentToolCall(
+                        name = update["title"].stringValue() ?: update["kind"].stringValue() ?: "tool",
+                        rawInput = update["rawInput"]?.takeUnless { it is JsonNull }?.toString(),
+                        display = AcpToolCallDisplays.from(described),
+                    ),
+                )
+            }
 
             "tool_call_update" -> {
                 val status = update["status"].stringValue()
@@ -584,13 +603,14 @@ internal class AcpClient(
     private fun toolRequest(toolCall: JsonObject): AgentToolRequest {
         val rawInput = toolCall["rawInput"] as? JsonObject
         val title = toolCall["title"].stringValue()
-        val kind = toolCall["kind"].stringValue()
+        val identity = profile.toolIdentity(toolCall)
+        val kind = identity?.kind ?: toolCall["kind"].stringValue()
         val toolName = title ?: toolCall["name"].stringValue() ?: kind ?: "tool"
         return AgentToolRequest(
             toolName = toolName,
             category = ToolCategory.fromAcpKind(kind),
             detail = toolCall["rawInput"]?.takeUnless { it is JsonNull }?.toString(),
-            ruleName = toolCall["name"].stringValue() ?: toolName,
+            ruleName = identity?.name ?: toolCall["name"].stringValue() ?: toolName,
             command = ToolInputs.command(rawInput),
             paths = pathsOf(toolCall, rawInput),
         )

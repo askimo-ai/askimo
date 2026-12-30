@@ -34,21 +34,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.ChatBubbleOutline
-import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Token
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.DatePicker
@@ -97,6 +90,7 @@ import io.askimo.core.telemetry.TelemetryCollector
 import io.askimo.core.user.domain.UserProfile
 import io.askimo.core.util.TimeUtil
 import io.askimo.ui.common.components.clickableCard
+import io.askimo.ui.common.components.contentTypeIcon
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.dialog.chooseWorkspaceDirectory
@@ -113,6 +107,7 @@ import io.askimo.ui.session.sessionTooltip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.awt.Desktop
+import java.io.File
 import java.net.URI
 import java.time.LocalTime
 import java.time.ZoneId
@@ -158,6 +153,10 @@ private fun abbreviateTokens(value: Long): String = when {
  * @param telemetry source of the token usage shown in the built-in token usage card.
  * @param labelsBySessionId labels of each chat session, shown in the Recent list.
  * @param onNewAgentTask starts a new agent conversation in the given folder (null = current workspace).
+ * @param cloneRepositoryDialog the Clone Git repository dialog, which the Agent feature supplies because this page never
+ *   imports it; it gets the last used workspace's path (or null), what to call with the cloned folder, and what to call
+ *   when the user cancels. The agent menu offers **Clone Git Repository…** only when it is set, and opens a new agent
+ *   task in the cloned folder.
  * @param onOpenAgentConversation opens a conversation in its workspace folder.
  * @param onOpenPlan opens a plan's detail view.
  * @param onOpenPlanRun opens a plan's detail view showing that run.
@@ -182,6 +181,7 @@ fun discoverView(
     telemetry: TelemetryCollector,
     labelsBySessionId: Map<String, List<Label>> = emptyMap(),
     onNewAgentTask: ((workspacePath: String?) -> Unit)? = null,
+    cloneRepositoryDialog: (@Composable (workspacePath: String?, onCloned: (File) -> Unit, onDismiss: () -> Unit) -> Unit)? = null,
     onOpenAgentConversation: (workspacePath: String, conversationId: String) -> Unit = { _, _ -> },
     onOpenPlan: (PlanDef) -> Unit = {},
     onOpenPlanRun: (PlanDef, PlanExecution) -> Unit = { _, _ -> },
@@ -236,6 +236,7 @@ fun discoverView(
                         viewModel = viewModel,
                         onNewChat = onNewChat,
                         onNewAgentTask = onNewAgentTask,
+                        cloneRepositoryDialog = cloneRepositoryDialog,
                         onNavigateToPlans = onNavigateToPlans,
                         onOpenPlan = onOpenPlan,
                     )
@@ -273,12 +274,9 @@ fun discoverView(
                             when (feature) {
                                 DiscoverFeature.MCP -> (viewModel.mcpInstanceCount ?: 0) > 0
                                 DiscoverFeature.RESOURCE_COLLECTIONS -> (viewModel.totalResourceCollections ?: 0) > 0
-                                DiscoverFeature.PLANS -> (viewModel.totalPlanRuns ?: 0) > 0
-                                DiscoverFeature.AGENTS -> (viewModel.totalAgentRuns ?: 0) > 0
-                                DiscoverFeature.CHATS, DiscoverFeature.PROJECTS -> false
+                                DiscoverFeature.CHATS, DiscoverFeature.PROJECTS, DiscoverFeature.PLANS, DiscoverFeature.AGENTS -> false
                             }
                         },
-                        showAgents = DiscoverKind.AGENT in enabledKinds,
                     )
                 }
 
@@ -374,114 +372,218 @@ internal fun discoverActionTag(kind: DiscoverKind) = "discover.action.${kind.nam
 
 internal const val ACTION_MENU_TAG_SUFFIX = ".menu"
 
+/** Test tag of the menu item that opens the Clone Git repository dialog. */
+internal const val CLONE_REPOSITORY_ITEM_TAG = "discover.action.AGENT.clone"
+
 @Composable
 private fun actionsSection(
     actions: List<DiscoverKind>,
     viewModel: DiscoverViewModel,
     onNewChat: () -> Unit,
     onNewAgentTask: ((String?) -> Unit)?,
+    cloneRepositoryDialog: (@Composable (String?, (File) -> Unit, () -> Unit) -> Unit)?,
     onNavigateToPlans: () -> Unit,
     onOpenPlan: (PlanDef) -> Unit,
 ) {
     val chooseFolderTitle = stringResource("agents.view.workspace.switcher.add")
+    var isCloneDialogVisible by remember { mutableStateOf(false) }
 
     Row(
-        horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
-        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.large),
     ) {
         actions.forEach { kind ->
-            when (kind) {
-                DiscoverKind.CHAT -> discoverActionButton(
-                    label = stringResource("chat.new"),
-                    icon = Icons.Default.Add,
-                    tag = discoverActionTag(kind),
-                    onClick = onNewChat,
-                )
-
-                DiscoverKind.AGENT -> if (onNewAgentTask != null) {
-                    discoverActionButton(
-                        label = stringResource("discover.action.new_agent_task"),
-                        icon = Icons.Default.SmartToy,
+            discoverActionCard(kind, modifier = Modifier.weight(1f).fillMaxHeight()) {
+                when (kind) {
+                    DiscoverKind.CHAT -> discoverActionButton(
+                        label = stringResource("chat.new"),
                         tag = discoverActionTag(kind),
-                        onClick = { onNewAgentTask(viewModel.lastUsedWorkspacePath) },
-                    ) { dismiss ->
-                        viewModel.recentWorkspaces.forEach { workspace ->
-                            AppComponents.menuItem(
-                                text = {
-                                    themedTooltip(text = workspace.path) {
-                                        Text(workspace.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                },
-                                leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    dismiss()
-                                    onNewAgentTask(workspace.path)
-                                },
-                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                            )
-                        }
-                        if (viewModel.recentWorkspaces.isNotEmpty()) HorizontalDivider()
-                        AppComponents.menuItem(
-                            text = { Text(stringResource("discover.action.open_folder")) },
-                            leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            onClick = {
-                                dismiss()
+                        onClick = onNewChat,
+                    )
+
+                    DiscoverKind.AGENT -> if (onNewAgentTask != null) {
+                        agentActionButton(
+                            viewModel = viewModel,
+                            onNewAgentTask = onNewAgentTask,
+                            onChooseFolder = {
                                 val start = viewModel.lastUsedWorkspacePath ?: System.getProperty("user.home")
                                 chooseWorkspaceDirectory(start, chooseFolderTitle)?.let { onNewAgentTask(it.path) }
                             },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                            onCloneRepository = { isCloneDialogVisible = true }.takeIf { cloneRepositoryDialog != null },
                         )
                     }
-                }
 
-                DiscoverKind.PLAN -> {
-                    val recentPlans = viewModel.recentPlans
-                    discoverActionButton(
-                        label = stringResource("discover.action.run_plan"),
-                        icon = Icons.Default.PlayCircle,
-                        tag = discoverActionTag(kind),
-                        onClick = onNavigateToPlans,
-                        menu = if (recentPlans.isEmpty()) {
-                            null
-                        } else {
-                            { dismiss ->
-                                recentPlans.forEach { plan ->
-                                    AppComponents.menuItem(
-                                        text = { Text(plan.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                        leadingIcon = { Text(plan.icon.ifBlank { "📋" }) },
-                                        onClick = {
-                                            dismiss()
-                                            onOpenPlan(plan)
-                                        },
-                                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                    )
-                                }
-                                HorizontalDivider()
-                                AppComponents.menuItem(
-                                    text = { Text(stringResource("discover.action.browse_plans")) },
-                                    leadingIcon = { Icon(Icons.Default.GridView, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                    onClick = {
-                                        dismiss()
-                                        onNavigateToPlans()
-                                    },
-                                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                )
-                            }
-                        },
+                    DiscoverKind.PLAN -> planActionButton(
+                        recentPlans = viewModel.recentPlans,
+                        onNavigateToPlans = onNavigateToPlans,
+                        onOpenPlan = onOpenPlan,
                     )
                 }
             }
         }
     }
+
+    if (isCloneDialogVisible && cloneRepositoryDialog != null && onNewAgentTask != null) {
+        cloneRepositoryDialog(
+            viewModel.lastUsedWorkspacePath,
+            { directory ->
+                isCloneDialogVisible = false
+                onNewAgentTask(directory.path)
+            },
+            { isCloneDialogVisible = false },
+        )
+    }
 }
 
 /**
- * An outlined button, split into a main part and a ▾ part when [menu] is set.
+ * New agent task in the last-used workspace; its ▾ menu lists the recent workspaces, Open Folder… and, when
+ * [onCloneRepository] is set, Clone Git Repository….
  */
+@Composable
+private fun agentActionButton(
+    viewModel: DiscoverViewModel,
+    onNewAgentTask: (String?) -> Unit,
+    onChooseFolder: () -> Unit,
+    onCloneRepository: (() -> Unit)?,
+) {
+    discoverActionButton(
+        label = stringResource("discover.action.new_agent_task"),
+        tag = discoverActionTag(DiscoverKind.AGENT),
+        onClick = { onNewAgentTask(viewModel.lastUsedWorkspacePath) },
+    ) { dismiss ->
+        viewModel.recentWorkspaces.forEach { workspace ->
+            AppComponents.menuItem(
+                text = {
+                    themedTooltip(text = workspace.path) {
+                        Text(workspace.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    dismiss()
+                    onNewAgentTask(workspace.path)
+                },
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            )
+        }
+        if (viewModel.recentWorkspaces.isNotEmpty()) HorizontalDivider()
+        AppComponents.menuItem(
+            text = { Text(stringResource("discover.action.open_folder")) },
+            leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            onClick = {
+                dismiss()
+                onChooseFolder()
+            },
+            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+        )
+        if (onCloneRepository != null) {
+            AppComponents.menuItem(
+                text = { Text(stringResource("discover.action.clone_repository")) },
+                leadingIcon = { Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    dismiss()
+                    onCloneRepository()
+                },
+                modifier = Modifier.testTag(CLONE_REPOSITORY_ITEM_TAG).pointerHoverIcon(PointerIcon.Hand),
+            )
+        }
+    }
+}
+
+/** Opens the Plans gallery; its ▾ menu, shown once a plan has run, lists [recentPlans] and Browse All Plans. */
+@Composable
+private fun planActionButton(
+    recentPlans: List<PlanDef>,
+    onNavigateToPlans: () -> Unit,
+    onOpenPlan: (PlanDef) -> Unit,
+) {
+    discoverActionButton(
+        label = stringResource("discover.action.run_plan"),
+        tag = discoverActionTag(DiscoverKind.PLAN),
+        onClick = onNavigateToPlans,
+        menu = if (recentPlans.isEmpty()) {
+            null
+        } else {
+            { dismiss ->
+                recentPlans.forEach { plan ->
+                    AppComponents.menuItem(
+                        text = { Text(plan.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = { Text(plan.icon.ifBlank { "📋" }) },
+                        onClick = {
+                            dismiss()
+                            onOpenPlan(plan)
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    )
+                }
+                HorizontalDivider()
+                AppComponents.menuItem(
+                    text = { Text(stringResource("discover.action.browse_plans")) },
+                    leadingIcon = { Icon(Icons.Default.GridView, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = {
+                        dismiss()
+                        onNavigateToPlans()
+                    },
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                )
+            }
+        },
+    )
+}
+
+/** Test tag of the card for [kind], which holds its icon, name, description and action button. */
+internal fun discoverActionCardTag(kind: DiscoverKind) = "discover.action.${kind.name}.card"
+
+/** Test tag suffix of the type icon in an action card. */
+internal const val ACTION_ICON_TAG_SUFFIX = ".icon"
+
+private val DiscoverKind.titleKey: String
+    get() = when (this) {
+        DiscoverKind.CHAT -> "discover.explore.chat.title"
+        DiscoverKind.AGENT -> "discover.explore.agents.title"
+        DiscoverKind.PLAN -> "discover.explore.plans.title"
+    }
+
+private val DiscoverKind.descriptionKey: String
+    get() = when (this) {
+        DiscoverKind.CHAT -> "discover.explore.chat.desc"
+        DiscoverKind.AGENT -> "discover.explore.agents.desc"
+        DiscoverKind.PLAN -> "discover.explore.plans.desc"
+    }
+
+/** A card that introduces [kind] with its icon, name and what it is for, and ends with [action]. */
+@Composable
+private fun discoverActionCard(
+    kind: DiscoverKind,
+    modifier: Modifier,
+    action: @Composable () -> Unit,
+) {
+    Card(
+        modifier = modifier.testTag(discoverActionCardTag(kind)),
+        colors = AppColors.cardColors(AppColors.Elevation.RAISED),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(Spacing.large),
+            verticalArrangement = Arrangement.spacedBy(Spacing.medium),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                discoverFeatureIcon(kind.feature, modifier = Modifier.testTag(discoverActionTag(kind) + ACTION_ICON_TAG_SUFFIX))
+                Text(text = stringResource(kind.titleKey), style = AppTextStyles.itemTitle)
+            }
+            // Takes the spare height, so the buttons line up at the bottom of cards with shorter text.
+            Text(text = stringResource(kind.descriptionKey), style = AppTextStyles.caption, modifier = Modifier.weight(1f))
+            action()
+        }
+    }
+}
+
+/** An outlined button, split into a main part and a ▾ part when [menu] is set. */
 @Composable
 private fun discoverActionButton(
     label: String,
-    icon: ImageVector,
     tag: String,
     onClick: () -> Unit,
     menu: (@Composable ColumnScope.(dismiss: () -> Unit) -> Unit)? = null,
@@ -496,11 +598,9 @@ private fun discoverActionButton(
         actionButtonPart(
             onClick = onClick,
             shape = mainShape,
-            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+            contentPadding = ButtonDefaults.ContentPadding,
             modifier = Modifier.testTag(tag),
         ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.size(6.dp))
             Text(label)
         }
         if (menu != null) {
@@ -598,12 +698,15 @@ private fun continueCard(
 
 private const val DISABLED_ALPHA = 0.5f
 
-private val DiscoverItem.feature: DiscoverFeature
-    get() = when (kind) {
+private val DiscoverKind.feature: DiscoverFeature
+    get() = when (this) {
         DiscoverKind.CHAT -> DiscoverFeature.CHATS
         DiscoverKind.AGENT -> DiscoverFeature.AGENTS
         DiscoverKind.PLAN -> DiscoverFeature.PLANS
     }
+
+private val DiscoverItem.feature: DiscoverFeature
+    get() = kind.feature
 
 private val DiscoverItem.title: String
     get() = when (this) {
@@ -1181,25 +1284,26 @@ private fun tokenBarRow(
 
 // ── Explore features ──────────────────────────────────────────────────────────
 
-private enum class DiscoverFeature(
-    val icon: ImageVector,
-    val hue: AppColors.CategoricalHue,
-) {
-    CHATS(Icons.Default.History, AppColors.CategoricalHue.BLUE),
-    PROJECTS(Icons.Default.Workspaces, AppColors.CategoricalHue.GREEN),
-    RESOURCE_COLLECTIONS(Icons.AutoMirrored.Filled.LibraryBooks, AppColors.CategoricalHue.TEAL),
-    PLANS(Icons.Default.PlayCircle, AppColors.CategoricalHue.AMBER),
-    AGENTS(Icons.Default.SmartToy, AppColors.CategoricalHue.VIOLET),
-    MCP(Icons.Default.Extension, AppColors.CategoricalHue.ROSE),
+private enum class DiscoverFeature(val type: AppColors.ContentType) {
+    CHATS(AppColors.ContentType.CHAT),
+    PROJECTS(AppColors.ContentType.PROJECT),
+    RESOURCE_COLLECTIONS(AppColors.ContentType.RESOURCE_COLLECTION),
+    PLANS(AppColors.ContentType.PLAN),
+    AGENTS(AppColors.ContentType.AGENT),
+    MCP(AppColors.ContentType.MCP),
+    ;
+
+    val icon: ImageVector get() = type.icon
+    val hue: AppColors.CategoricalHue get() = type.hue
 }
 
 private data class ExploreCardData(val feature: DiscoverFeature, val titleKey: String, val descKey: String, val url: String)
 
 @Composable
-private fun discoverFeatureIcon(feature: DiscoverFeature, size: Dp = 40.dp) {
+private fun discoverFeatureIcon(feature: DiscoverFeature, size: Dp = 40.dp, modifier: Modifier = Modifier) {
     val colors = AppColors.categoricalColors(feature.hue)
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(size)
             .background(colors.softContainer, RoundedCornerShape(size * 0.3f)),
         contentAlignment = Alignment.Center,
@@ -1213,17 +1317,15 @@ private fun discoverFeatureIcon(feature: DiscoverFeature, size: Dp = 40.dp) {
     }
 }
 
-/** Explore cards for enabled features not used yet; hidden entirely once every one is used. */
+/**
+ * Explore cards for the chat add-ons (MCP servers, knowledge base) not used yet; hidden entirely once every one is
+ * used. Agents and Plans have their own cards at the top of the page.
+ */
 @Composable
-private fun exploreFeaturesSection(
-    isUsed: (DiscoverFeature) -> Boolean,
-    showAgents: Boolean,
-) {
+private fun exploreFeaturesSection(isUsed: (DiscoverFeature) -> Boolean) {
     val enabledCards = buildList {
         if (FeatureFlags.isMcpIntegrationEnabled) add(ExploreCardData(DiscoverFeature.MCP, "discover.explore.mcp.title", "discover.explore.mcp.desc", "https://$DOMAIN/docs/desktop/mcp-integration/"))
         if (FeatureFlags.isRagEnabled) add(ExploreCardData(DiscoverFeature.RESOURCE_COLLECTIONS, "discover.explore.rag.title", "discover.explore.rag.desc", "https://$DOMAIN/docs/desktop/rag/"))
-        if (FeatureFlags.arePlansEnabled) add(ExploreCardData(DiscoverFeature.PLANS, "discover.explore.plans.title", "discover.explore.plans.desc", "https://$DOMAIN/docs/desktop/plans/"))
-        if (showAgents) add(ExploreCardData(DiscoverFeature.AGENTS, "discover.explore.agents.title", "discover.explore.agents.desc", "https://$DOMAIN/docs/desktop/skills/"))
     }.filterNot { isUsed(it.feature) }
     if (enabledCards.isEmpty()) return
 
@@ -1294,12 +1396,7 @@ private val RecentFilter.labelKey: String
     }
 
 private val RecentFilter.hue: AppColors.CategoricalHue?
-    get() = when (this) {
-        RecentFilter.ALL -> null
-        RecentFilter.CHATS -> DiscoverFeature.CHATS.hue
-        RecentFilter.AGENT -> DiscoverFeature.AGENTS.hue
-        RecentFilter.PLANS -> DiscoverFeature.PLANS.hue
-    }
+    get() = kind?.run { feature.hue }
 
 @Composable
 private fun recentSection(
@@ -1364,11 +1461,16 @@ private fun recentSection(
     }
 }
 
-/** A Recent row: kind icon, [title] content, optional [trailing] content before the time. */
+/** Test tag of the kind icon of the Recent row with [itemKey]. */
+internal fun recentRowIconTag(itemKey: String) = "discover.recent.$itemKey.icon"
+
+/**
+ * A Recent row: the item's type icon, [title] content, then the time. The icon is the same one, in the same color, as
+ * the type's action button, filter tab and sidebar entry.
+ */
 @Composable
 private fun recentRow(
     item: DiscoverItem,
-    icon: ImageVector,
     enabled: Boolean,
     onOpen: (DiscoverItem) -> Unit,
     title: @Composable RowScope.() -> Unit,
@@ -1406,7 +1508,7 @@ private fun recentRow(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.weight(1f),
         ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+            contentTypeIcon(item.feature.type, size = 16.dp, modifier = Modifier.testTag(recentRowIconTag(item.key)))
             title()
         }
         Spacer(modifier = Modifier.width(Spacing.large))
@@ -1420,7 +1522,7 @@ private fun recentChatRow(
     onOpen: (DiscoverItem) -> Unit,
     labels: List<Label>,
 ) {
-    recentRow(item = item, icon = Icons.Default.ChatBubbleOutline, enabled = true, onOpen = onOpen) {
+    recentRow(item = item, enabled = true, onOpen = onOpen) {
         sessionTooltip(session = item.session, modifier = Modifier.weight(1f, fill = false)) {
             Text(text = item.session.title, style = AppTextStyles.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -1436,7 +1538,7 @@ private fun recentAgentRow(
     onOpen: (DiscoverItem) -> Unit,
 ) {
     val row = @Composable {
-        recentRow(item = item, icon = Icons.Default.SmartToy, enabled = item.isFolderPresent, onOpen = onOpen) {
+        recentRow(item = item, enabled = item.isFolderPresent, onOpen = onOpen) {
             Text(
                 text = item.latestTurn.title,
                 style = AppTextStyles.body,
@@ -1455,7 +1557,7 @@ private fun recentPlanRunRow(
     item: DiscoverItem.PlanRun,
     onOpen: (DiscoverItem) -> Unit,
 ) {
-    recentRow(item = item, icon = Icons.Default.PlayCircle, enabled = true, onOpen = onOpen) {
+    recentRow(item = item, enabled = true, onOpen = onOpen) {
         Text(
             text = item.plan.name,
             style = AppTextStyles.body,

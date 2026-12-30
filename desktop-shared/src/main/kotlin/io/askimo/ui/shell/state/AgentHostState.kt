@@ -60,11 +60,14 @@ class AgentHostState internal constructor(
         terminal.open()
     }
 
-    /** Opens the terminal with [code] pasted, or run when [canExecute] (code-block Run buttons). */
-    fun runCode(code: String, canExecute: Boolean) {
+    /**
+     * Opens the terminal with [code] pasted, or run when [canExecute] (code-block Run buttons). With a
+     * [terminalTitle], the code goes to a new tab of that name instead of the selected one.
+     */
+    fun runCode(code: String, canExecute: Boolean, terminalTitle: String? = null) {
         terminal.open()
         terminalDirectoryRequest = null
-        pendingTerminalCommand = PendingTerminalCommand(code = code, canExecute = canExecute)
+        pendingTerminalCommand = PendingTerminalCommand(code = code, canExecute = canExecute, title = terminalTitle)
     }
 
     fun consumePendingTerminalCommand(requestId: String) {

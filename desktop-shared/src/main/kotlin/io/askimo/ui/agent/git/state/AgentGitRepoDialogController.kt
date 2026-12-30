@@ -18,7 +18,6 @@ import java.nio.file.Path
 
 /** What the Repository dialog opens on, from the `Git ▸` menu; see [GitRepoBrowserState]. */
 internal enum class AgentGitRepoView {
-    COMMITS,
     COMPARE,
     CHANGES,
     HISTORY,

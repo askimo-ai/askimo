@@ -65,7 +65,9 @@ dependencies {
     implementation(libs.konform)
 
     testImplementation(kotlin("test"))
+    testImplementation(libs.compose.ui.test)
     testImplementation(libs.bundles.koin.test)
+    testImplementation(libs.mockito.kotlin)
     testImplementation(testFixtures(project(":shared-jvm")))
 }
 

@@ -52,11 +52,8 @@
         <rect x="74" y="470" width="160" height="40" rx="20" fill="#431407" stroke="#FB923C" stroke-width="2"/>
         <text x="154" y="491" fill="#FED7AA">Claude Code</text>
 
-        <rect x="250" y="470" width="110" height="40" rx="20" fill="#022C22" stroke="#34D399" stroke-width="2"/>
-        <text x="305" y="491" fill="#6EE7B7">Codex</text>
-
-        <rect x="376" y="470" width="160" height="40" rx="20" fill="#082F49" stroke="#38BDF8" stroke-width="2"/>
-        <text x="456" y="491" fill="#BAE6FD">Antigravity</text>
+        <rect x="250" y="470" width="220" height="40" rx="20" fill="#082F49" stroke="#38BDF8" stroke-width="2"/>
+        <text x="360" y="491" fill="#BAE6FD">GitHub Copilot CLI</text>
     </g>
 
     <!-- Feature pills (bottom) -->

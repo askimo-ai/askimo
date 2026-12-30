@@ -283,7 +283,7 @@ internal class GitCommandRunner(
         val git = gitExecutable ?: return GitStreamResult.Failed(GitFailure(GitFailure.Kind.GIT_NOT_FOUND, "git executable not found on PATH"))
         if (Thread.currentThread().isInterrupted) return GitStreamResult.Cancelled
         val command = gitCommand(git, dir, args)
-        log.debug("[{}] stream: {}", logTag, command.joinToString(" ").abbreviate())
+        log.debug("[{}] stream: {}", logTag, command.joinToString(" ").redactCredentials().abbreviate())
         val startedAt = System.nanoTime()
         val process = try {
             processBuilder(command, dir).apply {
@@ -987,3 +987,8 @@ internal class GitOutputLineSplitter(private val onLine: (VcsOutputLine) -> Unit
         private const val CARRIAGE_RETURN = '\r'.code.toByte()
     }
 }
+
+private val URL_CREDENTIALS = Regex("""(?<=://)[^/@\s]+@""")
+
+/** The text without the user and password of a URL (`https://user:token@host/…`), which a clone's command line holds. */
+internal fun String.redactCredentials(): String = replace(URL_CREDENTIALS, "***@")

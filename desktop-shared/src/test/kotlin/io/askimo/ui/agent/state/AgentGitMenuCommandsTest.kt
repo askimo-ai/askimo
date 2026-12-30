@@ -23,7 +23,6 @@ class AgentGitMenuCommandsTest {
         assertEquals(
             mapOf(
                 AgentShellCommand.GIT_REPOSITORY to AgentGitRepoDialogRequest(root),
-                AgentShellCommand.GIT_BRANCH_COMMITS to AgentGitRepoDialogRequest(root, view = AgentGitRepoView.COMMITS),
                 AgentShellCommand.GIT_COMPARE to AgentGitRepoDialogRequest(root, view = AgentGitRepoView.COMPARE),
                 AgentShellCommand.GIT_UNCOMMITTED to AgentGitRepoDialogRequest(root, view = AgentGitRepoView.CHANGES),
                 AgentShellCommand.GIT_HISTORY to AgentGitRepoDialogRequest(root, view = AgentGitRepoView.HISTORY),

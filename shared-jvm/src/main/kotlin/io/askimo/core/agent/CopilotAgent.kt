@@ -29,9 +29,9 @@ class CopilotAgent : AcpExternalAgent() {
     override val name = "GitHub Copilot CLI"
     override val installUrl = "https://docs.github.com/copilot/how-tos/copilot-cli"
 
-    override val configurationHint = "Run 'copilot login' in a terminal to authenticate with GitHub, then return here."
+    override val configurationHint = "Run 'copilot' in a terminal and sign in with /login, then return here."
 
-    override val configurationCommand = "copilot login"
+    override val configurationCommand = "copilot"
 
     override val isNativeSkillDiscoverySupported = true
 
@@ -67,7 +67,7 @@ class CopilotAgent : AcpExternalAgent() {
 
     override fun acpProfile(options: AgentRunOptions, workDir: File): AcpAgentProfile = ACP_PROFILE
 
-    override fun beforeRun(userInput: String, workDir: File) {
+    override fun beforeRun(userInput: String, workDir: File, options: AgentRunOptions) {
         validateSlashInput(userInput, workDir)
     }
 

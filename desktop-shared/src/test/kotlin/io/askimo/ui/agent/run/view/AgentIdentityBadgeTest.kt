@@ -12,8 +12,8 @@ import kotlin.test.assertEquals
 class AgentIdentityBadgeTest {
     @Test
     fun `agent kinds define unique IDs and short names`() {
-        assertEquals(listOf("claude", "antigravity", "codex", "copilot"), AgentKind.entries.map { it.id })
-        assertEquals(listOf("CC", "AG", "CX", "CP"), AgentKind.entries.map { it.shortName })
+        assertEquals(listOf("claude", "copilot", "goose"), AgentKind.entries.map { it.id })
+        assertEquals(listOf("CC", "CP", "GS"), AgentKind.entries.map { it.shortName })
         assertEquals(AgentKind.entries.size, AgentKind.entries.map { it.id }.toSet().size)
         assertEquals(AgentKind.entries.size, AgentKind.entries.map { it.shortName }.toSet().size)
     }

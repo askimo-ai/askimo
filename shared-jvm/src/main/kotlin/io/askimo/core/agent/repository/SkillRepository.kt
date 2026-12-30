@@ -391,7 +391,7 @@ class SkillRepository {
      * "New Skill" flow (folder literally named `new-skill-<timestamp>`) would keep that
      * placeholder folder name forever even after the user renames it in the editor — and since
      * external-agent materialization derives its destination folder name from this same
-     * relativePath (see [SkillDefinition.slug]), agents like Claude Code/Codex would list the
+     * relativePath (see [SkillDefinition.slug]), agents like Claude Code/Copilot would list the
      * skill under the placeholder name instead of the human-chosen one.
      *
      * If another skill in the *same* category already occupies the target folder name (e.g.

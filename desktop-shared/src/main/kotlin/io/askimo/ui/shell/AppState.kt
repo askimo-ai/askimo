@@ -25,6 +25,7 @@ import io.askimo.ui.agent.model.AgentOpenRequest
 import io.askimo.ui.agent.model.AgentShellCommand
 import io.askimo.ui.agent.model.AgentShellCommandRequest
 import io.askimo.ui.agent.state.AgentShellState
+import io.askimo.ui.common.preferences.ApplicationPreferences
 import io.askimo.ui.common.theme.BackgroundImage
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.LayoutDensity
@@ -51,11 +52,20 @@ val isScreenshotMode: Boolean = System.getenv("ASKIMO_SCREENSHOT_MODE") == "true
 private val SCREENSHOT_MODE_WIDTH = 1920.dp
 private val SCREENSHOT_MODE_HEIGHT = 1080.dp
 
-class AppShellNavigationState {
+/**
+ * Navigation state of the main window's shell.
+ *
+ * @param isChatSidebarInitiallyExpanded whether the sidebar outside Agents starts expanded.
+ * @param onChatSidebarToggled called with the new state each time the user toggles that sidebar, to remember it.
+ */
+class AppShellNavigationState(
+    isChatSidebarInitiallyExpanded: Boolean = false,
+    private val onChatSidebarToggled: (Boolean) -> Unit = {},
+) {
     /** The main window's inline Agent host; the accessors below delegate to it until both shells use it directly. */
     val agent = AgentShellState()
 
-    var isChatSidebarExpanded by mutableStateOf(true)
+    var isChatSidebarExpanded by mutableStateOf(isChatSidebarInitiallyExpanded)
         private set
     var isAgentSidebarExpanded by mutableStateOf(false)
         private set
@@ -68,6 +78,7 @@ class AppShellNavigationState {
             return isAgentSidebarExpanded
         }
         isChatSidebarExpanded = !isChatSidebarExpanded
+        onChatSidebarToggled(isChatSidebarExpanded)
         return isChatSidebarExpanded
     }
 
@@ -108,7 +119,12 @@ class AppShellNavigationState {
 }
 
 @Composable
-fun rememberAppShellNavigationState(): AppShellNavigationState = remember { AppShellNavigationState() }
+fun rememberAppShellNavigationState(): AppShellNavigationState = remember {
+    AppShellNavigationState(
+        isChatSidebarInitiallyExpanded = ApplicationPreferences.getChatSidebarExpanded(),
+        onChatSidebarToggled = ApplicationPreferences::setChatSidebarExpanded,
+    )
+}
 
 // ── ChatViewState ─────────────────────────────────────────────────────────────
 

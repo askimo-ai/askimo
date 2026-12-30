@@ -93,7 +93,6 @@ import java.nio.file.Path
 internal const val GIT_REPO_BASE_PICKER_TEST_TAG = "agentGitRepoBasePicker"
 internal const val GIT_REPO_UNCOMMITTED_ROW_TEST_TAG = "agentGitRepoUncommittedRow"
 internal const val GIT_REPO_SINCE_BASE_ROW_TEST_TAG = "agentGitRepoSinceBaseRow"
-internal const val GIT_REPO_NOT_ON_BASE_FILTER_TEST_TAG = "agentGitRepoNotOnBaseFilter"
 internal const val GIT_REPO_FOLDER_FILTER_TEST_TAG = "agentGitRepoFolderFilter"
 internal const val GIT_REPO_HISTORY_SWITCH_TEST_TAG = "agentGitRepoHistorySwitch"
 internal const val GIT_REPO_STASH_ENTRY_TEST_TAG = "agentGitRepoStashEntry"
@@ -261,7 +260,6 @@ private fun ColumnScope.gitRepoHistoryColumn(
             browser = browser,
             log = lists.branch,
             tag = selection.tag,
-            summary = summary,
             folder = folder,
         )
 
@@ -339,7 +337,7 @@ private fun gitRepoBrowserLoads(
         GitRepoBranchSelection.Head -> {
             val head = summary.headOid ?: return
             val target = summary.target
-            val query = VcsLogQuery(state.repoRoot, include = head, exclude = target?.run { ref.oid.takeIf { browser.isNotOnBase(summary) } }, folder = folderFilter)
+            val query = VcsLogQuery(state.repoRoot, include = head, exclude = null, folder = folderFilter)
             LaunchedEffect(lists.head, query, version) { lists.head.show(query, version) }
             val upstream = summary.upstream
             LaunchedEffect(lists.unpushed, head, upstream?.oid, summary.aheadOfUpstream) {
@@ -380,7 +378,7 @@ private fun ColumnScope.gitRepoHeadHistory(
         text = summary.branch ?: stringResource("agents.workspace.gitRepo.detached", head.orEmpty().take(GIT_SHORT_ID_LENGTH)),
         isCurrent = true,
     )
-    if (head != null) gitRepoHistoryFilters(browser, summary, notOnBase = target?.run { ref.shortName }, folder = folder)
+    if (head != null && folder != null) gitRepoHistoryFilters(browser, folder)
     gitRepoPinnedRow(
         icon = Icons.Default.EditNote,
         hue = AppColors.CategoricalHue.AMBER,
@@ -411,10 +409,10 @@ private fun ColumnScope.gitRepoHeadHistory(
         return
     }
     val folderFilter = folder.takeIf { browser.isFolderOnly }
-    val emptyText = when {
-        target != null && browser.isNotOnBase(summary) -> stringResource("agents.workspace.gitRepo.empty.commits", target.ref.shortName)
-        folderFilter != null -> stringResource("agents.workspace.gitRepo.empty.history", folderFilter)
-        else -> stringResource("agents.workspace.gitRepo.noCommits")
+    val emptyText = if (folderFilter != null) {
+        stringResource("agents.workspace.gitRepo.empty.history", folderFilter)
+    } else {
+        stringResource("agents.workspace.gitRepo.noCommits")
     }
     val log = lists.head
     val upstreamOnly = lists.upstreamOnly
@@ -535,7 +533,7 @@ private fun ColumnScope.gitRepoBranchHistory(
         if (onSwitch != null && isSwitchable) gitRepoHistorySwitchButton(branch.ref.shortName, block, onSwitch)
     }
     if (branch.ref.fullName == summary.upstream?.fullName) gitRepoUpstreamNote(browser, summary, onPush, block)
-    gitRepoHistoryFilters(browser, summary, notOnBase = null, folder = folder)
+    if (folder != null) gitRepoHistoryFilters(browser, folder)
     HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.extraSmall))
     val folderFilter = folder.takeIf { browser.isFolderOnly }
     gitRepoCommits(
@@ -558,11 +556,10 @@ private fun ColumnScope.gitRepoTagHistory(
     browser: GitRepoBrowserState,
     log: GitRepoLogState,
     tag: VcsTag,
-    summary: VcsRepoSummary,
     folder: String?,
 ) {
     gitRepoHistoryTitle(text = tag.name, isCurrent = false)
-    gitRepoHistoryFilters(browser, summary, notOnBase = null, folder = folder)
+    if (folder != null) gitRepoHistoryFilters(browser, folder)
     HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.extraSmall))
     val folderFilter = folder.takeIf { browser.isFolderOnly }
     gitRepoCommits(
@@ -719,7 +716,7 @@ private fun ColumnScope.gitRepoStashHistory(stash: VcsStash, onCommand: ((VcsSta
 @Composable
 private fun gitRepoHistoryTitle(text: String, isCurrent: Boolean, trailing: @Composable () -> Unit = {}) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = Spacing.small),
+        modifier = Modifier.fillMaxWidth().padding(start = Spacing.small, end = Spacing.extraSmall),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.small),
     ) {
@@ -754,37 +751,22 @@ private fun gitRepoHistorySwitchButton(name: String, block: GitWriteBlock?, onSw
     }
 }
 
-/**
- * The commit filters: "Not on <base>", like `git log <base>..HEAD`, when [notOnBase] names the base of [summary], and
- * "Only <folder>" when the dialog was opened for a [folder], with its path in a tooltip. Nothing without either.
- */
+/** The commit filter "Only <folder>" for the [folder] the dialog was opened for, with its path in a tooltip. */
 @Composable
-private fun gitRepoHistoryFilters(browser: GitRepoBrowserState, summary: VcsRepoSummary, notOnBase: String?, folder: String?) {
-    if (notOnBase == null && folder == null) return
+private fun gitRepoHistoryFilters(browser: GitRepoBrowserState, folder: String) {
     FlowRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
         horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
         verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
     ) {
-        if (notOnBase != null) {
+        themedTooltip(text = folder.takeIf { '/' in it }.orEmpty()) {
             AppComponents.filterChip(
-                label = stringResource("agents.workspace.gitRepo.filter.notOnBase", notOnBase),
-                selected = browser.isNotOnBase(summary),
-                onClick = { browser.toggleNotOnBase(summary) },
-                hue = AppColors.CategoricalHue.BLUE,
-                modifier = Modifier.testTag(GIT_REPO_NOT_ON_BASE_FILTER_TEST_TAG),
+                label = stringResource("agents.workspace.gitRepo.filter.folder", folder.substringAfterLast('/')),
+                selected = browser.isFolderOnly,
+                onClick = { browser.isFolderOnly = !browser.isFolderOnly },
+                hue = AppColors.CategoricalHue.TEAL,
+                modifier = Modifier.testTag(GIT_REPO_FOLDER_FILTER_TEST_TAG),
             )
-        }
-        if (folder != null) {
-            themedTooltip(text = folder.takeIf { '/' in it }.orEmpty()) {
-                AppComponents.filterChip(
-                    label = stringResource("agents.workspace.gitRepo.filter.folder", folder.substringAfterLast('/')),
-                    selected = browser.isFolderOnly,
-                    onClick = { browser.isFolderOnly = !browser.isFolderOnly },
-                    hue = AppColors.CategoricalHue.TEAL,
-                    modifier = Modifier.testTag(GIT_REPO_FOLDER_FILTER_TEST_TAG),
-                )
-            }
         }
     }
 }

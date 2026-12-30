@@ -13,6 +13,7 @@ import io.askimo.core.agent.domain.AgentKind
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.util.AskimoHome
+import io.askimo.ui.agent.run.model.agentModeLabelKey
 import io.askimo.ui.common.preferences.ApplicationPreferences
 import java.io.File
 import java.nio.file.Files
@@ -71,6 +72,20 @@ class AgentRunViewModelModeTest {
 
             assertEquals(AgentMode.PLAN, agent.runs.single().options.mode)
             assertEquals(AgentMode.AGENT, viewModel.selectedMode)
+        }
+    }
+
+    @Test
+    fun `a mode the agent cannot run in shows a notice instead of starting a turn`() {
+        withViewModel(RecordingAgent(setOf(AgentMode.AGENT, AgentMode.AUTOPILOT))) { viewModel, agent ->
+            viewModel.selectMode(AgentMode.ASK)
+
+            viewModel.sendMessage(agent, "what does this do?")
+
+            assertTrue(agent.runs.isEmpty())
+            assertFalse(viewModel.isRunning)
+            val modeLabel = LocalizationManager.getString(agentModeLabelKey(AgentMode.ASK))
+            assertEquals(LocalizationManager.getString("agents.mode.unavailable", agent.name, modeLabel), viewModel.modeNotice)
         }
     }
 

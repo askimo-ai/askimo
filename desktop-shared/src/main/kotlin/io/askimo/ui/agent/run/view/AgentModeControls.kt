@@ -67,15 +67,21 @@ internal fun agentModePicker(
 ) {
     var isExpanded by remember { mutableStateOf(false) }
     val shownMode = effectiveMode ?: selectedMode
-    val tooltip = if (agent != null && effectiveMode != null && effectiveMode != selectedMode) {
-        stringResource(
+    val tooltip = when {
+        agent != null && effectiveMode == null -> stringResource(
+            "agents.mode.unavailable",
+            agent.name,
+            stringResource(agentModeLabelKey(selectedMode)),
+        )
+
+        agent != null && effectiveMode != selectedMode -> stringResource(
             "agents.mode.fallback",
             agent.name,
             stringResource(agentModeLabelKey(selectedMode)),
-            stringResource(agentModeLabelKey(effectiveMode)),
+            stringResource(agentModeLabelKey(shownMode)),
         )
-    } else {
-        stringResource(agentModeDescriptionKey(shownMode))
+
+        else -> stringResource(agentModeDescriptionKey(shownMode))
     }
 
     Box {

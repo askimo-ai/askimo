@@ -7,50 +7,49 @@ package io.askimo.ui.shell
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import io.askimo.core.chat.domain.ChatSession
+import io.askimo.ui.common.hasInkOf
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.FontSize
 import io.askimo.ui.common.theme.askimoTheme
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalTestApi::class)
 class NavigationSidebarRowHeightTest {
     @Test
-    fun `nav items use explicit hues and stable fallback hues`() {
-        val explicit = SidebarNavItem(
-            id = "projects",
-            labelRes = "project.title",
-            icon = Icons.AutoMirrored.Filled.Chat,
-            isSelected = true,
-            selectionHue = AppColors.CategoricalHue.BLUE,
-            onClick = {},
-        )
-        val fallback = SidebarNavItem(
-            id = "custom-section",
-            labelRes = "custom.title",
-            icon = Icons.AutoMirrored.Filled.Chat,
-            isSelected = true,
-            onClick = {},
-        )
+    fun `an unselected nav row draws its type's icon in the type's color`() {
+        AppColors.ContentType.entries.forEach { type ->
+            listOf(false, true).forEach { isDark ->
+                var icon: PixelMap? = null
+                runComposeUiTest {
+                    val item = SidebarNavItem(id = type.name, labelRes = "chat.new", type = type, isSelected = false, onClick = {})
+                    setContent {
+                        askimoTheme(if (isDark) darkColorScheme() else lightColorScheme(), FontSettings()) {
+                            Box(Modifier.width(280.dp)) { sidebarNavItemRow(item) }
+                        }
+                    }
+                    icon = onNodeWithTag(sidebarNavIconTag(item), useUnmergedTree = true).captureToImage().toPixelMap()
+                }
 
-        assertEquals(AppColors.CategoricalHue.BLUE, sidebarNavSelectionHue(explicit))
-        assertEquals(
-            AppColors.CategoricalHue.forKey("custom-section"),
-            sidebarNavSelectionHue(fallback),
-        )
+                assertTrue(icon!!.hasInkOf(type.hue.colors(isDark).fill), "$type icon, isDark=$isDark")
+            }
+        }
     }
 
     @Test
@@ -72,7 +71,7 @@ class NavigationSidebarRowHeightTest {
                                 SidebarNavItem(
                                     id = "chat",
                                     labelRes = "chat.new",
-                                    icon = Icons.AutoMirrored.Filled.Chat,
+                                    type = AppColors.ContentType.CHAT,
                                     isSelected = false,
                                     onClick = {},
                                 ),
