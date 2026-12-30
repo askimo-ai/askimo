@@ -62,6 +62,13 @@ internal data class GitChangeRow(val group: GitChangeGroup, val entry: VcsWorktr
         }
 
     /**
+     * Whether some commit has the file, for Show File History: false for an untracked path and for a new file, which
+     * only the index has. A rename has the history of the name before it.
+     */
+    val hasHistory: Boolean
+        get() = previousPath != null || (group != GitChangeGroup.UNTRACKED && status != VcsFileStatus.ADDED)
+
+    /**
      * The paths that Discard Changes puts back as they are in `HEAD`: the file, and the path before a rename,
      * from either of its rows. Null for a file `HEAD` does not have (a new file, a copy, or one added with
      * `git add -N`), for an untracked path, and for a conflict, which Mark Resolved handles.

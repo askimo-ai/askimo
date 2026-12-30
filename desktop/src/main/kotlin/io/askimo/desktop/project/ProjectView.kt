@@ -530,7 +530,7 @@ private fun sessionCard(
                 sessionTooltip(session = session) {
                     Text(
                         text = session.title,
-                        style = AppTextStyles.body,
+                        style = AppTextStyles.bodyCompact,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

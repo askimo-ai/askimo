@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.askimo.core.logging.logger
 import io.askimo.core.vcs.VcsBranch
+import io.askimo.core.vcs.VcsCommit
 import io.askimo.core.vcs.VcsOperationStep
 import io.askimo.core.vcs.VcsOutputLine
 import io.askimo.core.vcs.VcsPullMode
@@ -18,6 +19,7 @@ import io.askimo.core.vcs.VcsRef
 import io.askimo.core.vcs.VcsRepoOperation
 import io.askimo.core.vcs.VcsRepoResult
 import io.askimo.core.vcs.VcsRepoSummary
+import io.askimo.core.vcs.VcsResetMode
 import io.askimo.core.vcs.VcsStash
 import io.askimo.core.vcs.VcsStashCommand
 import io.askimo.core.vcs.VcsSwitchTarget
@@ -25,6 +27,7 @@ import io.askimo.core.vcs.VcsTag
 import io.askimo.core.vcs.VcsWriteBlock
 import io.askimo.core.vcs.VcsWriteResult
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
+import io.askimo.ui.agent.git.model.GIT_SHORT_ID_LENGTH
 import io.askimo.ui.agent.git.model.GitBranchDeletion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -42,12 +45,13 @@ import java.nio.file.Path
  * the label of the Fetch and Switch Branch buttons. After an action that [canChangeWorkingTree], the editor closes the
  * tabs whose files are gone: a stash saves and removes untracked files, and applying one, pulling or rebasing writes
  * files. A commit changes no file. [PUSH] is the Push button, and the push after a commit, which reports as itself
- * once the commit was made. [CONTINUE], [SKIP] and [ABORT] are the steps of a rebase or merge in progress.
+ * once the commit was made. [CONTINUE], [SKIP] and [ABORT] are the steps of a rebase, merge, cherry-pick or revert in progress.
  */
 internal enum class GitWriteAction(val labelKey: String, val canChangeWorkingTree: Boolean) {
     FETCH("agents.workspace.git.menu.fetch", canChangeWorkingTree = false),
     PULL("agents.workspace.gitRepo.pull.title", canChangeWorkingTree = true),
     SWITCH("agents.workspace.gitRepo.switch.action", canChangeWorkingTree = true),
+    CHECKOUT("agents.workspace.gitRepo.checkout.action", canChangeWorkingTree = true),
     STASH("agents.workspace.gitRepo.stash.title", canChangeWorkingTree = true),
     APPLY_STASH("agents.workspace.gitRepo.stash.apply.title", canChangeWorkingTree = true),
     POP_STASH("agents.workspace.gitRepo.stash.pop.title", canChangeWorkingTree = true),
@@ -56,6 +60,9 @@ internal enum class GitWriteAction(val labelKey: String, val canChangeWorkingTre
     PUSH("agents.workspace.gitRepo.push.title", canChangeWorkingTree = false),
     FORCE_PUSH("agents.workspace.gitRepo.push.force.action", canChangeWorkingTree = false),
     REBASE("agents.workspace.gitRepo.rebase.action", canChangeWorkingTree = true),
+    CHERRY_PICK("agents.workspace.gitRepo.cherryPick.action", canChangeWorkingTree = true),
+    REVERT("agents.workspace.gitRepo.revert.action", canChangeWorkingTree = true),
+    RESET("agents.workspace.gitRepo.reset.action", canChangeWorkingTree = true),
     CONTINUE("agents.workspace.gitRepo.operation.continue", canChangeWorkingTree = true),
     SKIP("agents.workspace.gitRepo.operation.skip", canChangeWorkingTree = true),
     ABORT("agents.workspace.gitRepo.operation.abort", canChangeWorkingTree = true),
@@ -63,12 +70,20 @@ internal enum class GitWriteAction(val labelKey: String, val canChangeWorkingTre
     DISCARD("agents.workspace.gitRepo.discard.title", canChangeWorkingTree = true),
     REMOVE("agents.workspace.gitRepo.remove.title", canChangeWorkingTree = true),
     DELETE_BRANCH("agents.workspace.gitRepo.deleteBranch.title", canChangeWorkingTree = false),
+    RENAME_BRANCH("agents.workspace.gitRepo.renameBranch.title", canChangeWorkingTree = false),
     PUSH_TAG("agents.workspace.gitRepo.pushTag.title", canChangeWorkingTree = false),
     DELETE_TAG("agents.workspace.gitRepo.deleteTag.title", canChangeWorkingTree = false),
+    CREATE_TAG("agents.workspace.gitRepo.createTag.title", canChangeWorkingTree = false),
 }
 
 /** The actions that move the branch, so that one that leaves `HEAD` where it was is up to date. */
 private val MOVING_ACTIONS = setOf(GitWriteAction.PULL, GitWriteAction.REBASE)
+
+/** The actions whose stop at a conflict leaves an operation in progress that has no steps to count. */
+private val STEPLESS_OPERATIONS = mapOf(
+    GitWriteAction.CHERRY_PICK to VcsRepoOperation.CHERRY_PICK,
+    GitWriteAction.REVERT to VcsRepoOperation.REVERT,
+)
 
 /**
  * A rebase that the Rebase dialog asks about: the checked-out branch onto [onto], or, with [branch], that branch
@@ -76,11 +91,26 @@ private val MOVING_ACTIONS = setOf(GitWriteAction.PULL, GitWriteAction.REBASE)
  */
 internal data class GitRebaseRequest(val onto: VcsRef, val branch: VcsBranch? = null)
 
+/** The commit that the Cherry-pick dialog asks about applying to the checked-out branch. */
+internal data class GitCherryPickRequest(val commit: VcsCommit)
+
+/** The commit that the Revert dialog asks about undoing on the checked-out branch. */
+internal data class GitRevertRequest(val commit: VcsCommit)
+
+/** The commit that the Reset dialog asks about moving the checked-out branch to. */
+internal data class GitResetRequest(val commit: VcsCommit)
+
+/** The local branch that the Rename Branch dialog asks about renaming. */
+internal data class GitBranchRename(val branch: VcsBranch)
+
 /** The tag that the Push Tag dialog asks about pushing to [remote]. */
 internal data class GitTagPush(val tag: VcsTag, val remote: String)
 
 /** The tag that the Delete Tag dialog offers to delete, here and, with a [remote], there too. */
 internal data class GitTagDeletion(val tag: VcsTag, val remote: String?)
+
+/** The commit that the Create Tag dialog asks about tagging. */
+internal data class GitTagCreation(val commit: VcsCommit)
 
 /** [tag]'s name under `refs/tags/`, which git's commands take; its short name may say `tags/` when a branch has the same name. */
 internal val VcsTag.tagName: String get() = fullName.removePrefix("refs/tags/")
@@ -99,7 +129,11 @@ internal enum class GitWriteBlock(val messageKey: String) {
  * in the tree. [operation] is the rebase or merge that a step finished or aborted, [branch] the branch that a rebase
  * moved, onto [onto], or that Delete Branch deleted, with the [remoteBranch] it deleted, and [path] the file that Mark
  * Resolved marked. Push Tag and Delete Tag give the [tag] and the [remote] they pushed it to or deleted it from;
- * [hasDeletedRemote] when Delete Tag deleted it there and here.
+ * [hasDeletedRemote] when Delete Tag deleted it there and here. Create Tag gives the [tag] it created and, when it
+ * published it, the [remote]. Cherry-pick, Revert, Checkout and Reset give the short id of the
+ * [commit] they picked, undid, checked out or moved the [branch] to, and [isUncommitted] when Cherry-pick and Revert left the changes in the
+ * working tree without committing them. Reset also gives the short id of the [previous] tip of the branch, which
+ * `git reflog` and `ORIG_HEAD` still have. Rename Branch gives the new name as [branch] and the old one as [previous].
  */
 internal data class GitWriteSuccess(
     val action: GitWriteAction,
@@ -116,6 +150,9 @@ internal data class GitWriteSuccess(
     val tag: String? = null,
     val remote: String? = null,
     val hasDeletedRemote: Boolean = false,
+    val commit: String? = null,
+    val isUncommitted: Boolean = false,
+    val previous: String? = null,
 )
 
 /** Why the last write action failed, or did not run. */
@@ -132,9 +169,11 @@ internal sealed interface GitWriteFailure {
      * [output] is what the action printed while it ran, when it reports its output (Commit, Fetch, Pull and Push), and
      * [stopReason] why git was stopped or could not run, which the output does not say. A pull gives its [pullMode];
      * [hasPulled] when it pulled but the changes it stashed first did not restore cleanly. [hasCommitted] when a push
-     * failed after its commit was made. Delete Branch gives the [remoteBranch] it was to delete, and [hasDeletedRemote]
-     * when that one went and the local branch did not; Delete Tag gives its [tag] and [remote], and [hasDeletedRemote]
-     * the same way.
+     * failed after its commit was made. Delete Branch gives the [remoteBranch] it was to delete, and the
+     * [deletedLocalBranch] it deleted first when only the remote one failed; Delete Tag gives its [tag] and [remote], and
+     * [hasDeletedRemote] when it deleted the remote tag and not the local one. Create Tag sets the [remote] only once the
+     * tag exists, so a failure with a [remote] means the tag was created here and publishing it failed. Cherry-pick and Revert set [isUncommitted] when
+     * they were to leave the changes in the working tree without committing them.
      */
     data class Git(
         val action: GitWriteAction,
@@ -148,14 +187,17 @@ internal sealed interface GitWriteFailure {
         val hasPulled: Boolean = false,
         val hasCommitted: Boolean = false,
         val remoteBranch: String? = null,
+        val deletedLocalBranch: String? = null,
         val hasDeletedRemote: Boolean = false,
         val tag: String? = null,
         val remote: String? = null,
+        val isUncommitted: Boolean = false,
     ) : GitWriteFailure
 
     /**
      * A rebase, a pull that rebases, or a rebase step stopped at a conflict in [step] of [total] (either may be unknown),
-     * and the rebase is in progress. Not an error: the banner's steps go on from here. [message] is git's.
+     * and the rebase is in progress; so did a cherry-pick or a revert, which have no steps, and [operation] says which. Not an error:
+     * the banner's steps go on from here. [message] is git's.
      */
     data class Stopped(
         val action: GitWriteAction,
@@ -163,6 +205,7 @@ internal sealed interface GitWriteFailure {
         val total: Int?,
         val message: String,
         val output: List<String> = emptyList(),
+        val operation: VcsRepoOperation = VcsRepoOperation.REBASE,
     ) : GitWriteFailure
 
     /** These open files, relative to the repository root, could not be saved, so git did not run. */
@@ -229,13 +272,26 @@ internal class GitWriteRun(val onOutput: (VcsOutputLine) -> Unit = {}) {
     var onto: String? = null
     var path: String? = null
 
-    /** The remote branch Delete Branch deletes, besides the local [branch]; set once it is gone, [hasDeletedRemote]. */
+    /**
+     * The remote branch Delete Branch deletes, set once the local [branch] is gone or when there is none, and
+     * [deletedLocalBranch], the local one it deleted before it.
+     */
     var remoteBranch: String? = null
+    var deletedLocalBranch: String? = null
+
+    /** Set when Delete Tag deleted the tag on its remote and goes on to delete the local one. */
     var hasDeletedRemote = false
 
     /** The tag Push Tag or Delete Tag acts on, and the remote it pushes to or deletes from. */
     var tag: String? = null
     var remote: String? = null
+
+    /** The short id of the commit Cherry-pick picks or Revert undoes, and whether it only leaves the changes without committing. */
+    var commit: String? = null
+    var isUncommitted = false
+
+    /** The short id of the tip that Reset moves the branch from, or the name that Rename Branch renames the branch from. */
+    var previous: String? = null
 }
 
 /**
@@ -311,14 +367,29 @@ internal class GitWriteCoordinator(
     /** The rebase that the Rebase dialog asks about; null when it is closed. */
     var rebaseRequest by mutableStateOf<GitRebaseRequest?>(null)
 
+    /** The commit that the Cherry-pick dialog asks about; null when it is closed. */
+    var cherryPickRequest by mutableStateOf<GitCherryPickRequest?>(null)
+
+    /** The commit that the Revert dialog asks about; null when it is closed. */
+    var revertRequest by mutableStateOf<GitRevertRequest?>(null)
+
+    /** The commit that the Reset dialog asks about moving the branch to; null when it is closed. */
+    var resetRequest by mutableStateOf<GitResetRequest?>(null)
+
     /** The branches that the Delete Branch dialog offers; null when it is closed. */
     var deleteBranchRequest by mutableStateOf<GitBranchDeletion?>(null)
+
+    /** The branch that the Rename Branch dialog asks about; null when it is closed. */
+    var renameBranchRequest by mutableStateOf<GitBranchRename?>(null)
 
     /** The tag that the Push Tag dialog asks about; null when it is closed. */
     var pushTagRequest by mutableStateOf<GitTagPush?>(null)
 
     /** The tag that the Delete Tag dialog offers; null when it is closed. */
     var deleteTagRequest by mutableStateOf<GitTagDeletion?>(null)
+
+    /** The commit that the Create Tag dialog asks about tagging; null when it is closed. */
+    var createTagRequest by mutableStateOf<GitTagCreation?>(null)
 
     /** The job of the running write, which [cancel] cancels; null when none is running. */
     private var writing: Job? = null
@@ -398,7 +469,7 @@ internal class GitWriteCoordinator(
         vcs.repository.rebase(repoRoot, onto.oid, switchTo?.shortName, onOutput)
     }
 
-    /** Runs [step] on the rebase or merge in progress, after saving the open documents. */
+    /** Runs [step] on the rebase, merge, cherry-pick or revert in progress, after saving the open documents. */
     fun operationStep(step: VcsOperationStep): Job? {
         val action = when (step) {
             VcsOperationStep.CONTINUE -> GitWriteAction.CONTINUE
@@ -414,6 +485,52 @@ internal class GitWriteCoordinator(
             log.debug("[git-write] {} in {}: {} at step {} of {}", action, repoRoot, operationBefore, progressBefore?.step, progressBefore?.total)
             vcs.repository.operationStep(repoRoot, step, onOutput)
         }
+    }
+
+    /**
+     * Applies [commit] to the checked-out branch: `git cherry-pick`, as a new commit, or with [noCommit] as changes
+     * in the working tree and index only. [recordOrigin] adds the "(cherry picked from commit …)" line, which
+     * [noCommit] ignores, as it makes no commit to put it in. The open documents are saved first. Git refuses a pick
+     * that would overwrite uncommitted changes; a conflict stops it with the cherry-pick in progress
+     * ([GitWriteFailure.Stopped]) and the banner's steps go on from there, or, with [noCommit], leaves the conflicts in
+     * the working tree and is a failure.
+     */
+    fun cherryPick(commit: VcsCommit, recordOrigin: Boolean, noCommit: Boolean): Job? = start(GitWriteAction.CHERRY_PICK, saveFirst = true) {
+        branch = summary()?.branch
+        this.commit = commit.id.take(GIT_SHORT_ID_LENGTH)
+        isUncommitted = noCommit
+        log.debug("[git-write] {} in {}: {} onto {}, record origin: {}, no commit: {}", GitWriteAction.CHERRY_PICK, repoRoot, this.commit, branch, recordOrigin, noCommit)
+        vcs.repository.cherryPick(repoRoot, commit.id, recordOrigin, noCommit, onOutput)
+    }
+
+    /**
+     * Undoes [commit] on the checked-out branch: `git revert`, as a new commit, or with [noCommit] as changes in the
+     * working tree and index only. The open documents are saved first. Git refuses a revert that would overwrite
+     * uncommitted changes, and a merge commit; a conflict stops it with the revert in progress
+     * ([GitWriteFailure.Stopped]) and the banner's steps go on from there, or, with [noCommit], leaves the conflicts in
+     * the working tree and is a failure.
+     */
+    fun revert(commit: VcsCommit, noCommit: Boolean): Job? = start(GitWriteAction.REVERT, saveFirst = true) {
+        branch = summary()?.branch
+        this.commit = commit.id.take(GIT_SHORT_ID_LENGTH)
+        isUncommitted = noCommit
+        log.debug("[git-write] {} in {}: {} on {}, no commit: {}", GitWriteAction.REVERT, repoRoot, this.commit, branch, noCommit)
+        vcs.repository.revert(repoRoot, commit.id, noCommit, onOutput)
+    }
+
+    /**
+     * Moves the checked-out branch to [commit]: `git reset` in [mode], after saving the open documents. A soft or mixed
+     * reset keeps the changes of the commits it leaves; a hard one discards the uncommitted changes to tracked files,
+     * and the files change, so the editor reloads them. The success names the tip the branch was at, which `git reflog`
+     * and `ORIG_HEAD` still have.
+     */
+    fun reset(commit: VcsCommit, mode: VcsResetMode): Job? = start(GitWriteAction.RESET, saveFirst = true) {
+        val before = summary()
+        branch = before?.branch
+        previous = before?.headOid?.take(GIT_SHORT_ID_LENGTH)
+        this.commit = commit.id.take(GIT_SHORT_ID_LENGTH)
+        log.debug("[git-write] {} in {}: {} from {} to {}, mode {}", GitWriteAction.RESET, repoRoot, branch, previous, this.commit, mode)
+        vcs.repository.reset(repoRoot, commit.id, mode, onOutput)
     }
 
     /**
@@ -444,28 +561,41 @@ internal class GitWriteCoordinator(
     }
 
     /**
-     * Deletes the remote-tracking branch [remote]'s branch on its remote, then the local branch [local]; either may
-     * be null. The remote one goes first: once it is gone, `git branch -d` checks [local] against `HEAD`, so a branch
-     * whose commits are on no other branch stays. A remote deletion that fails stops before the local one. No file
-     * changes, so nothing is saved first.
+     * Deletes the local branch [local], then the remote-tracking branch [remote]'s branch on its remote; either may be
+     * null. A local deletion that fails stops before the remote one. A remote deletion that fails leaves the local one
+     * deleted, and the failure says so ([GitWriteRun.deletedLocalBranch]). No file changes, so nothing is saved first.
      */
     fun deleteBranch(local: String?, remote: VcsRef?): Job? = start(GitWriteAction.DELETE_BRANCH, saveFirst = false) {
-        branch = local
-        remoteBranch = remote?.shortName
         log.debug("[git-write] {} in {}: local {}, remote {}", GitWriteAction.DELETE_BRANCH, repoRoot, local, remote?.shortName)
-        val deletedRemote = remote?.let { vcs.repository.deleteRemoteBranch(repoRoot, it, onOutput) }
+        val deletedLocal = local?.let { vcs.repository.deleteBranch(repoRoot, it) }
         when {
-            deletedRemote != null && deletedRemote !is VcsWriteResult.Done -> deletedRemote
+            deletedLocal != null && deletedLocal !is VcsWriteResult.Done -> deletedLocal
 
-            local != null -> {
-                hasDeletedRemote = deletedRemote != null
-                vcs.repository.deleteBranch(repoRoot, local)
+            remote != null -> {
+                branch = local
+                deletedLocalBranch = local
+                remoteBranch = remote.shortName
+                vcs.repository.deleteRemoteBranch(repoRoot, remote, onOutput)
             }
 
-            else -> deletedRemote ?: VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE).also {
-                log.warn("[git-write] {} in {}: no branch to delete", GitWriteAction.DELETE_BRANCH, repoRoot)
+            else -> {
+                branch = local
+                deletedLocal ?: VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE).also {
+                    log.warn("[git-write] {} in {}: no branch to delete", GitWriteAction.DELETE_BRANCH, repoRoot)
+                }
             }
         }
+    }
+
+    /**
+     * Renames the local branch [oldName] to [newName], the checked-out one too. Nothing changes on a remote, and no
+     * file, so nothing is saved first. The success names both, for its message.
+     */
+    fun renameBranch(oldName: String, newName: String): Job? = start(GitWriteAction.RENAME_BRANCH, saveFirst = false) {
+        branch = newName
+        previous = oldName
+        log.debug("[git-write] {} in {}: {} to {}", GitWriteAction.RENAME_BRANCH, repoRoot, oldName, newName)
+        vcs.repository.renameBranch(repoRoot, oldName, newName)
     }
 
     /** Pushes the tag [name] to [remote]; no file changes, so nothing is saved first. */
@@ -477,8 +607,8 @@ internal class GitWriteCoordinator(
     }
 
     /**
-     * Deletes the tag [name] from [remote] when there is one, then here when [isLocal]. The remote one goes first, as
-     * for [deleteBranch], and a remote deletion that fails stops before the local one.
+     * Deletes the tag [name] from [remote] when there is one, then here when [isLocal]. The remote one goes first, and
+     * a remote deletion that fails stops before the local one.
      */
     fun deleteTag(name: String, isLocal: Boolean, remote: String?): Job? = start(GitWriteAction.DELETE_TAG, saveFirst = false) {
         tag = name
@@ -496,6 +626,23 @@ internal class GitWriteCoordinator(
             else -> deletedRemote ?: VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE).also {
                 log.warn("[git-write] {} in {}: no tag to delete", GitWriteAction.DELETE_TAG, repoRoot)
             }
+        }
+    }
+
+    /**
+     * Creates the tag [name] at [commitOid], annotated with [message] when it is not blank, then pushes it to [remote]
+     * when there is one. The publish is optional: [GitWriteRun.remote] is set only once the tag exists, so a failed
+     * push leaves the local tag and fails with the remote. No file changes, so nothing is saved first.
+     */
+    fun createTag(name: String, commitOid: String, message: String?, remote: String?): Job? = start(GitWriteAction.CREATE_TAG, saveFirst = false) {
+        tag = name
+        log.debug("[git-write] {} in {}: {} at {}, publish to {}", GitWriteAction.CREATE_TAG, repoRoot, name, commitOid, remote)
+        val created = vcs.repository.createTag(repoRoot, name, commitOid, message)
+        if (created !is VcsWriteResult.Done || remote == null) {
+            created
+        } else {
+            this.remote = remote
+            vcs.repository.pushTag(repoRoot, remote, name, onOutput)
         }
     }
 
@@ -564,7 +711,16 @@ internal class GitWriteCoordinator(
      * that worked or there was nothing to stash; a failed stash is the result. A failure after a stash says that the
      * changes are in the stash.
      */
-    fun switchBranch(target: VcsSwitchTarget, stashFirst: Boolean): Job? = start(GitWriteAction.SWITCH, saveFirst = true) {
+    fun switchBranch(target: VcsSwitchTarget, stashFirst: Boolean): Job? = switchTo(GitWriteAction.SWITCH, target, stashFirst)
+
+    /**
+     * Checks out the commit [commitOid], a full object id, with `HEAD` detached at it, as [switchBranch] does for a
+     * branch: with [stashFirst] the uncommitted changes go to a new stash first. Its result gives the commit's short id.
+     */
+    fun checkout(commitOid: String, stashFirst: Boolean): Job? = switchTo(GitWriteAction.CHECKOUT, VcsSwitchTarget.Detached(commitOid), stashFirst)
+
+    private fun switchTo(action: GitWriteAction, target: VcsSwitchTarget, stashFirst: Boolean): Job? = start(action, saveFirst = true) {
+        if (target is VcsSwitchTarget.Detached) commit = target.oid.take(GIT_SHORT_ID_LENGTH)
         val stash = if (stashFirst) vcs.repository.stash(repoRoot, VcsStashCommand.Push()) else null
         hasStashedChanges = stash is VcsWriteResult.Done
         if (stash == null || stash is VcsWriteResult.Done || stash == VcsWriteResult.Blocked(VcsWriteBlock.NOTHING_TO_STASH)) {
@@ -730,6 +886,9 @@ internal class GitWriteCoordinator(
                     tag = run.tag,
                     remote = run.remote,
                     hasDeletedRemote = run.hasDeletedRemote,
+                    commit = run.commit,
+                    isUncommitted = run.isUncommitted,
+                    previous = run.previous,
                 )
             }
 
@@ -738,6 +897,12 @@ internal class GitWriteCoordinator(
                 if (progress != null) {
                     log.debug("[git-write] {} in {}: stopped at a conflict in step {} of {}", shown, repoRoot, progress.step, progress.total)
                     failure = GitWriteFailure.Stopped(shown, progress.step, progress.total, result.message, output)
+                    return
+                }
+                val stepless = STEPLESS_OPERATIONS[action]
+                if (stepless != null && summary()?.operation == stepless) {
+                    log.debug("[git-write] {} in {}: stopped at a conflict", shown, repoRoot)
+                    failure = GitWriteFailure.Stopped(shown, step = null, total = null, result.message, output, stepless)
                     return
                 }
                 log.error("[git-write] {} in {}: failed: {}", shown, repoRoot, result.message)
@@ -753,9 +918,11 @@ internal class GitWriteCoordinator(
                     hasPulled = run.hasPulled,
                     hasCommitted = run.hasCommitted,
                     remoteBranch = run.remoteBranch,
+                    deletedLocalBranch = run.deletedLocalBranch,
                     hasDeletedRemote = run.hasDeletedRemote,
                     tag = run.tag,
                     remote = run.remote,
+                    isUncommitted = run.isUncommitted,
                 )
             }
 
@@ -787,10 +954,11 @@ internal class GitWriteCoordinator(
 
             GitWriteAction.CONTINUE, GitWriteAction.SKIP -> before != null && after.rebase != null && (progress.step != before.step || progress.stoppedOid != before.stoppedOid)
 
-            GitWriteAction.FETCH, GitWriteAction.SWITCH, GitWriteAction.STASH, GitWriteAction.APPLY_STASH, GitWriteAction.POP_STASH,
+            GitWriteAction.FETCH, GitWriteAction.SWITCH, GitWriteAction.CHECKOUT, GitWriteAction.STASH, GitWriteAction.APPLY_STASH, GitWriteAction.POP_STASH,
             GitWriteAction.DROP_STASH, GitWriteAction.COMMIT, GitWriteAction.PUSH, GitWriteAction.FORCE_PUSH, GitWriteAction.ABORT,
-            GitWriteAction.MARK_RESOLVED, GitWriteAction.DISCARD, GitWriteAction.REMOVE, GitWriteAction.DELETE_BRANCH,
-            GitWriteAction.PUSH_TAG, GitWriteAction.DELETE_TAG,
+            GitWriteAction.MARK_RESOLVED, GitWriteAction.DISCARD, GitWriteAction.REMOVE, GitWriteAction.DELETE_BRANCH, GitWriteAction.RENAME_BRANCH,
+            GitWriteAction.PUSH_TAG, GitWriteAction.DELETE_TAG, GitWriteAction.CREATE_TAG, GitWriteAction.CHERRY_PICK, GitWriteAction.REVERT,
+            GitWriteAction.RESET,
             -> false
         }
         return progress.takeIf { hasStopped }

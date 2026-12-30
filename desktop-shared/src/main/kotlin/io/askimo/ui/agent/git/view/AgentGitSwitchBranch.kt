@@ -24,11 +24,13 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import io.askimo.core.vcs.VcsBranch
+import io.askimo.core.vcs.VcsCommit
 import io.askimo.core.vcs.VcsRepoResult
 import io.askimo.core.vcs.VcsRepoSummary
 import io.askimo.core.vcs.VcsSwitchTarget
 import io.askimo.ui.agent.git.action.GitWriteBlock
 import io.askimo.ui.agent.git.action.GitWriteCoordinator
+import io.askimo.ui.agent.git.model.GIT_SHORT_ID_LENGTH
 import io.askimo.ui.agent.git.model.gitBranchLogLabel
 import io.askimo.ui.agent.git.model.isValidGitBranchName
 import io.askimo.ui.agent.git.state.AgentGitRepoState
@@ -49,7 +51,8 @@ internal data class GitSwitchChoice(val target: VcsSwitchTarget, val label: Stri
 
 /**
  * Switching branches from the Repository dialog's branches. A local branch switches to itself; a remote one
- * creates a local branch that tracks it, with `switch --track`. While [GitWriteCoordinator.mayHaveChanges]
+ * creates a local branch that tracks it, with `switch --track`. A commit is checked out with a detached `HEAD`
+ * ([checkout]). While [GitWriteCoordinator.mayHaveChanges]
  * says so, switching first asks whether to keep the changes or stash them. New branch asks for a name;
  * [gitSwitchDialogs] shows both questions. Plain class with Compose state, kept by the dialog.
  */
@@ -81,7 +84,7 @@ internal class GitSwitchFlow(private val writes: GitWriteCoordinator) {
         if (writes.mayHaveChanges(uncommitted)) {
             choice = GitSwitchChoice(target, branch.ref.shortName, isCountKnown = uncommitted is VcsRepoResult.Ok)
         } else {
-            writes.switchBranch(target, stashFirst = false)
+            run(target, stashFirst = false)
         }
     }
 
@@ -103,7 +106,24 @@ internal class GitSwitchFlow(private val writes: GitWriteCoordinator) {
     fun confirm(stashFirst: Boolean) {
         val picked = choice ?: return
         choice = null
-        writes.switchBranch(picked.target, stashFirst)
+        run(picked.target, stashFirst)
+    }
+
+    /**
+     * Checks out [commit] with a detached `HEAD`, asking first when the working tree may have changes, as [switchTo]
+     * does. A `HEAD` already detached at it does nothing.
+     */
+    fun checkout(commit: VcsCommit, uncommitted: VcsRepoResult<Int>?) {
+        val target = VcsSwitchTarget.Detached(commit.id)
+        if (writes.mayHaveChanges(uncommitted)) {
+            choice = GitSwitchChoice(target, commit.id.take(GIT_SHORT_ID_LENGTH), isCountKnown = uncommitted is VcsRepoResult.Ok)
+        } else {
+            run(target, stashFirst = false)
+        }
+    }
+
+    private fun run(target: VcsSwitchTarget, stashFirst: Boolean) {
+        if (target is VcsSwitchTarget.Detached) writes.checkout(target.oid, stashFirst) else writes.switchBranch(target, stashFirst)
     }
 
     fun create(name: String) {
@@ -156,7 +176,7 @@ internal fun gitSwitchDialogs(flow: GitSwitchFlow, state: AgentGitRepoState, sum
 private fun gitSwitchConfirmation(choice: GitSwitchChoice, isEnabled: Boolean, onSwitch: (stashFirst: Boolean) -> Unit, onDismiss: () -> Unit) {
     AppComponents.alertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource("agents.workspace.gitRepo.switch.confirm.title", choice.label)) },
+        title = { Text(stringResource(if (choice.target is VcsSwitchTarget.Detached) "agents.workspace.gitRepo.checkout.confirm.title" else "agents.workspace.gitRepo.switch.confirm.title", choice.label)) },
         // Without a count there may be no changes at all, so it does not claim any.
         text = if (choice.isCountKnown) {
             { Text(stringResource("agents.workspace.gitRepo.switch.uncommitted")) }

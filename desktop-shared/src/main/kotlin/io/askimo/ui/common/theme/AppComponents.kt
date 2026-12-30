@@ -1345,6 +1345,10 @@ object AppComponents {
      *
      * Use this instead of a raw [Popup] + [Surface] for a custom-positioned overlay (e.g. an
      * upward-opening chip picker, command palette).
+     *
+     * The content is in [appMenuTheme], so a `DropdownMenuItem` gets the [AppTextStyles.menuItem] size of
+     * [dropdownMenu] instead of Material's 14sp. Text with a token style, and text fields, are not affected, but
+     * Material's `labelLarge` is 11sp here, so a button or a [AppTextStyles.groupTitle] in a popup renders smaller.
      */
     @Composable
     fun anchoredPopup(
@@ -1370,7 +1374,7 @@ object AppComponents {
                     tonalElevation = AppColors.popupSurfaceTonalElevation,
                     shadowElevation = AppColors.popupElevation,
                 ) {
-                    Column(content = content)
+                    appMenuTheme { Column(content = content) }
                 }
             }
         }

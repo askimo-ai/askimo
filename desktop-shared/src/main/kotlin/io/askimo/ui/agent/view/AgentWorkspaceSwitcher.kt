@@ -797,7 +797,7 @@ private fun workspaceListRow(
             Column {
                 Text(
                     entry.workspace.name,
-                    style = AppTextStyles.body,
+                    style = AppTextStyles.bodyCompact,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (selected) AppColors.contentColorFor(tier) else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,

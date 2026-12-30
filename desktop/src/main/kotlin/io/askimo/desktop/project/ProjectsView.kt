@@ -512,7 +512,7 @@ private fun projectRow(
             themedTooltip(text = project.name) {
                 Text(
                     text = project.name,
-                    style = AppTextStyles.body,
+                    style = AppTextStyles.bodyCompact,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,

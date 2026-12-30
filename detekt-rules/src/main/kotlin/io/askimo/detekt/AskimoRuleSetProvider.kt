@@ -37,6 +37,9 @@ class AskimoRuleSetProvider : RuleSetProvider {
             RuleName("UnsafeLaunchInStreamingCallback") to { config: Config ->
                 UnsafeLaunchInStreamingCallback(config)
             },
+            RuleName("UnthemedMenuItems") to { config: Config ->
+                UnthemedMenuItems(config)
+            },
         ),
     )
 }

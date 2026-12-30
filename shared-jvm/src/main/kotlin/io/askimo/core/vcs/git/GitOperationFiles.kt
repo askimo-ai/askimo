@@ -20,14 +20,16 @@ internal object GitOperationFiles {
     const val REBASE_MERGE = "rebase-merge"
     const val REBASE_APPLY = "rebase-apply"
     const val MERGE_HEAD = "MERGE_HEAD"
+    const val CHERRY_PICK_HEAD = "CHERRY_PICK_HEAD"
+    const val REVERT_HEAD = "REVERT_HEAD"
 
     /** `HEAD` is in the middle of one of these when its marker exists in the git dir. Rebase comes first: it may leave other markers. */
     private val OPERATION_MARKERS = listOf(
         REBASE_MERGE to VcsRepoOperation.REBASE,
         REBASE_APPLY to VcsRepoOperation.REBASE,
         MERGE_HEAD to VcsRepoOperation.MERGE,
-        "CHERRY_PICK_HEAD" to VcsRepoOperation.CHERRY_PICK,
-        "REVERT_HEAD" to VcsRepoOperation.REVERT,
+        CHERRY_PICK_HEAD to VcsRepoOperation.CHERRY_PICK,
+        REVERT_HEAD to VcsRepoOperation.REVERT,
         "BISECT_LOG" to VcsRepoOperation.BISECT,
     )
 
@@ -72,6 +74,12 @@ internal object GitOperationFiles {
         (gitDir.resolve(REBASE_APPLY).isDirectory() && !gitDir.resolve(REBASE_APPLY).resolve("applying").exists())
 
     fun isMerging(gitDir: Path): Boolean = gitDir.resolve(MERGE_HEAD).exists()
+
+    /** True while a cherry-pick has stopped at a commit: Continue, Skip and Abort run `git cherry-pick`. */
+    fun isCherryPicking(gitDir: Path): Boolean = gitDir.resolve(CHERRY_PICK_HEAD).exists()
+
+    /** True while a revert has stopped at a commit: Continue, Skip and Abort run `git revert`. */
+    fun isReverting(gitDir: Path): Boolean = gitDir.resolve(REVERT_HEAD).exists()
 
     private fun Path.textIn(name: String): String? = resolve(name)
         .takeIf { it.isRegularFile() }

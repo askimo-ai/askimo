@@ -17,10 +17,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.isSpecified
 
 /**
- * Size of conversation text relative to the rest of the UI: about 12.8sp instead of 14sp body
- * text at the default font size. See [transcriptTheme].
+ * Size of conversation text relative to the rest of the UI. 1 keeps it the same as the UI (12sp body at the default
+ * font size); a lower value makes a conversation read one notch smaller. See [transcriptTheme].
  */
-internal const val TRANSCRIPT_TEXT_SCALE = 11f / 12f
+internal const val TRANSCRIPT_TEXT_SCALE = 1f
 
 private val LocalAppTypography = staticCompositionLocalOf<Typography?> { null }
 private val LocalTranscriptTypography = staticCompositionLocalOf<Typography?> { null }
@@ -64,8 +64,8 @@ fun askimoTheme(
 
 /**
  * Theme for a chat or agent conversation. Every text token inside, including markdown headings
- * and code, is scaled by [TRANSCRIPT_TEXT_SCALE] so the conversation reads one notch smaller
- * than the surrounding UI. The chat and agent inputs use [AppTextStyles.input], which matches.
+ * and code, is scaled by [TRANSCRIPT_TEXT_SCALE], which is 1 while conversation text is the same
+ * size as the surrounding UI. The chat and agent inputs use [AppTextStyles.input], which matches.
  *
  * Nesting does not compound the scale, and popups, dialogs and tooltips opened from inside
  * return to [appTypography].
@@ -111,6 +111,7 @@ fun appPopupTheme(content: @Composable () -> Unit) {
  * Nested theme for the items of a dropdown menu. Material's `DropdownMenuItem` styles its label with `labelLarge`
  * (14sp), so this makes it [AppTextStyles.menuItem], the size of [AppComponents.menuItem] and the context menus. The
  * ambient text style stays as it was, which a bare nested `MaterialTheme` would reset to 16sp.
+ * [AppComponents.dropdownMenu] and [AppComponents.anchoredPopup] apply it already.
  */
 @Composable
 fun appMenuTheme(content: @Composable () -> Unit) {

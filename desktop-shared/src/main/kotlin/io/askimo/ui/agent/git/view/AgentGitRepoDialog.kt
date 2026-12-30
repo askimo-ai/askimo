@@ -87,12 +87,15 @@ private val OUTPUT_WRITE_ACTIONS = setOf(
     GitWriteAction.PUSH,
     GitWriteAction.FORCE_PUSH,
     GitWriteAction.REBASE,
+    GitWriteAction.CHERRY_PICK,
+    GitWriteAction.REVERT,
     GitWriteAction.CONTINUE,
     GitWriteAction.SKIP,
     GitWriteAction.ABORT,
     GitWriteAction.DELETE_BRANCH,
     GitWriteAction.PUSH_TAG,
     GitWriteAction.DELETE_TAG,
+    GitWriteAction.CREATE_TAG,
 )
 
 /**
@@ -252,9 +255,34 @@ internal fun agentGitRepoDialog(
                     val uncommitted = lists.changes.uncommittedCount(state.summaryVersion) ?: state.uncommitted
                     gitRebaseDialog(rebase, writes, result.value, uncommitted, block)
                 }
+                writes.cherryPickRequest?.let { cherryPick ->
+                    val uncommitted = lists.changes.uncommittedCount(state.summaryVersion) ?: state.uncommitted
+                    gitCherryPickDialog(cherryPick, writes, result.value, uncommitted, block)
+                }
+                writes.revertRequest?.let { revert ->
+                    val uncommitted = lists.changes.uncommittedCount(state.summaryVersion) ?: state.uncommitted
+                    gitRevertDialog(revert, writes, result.value, uncommitted, block)
+                }
+                writes.resetRequest?.let { reset ->
+                    val uncommitted = lists.changes.uncommittedCount(state.summaryVersion) ?: state.uncommitted
+                    gitResetDialog(reset, writes, result.value, uncommitted, block)
+                }
                 writes.deleteBranchRequest?.let { gitDeleteBranchDialog(it, writes, result.value, block) }
+                writes.renameBranchRequest?.let { gitRenameBranchDialog(it, writes, state, result.value, block) }
                 writes.pushTagRequest?.let { gitPushTagDialog(it, writes, result.value, block) }
                 writes.deleteTagRequest?.let { gitDeleteTagDialog(it, writes, result.value, block) }
+                writes.createTagRequest?.let { gitCreateTagDialog(it, writes, state, result.value, block) }
+                browser.historyFile?.let { file ->
+                    gitFileHistoryDialog(
+                        file = file,
+                        repoRoot = request.repoRoot,
+                        vcs = vcs,
+                        headOid = headOid,
+                        onOpenCommitInTerminal = { commit -> onOpenCommitInTerminal(request.repoRoot, commit) },
+                        onRunInTerminal = { command, title -> onRunInTerminal(request.repoRoot, command, title) },
+                        onDismiss = browser::closeFileHistory,
+                    )
+                }
             }
         }
     }

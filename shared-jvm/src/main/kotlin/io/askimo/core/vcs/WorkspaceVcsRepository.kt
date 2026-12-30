@@ -35,12 +35,12 @@ data class VcsRebaseProgress(
     val isApplyingPatches: Boolean = false,
 )
 
-/** A step that finishes or leaves a rebase or a merge in progress. */
+/** A step that finishes or leaves a rebase, a merge or a cherry-pick in progress. */
 enum class VcsOperationStep {
     /** Commits the resolved changes and goes on; no editor opens, so each commit keeps its message. */
     CONTINUE,
 
-    /** Leaves the commit that stopped the rebase out. A merge has no such step. */
+    /** Leaves the commit that stopped the rebase or the cherry-pick out. A merge has no such step. */
     SKIP,
 
     /** Puts the branch back where it was before the operation started. */
@@ -279,8 +279,8 @@ enum class VcsWriteBlock {
     STASH_MOVED,
 
     /**
-     * No rebase or merge that has this step is in progress: it was finished in a terminal meanwhile, or a merge was
-     * asked to skip. Git did not run.
+     * No rebase, merge or cherry-pick that has this step is in progress: it was finished in a terminal meanwhile, or a
+     * merge was asked to skip. Git did not run.
      */
     NO_OPERATION,
 }
@@ -297,7 +297,19 @@ enum class VcsPullMode {
     REBASE,
 }
 
-/** Where Switch Branch goes. */
+/** How [WorkspaceVcsRepository.reset] treats the index and the working tree when it moves the branch. */
+enum class VcsResetMode {
+    /** Only the branch moves; the changes of the commits it leaves stay staged (`--soft`). */
+    SOFT,
+
+    /** The branch and the index move, so the changes of the commits it leaves stay in the working tree, unstaged (`--mixed`). */
+    MIXED,
+
+    /** The branch, the index and the tracked files all go to the commit; uncommitted changes to tracked files are lost (`--hard`). */
+    HARD,
+}
+
+/** Where `git switch` goes: a branch, a new branch, or a commit with a detached `HEAD`. */
 sealed interface VcsSwitchTarget {
     /** An existing local branch, by its short name. */
     data class Local(val name: String) : VcsSwitchTarget
@@ -310,6 +322,9 @@ sealed interface VcsSwitchTarget {
 
     /** A new local branch [name] at commit [startOid], a full object id. */
     data class New(val name: String, val startOid: String) : VcsSwitchTarget
+
+    /** The commit [oid], a full object id, with `HEAD` detached at it: `git switch --detach`. */
+    data class Detached(val oid: String) : VcsSwitchTarget
 }
 
 /**
@@ -410,8 +425,9 @@ interface WorkspaceVcsRepository {
 
     /**
      * `git switch` to [target]. Uncommitted changes go along; when one would be overwritten, git refuses and changes
-     * nothing. Branch names are checked with `git check-ref-format` first ([VcsWriteBlock.INVALID_NAME]), and git
-     * before 2.23 has no `switch` ([VcsWriteBlock.GIT_TOO_OLD]).
+     * nothing. Branch names are checked with `git check-ref-format` first ([VcsWriteBlock.INVALID_NAME]), a start point
+     * or commit that is not a full object id does not run ([VcsWriteBlock.UNAVAILABLE]), and git before 2.23 has no
+     * `switch` ([VcsWriteBlock.GIT_TOO_OLD]).
      */
     suspend fun switchBranch(repoRoot: Path, target: VcsSwitchTarget): VcsWriteResult
 
@@ -478,9 +494,56 @@ interface WorkspaceVcsRepository {
     suspend fun rebase(repoRoot: Path, ontoOid: String, branch: String? = null, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult
 
     /**
-     * Runs [step] on the rebase or merge in progress: `git rebase --continue`, `--skip` or `--abort`, or
-     * `git merge --continue` or `--abort`. Continue opens no editor, so the commit keeps its message. Without a rebase or
-     * merge in progress, or for a merge's skip, git does not run ([VcsWriteBlock.NO_OPERATION]).
+     * Applies the changes of the commit [commitOid] on top of `HEAD`: `git cherry-pick`. By default they become a new
+     * commit with the commit's author and message. [recordOrigin] adds a "(cherry picked from commit …)" line to that
+     * message (`-x`). [noCommit] leaves the changes in the index and the working tree instead, without a commit
+     * (`-n`); [recordOrigin] is then ignored. No editor opens and nothing prompts, so the message stays as it was.
+     * Git changes nothing when an uncommitted change is in the way, and refuses a merge commit, which needs a mainline
+     * parent. A conflict stops a pick that commits, which stays in progress, and the result is a failure; with
+     * [noCommit] the conflicts are left in the working tree and nothing stays in progress. A commit whose changes
+     * `HEAD` already has stops the same way, to be skipped. [commitOid] must be a full object id, else git does not run
+     * ([VcsWriteBlock.UNAVAILABLE]). [onOutput] gets each line that git prints as it arrives, on git's reading threads.
+     */
+    suspend fun cherryPick(
+        repoRoot: Path,
+        commitOid: String,
+        recordOrigin: Boolean = false,
+        noCommit: Boolean = false,
+        onOutput: (VcsOutputLine) -> Unit = {},
+    ): VcsWriteResult
+
+    /**
+     * Undoes the changes of the commit [commitOid] on top of `HEAD`: `git revert`. By default they become a new commit
+     * whose message is `Revert "<subject>"` with the commit's ID. [noCommit] leaves the undone changes in the index and
+     * the working tree instead, without a commit (`--no-commit`). No editor opens and nothing prompts. Git changes
+     * nothing when an uncommitted change is in the way, and refuses a merge commit, which needs a mainline parent, and
+     * a commit whose changes are undone already. A conflict stops a revert that commits, which stays in progress, and
+     * the result is a failure; with [noCommit] the conflicts are left in the working tree and nothing stays in
+     * progress, and neither does it after a clean one. [commitOid] must be a full object id, else git does not run
+     * ([VcsWriteBlock.UNAVAILABLE]). [onOutput] gets each line that git prints as it arrives, on git's reading threads.
+     */
+    suspend fun revert(
+        repoRoot: Path,
+        commitOid: String,
+        noCommit: Boolean = false,
+        onOutput: (VcsOutputLine) -> Unit = {},
+    ): VcsWriteResult
+
+    /**
+     * Moves the checked-out branch to the commit [commitOid], which may be before `HEAD`, after it or on another
+     * branch: `git reset` with [mode]. The commits the branch leaves stay in the reflog, and `ORIG_HEAD` keeps the old
+     * tip. [VcsResetMode.HARD] makes the index and the tracked files match the commit too, so uncommitted changes to
+     * them are lost; untracked files stay. Git refuses a soft reset in the middle of a merge. On a detached `HEAD` git
+     * moves `HEAD` itself, which callers should not offer. [commitOid] must be a full object id, else git does not run
+     * ([VcsWriteBlock.UNAVAILABLE]). [onOutput] gets each line that git prints as it arrives, on git's reading threads.
+     */
+    suspend fun reset(repoRoot: Path, commitOid: String, mode: VcsResetMode, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult
+
+    /**
+     * Runs [step] on the rebase, merge, cherry-pick or revert in progress: `git rebase --continue`, `--skip` or
+     * `--abort`, `git merge --continue` or `--abort`, or `git cherry-pick` or `git revert` with `--continue`, `--skip`
+     * or `--abort`. Continue opens no editor, so the commit keeps its message. Without one of them in progress, or for
+     * a merge's skip, git does not run ([VcsWriteBlock.NO_OPERATION]).
      */
     suspend fun operationStep(repoRoot: Path, step: VcsOperationStep, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult
 
@@ -507,12 +570,19 @@ interface WorkspaceVcsRepository {
     suspend fun removePath(repoRoot: Path, path: String): VcsWriteResult
 
     /**
-     * Deletes the local branch [name]: `git branch -d`, never `-D`. Git refuses, changing nothing, while the
-     * branch is checked out here or in another worktree, or has commits that its upstream does not have; without an
-     * upstream, or once its remote-tracking branch is gone, commits that `HEAD` does not have. [name] must be a name
-     * that `git check-ref-format --branch` accepts ([VcsWriteBlock.INVALID_NAME]).
+     * Deletes the local branch [name] with `git branch -D`, even when its commits are on no other branch. Git refuses,
+     * changing nothing, while the branch is checked out here or in another worktree. [name] must be a name that
+     * `git check-ref-format --branch` accepts ([VcsWriteBlock.INVALID_NAME]).
      */
     suspend fun deleteBranch(repoRoot: Path, name: String): VcsWriteResult
+
+    /**
+     * Renames the local branch [oldName] to [newName] with `git branch -m`. The checked-out branch can be renamed, and
+     * an upstream stays set. Git refuses, changing nothing, when [newName] is a branch already or [oldName] is not one.
+     * Nothing changes on a remote. Both names must be names that `git check-ref-format --branch` accepts
+     * ([VcsWriteBlock.INVALID_NAME]).
+     */
+    suspend fun renameBranch(repoRoot: Path, oldName: String, newName: String): VcsWriteResult
 
     /**
      * Deletes, on its remote, the branch that the remote-tracking branch [ref] (`refs/remotes/<remote>/<name>`) follows:
@@ -537,6 +607,14 @@ interface WorkspaceVcsRepository {
      * gets each line that git prints as it arrives, on git's reading threads.
      */
     suspend fun pushTag(repoRoot: Path, remote: String, name: String, onOutput: (VcsOutputLine) -> Unit = {}): VcsWriteResult
+
+    /**
+     * Creates the tag [name] at the commit [commitOid]: a lightweight tag, `git tag <name> <commitOid>`, or an annotated
+     * one, `git tag -a <name> -m <message> <commitOid>`, when [message] is not blank. The tag stays local; [pushTag]
+     * publishes it. A [name] that is not a valid tag name is [VcsWriteBlock.INVALID_NAME], and a [commitOid] that is not
+     * a full object id [VcsWriteBlock.UNAVAILABLE]; a name already taken is git's to refuse.
+     */
+    suspend fun createTag(repoRoot: Path, name: String, commitOid: String, message: String? = null): VcsWriteResult
 
     /** Deletes the local tag [name]: `git tag -d <name>`. An invalid [name] is [VcsWriteBlock.INVALID_NAME]. */
     suspend fun deleteTag(repoRoot: Path, name: String): VcsWriteResult
@@ -590,6 +668,12 @@ object NoOpWorkspaceVcsRepository : WorkspaceVcsRepository {
 
     override suspend fun rebase(repoRoot: Path, ontoOid: String, branch: String?, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
 
+    override suspend fun cherryPick(repoRoot: Path, commitOid: String, recordOrigin: Boolean, noCommit: Boolean, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
+    override suspend fun revert(repoRoot: Path, commitOid: String, noCommit: Boolean, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
+    override suspend fun reset(repoRoot: Path, commitOid: String, mode: VcsResetMode, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
     override suspend fun operationStep(repoRoot: Path, step: VcsOperationStep, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
 
     override suspend fun markResolved(repoRoot: Path, paths: List<String>): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
@@ -600,11 +684,15 @@ object NoOpWorkspaceVcsRepository : WorkspaceVcsRepository {
 
     override suspend fun deleteBranch(repoRoot: Path, name: String): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
 
+    override suspend fun renameBranch(repoRoot: Path, oldName: String, newName: String): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
     override suspend fun deleteRemoteBranch(repoRoot: Path, ref: VcsRef, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
 
     override suspend fun tagRemote(repoRoot: Path): VcsRepoResult<String?> = VcsRepoResult.Unavailable
 
     override suspend fun pushTag(repoRoot: Path, remote: String, name: String, onOutput: (VcsOutputLine) -> Unit): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
+
+    override suspend fun createTag(repoRoot: Path, name: String, commitOid: String, message: String?): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
 
     override suspend fun deleteTag(repoRoot: Path, name: String): VcsWriteResult = VcsWriteResult.Blocked(VcsWriteBlock.UNAVAILABLE)
 

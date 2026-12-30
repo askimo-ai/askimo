@@ -159,7 +159,7 @@ private fun skillRunHistoryPanelRow(
                 if (record.title.isNotBlank()) {
                     Text(
                         record.title,
-                        style = AppTextStyles.body,
+                        style = AppTextStyles.bodyCompact,
                         color = AppColors.secondaryIconColor(),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

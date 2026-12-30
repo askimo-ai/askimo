@@ -58,7 +58,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -310,12 +309,11 @@ private fun gitRepoBranchRow(
     switchTestTag: String? = null,
     menuEntries: (@Composable () -> List<AppContextMenuItem>)? = null,
     menuTestTag: String? = null,
-    nameStyle: TextStyle? = null,
 ) {
     val rowMenu = remember { GitRowMenu() }
     val menu = rowMenu.takeIf { menuEntries != null }
     gitRowWithMenu(menu, entries = { menuEntries?.invoke().orEmpty() }, modifier = Modifier.fillMaxWidth()) {
-        gitRepoBranchRowContent(name, detail, isCurrent, isSelected, switchAction, testTag, onClick, switchTestTag, menu, menuTestTag, nameStyle)
+        gitRepoBranchRowContent(name, detail, isCurrent, isSelected, switchAction, testTag, onClick, switchTestTag, menu, menuTestTag)
     }
 }
 
@@ -331,7 +329,6 @@ private fun gitRepoBranchRowContent(
     switchTestTag: String?,
     menu: GitRowMenu?,
     menuTestTag: String?,
-    nameStyle: TextStyle?,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val isHovered by interaction.collectIsHoveredAsState()
@@ -356,7 +353,7 @@ private fun gitRepoBranchRowContent(
             themedTooltip(text = if (isNameCut) name else "", placement = TooltipPlacement.RIGHT, modifier = Modifier.keepTextInRow(name)) {
                 Text(
                     text = name,
-                    style = nameStyle ?: AppTextStyles.body,
+                    style = AppTextStyles.bodyCompact,
                     fontWeight = if (isCurrent) FontWeight.Bold else null,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -517,7 +514,6 @@ private fun gitRepoTagRow(tag: VcsTag, isSelected: Boolean, onClick: () -> Unit,
         onClick = onClick,
         menuEntries = entries.takeIf { menu != null },
         menuTestTag = "$GIT_REPO_TAG_MENU_TEST_TAG-${tag.fullName}",
-        nameStyle = AppTextStyles.bodyCompact,
     )
 }
 
