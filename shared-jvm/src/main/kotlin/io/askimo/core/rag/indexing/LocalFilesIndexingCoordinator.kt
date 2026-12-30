@@ -17,6 +17,7 @@ import io.askimo.core.rag.container.IndexingContainerType
 import io.askimo.core.rag.filter.FilterChain
 import io.askimo.core.rag.state.IndexProgress
 import io.askimo.core.rag.state.IndexStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -73,7 +74,7 @@ class LocalFilesIndexingCoordinator(
 
         try {
             val previousState = stateManager.loadPersistedState()
-            val previousHashes: Map<String, String> = previousState?.fileHashes ?: emptyMap()
+            val previousHashes: Map<String, String> = previousState?.fileHashes.orEmpty()
 
             log.info("Starting indexing for project $containerId with ${paths.size} files")
 
@@ -105,18 +106,22 @@ class LocalFilesIndexingCoordinator(
                 indexFile(filePath, fileHashes, previousHashes, skippedNames)
             }
 
-            val success = finalizeIndexing(previousHashes, fileHashes)
+            val isSuccess = finalizeIndexing(previousHashes, fileHashes)
 
             // Persist skipped file names into progress after finalization
             if (skippedNames.isNotEmpty()) {
                 updateProgress { copy(skippedFileNames = skippedNames) }
             }
 
-            return success
+            return isSuccess
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             log.error("Indexing failed for project $containerId", e)
             updateProgress { copy(status = IndexStatus.FAILED, error = e.message ?: "Unknown error") }
             return false
+        } finally {
+            markCancelledIfStillIndexing()
         }
     }
 
@@ -144,7 +149,12 @@ class LocalFilesIndexingCoordinator(
                 return true
             }
 
-            val segments = resourceContentProcessor.createSegmentsForFile(filePath)
+            val fullText = resourceContentProcessor.extractTextFromFile(filePath)
+            val documentSummary = fullText?.let { documentSummaryIndexer.indexIfEnabled(filePath, it) }
+
+            // Reuse the already-extracted text instead of re-extracting (avoids a second
+            // Tika parse per file); falls back to null rather than re-attempting extraction.
+            val segments = fullText?.let { resourceContentProcessor.createSegmentsForFile(filePath, it, documentSummary) }
 
             if (segments == null) {
                 log.debug("Skipping file with no extractable content: {}", filePath.fileName)
@@ -164,7 +174,7 @@ class LocalFilesIndexingCoordinator(
 
             log.debug("Start indexing {} ({} chunks)", filePath.fileName, segments.size)
             for ((index, segment) in segments.withIndex()) {
-                if (!hybridIndexer.addSegmentToBatch(segment, filePath)) {
+                if (!hybridIndexer.addSegmentToBatch(segment.clean, filePath, segment.embedInput)) {
                     return false
                 }
                 val processedChunks = index + 1
@@ -201,6 +211,8 @@ class LocalFilesIndexingCoordinator(
 
             updateProgressAtomic(filePath)
             return true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             val elapsedTime = System.currentTimeMillis() - startTime
             log.error("Failed to index file {} after {}ms: {}", filePath.fileName, elapsedTime, e.message, e)

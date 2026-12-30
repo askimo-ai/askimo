@@ -12,6 +12,7 @@ import io.askimo.core.mcp.ProbeResult
 import io.askimo.core.mcp.StdioMcpTransportConfig
 import io.askimo.core.mcp.ValidationResult
 import io.askimo.core.util.ProcessBuilderExt
+import io.askimo.core.util.redactErrorText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -22,7 +23,7 @@ import java.util.concurrent.TimeUnit
  */
 class StdioMcpConnector(
     private val config: StdioMcpTransportConfig,
-) : McpConnector() {
+) : McpConnector {
 
     private val log = logger<StdioMcpConnector>()
 
@@ -31,7 +32,7 @@ class StdioMcpConnector(
         val env = buildEnv()
 
         log.debug("[MCP '${config.name}'] Launching stdio transport")
-        log.debug("[MCP '${config.name}']   command : {}", command)
+        log.debug("[MCP '${config.name}']   command : {}", command.map { redactErrorText(it) })
         log.debug("[MCP '${config.name}']   workDir : {}", config.workingDirectory ?: "<none>")
         log.debug("[MCP '${config.name}']   env keys: {}", env.keys)
         log.debug("[MCP '${config.name}']   PATH    : {}", env["PATH"])
@@ -52,6 +53,10 @@ class StdioMcpConnector(
      * it's killed and [ProbeResult.Ok] is returned.
      */
     override suspend fun probeStartup(): ProbeResult = withContext(Dispatchers.IO) {
+        probeStartupBlocking()
+    }
+
+    private fun probeStartupBlocking(): ProbeResult {
         val command = resolveFullCommand()
         val process = try {
             ProcessBuilderExt(command).apply {
@@ -61,39 +66,39 @@ class StdioMcpConnector(
                 }
             }.start()
         } catch (e: Exception) {
-            return@withContext ProbeResult.Failed(
-                "Failed to launch '${command.joinToString(" ")}': ${e.message}",
+            return ProbeResult.Failed(
+                "Failed to launch '${command.joinToString(" ") { redactErrorText(it) }}': ${e.message ?: e.javaClass.simpleName}",
             )
         }
 
         val stdout = StringBuilder()
         val stderr = StringBuilder()
         val stdoutThread = Thread {
-            runCatching { process.inputStream.bufferedReader().forEachLine { stdout.appendLine(it) } }
+            val _ = runCatching { process.inputStream.bufferedReader().forEachLine { stdout.appendLine(it) } }
         }.apply {
             isDaemon = true
             start()
         }
         val stderrThread = Thread {
-            runCatching { process.errorStream.bufferedReader().forEachLine { stderr.appendLine(it) } }
+            val _ = runCatching { process.errorStream.bufferedReader().forEachLine { stderr.appendLine(it) } }
         }.apply {
             isDaemon = true
             start()
         }
 
-        val exitedInTime = process.waitFor(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        if (!exitedInTime) {
+        val hasExitedInTime = process.waitFor(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        if (!hasExitedInTime) {
             destroyProcessTree(process)
             stdoutThread.join(500)
             stderrThread.join(500)
-            return@withContext ProbeResult.Ok
+            return ProbeResult.Ok
         }
 
         stdoutThread.join(500)
         stderrThread.join(500)
 
         val exitCode = process.exitValue()
-        if (exitCode != 0) {
+        return if (exitCode != 0) {
             val detail = stderr.toString().ifBlank { stdout.toString() }.trim().takeLast(2000)
             ProbeResult.Failed(
                 "'${config.name}' exited with code $exitCode before completing the MCP handshake." +
@@ -136,7 +141,7 @@ class StdioMcpConnector(
     private fun buildEnv(): Map<String, String> {
         val env = System.getenv().toMutableMap()
         config.env.forEach { (k, v) -> env[k] = v }
-        env["PATH"] = ProcessBuilderExt.enrichedPath(env["PATH"] ?: "")
+        env["PATH"] = ProcessBuilderExt.enrichedPath(env["PATH"].orEmpty())
         return env
     }
 

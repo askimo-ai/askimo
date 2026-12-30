@@ -38,7 +38,7 @@ private const val MAX_RESPONSE_LOG_BYTES = 8_192
  * Wraps this builder in a [LoggingHttpClientBuilder] only when DEBUG logging is enabled.
  * When DEBUG is off the original builder is returned unchanged — zero overhead, no wrapper allocated.
  */
-fun HttpClient.Builder.withLoggingIfDebug(): HttpClient.Builder = if (AppConfig.developer.active) LoggingHttpClientBuilder(this) else this
+fun HttpClient.Builder.withLoggingIfDebug(): HttpClient.Builder = if (AppConfig.developer.isActive) LoggingHttpClientBuilder(this) else this
 
 /**
  * A [HttpClient.Builder] decorator that wraps the built [HttpClient] in a [LoggingHttpClient].
@@ -183,18 +183,18 @@ class LoggingHttpClient(
     ) : HttpResponse.BodySubscriber<T> {
 
         private val captureBuffer = ByteArrayOutputStream()
-        private var captureExhausted = false
+        private var isCaptureExhausted = false
 
         override fun getBody(): CompletionStage<T> = delegate.getBody()
 
         override fun onSubscribe(subscription: Flow.Subscription) = delegate.onSubscribe(subscription)
 
         override fun onNext(item: List<ByteBuffer>) {
-            if (!captureExhausted) {
+            if (!isCaptureExhausted) {
                 for (bb in item) {
                     val available = MAX_RESPONSE_LOG_BYTES - captureBuffer.size()
                     if (available <= 0) {
-                        captureExhausted = true
+                        isCaptureExhausted = true
                         break
                     }
                     val dup = bb.duplicate() // independent position — original is untouched
@@ -202,19 +202,19 @@ class LoggingHttpClient(
                     val bytes = ByteArray(toRead)
                     dup.get(bytes)
                     captureBuffer.write(bytes)
-                    if (captureBuffer.size() >= MAX_RESPONSE_LOG_BYTES) captureExhausted = true
+                    if (captureBuffer.size() >= MAX_RESPONSE_LOG_BYTES) isCaptureExhausted = true
                 }
             }
             delegate.onNext(item) // always forward originals
         }
 
         override fun onError(throwable: Throwable) {
-            logResponse(responseInfo, request, captureBuffer.toByteArray(), captureExhausted)
+            logResponse(responseInfo, request, captureBuffer.toByteArray(), isCaptureExhausted)
             delegate.onError(throwable)
         }
 
         override fun onComplete() {
-            logResponse(responseInfo, request, captureBuffer.toByteArray(), captureExhausted)
+            logResponse(responseInfo, request, captureBuffer.toByteArray(), isCaptureExhausted)
             delegate.onComplete()
         }
     }
@@ -269,8 +269,8 @@ class LoggingHttpClient(
         sb.appendHeaders(request.headers())
         if (body != null) {
             val byteSize = body.toByteArray(Charsets.UTF_8).size
-            val truncated = body.endsWith("[truncated at 4 096 chars]")
-            val sizeLabel = if (truncated) "≥$byteSize bytes (truncated)" else "$byteSize bytes"
+            val isTruncated = body.endsWith("[truncated at 4 096 chars]")
+            val sizeLabel = if (isTruncated) "≥$byteSize bytes (truncated)" else "$byteSize bytes"
             sb.appendLine()
             sb.appendLine("Body [$sizeLabel]:")
             sb.append("  ")
@@ -297,8 +297,12 @@ class LoggingHttpClient(
                 item.get(bytes)
                 baos.write(bytes)
             }
-            override fun onError(throwable: Throwable) = future.completeExceptionally(throwable).let {}
-            override fun onComplete() = future.complete(baos.toByteArray()).let {}
+            override fun onError(throwable: Throwable) {
+                future.completeExceptionally(throwable)
+            }
+            override fun onComplete() {
+                future.complete(baos.toByteArray())
+            }
         })
         future.get(2, TimeUnit.SECONDS)
     } catch (e: Exception) {

@@ -5,6 +5,7 @@
 package io.askimo.core.providers.openaicompatible
 
 import io.askimo.core.providers.HttpVersion
+import io.askimo.core.providers.ProviderModelUtils
 import io.askimo.core.providers.llama.LlamaServerProcessManager
 import io.askimo.core.util.appJson
 import io.askimo.core.util.httpGet
@@ -32,7 +33,7 @@ enum class OpenAiCompatibleTemplate(
     /** Pre-filled base URL for this provider's OpenAI-compatible endpoint. */
     val baseUrl: String,
     /** Whether the provider requires an API key. */
-    val apiKeyRequired: Boolean,
+    val isApiKeyRequired: Boolean,
     /** URL where the user can obtain an API key. Empty string if not applicable. */
     val apiKeyUrl: String,
     /** i18n key for the multi-line setup hint shown in the CONFIG step info card. */
@@ -66,13 +67,15 @@ enum class OpenAiCompatibleTemplate(
      * returns a sorted, deduplicated list of model ID strings.
      */
     val embeddingModelFetcher: ((apiKey: String, baseUrl: String, httpVersion: HttpClient.Version) -> List<String>)? = null,
+    /** Fixed headers sent with every chat request made through this template, and no other. */
+    val requestHeaders: Map<String, String> = emptyMap(),
 ) {
     CLOUDFLARE_AI(
         displayName = "Cloudflare AI",
         initials = "CF",
         taglineKey = "provider.template.cloudflare_ai.tagline",
         baseUrl = "https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/v1",
-        apiKeyRequired = true,
+        isApiKeyRequired = true,
         apiKeyUrl = "https://dash.cloudflare.com/profile/api-tokens",
         helpTextKey = "provider.template.cloudflare_ai.help",
         modelFetcher = { apiKey, baseUrl, httpVersion ->
@@ -85,7 +88,8 @@ enum class OpenAiCompatibleTemplate(
             val (_, body) = httpGet(searchUrl, headers = mapOf("Authorization" to "Bearer $apiKey"), httpVersion = httpVersion)
             val json = appJson.parseToJsonElement(body)
             json.jsonObject["result"]?.jsonArray.orEmpty()
-                .mapNotNull { it.jsonObject["name"]?.jsonPrimitive?.contentOrNull }
+                .asSequence()
+                .mapNotNull { it.jsonObject["name"]?.run { jsonPrimitive.contentOrNull } }
                 // `/models/search` also returns user fine-tunes / custom AI Gateway "functions",
                 // whose `name` is a bare UUID (e.g. "4df48b4f-e3c5-4ade-82c7-c06b65e25d18"). Those
                 // are NOT invokable through the OpenAI-compatible /ai/v1/chat/completions route —
@@ -94,6 +98,7 @@ enum class OpenAiCompatibleTemplate(
                 .filter { it.startsWith("@cf/") }
                 .distinct()
                 .sorted()
+                .toList()
         },
     ),
 
@@ -102,7 +107,7 @@ enum class OpenAiCompatibleTemplate(
         initials = "DS",
         taglineKey = "provider.template.deepseek.tagline",
         baseUrl = "https://api.deepseek.com/v1",
-        apiKeyRequired = true,
+        isApiKeyRequired = true,
         apiKeyUrl = "https://platform.deepseek.com/api_keys",
         helpTextKey = "provider.template.deepseek.help",
     ),
@@ -112,7 +117,7 @@ enum class OpenAiCompatibleTemplate(
         initials = "HF",
         taglineKey = "provider.template.hugging_face.tagline",
         baseUrl = "https://router.huggingface.co/v1",
-        apiKeyRequired = true,
+        isApiKeyRequired = true,
         apiKeyUrl = "https://huggingface.co/settings/tokens",
         helpTextKey = "provider.template.hugging_face.help",
         apiMode = OpenAiApiMode.RESPONSES,
@@ -124,7 +129,7 @@ enum class OpenAiCompatibleTemplate(
         initials = "GR",
         taglineKey = "provider.template.groq.tagline",
         baseUrl = "https://api.groq.com/openai/v1",
-        apiKeyRequired = true,
+        isApiKeyRequired = true,
         apiKeyUrl = "https://console.groq.com/keys",
         apiMode = OpenAiApiMode.RESPONSES,
         helpTextKey = "provider.template.groq.help",
@@ -135,9 +140,11 @@ enum class OpenAiCompatibleTemplate(
         initials = "NV",
         taglineKey = "provider.template.nvidia_nim.tagline",
         baseUrl = "https://integrate.api.nvidia.com/v1",
-        apiKeyRequired = true,
+        isApiKeyRequired = true,
         apiKeyUrl = "https://build.nvidia.com/",
         helpTextKey = "provider.template.nvidia_nim.help",
+        apiMode = OpenAiApiMode.CHAT_COMPLETIONS,
+        httpVersion = HttpVersion.HTTP_1_1,
     ),
 
     OPENROUTER(
@@ -145,7 +152,7 @@ enum class OpenAiCompatibleTemplate(
         initials = "OR",
         taglineKey = "provider.template.openrouter.tagline",
         baseUrl = "https://openrouter.ai/api/v1",
-        apiKeyRequired = true,
+        isApiKeyRequired = true,
         apiKeyUrl = "https://openrouter.ai/keys",
         apiMode = OpenAiApiMode.RESPONSES,
         helpTextKey = "provider.template.openrouter.help",
@@ -157,10 +164,52 @@ enum class OpenAiCompatibleTemplate(
             val (_, body) = httpGet(url, headers = mapOf("Authorization" to "Bearer $apiKey"), httpVersion = httpVersion)
             val json = appJson.parseToJsonElement(body)
             json.jsonObject["data"]?.jsonArray.orEmpty()
-                .mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }
+                .asSequence()
+                .mapNotNull { it.jsonObject["id"]?.run { jsonPrimitive.contentOrNull } }
                 .distinct()
                 .sorted()
+                .toList()
         },
+    ),
+
+    TRUSTEDROUTER(
+        displayName = "TrustedRouter",
+        initials = "TR",
+        taglineKey = "provider.template.trustedrouter.tagline",
+        baseUrl = "https://api.trustedrouter.com/v1",
+        isApiKeyRequired = true,
+        apiKeyUrl = "https://trustedrouter.com/console/api-keys?utm_source=askimo",
+        helpTextKey = "provider.template.trustedrouter.help",
+        httpVersion = HttpVersion.HTTP_1_1,
+        // TrustedRouter's GET /models lists every kind of model, including image and audio ones,
+        // so the chat and embedding pickers each ask for the kind they need.
+        modelFetcher = { apiKey, baseUrl, httpVersion ->
+            ProviderModelUtils.fetchModels(apiKey, "${baseUrl.trimEnd('/')}/models?output_modalities=text", httpVersion)
+        },
+        embeddingModelFetcher = { apiKey, baseUrl, httpVersion ->
+            ProviderModelUtils.fetchModels(apiKey, "${baseUrl.trimEnd('/')}/models?output_modalities=embeddings", httpVersion)
+        },
+        requestHeaders = mapOf("X-Title" to "Askimo"),
+    ),
+
+    LLMTR(
+        displayName = "LLMTR",
+        initials = "LT",
+        taglineKey = "provider.template.llmtr.tagline",
+        baseUrl = "https://llmtr.com/v1",
+        isApiKeyRequired = true,
+        apiKeyUrl = "https://llmtr.com/dashboard/keys",
+        helpTextKey = "provider.template.llmtr.help",
+    ),
+
+    HOPSCOTCH(
+        displayName = "Hopscotch",
+        initials = "HS",
+        taglineKey = "provider.template.hopscotch.tagline",
+        baseUrl = "https://api.hopscotchlabs.ai/v1",
+        isApiKeyRequired = true,
+        apiKeyUrl = "https://platform.hopscotchlabs.ai/keys",
+        helpTextKey = "provider.template.hopscotch.help",
     ),
 
     TOGETHER_AI(
@@ -168,7 +217,7 @@ enum class OpenAiCompatibleTemplate(
         initials = "TA",
         taglineKey = "provider.template.together_ai.tagline",
         baseUrl = "https://api.together.xyz/v1",
-        apiKeyRequired = true,
+        isApiKeyRequired = true,
         apiKeyUrl = "https://api.together.ai/settings/api-keys",
         httpVersion = HttpVersion.HTTP_1_1,
         helpTextKey = "provider.template.together_ai.help",
@@ -179,7 +228,7 @@ enum class OpenAiCompatibleTemplate(
         initials = "LL",
         taglineKey = "provider.template.lite_llm.tagline",
         baseUrl = "http://localhost:4000/v1",
-        apiKeyRequired = false,
+        isApiKeyRequired = false,
         apiKeyUrl = "",
         helpTextKey = "provider.template.lite_llm.help",
     ),
@@ -189,7 +238,7 @@ enum class OpenAiCompatibleTemplate(
         initials = "LM",
         taglineKey = "provider.template.lmstudio.tagline",
         baseUrl = "http://localhost:1234/v1",
-        apiKeyRequired = false,
+        isApiKeyRequired = false,
         apiKeyUrl = "",
         helpTextKey = "provider.template.lmstudio.help",
         apiMode = OpenAiApiMode.CHAT_COMPLETIONS,
@@ -201,7 +250,7 @@ enum class OpenAiCompatibleTemplate(
         initials = "DA",
         taglineKey = "provider.template.docker_ai.tagline",
         baseUrl = "http://localhost:12434/v1",
-        apiKeyRequired = false,
+        isApiKeyRequired = false,
         apiKeyUrl = "",
         helpTextKey = "provider.template.docker_ai.help",
         apiMode = OpenAiApiMode.RESPONSES,
@@ -213,7 +262,7 @@ enum class OpenAiCompatibleTemplate(
         initials = "LA",
         taglineKey = "provider.template.localai.tagline",
         baseUrl = "http://localhost:8080/v1",
-        apiKeyRequired = false,
+        isApiKeyRequired = false,
         apiKeyUrl = "",
         helpTextKey = "provider.template.localai.help",
         apiMode = OpenAiApiMode.CHAT_COMPLETIONS,
@@ -225,7 +274,7 @@ enum class OpenAiCompatibleTemplate(
         initials = "OL",
         taglineKey = "provider.template.ollama.tagline",
         baseUrl = "http://localhost:11434/v1",
-        apiKeyRequired = false,
+        isApiKeyRequired = false,
         apiKeyUrl = "",
         helpTextKey = "provider.template.ollama.help",
         apiMode = OpenAiApiMode.RESPONSES,
@@ -243,7 +292,7 @@ enum class OpenAiCompatibleTemplate(
      * [OpenAiCompatibleTemplate.entries] (e.g. opening the provider picker), since every enum
      * constant is evaluated eagerly — even if the user never selects the local LLM.
      *
-     * [apiKeyRequired] is `false` — the proxy accepts any/no key. Gating on whether the
+     * [isApiKeyRequired] is `false` — the proxy accepts any/no key. Gating on whether the
      * `llama-server` binary and at least one `.gguf` model have been downloaded yet is the
      * Settings UI's responsibility (see `io.askimo.core.providers.llama.LlamaServerDownloader`
      * and `io.askimo.core.providers.llama.LlamaModelDownloader`), not this template's.
@@ -253,7 +302,7 @@ enum class OpenAiCompatibleTemplate(
         initials = "AI",
         taglineKey = "provider.template.askimo_local_llm.tagline",
         baseUrl = "http://127.0.0.1/v1",
-        apiKeyRequired = false,
+        isApiKeyRequired = false,
         apiKeyUrl = "",
         helpTextKey = "provider.template.askimo_local_llm.help",
         apiMode = OpenAiApiMode.CHAT_COMPLETIONS,

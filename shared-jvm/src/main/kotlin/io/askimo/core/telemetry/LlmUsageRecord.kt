@@ -10,16 +10,16 @@ import kotlin.time.Instant
 /**
  * Persisted record of a single LLM call (success or error).
  *
- * @param id            Auto-generated primary key (AUTOINCREMENT, 0 = not yet persisted).
- * @param timestamp     When the call completed.
- * @param provider      Provider identifier (e.g. "openai", "anthropic").
- * @param model         Model name as reported by the provider.
- * @param instanceId    Optional instance key — "$instanceId:$model" composite used by TelemetryCollector.
- * @param promptTokens  Input token count (0 when unknown).
- * @param outputTokens  Output/completion token count (0 when unknown).
- * @param totalTokens   Combined token count (0 when unknown).
- * @param durationMs    Wall-clock duration of the call in milliseconds.
- * @param isError       true when the call ended with an error instead of a response.
+ * @property id         Auto-generated primary key (AUTOINCREMENT, 0 = not yet persisted).
+ * @property timestamp  When the call completed.
+ * @property provider   Provider identifier (e.g. "openai", "anthropic").
+ * @property model      Model name as reported by the provider.
+ * @property instanceId Optional instance key — "$instanceId:$model" composite used by TelemetryCollector.
+ * @property promptTokens Input token count (0 when unknown).
+ * @property outputTokens Output/completion token count (0 when unknown).
+ * @property totalTokens Combined token count (0 when unknown).
+ * @property durationMs Wall-clock duration of the call in milliseconds.
+ * @property isError    true when the call ended with an error instead of a response.
  */
 data class LlmUsageRecord(
     val id: Long = 0,
@@ -40,13 +40,13 @@ data class LlmUsageRecord(
  * Returned by [LlmUsageRepository.queryGroupedByInstance] — one row per unique
  * `(COALESCE(instance_id, provider), model)` pair.
  *
- * @param instanceKey  The grouping key — `instanceId` when present, otherwise `provider`.
- * @param provider     Raw provider identifier (e.g. "openai").
- * @param model        Model name as reported by the provider.
- * @param calls        Total number of calls in the period (success + error).
- * @param tokens       Sum of [LlmUsageRecord.totalTokens] for all calls.
- * @param avgDurationMs  Average wall-clock duration across all calls (0 if no calls).
- * @param errors       Number of calls where [LlmUsageRecord.isError] = true.
+ * @property instanceKey The grouping key — `instanceId` when present, otherwise `provider`.
+ * @property provider  Raw provider identifier (e.g. "openai").
+ * @property model     Model name as reported by the provider.
+ * @property calls     Total number of calls in the period (success + error).
+ * @property tokens    Sum of [LlmUsageRecord.totalTokens] for all calls.
+ * @property avgDurationMs Average wall-clock duration across all calls (0 if no calls).
+ * @property errors    Number of calls where [LlmUsageRecord.isError] = true.
  */
 data class LlmInstanceStats(
     val instanceKey: String,

@@ -1,0 +1,1 @@
+-- agent_run_history.attachments_json — guarded ALTER TABLE ADD COLUMN via SqlDelightSchemaMigrations.callbacks() AfterVersion(71)

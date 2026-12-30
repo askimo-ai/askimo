@@ -16,8 +16,10 @@ import kotlin.time.Instant
  * Consumed by [SessionsViewModel] to keep the sidebar bookmark-count badge
  * in sync without a full reload.
  *
- * @param sessionId The session that owns the bookmarked message.
- * @param delta     +1 when a bookmark was added, -1 when it was removed.
+ * @property sessionId The session that owns the bookmarked message.
+ * @property delta     +1 when a bookmark was added, -1 when it was removed.
+ * @property timestamp When the event occurred.
+ * @property source    Event source/category for filtering.
  */
 data class BookmarkToggledEvent(
     val sessionId: String,

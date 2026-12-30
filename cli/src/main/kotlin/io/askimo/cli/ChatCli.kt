@@ -13,6 +13,7 @@ import io.askimo.cli.commands.CopyCommandHandler
 import io.askimo.cli.commands.CreateRecipeCommandHandler
 import io.askimo.cli.commands.DeleteRecipeCommandHandler
 import io.askimo.cli.commands.DeleteSessionCommandHandler
+import io.askimo.cli.commands.ExitCommandHandler
 import io.askimo.cli.commands.HelpCommandHandler
 import io.askimo.cli.commands.ListProvidersCommandHandler
 import io.askimo.cli.commands.ListRecipesCommandHandler
@@ -26,6 +27,7 @@ import io.askimo.cli.commands.SetParamCommandHandler
 import io.askimo.cli.commands.SetProviderCommandHandler
 import io.askimo.cli.commands.VersionDisplayCommandHandler
 import io.askimo.cli.context.CliInteractiveContext
+import io.askimo.cli.logging.initializeCliLogging
 import io.askimo.cli.recipes.DefaultRecipeInitializer
 import io.askimo.cli.recipes.RecipeDef
 import io.askimo.cli.recipes.RecipeExecutor
@@ -79,6 +81,7 @@ private val log = logger<ChatCliLogger>()
 fun main(args: Array<String>) {
     // Register PersonalAskimoHome before any path is accessed
     AskimoHome.register(PersonalAskimoHome)
+    initializeCliLogging()
 
     DefaultRecipeInitializer.initializeDefaultTemplates()
 
@@ -93,7 +96,7 @@ fun main(args: Array<String>) {
     Analytics.initialize()
     Analytics.sendInstallPingIfNeeded()
     Analytics.sendLaunchPing()
-    val hasRag = AskimoHome.projectsDir().toFile().let { it.exists() && (it.listFiles()?.isNotEmpty() == true) }
+    val hasRag = AskimoHome.projectsDir().toFile().let { it.exists() && it.listFiles()?.isNotEmpty() == true }
     Analytics.track(
         AnalyticsEvent.APP_STARTED,
         mapOf(
@@ -291,6 +294,7 @@ fun main(args: Array<String>) {
             NewSessionCommandHandler(chatSessionService),
             ResumeSessionCommandHandler(chatSessionService),
             DeleteSessionCommandHandler(appContext),
+            ExitCommandHandler(),
         )
 
         (interactiveCommandHandlers.find { it.keyword == ":help" } as? HelpCommandHandler)?.setCommands(interactiveCommandHandlers)
@@ -311,7 +315,10 @@ fun main(args: Array<String>) {
             ) {
                 terminal.writer().println("Thank you for using askimo. Goodbye!")
                 terminal.flush()
-                break
+                terminal.close()
+                // Force JVM exit: lingering non-daemon threads (JLine input pump, etc.)
+                // otherwise keep the process alive after main() returns.
+                kotlin.system.exitProcess(0)
             }
 
             val keyword = parsedLine.words().firstOrNull()
@@ -335,7 +342,7 @@ fun main(args: Array<String>) {
             terminal.flush()
         }
     } catch (e: IOException) {
-        log.displayError("❌ Error: ${e.message}", e)
+        log.displayError("❌ Error: ${e.message ?: e.javaClass.simpleName}", e)
     }
 }
 
@@ -483,7 +490,7 @@ private fun checkForUpdatesAsync() {
             val updateService = CliUpdateService()
             updateService.checkAndNotifyUpdate()
         } catch (e: Exception) {
-            log.debug("Update check failed: ${e.message}")
+            log.debug("Update check failed: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 }
@@ -597,7 +604,6 @@ private fun executeRecipe(
         val executor =
             RecipeExecutor(
                 appContext = appContext,
-                registry = RecipeRegistry(),
                 tools = toolRegistry,
             )
 

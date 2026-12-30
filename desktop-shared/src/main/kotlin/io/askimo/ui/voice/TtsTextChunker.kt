@@ -14,7 +14,7 @@ const val MAX_TTS_CHARS = 4000
 /**
  * Splits [text] into chunks of at most [maxChars] characters so it can be fed to
  * [TextToSpeechService.synthesize] one piece at a time, e.g. by
- * `io.askimo.ui.chat.VoicePlaybackController`.
+ * [VoicePlaybackController].
  *
  * Splits preferentially on sentence boundaries (after `.`, `!`, `?` followed by whitespace); a
  * single sentence longer than [maxChars] is hard-split via [chunkPreservingSurrogatePairs] (safe

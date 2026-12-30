@@ -5,7 +5,7 @@
 package io.askimo.core.providers.openaicompatible
 
 import dev.langchain4j.data.message.TextContent
-import dev.langchain4j.http.client.jdk.JdkHttpClientBuilder
+import dev.langchain4j.http.client.HttpClientBuilder
 import dev.langchain4j.model.chat.ChatModel
 import dev.langchain4j.model.chat.StreamingChatModel
 import dev.langchain4j.model.openai.OpenAiResponsesChatModel
@@ -33,11 +33,11 @@ class ResponsesApiDelegate : OpenAiApiDelegate {
         baseUrl: String,
         apiKey: String,
         modelName: String,
-        httpClientBuilder: JdkHttpClientBuilder,
+        httpClientBuilder: HttpClientBuilder,
         listener: TelemetryChatModelListener,
         provider: ModelProvider,
     ): StreamingChatModel {
-        val supportsThinking = ModelCapabilitiesCache.supportsThinking(provider, modelName)
+        val isThinkingSupported = ModelCapabilitiesCache.supportsThinking(provider, modelName)
         return OpenAiResponsesStreamingChatModel.builder()
             .httpClientBuilder(httpClientBuilder)
             .baseUrl(baseUrl)
@@ -45,7 +45,7 @@ class ResponsesApiDelegate : OpenAiApiDelegate {
             .modelName(modelName)
             .apply {
                 val reasoningLevel = ModelCapabilitiesCache.getReasoningLevel(provider, modelName)
-                if (supportsThinking && reasoningLevel.isEnabled) {
+                if (isThinkingSupported && reasoningLevel.isEnabled) {
                     reasoningEffort(reasoningLevel.value)
                     reasoningSummary("auto")
                 }
@@ -59,7 +59,7 @@ class ResponsesApiDelegate : OpenAiApiDelegate {
         baseUrl: String,
         apiKey: String,
         modelName: String,
-        httpClientBuilder: JdkHttpClientBuilder,
+        httpClientBuilder: HttpClientBuilder,
         listener: TelemetryChatModelListener,
     ): ChatModel = OpenAiResponsesChatModel.builder()
         .httpClientBuilder(httpClientBuilder)
@@ -73,11 +73,11 @@ class ResponsesApiDelegate : OpenAiApiDelegate {
         baseUrl: String,
         apiKey: String,
         modelName: String,
-        httpClientBuilder: JdkHttpClientBuilder,
+        httpClientBuilder: HttpClientBuilder,
         listener: TelemetryChatModelListener,
         provider: ModelProvider,
     ): ChatModel {
-        val supportsThinking = ModelCapabilitiesCache.supportsThinking(provider, modelName)
+        val isThinkingSupported = ModelCapabilitiesCache.supportsThinking(provider, modelName)
         return OpenAiResponsesChatModel.builder()
             .httpClientBuilder(httpClientBuilder)
             .baseUrl(baseUrl)
@@ -85,7 +85,7 @@ class ResponsesApiDelegate : OpenAiApiDelegate {
             .modelName(modelName)
             .apply {
                 val reasoningLevel = ModelCapabilitiesCache.getReasoningLevel(provider, modelName)
-                if (supportsThinking && reasoningLevel.isEnabled) {
+                if (isThinkingSupported && reasoningLevel.isEnabled) {
                     reasoningEffort(reasoningLevel.value)
                 }
             }
@@ -101,7 +101,7 @@ class ResponsesApiDelegate : OpenAiApiDelegate {
         baseUrl: String,
         apiKey: String,
         modelName: String,
-        httpClientBuilder: JdkHttpClientBuilder,
+        httpClientBuilder: HttpClientBuilder,
         log: Logger,
     ): Boolean = try {
         val testModel = OpenAiResponsesStreamingChatModel.builder()
@@ -120,7 +120,7 @@ class ResponsesApiDelegate : OpenAiApiDelegate {
         log.info("Model '$modelName' supports thinking — thinking enabled")
         true
     } catch (e: Exception) {
-        log.info("Model '$modelName' does not support thinking: ${e.message} — thinking disabled", throwable = e)
+        log.info("Model '$modelName' does not support thinking: ${e.message ?: e.javaClass.simpleName} — thinking disabled", throwable = e)
         false
     }
 }

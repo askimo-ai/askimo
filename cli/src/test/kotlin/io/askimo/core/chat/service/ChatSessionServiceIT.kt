@@ -192,7 +192,7 @@ class ChatSessionServiceIT {
         val result = service.resumeSession(session.id)
 
         // Then
-        assertTrue(result.success)
+        assertTrue(result.isSuccess)
         assertEquals(session.id, result.sessionId)
         assertEquals(3, result.messages.size)
         assertEquals("First message", result.messages[0].content)
@@ -210,7 +210,7 @@ class ChatSessionServiceIT {
         val result = service.resumeSession(session.id)
 
         // Then
-        assertTrue(result.success)
+        assertTrue(result.isSuccess)
         assertEquals(session.id, result.sessionId)
         assertEquals(0, result.messages.size)
         assertNull(result.errorMessage)
@@ -283,7 +283,7 @@ class ChatSessionServiceIT {
         val result = service.resumeSessionPaginated(session.id, limit = 10)
 
         // Then
-        assertTrue(result.success)
+        assertTrue(result.isSuccess)
         assertEquals(session.id, result.sessionId)
         assertEquals(10, result.messages.size)
         assertTrue(result.hasMore)
@@ -332,7 +332,7 @@ class ChatSessionServiceIT {
         val result = service.resumeSessionPaginated(session.id, limit = 10)
 
         // Then
-        assertTrue(result.success)
+        assertTrue(result.isSuccess)
         assertEquals(session.id, result.sessionId)
         assertEquals(0, result.messages.size)
         assertNull(result.cursor)
@@ -361,7 +361,7 @@ class ChatSessionServiceIT {
         val result = service.resumeSessionPaginated(session.id, limit = 10)
 
         // Then
-        assertTrue(result.success)
+        assertTrue(result.isSuccess)
         assertEquals(3, result.messages.size)
         assertNull(result.cursor)
         assertEquals(false, result.hasMore)
@@ -376,7 +376,7 @@ class ChatSessionServiceIT {
         val result = service.resumeSessionPaginated(nonExistentId, limit = 10)
 
         // Then
-        assertTrue(result.success)
+        assertTrue(result.isSuccess)
         assertEquals(nonExistentId, result.sessionId)
         assertEquals(0, result.messages.size)
         assertNull(result.cursor)
@@ -417,7 +417,7 @@ class ChatSessionServiceIT {
         val result = service.resumeSessionPaginated(session.id, limit = 10)
 
         // Then
-        assertTrue(result.success)
+        assertTrue(result.isSuccess)
         assertEquals(directive.id, result.directiveId)
     }
 
@@ -494,7 +494,7 @@ class ChatSessionServiceIT {
         val result = service.resumeSession(session.id)
 
         // Then
-        assertTrue(result.success)
+        assertTrue(result.isSuccess)
         assertEquals(1, result.messages.size)
         assertNotNull(result.messages[0])
     }
@@ -976,7 +976,7 @@ class ChatSessionServiceIT {
         val forked = service.forkSession(session.id, aiMsg.id)
         val result = service.resumeSession(forked.id)
 
-        assertTrue(result.success)
+        assertTrue(result.isSuccess)
         assertEquals(forked.id, result.sessionId)
         assertEquals(2, result.messages.size)
     }

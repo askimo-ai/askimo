@@ -17,8 +17,8 @@ import io.askimo.core.db.DatabaseManager
 import io.askimo.core.db.sqldelight.Chat_directives
 import io.askimo.core.logging.logger
 import io.askimo.core.util.walkResourceDirectory
-import java.nio.file.Files
 import java.util.UUID
+import kotlin.io.path.readText
 import kotlin.time.Clock
 
 /** Simple DTO for deserializing the bundled directive YAML files. */
@@ -151,9 +151,14 @@ class ChatDirectiveRepository internal constructor(
      */
     fun getUnsyncedDirectives(limit: Int = 50): List<ChatDirective> = queries.selectAllOrderedByUpdatedAt().executeAsList()
         .mapNotNull { row ->
-            // Never push TEAM directives — they are read-only on the client
-            if (row.scope == DirectiveScope.TEAM.name) return@mapNotNull null
-            if (row.synced_at == null || row.updated_at > row.synced_at) row.toChatDirective() else null
+            when {
+                // Never push TEAM directives — they are read-only on the client
+                row.scope == DirectiveScope.TEAM.name -> null
+
+                row.synced_at == null || row.updated_at > row.synced_at -> row.toChatDirective()
+
+                else -> null
+            }
         }
         .take(limit)
 
@@ -227,14 +232,15 @@ class ChatDirectiveRepository internal constructor(
         var seeded = 0
         walkResourceDirectory(resourceUrl, "/directives/", "yml") { path ->
             runCatching {
-                val yaml = Files.readString(path)
+                val yaml = path.readText()
                 val dto = directiveYamlMapper.readValue(yaml, DirectiveYaml::class.java)
-                if (dto.name.isBlank() || dto.content.isBlank()) return@runCatching
-                val stableId = UUID.nameUUIDFromBytes(
-                    "default:${dto.name.trim().lowercase()}".toByteArray(Charsets.UTF_8),
-                ).toString()
-                save(ChatDirective(id = stableId, name = dto.name.trim(), content = dto.content.trim()))
-                seeded++
+                if (dto.name.isNotBlank() && dto.content.isNotBlank()) {
+                    val stableId = UUID.nameUUIDFromBytes(
+                        "default:${dto.name.trim().lowercase()}".toByteArray(Charsets.UTF_8),
+                    ).toString()
+                    save(ChatDirective(id = stableId, name = dto.name.trim(), content = dto.content.trim()))
+                    seeded++
+                }
             }.onFailure { e ->
                 log.warn("Skipped default directive '{}': {}", path.fileName, e.message)
             }

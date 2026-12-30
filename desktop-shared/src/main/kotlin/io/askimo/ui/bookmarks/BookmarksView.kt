@@ -133,7 +133,7 @@ fun bookmarksView(
                                 verticalArrangement = Arrangement.spacedBy(Spacing.small),
                             ) {
                                 Text(
-                                    text = viewModel.errorMessage ?: "",
+                                    text = viewModel.errorMessage.orEmpty(),
                                     style = AppTextStyles.body,
                                     color = MaterialTheme.colorScheme.error,
                                 )

@@ -5,6 +5,11 @@
 package io.askimo.ui.service
 
 import io.askimo.core.logging.logger
+import io.askimo.ui.service.markdown.InlineSpan
+import io.askimo.ui.service.markdown.MarkdownBlock
+import io.askimo.ui.service.markdown.MarkdownBlockParser
+import io.askimo.ui.service.markdown.MarkdownInlineParser
+import io.askimo.ui.service.markdown.MermaidPngRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.openpdf.text.Chunk
@@ -48,6 +53,7 @@ internal object PdfExporter {
 
     // NotoEmoji covers emoji codepoints as a fallback
     private val baseFontEmoji: BaseFont by lazy { loadBaseFont("/fonts/NotoEmoji-Regular.ttf") }
+    private val baseFontMath: BaseFont by lazy { loadBaseFont("/fonts/NotoSansMath-Regular.ttf") }
 
     private fun loadBaseFont(resourcePath: String): BaseFont {
         val bytes = PdfExporter::class.java.getResourceAsStream(resourcePath)?.readBytes()
@@ -73,31 +79,36 @@ internal object PdfExporter {
 
     /**
      * Builds a [Chunk] for [text] using [base], with per-character fallback to
-     * [baseFontEmoji] for codepoints not covered by the base font.
+     * [baseFontEmoji] or [baseFontMath] for codepoints not covered by the base font.
      *
      * OpenPDF doesn't support per-character font fallback natively, so we split
-     * the string into runs of "base-font chars" vs "emoji/fallback chars" and
+     * the string into runs of "base-font chars" vs "fallback chars" and
      * emit alternating Chunks.
      */
     private fun chunksWithFallback(text: String, base: BaseFont, font: Font): List<Chunk> {
         if (text.isEmpty()) return emptyList()
         val chunks = mutableListOf<Chunk>()
         val buf = StringBuilder()
-        var useEmoji = false
+        var fallbackFont: BaseFont? = null
 
         fun flush() {
             if (buf.isEmpty()) return
-            val f = if (useEmoji) Font(baseFontEmoji, font.size, font.style, font.color) else font
+            val f = fallbackFont?.let { Font(it, font.size, font.style, font.color) } ?: font
             chunks.add(Chunk(buf.toString(), f))
             buf.clear()
         }
 
         text.codePoints().forEach { cp ->
             val ch = String(Character.toChars(cp))
-            val needsEmoji = !base.charExists(cp) && baseFontEmoji.charExists(cp)
-            if (needsEmoji != useEmoji) {
+            val nextFallbackFont = when {
+                base.charExists(cp) -> null
+                baseFontEmoji.charExists(cp) -> baseFontEmoji
+                baseFontMath.charExists(cp) -> baseFontMath
+                else -> null
+            }
+            if (nextFallbackFont !== fallbackFont) {
                 flush()
-                useEmoji = needsEmoji
+                fallbackFont = nextFallbackFont
             }
             buf.append(ch)
         }
@@ -182,174 +193,17 @@ internal object PdfExporter {
         .replace("\uFEFF", "") // BYTE ORDER MARK
 
     private suspend fun renderMarkdownToDocument(doc: Document, markdown: String) {
-        val lines = normalizePdfText(markdown).lines()
-        var i = 0
-        var inCodeBlock = false
-        var isMermaidBlock = false
-        val codeBuffer = StringBuilder()
         val mermaidService by lazy { MermaidSvgService() }
 
-        while (i < lines.size) {
-            val line = lines[i]
+        MarkdownBlockParser.parse(normalizePdfText(markdown)).forEach { block ->
+            when (block) {
+                is MarkdownBlock.Code -> addCode(doc, block, mermaidService)
 
-            // ── Code fence ────────────────────────────────────────────────────
-            if (line.trimStart().startsWith("```")) {
-                if (!inCodeBlock) {
-                    inCodeBlock = true
-                    isMermaidBlock = line.trimStart().removePrefix("```").trim().lowercase() == "mermaid"
-                    codeBuffer.clear()
-                } else {
-                    inCodeBlock = false
-                    val fenceContent = codeBuffer.toString().trimEnd()
+                is MarkdownBlock.Table -> addTable(doc, block)
 
-                    if (isMermaidBlock && mermaidService.isMermaidCliAvailable()) {
-                        val pngBytes = runCatching {
-                            mermaidService.convertToPng(fenceContent, theme = "default", backgroundColor = "#ffffff")
-                        }.getOrNull()
+                is MarkdownBlock.Heading -> addHeading(doc, block)
 
-                        if (pngBytes != null && pngBytes.isNotEmpty()) {
-                            val img = Image.getInstance(pngBytes)
-                            // Scale to fit page width (A4 usable = 72*2 margins → ~451pt)
-                            val maxWidth = doc.pageSize.width - doc.leftMargin() - doc.rightMargin()
-                            if (img.width > maxWidth) {
-                                img.scaleToFit(maxWidth, doc.pageSize.height)
-                            }
-                            img.alignment = Element.ALIGN_CENTER
-                            img.spacingBefore = 8f
-                            img.spacingAfter = 8f
-                            doc.add(img)
-                            log.debug("Embedded mermaid diagram as PNG ({} bytes)", pngBytes.size)
-                        } else {
-                            // mmdc available but render failed — fall back to code block
-                            addCodeBlock(doc, fenceContent)
-                        }
-                    } else {
-                        // Not mermaid, or mmdc not installed — render as code block
-                        addCodeBlock(doc, fenceContent)
-                    }
-
-                    isMermaidBlock = false
-                    codeBuffer.clear()
-                }
-                i++
-                continue
-            }
-            if (inCodeBlock) {
-                codeBuffer.appendLine(line)
-                i++
-                continue
-            }
-
-            // ── Markdown table ────────────────────────────────────────────────
-            if (isTableRow(line) && i + 1 < lines.size && isSeparatorRow(lines[i + 1])) {
-                val tableLines = mutableListOf<String>()
-                var j = i
-                while (j < lines.size && isTableRow(lines[j])) {
-                    tableLines.add(lines[j])
-                    j++
-                }
-                val headerCells = parseTableRow(tableLines[0])
-                val dataRows = tableLines.drop(2).map { parseTableRow(it) }
-                val colCount = headerCells.size.coerceAtLeast(1)
-
-                val table = PdfPTable(colCount).apply {
-                    widthPercentage = 100f
-                    setSpacingBefore(8f)
-                    setSpacingAfter(8f)
-                }
-                headerCells.forEach { cell ->
-                    table.addCell(
-                        PdfPCell(buildInlinePhrase(cell, fontBold())).apply {
-                            backgroundColor = Color(230, 235, 245)
-                            setPadding(5f)
-                            borderColor = Color(180, 180, 180)
-                        },
-                    )
-                }
-                dataRows.forEach { row ->
-                    val cells = if (row.size < colCount) {
-                        row + List(colCount - row.size) { "" }
-                    } else {
-                        row.take(colCount)
-                    }
-                    cells.forEach { cell ->
-                        table.addCell(
-                            PdfPCell(buildInlinePhrase(cell)).apply {
-                                setPadding(4f)
-                                borderColor = Color(200, 200, 200)
-                            },
-                        )
-                    }
-                }
-                doc.add(table)
-                i = j
-                continue
-            }
-
-            when {
-                line.startsWith("###### ") -> {
-                    val p = Paragraph().apply {
-                        font = fontH6()
-                        spacingBefore = 4f
-                        spacingAfter = 1f
-                    }
-                    buildInlinePhrase(line.removePrefix("###### "), fontH6()).forEach { p.add(it as Element) }
-                    doc.add(p)
-                }
-
-                line.startsWith("##### ") -> {
-                    val p = Paragraph().apply {
-                        font = fontH5()
-                        spacingBefore = 4f
-                        spacingAfter = 1f
-                    }
-                    buildInlinePhrase(line.removePrefix("##### "), fontH5()).forEach { p.add(it as Element) }
-                    doc.add(p)
-                }
-
-                line.startsWith("#### ") -> {
-                    val p = Paragraph().apply {
-                        font = fontH4()
-                        spacingBefore = 6f
-                        spacingAfter = 2f
-                    }
-                    buildInlinePhrase(line.removePrefix("#### "), fontH4()).forEach { p.add(it as Element) }
-                    doc.add(p)
-                }
-
-                line.startsWith("# ") -> {
-                    val p = Paragraph().apply {
-                        font = fontH1()
-                        spacingBefore = 8f
-                        spacingAfter = 4f
-                    }
-                    buildInlinePhrase(line.removePrefix("# "), fontH1()).forEach { p.add(it as Element) }
-                    doc.add(p)
-                    doc.add(LineSeparator(1.5f, 100f, Color(70, 130, 200), Element.ALIGN_LEFT, -2f))
-                }
-
-                line.startsWith("## ") -> {
-                    val p = Paragraph().apply {
-                        font = fontH2()
-                        spacingBefore = 12f
-                        spacingAfter = 4f
-                    }
-                    buildInlinePhrase(line.removePrefix("## "), fontH2()).forEach { p.add(it as Element) }
-                    doc.add(p)
-                    doc.add(LineSeparator(0.5f, 100f, Color(200, 200, 200), Element.ALIGN_LEFT, -2f))
-                }
-
-                line.startsWith("### ") -> {
-                    val p = Paragraph().apply {
-                        font = fontH3()
-                        spacingBefore = 8f
-                        spacingAfter = 2f
-                    }
-                    buildInlinePhrase(line.removePrefix("### "), fontH3()).forEach { p.add(it as Element) }
-                    doc.add(p)
-                }
-
-                line == "---" || line == "***" -> {
+                MarkdownBlock.Rule -> {
                     doc.add(
                         Paragraph(" ").apply {
                             spacingBefore = 4f
@@ -359,36 +213,122 @@ internal object PdfExporter {
                     doc.add(LineSeparator(0.5f, 100f, Color(180, 180, 180), Element.ALIGN_CENTER, 0f))
                 }
 
-                line.trimStart().startsWith("- ") || line.trimStart().startsWith("* ") -> {
-                    val text = line.trimStart().removePrefix("- ").removePrefix("* ")
-                    val bulletPhrase = buildInlinePhrase(text)
-                    bulletPhrase.add(0, Chunk("•  ", fontNormal()))
-                    doc.add(
-                        Paragraph(bulletPhrase).apply {
-                            indentationLeft = 16f
-                            firstLineIndent = -12f
-                            spacingAfter = 2f
-                        },
-                    )
-                }
+                is MarkdownBlock.Bullet -> addListItem(doc, "•", block.text, block.level)
 
-                line.trimStart().startsWith("> ") -> {
-                    val text = line.trimStart().removePrefix("> ")
-                    doc.add(
-                        Paragraph(buildInlinePhrase(text)).apply {
-                            indentationLeft = 20f
-                            spacingBefore = 2f
-                            spacingAfter = 2f
-                        },
-                    )
-                }
+                is MarkdownBlock.Numbered -> addListItem(doc, "${block.number}.", block.text, block.level)
 
-                line.isBlank() -> doc.add(Paragraph(" ").apply { spacingAfter = 4f })
+                is MarkdownBlock.Quote -> doc.add(
+                    Paragraph(buildInlinePhrase(block.text)).apply {
+                        indentationLeft = 20f
+                        spacingBefore = 2f
+                        spacingAfter = 2f
+                    },
+                )
 
-                else -> doc.add(Paragraph(buildInlinePhrase(line)).apply { spacingAfter = 2f })
+                MarkdownBlock.Blank -> doc.add(Paragraph(" ").apply { spacingAfter = 4f })
+
+                is MarkdownBlock.Paragraph -> doc.add(Paragraph(buildInlinePhrase(block.text)).apply { spacingAfter = 2f })
             }
-            i++
         }
+    }
+
+    private fun addHeading(doc: Document, heading: MarkdownBlock.Heading) {
+        val font = when (heading.level) {
+            1 -> fontH1()
+            2 -> fontH2()
+            3 -> fontH3()
+            4 -> fontH4()
+            5 -> fontH5()
+            else -> fontH6()
+        }
+        val (before, after) = when (heading.level) {
+            1 -> 8f to 4f
+            2 -> 12f to 4f
+            3 -> 8f to 2f
+            4 -> 6f to 2f
+            else -> 4f to 1f
+        }
+        val p = Paragraph().apply {
+            this.font = font
+            spacingBefore = before
+            spacingAfter = after
+        }
+        buildInlinePhrase(heading.text, font).forEach { p.add(it as Element) }
+        doc.add(p)
+        when (heading.level) {
+            1 -> doc.add(LineSeparator(1.5f, 100f, Color(70, 130, 200), Element.ALIGN_LEFT, -2f))
+            2 -> doc.add(LineSeparator(0.5f, 100f, Color(200, 200, 200), Element.ALIGN_LEFT, -2f))
+        }
+    }
+
+    private fun addListItem(doc: Document, marker: String, text: String, level: Int) {
+        val phrase = buildInlinePhrase(text)
+        phrase.add(0, Chunk("$marker  ", fontNormal()))
+        doc.add(
+            Paragraph(phrase).apply {
+                indentationLeft = 16f + level * 14f
+                firstLineIndent = -12f
+                spacingAfter = 2f
+            },
+        )
+    }
+
+    private fun addTable(doc: Document, tableBlock: MarkdownBlock.Table) {
+        val colCount = tableBlock.header.size.coerceAtLeast(1)
+        val table = PdfPTable(colCount).apply {
+            widthPercentage = 100f
+            setSpacingBefore(8f)
+            setSpacingAfter(8f)
+        }
+        tableBlock.header.forEach { cell ->
+            table.addCell(
+                PdfPCell(buildInlinePhrase(cell, fontBold())).apply {
+                    backgroundColor = Color(230, 235, 245)
+                    setPadding(5f)
+                    borderColor = Color(180, 180, 180)
+                },
+            )
+        }
+        tableBlock.rows.forEach { row ->
+            val cells = if (row.size < colCount) {
+                row + List(colCount - row.size) { "" }
+            } else {
+                row.take(colCount)
+            }
+            cells.forEach { cell ->
+                table.addCell(
+                    PdfPCell(buildInlinePhrase(cell)).apply {
+                        setPadding(4f)
+                        borderColor = Color(200, 200, 200)
+                    },
+                )
+            }
+        }
+        doc.add(table)
+    }
+
+    private suspend fun addCode(doc: Document, code: MarkdownBlock.Code, mermaidService: MermaidSvgService) {
+        val pngBytes = if (code.language.lowercase() == "mermaid") {
+            MermaidPngRenderer.render(mermaidService, code.content)
+        } else {
+            null
+        }
+        if (pngBytes == null) {
+            addCodeBlock(doc, code.content)
+            return
+        }
+
+        val img = Image.getInstance(pngBytes)
+        // Scale to fit page width (A4 usable = 72*2 margins → ~451pt)
+        val maxWidth = doc.pageSize.width - doc.leftMargin() - doc.rightMargin()
+        if (img.width > maxWidth) {
+            img.scaleToFit(maxWidth, doc.pageSize.height)
+        }
+        img.alignment = Element.ALIGN_CENTER
+        img.spacingBefore = 8f
+        img.spacingAfter = 8f
+        doc.add(img)
+        log.debug("Embedded mermaid diagram as PNG ({} bytes)", pngBytes.size)
     }
 
     /**
@@ -452,60 +392,30 @@ internal object PdfExporter {
         doc.add(wrapper)
     }
 
-    private fun isTableRow(line: String) = line.trim().let { it.startsWith("|") && it.length > 1 }
-
-    private fun isSeparatorRow(line: String): Boolean {
-        val t = line.trim()
-        return t.startsWith("|") && t.matches(Regex("[|:\\-\\s]+")) && t.contains('-')
-    }
-
-    private fun parseTableRow(line: String) = line.trim().removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
-
     /**
      * Parses inline markdown and returns a [Phrase] with typed, Unicode-aware font runs.
-     * Each text segment is split into base-font / emoji chunks via [chunksWithFallback].
+     * Each text segment is split into base-font / emoji / math chunks via [chunksWithFallback].
      */
     private fun buildInlinePhrase(text: String, baseFont: Font = fontNormal()): Phrase {
         val phrase = Phrase()
-        val regex = Regex(
-            """\*\*(.+?)\*\*|__(.+?)__|""" +
-                """\*(?!\*)(.+?)(?<!\*)\*|_(?!_)(.+?)(?<!_)_|""" +
-                """`(.+?)`|\\.{1}""",
-            setOf(RegexOption.DOT_MATCHES_ALL),
-        )
-        var last = 0
-        for (match in regex.findAll(text)) {
-            if (match.range.first > last) {
-                chunksWithFallback(text.substring(last, match.range.first), baseFont.baseFont, baseFont)
-                    .forEach { phrase.add(it) }
-            }
-            val raw = match.value
-            val boldFont = fontBold(baseFont.size, baseFont.color ?: Color.BLACK)
-            val italicFont = fontItalic(baseFont.size, baseFont.color ?: Color.BLACK)
-            when {
-                match.groupValues[1].isNotEmpty() ->
-                    chunksWithFallback(match.groupValues[1], baseFontBold, boldFont).forEach { phrase.add(it) }
-
-                match.groupValues[2].isNotEmpty() ->
-                    chunksWithFallback(match.groupValues[2], baseFontBold, boldFont).forEach { phrase.add(it) }
-
-                match.groupValues[3].isNotEmpty() ->
-                    chunksWithFallback(match.groupValues[3], baseFontItalic, italicFont).forEach { phrase.add(it) }
-
-                match.groupValues[4].isNotEmpty() ->
-                    chunksWithFallback(match.groupValues[4], baseFontItalic, italicFont).forEach { phrase.add(it) }
-
-                match.groupValues[5].isNotEmpty() ->
-                    phrase.add(Chunk(match.groupValues[5], fontCode()))
-
-                raw.startsWith("\\") && raw.length == 2 ->
-                    chunksWithFallback(raw.substring(1), baseFont.baseFont, baseFont).forEach { phrase.add(it) }
-            }
-            last = match.range.last + 1
-        }
-        if (last < text.length) {
-            chunksWithFallback(text.substring(last), baseFont.baseFont, baseFont).forEach { phrase.add(it) }
-        }
+        appendSpans(phrase, MarkdownInlineParser.parse(text), baseFont, bold = false, italic = false)
         return phrase
+    }
+
+    private fun appendSpans(phrase: Phrase, spans: List<InlineSpan>, baseFont: Font, bold: Boolean, italic: Boolean) {
+        val color = baseFont.color ?: Color.BLACK
+        val font = when {
+            bold -> fontBold(baseFont.size, color)
+            italic -> fontItalic(baseFont.size, color)
+            else -> baseFont
+        }
+        spans.forEach { span ->
+            when (span) {
+                is InlineSpan.Text -> chunksWithFallback(span.text, font.baseFont, font).forEach { phrase.add(it) }
+                is InlineSpan.Bold -> appendSpans(phrase, span.children, baseFont, bold = true, italic = italic)
+                is InlineSpan.Italic -> appendSpans(phrase, span.children, baseFont, bold = bold, italic = true)
+                is InlineSpan.Code -> phrase.add(Chunk(span.text, fontCode()))
+            }
+        }
     }
 }

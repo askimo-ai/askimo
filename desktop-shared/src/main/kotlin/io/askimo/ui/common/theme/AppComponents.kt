@@ -11,35 +11,43 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.MarqueeAnimationMode
 import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -50,8 +58,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.material3.BasicAlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
@@ -62,21 +71,25 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.MenuItemColors
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
@@ -84,6 +97,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -97,7 +114,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.takeOrElse
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
@@ -106,7 +127,7 @@ import androidx.compose.ui.window.PopupProperties
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.util.NumberFormatUtil
 import io.askimo.ui.common.i18n.stringResource
-import io.askimo.ui.common.ui.clickableCard
+import io.askimo.ui.common.terminal.freezeTerminalWhileShown
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -174,6 +195,9 @@ object AppComponents {
     val dialogActionBarMinHeight: Dp = 56.dp
     val dialogScrollbarPadding: Dp = 12.dp
 
+    /** Test tag of the close button that [alertDialog] shows at its top right. */
+    const val DIALOG_CLOSE_TEST_TAG = "dialog-close"
+
     // ── Navigation ───────────────────────────────────────────────────────────
 
     /** Corner radius for the selected-item background in all navigation components. */
@@ -209,13 +233,13 @@ object AppComponents {
     ) {
         val interactionSource = remember { MutableInteractionSource() }
         val isHovered by interactionSource.collectIsHoveredAsState()
-        val cardIsHovered = onClick != null && isHovered
+        val isCardHovered = onClick != null && isHovered
 
-        val resolvedColors = if (cardIsHovered) AppColors.cardColors(AppColors.Elevation.SELECTED) else colors
+        val resolvedColors = if (isCardHovered) AppColors.cardColors(AppColors.Elevation.SELECTED) else colors
 
         val border = BorderStroke(
             1.dp,
-            if (cardIsHovered) {
+            if (isCardHovered) {
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
             } else {
                 AppColors.codeBlockBorderColor()
@@ -239,8 +263,91 @@ object AppComponents {
             colors = resolvedColors,
             border = border,
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-            content = { content(cardIsHovered) },
+            content = { content(isCardHovered) },
         )
+    }
+
+    // ── Chips ─────────────────────────────────────────────────────────────────
+
+    /**
+     * A selectable filter chip with standardized hover behavior.
+     *
+     * Material3's [androidx.compose.material3.FilterChip] draws its own hover/focus ring
+     * *in addition to* any explicit `border`, causing a visible double border on desktop hover.
+     * We avoid that by disabling the built-in indication (`indication = null`) and drawing a
+     * single border ourselves — same approach as [clickableCard]. [Modifier.selectable] (not
+     * plain `clickable`) preserves selected-state semantics for accessibility, and the border
+     * widens on keyboard focus to replace the suppressed default focus ring.
+     *
+     * @param label Text shown in the chip.
+     * @param selected Whether the chip is selected.
+     * @param onClick Called when the chip is clicked.
+     * @param modifier Modifier applied to the chip.
+     * @param enabled When false, the chip ignores clicks and hover, and its label is dimmed.
+     * @param hue Optional identity color for chips that stand for distinct peers (e.g. catalog
+     *            categories). Unselected chips use the hue's soft style and the selected chip its
+     *            solid style. Leave `null` for neutral filters such as "All" or "Pinned".
+     * @param shape Shape of the chip and its border.
+     */
+    @Composable
+    fun filterChip(
+        label: String,
+        selected: Boolean,
+        onClick: () -> Unit,
+        modifier: Modifier = Modifier,
+        enabled: Boolean = true,
+        hue: AppColors.CategoricalHue? = null,
+        shape: Shape = RoundedCornerShape(8.dp),
+    ) {
+        val interactionSource = remember { MutableInteractionSource() }
+        val isHovered by interactionSource.collectIsHoveredAsState()
+        val isFocused by interactionSource.collectIsFocusedAsState()
+        val isEmphasized = selected || isHovered
+        val categorical = hue?.let { AppColors.categoricalColors(it) }
+
+        val containerColor = when {
+            categorical != null -> if (selected) categorical.fill else categorical.softContainer
+            isEmphasized -> AppColors.surfaceColor(AppColors.Elevation.SELECTED)
+            else -> AppColors.surfaceColor(AppColors.Elevation.RAISED)
+        }
+        val contentColor = when {
+            !enabled -> AppColors.disabledContentColor()
+            categorical != null -> if (selected) categorical.onFill else categorical.onSoftContainer
+            isEmphasized -> AppColors.contentColorFor(AppColors.Elevation.SELECTED)
+            else -> AppColors.contentColorFor(AppColors.Elevation.RAISED)
+        }
+        val accentColor = categorical?.fill ?: MaterialTheme.colorScheme.primary
+        val borderColor = if (selected) {
+            accentColor
+        } else if (isHovered) {
+            accentColor.copy(alpha = 0.4f)
+        } else {
+            AppColors.codeBlockBorderColor()
+        }
+        val borderWidth = if (isFocused) 2.dp else 1.dp
+
+        Box(
+            modifier = modifier
+                .clip(shape)
+                .background(containerColor, shape)
+                .border(BorderStroke(borderWidth, borderColor), shape)
+                .hoverable(interactionSource, enabled = enabled)
+                .selectable(
+                    selected = selected,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    enabled = enabled,
+                    role = Role.RadioButton,
+                    onClick = onClick,
+                )
+                .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+                .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+            contentAlignment = Alignment.Center,
+        ) {
+            CompositionLocalProvider(LocalContentColor provides contentColor) {
+                Text(text = label, style = AppTextStyles.hint)
+            }
+        }
     }
 
     // ── Inputs ────────────────────────────────────────────────────────────────
@@ -305,7 +412,7 @@ object AppComponents {
         singleLine: Boolean = true,
         colors: TextFieldColors = AppColors.outlinedTextFieldColors(),
     ) {
-        var showSecret by remember { mutableStateOf(false) }
+        var isSecretVisible by remember { mutableStateOf(false) }
 
         OutlinedTextField(
             value = value,
@@ -317,16 +424,16 @@ object AppComponents {
             isError = isError,
             enabled = enabled,
             singleLine = singleLine,
-            visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
+            visualTransformation = if (isSecretVisible) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
                 IconButton(
-                    onClick = { showSecret = !showSecret },
+                    onClick = { isSecretVisible = !isSecretVisible },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                 ) {
                     Icon(
-                        imageVector = if (showSecret) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        imageVector = if (isSecretVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                         contentDescription = stringResource(
-                            if (showSecret) "mcp.instance.password.hide" else "mcp.instance.password.show",
+                            if (isSecretVisible) "mcp.instance.password.hide" else "mcp.instance.password.show",
                         ),
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -352,6 +459,7 @@ object AppComponents {
      *
      * @param label       Field label rendered in [AppTextStyles.groupTitle].
      * @param description One-line helper text rendered in [AppTextStyles.caption].
+     * @param modifier    Modifier applied to the field's column.
      * @param required    When `true`, appends " *" to the label.
      * @param hint        Optional composable rendered below [content] (e.g. the currently
      *                    selected option description for a SelectField).
@@ -424,27 +532,42 @@ object AppComponents {
     }
 
     /**
-     * Density-scaled minimum height for dropdown/menu items.
-     *
-     * Material3's [DropdownMenuItem] enforces its own fixed 48.dp minimum height, which
-     * silently swallows any [Spacing]-based vertical `contentPadding`. Combining this scaled
-     * `heightIn(min = ...)` with density-aware content padding forces the row to actually
-     * grow/shrink with [LocalLayoutDensity] instead of always sitting at the M3 default.
+     * Density-scaled minimum height for dropdown/menu items: a compact desktop row (28.dp at the comfortable density)
+     * that grows and shrinks with [LocalLayoutDensity], instead of Material3's fixed 48.dp touch target.
      */
     val menuItemMinHeight: Dp
-        @Composable get() = 48.dp * LocalLayoutDensity.current.scale
+        @Composable get() = 28.dp * LocalLayoutDensity.current.scale
 
     /** Density-aware content padding for dropdown/menu items, scaling with [LocalLayoutDensity]. */
     val menuItemContentPadding: PaddingValues
-        @Composable get() = PaddingValues(horizontal = Spacing.medium, vertical = Spacing.small)
+        @Composable get() = PaddingValues(horizontal = Spacing.medium, vertical = Spacing.extraSmall)
 
     /**
-     * The standard [DropdownMenuItem] for this app — always density-aware via
-     * [menuItemMinHeight]/[menuItemContentPadding], and always shows a hand [PointerIcon]
-     * on hover.
+     * Narrowest a menu row gets, scaled with the user's font size. A menu is as wide as its widest row, between this
+     * and [menuItemMaxWidth].
+     */
+    val menuItemMinWidth: Dp
+        @Composable get() = 240.dp * LocalFontScale.current
+
+    /**
+     * Widest a menu row gets, scaled with the user's font size. A longer label is cut with "…" (see [menuItemLabel]),
+     * and the shortcut or submenu arrow stays visible on the right.
+     */
+    val menuItemMaxWidth: Dp
+        @Composable get() = 360.dp * LocalFontScale.current
+
+    /**
+     * The standard menu row for this app: [AppTextStyles.menuItem] text, density-aware via
+     * [menuItemMinHeight]/[menuItemContentPadding], between [menuItemMinWidth] and [menuItemMaxWidth] wide, and a hand
+     * [PointerIcon] on hover.
      *
-     * Use this instead of a raw [DropdownMenuItem] anywhere in the app that renders items
-     * inside a dropdown menu — e.g. session/project action menus.
+     * The label takes the space left after [leadingIcon] and [trailingIcon], so a shortcut or submenu arrow in
+     * [trailingIcon] always stays visible on the right; render the label with [menuItemLabel] to keep it on one line.
+     * [trailingIcon] lays out its content in a row, so it can hold a count next to an arrow.
+     *
+     * Use this instead of a raw [DropdownMenuItem] anywhere in the app that renders items inside a dropdown or context
+     * menu. Material3's [DropdownMenuItem] can't do it: it forces 14sp text, a 48.dp minimum height and a 280.dp
+     * maximum width.
      */
     @Composable
     fun menuItem(
@@ -457,20 +580,77 @@ object AppComponents {
         colors: MenuItemColors = MenuDefaults.itemColors(),
         contentPadding: PaddingValues = menuItemContentPadding,
     ) {
-        DropdownMenuItem(
-            text = text,
-            onClick = onClick,
+        Row(
             modifier = modifier
-                .heightIn(min = menuItemMinHeight)
-                .pointerHoverIcon(PointerIcon.Hand),
-            leadingIcon = leadingIcon,
-            trailingIcon = trailingIcon,
-            enabled = enabled,
-            colors = colors,
-            contentPadding = contentPadding,
-        )
+                .clickable(enabled = enabled, onClick = onClick)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .fillMaxWidth()
+                .sizeIn(minWidth = menuItemMinWidth, maxWidth = menuItemMaxWidth, minHeight = menuItemMinHeight)
+                .padding(contentPadding),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ProvideTextStyle(AppTextStyles.menuItem) {
+                if (leadingIcon != null) {
+                    CompositionLocalProvider(
+                        LocalContentColor provides if (enabled) colors.leadingIconColor else colors.disabledLeadingIconColor,
+                    ) {
+                        Box(
+                            modifier = Modifier.widthIn(min = 16.dp * LocalFontScale.current),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            leadingIcon()
+                        }
+                    }
+                    Spacer(Modifier.width(Spacing.small))
+                }
+                CompositionLocalProvider(
+                    LocalContentColor provides if (enabled) colors.textColor else colors.disabledTextColor,
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        text()
+                    }
+                }
+                if (trailingIcon != null) {
+                    Spacer(Modifier.width(Spacing.large))
+                    CompositionLocalProvider(
+                        LocalContentColor provides if (enabled) colors.trailingIconColor else colors.disabledTrailingIconColor,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            trailingIcon()
+                        }
+                    }
+                }
+            }
+        }
     }
 
+    /**
+     * A one-line label for [menuItem], cut with "…" when the menu reaches [menuItemMaxWidth].
+     *
+     * @param text The label.
+     * @param color The label color, e.g. the error color of a delete action; by default the menu's text color.
+     */
+    @Composable
+    fun menuItemLabel(
+        text: String,
+        color: Color = Color.Unspecified,
+    ) {
+        Text(text = text, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+
+    // Material3's DropdownMenu hardcodes 8.dp of internal vertical padding with no way to
+    // override it, leaving a gap at the top/bottom of our content. This cancels it by
+    // shrinking the reported size and shifting placement up to fill the popup edge-to-edge.
+    private val dropdownVerticalPaddingFix = Modifier.layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        val verticalPaddingPx = 8.dp.roundToPx()
+        val height = (placeable.height - verticalPaddingPx * 2).coerceAtLeast(0)
+        layout(placeable.width, height) {
+            placeable.placeRelative(0, -verticalPaddingPx)
+        }
+    }
+
+    /** The app's dropdown menu: popup colors, a border, and items in the compact [appMenuTheme] text. */
     @Composable
     fun dropdownMenu(
         expanded: Boolean,
@@ -479,22 +659,56 @@ object AppComponents {
         offset: DpOffset = DpOffset.Zero,
         content: @Composable ColumnScope.() -> Unit,
     ) {
+        if (expanded) freezeTerminalWhileShown()
         val border = AppColors.popupBorderStroke()
-        MaterialTheme(colorScheme = AppColors.popupColorScheme()) {
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = onDismissRequest,
-                offset = offset,
-                modifier = modifier.border(
-                    width = border.width,
-                    brush = border.brush,
-                    shape = RoundedCornerShape(4.dp),
-                ),
-                content = content,
-            )
+        appPopupTheme {
+            appMenuTheme {
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = onDismissRequest,
+                    offset = offset,
+                    modifier = modifier
+                        .border(
+                            width = border.width,
+                            brush = border.brush,
+                            shape = RoundedCornerShape(4.dp),
+                        )
+                        .then(dropdownVerticalPaddingFix),
+                    content = content,
+                )
+            }
         }
     }
 
+    // Metrics of Material 3's alert dialog layout.
+    private val alertDialogPadding = 24.dp
+    private val alertDialogTitleGap = 16.dp
+    private val alertDialogTextGap = 24.dp
+    private val alertDialogButtonSpacing = 8.dp
+
+    // The 48.dp close button is centered on the first title line, 12.dp from the right edge.
+    private val alertDialogCloseTopPadding = 16.dp
+    private val alertDialogCloseEndPadding = 12.dp
+
+    // Width the title keeps free for the close button, which reaches 36.dp into the content area.
+    private val alertDialogCloseSpace = 40.dp
+
+    /**
+     * Material 3 alert dialog in the app's popup theme, with a close (✕) button at its top right.
+     *
+     * The [title] slot gets [AppTextStyles.dialogTitle], so pass a plain `Text(title)` without a
+     * `style` or `color`.
+     *
+     * The close button keeps every dialog dismissible even when its action buttons cannot be
+     * reached (for example, when a Swing component paints over them). It calls [onCloseRequest],
+     * which defaults to [onDismissRequest]; pass `null` to hide the button. A dialog whose
+     * [onDismissRequest] only steps back inside a multi-step flow should pass an
+     * [onCloseRequest] that closes the whole dialog.
+     *
+     * The layout mirrors Material 3's `AlertDialog`, which cannot host the button itself because
+     * its content container is internal. Like the other shared dialogs, menus and popups, it
+     * freezes the Swing terminal while shown so the terminal doesn't paint over it.
+     */
     @Composable
     fun alertDialog(
         onDismissRequest: () -> Unit,
@@ -510,30 +724,190 @@ object AppComponents {
         titleContentColor: Color = AlertDialogDefaults.titleContentColor,
         textContentColor: Color = AlertDialogDefaults.textContentColor,
         tonalElevation: Dp = AppColors.popupSurfaceTonalElevation,
-        properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
+        properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
+        onCloseRequest: (() -> Unit)? = onDismissRequest,
     ) {
+        freezeTerminalWhileShown()
         val border = AppColors.popupBorderStroke()
-        MaterialTheme(colorScheme = AppColors.popupColorScheme()) {
-            AlertDialog(
+        appPopupTheme {
+            BasicAlertDialog(
                 onDismissRequest = onDismissRequest,
-                confirmButton = confirmButton,
                 modifier = modifier.border(border.width, border.brush, shape),
-                dismissButton = dismissButton,
-                icon = icon,
-                title = title,
-                text = text,
-                shape = shape,
-                containerColor = containerColor,
-                iconContentColor = iconContentColor,
-                titleContentColor = titleContentColor,
-                textContentColor = textContentColor,
-                tonalElevation = tonalElevation,
                 properties = properties,
+            ) {
+                Surface(shape = shape, color = containerColor, tonalElevation = tonalElevation) {
+                    // Propagating the minimum constraints keeps the dialog's minimum width, which
+                    // the content needs to push its buttons to the right edge.
+                    Box(propagateMinConstraints = true) {
+                        alertDialogContent(
+                            confirmButton = confirmButton,
+                            dismissButton = dismissButton,
+                            icon = icon,
+                            title = title,
+                            text = text,
+                            iconContentColor = iconContentColor,
+                            titleContentColor = titleContentColor,
+                            textContentColor = textContentColor,
+                            closeSpace = if (onCloseRequest != null) alertDialogCloseSpace else 0.dp,
+                        )
+                        if (onCloseRequest != null) alertDialogCloseButton(onCloseRequest)
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun alertDialogContent(
+        confirmButton: @Composable () -> Unit,
+        dismissButton: @Composable (() -> Unit)?,
+        icon: @Composable (() -> Unit)?,
+        title: @Composable (() -> Unit)?,
+        text: @Composable (() -> Unit)?,
+        iconContentColor: Color,
+        titleContentColor: Color,
+        textContentColor: Color,
+        closeSpace: Dp,
+    ) {
+        Column(modifier = Modifier.padding(alertDialogPadding)) {
+            if (icon != null) alertDialogIcon(iconContentColor, icon)
+            if (title != null) alertDialogTitle(titleContentColor, centered = icon != null, closeSpace, title)
+            if (text != null) {
+                // Without a title or icon, the text starts level with the close button.
+                alertDialogText(textContentColor, if (title == null && icon == null) closeSpace else 0.dp, text)
+            }
+            Box(Modifier.align(Alignment.End)) {
+                alertDialogSlot(MaterialTheme.colorScheme.primary, MaterialTheme.typography.labelLarge) {
+                    alertDialogButtons(confirmButton, dismissButton)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun ColumnScope.alertDialogIcon(contentColor: Color, icon: @Composable () -> Unit) {
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            Box(Modifier.padding(bottom = alertDialogTitleGap).align(Alignment.CenterHorizontally)) {
+                icon()
+            }
+        }
+    }
+
+    @Composable
+    private fun ColumnScope.alertDialogTitle(
+        contentColor: Color,
+        centered: Boolean,
+        closeSpace: Dp,
+        title: @Composable () -> Unit,
+    ) {
+        alertDialogSlot(contentColor, AppTextStyles.dialogTitle) {
+            Box(
+                Modifier
+                    .padding(bottom = alertDialogTitleGap)
+                    .align(if (centered) Alignment.CenterHorizontally else Alignment.Start)
+                    // Under an icon the title is centered, so the space is kept on both sides.
+                    .padding(start = if (centered) closeSpace else 0.dp, end = closeSpace),
+            ) {
+                title()
+            }
+        }
+    }
+
+    @Composable
+    private fun ColumnScope.alertDialogText(
+        contentColor: Color,
+        closeSpace: Dp,
+        text: @Composable () -> Unit,
+    ) {
+        alertDialogSlot(contentColor, MaterialTheme.typography.bodyMedium) {
+            Box(
+                Modifier
+                    .weight(1f, fill = false)
+                    .padding(bottom = alertDialogTextGap)
+                    .align(Alignment.Start)
+                    .padding(end = closeSpace),
+            ) {
+                text()
+            }
+        }
+    }
+
+    /** Gives a dialog slot the content color and text style Material 3 applies to it. */
+    @Composable
+    private fun alertDialogSlot(
+        contentColor: Color,
+        textStyle: TextStyle,
+        content: @Composable () -> Unit,
+    ) {
+        CompositionLocalProvider(
+            LocalContentColor provides contentColor,
+            LocalTextStyle provides LocalTextStyle.current.merge(textStyle),
+            content = content,
+        )
+    }
+
+    @Composable
+    private fun alertDialogButtons(
+        confirmButton: @Composable () -> Unit,
+        dismissButton: @Composable (() -> Unit)?,
+    ) {
+        val buttonPaddingFromMinimumSize =
+            LocalMinimumInteractiveComponentSize.current.takeOrElse { 0.dp } - ButtonDefaults.MinHeight
+        val rowSpacing = (alertDialogButtonSpacing - buttonPaddingFromMinimumSize)
+            .coerceIn(0.dp, alertDialogButtonSpacing)
+        val layoutDirection = LocalLayoutDirection.current
+        val mirroredDirection =
+            if (layoutDirection == LayoutDirection.Ltr) LayoutDirection.Rtl else LayoutDirection.Ltr
+
+        // Mirroring the row puts the confirm button at the end, and first when the row wraps.
+        CompositionLocalProvider(LocalLayoutDirection provides mirroredDirection) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(alertDialogButtonSpacing),
+                verticalArrangement = Arrangement.spacedBy(rowSpacing),
+            ) {
+                CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+                    confirmButton()
+                    dismissButton?.invoke()
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun dialogCloseButton(
+        onClick: () -> Unit,
+        modifier: Modifier = Modifier,
+    ) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .then(modifier)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .testTag(DIALOG_CLOSE_TEST_TAG),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = stringResource("dialog.close"),
             )
         }
     }
 
-    /** Shared title-bar + optional sticky-header slot used by both scaffold dialog variants. */
+    @Composable
+    private fun BoxScope.alertDialogCloseButton(onClick: () -> Unit) {
+        dialogCloseButton(
+            onClick = onClick,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                // Keeps the button from being stretched to the dialog's minimum width.
+                .wrapContentSize(Alignment.TopEnd)
+                .padding(top = alertDialogCloseTopPadding, end = alertDialogCloseEndPadding),
+        )
+    }
+
+    /**
+     * Shared title-bar + optional sticky-header slot used by both scaffold dialog variants. The
+     * title slot gets [AppTextStyles.dialogTitle], like [alertDialog]'s.
+     */
     @Composable
     private fun scaffoldDialogHeader(
         title: (@Composable () -> Unit)?,
@@ -548,18 +922,15 @@ object AppComponents {
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
                 Box(modifier = Modifier.weight(1f)) {
-                    title?.invoke()
-                }
-                if (onCloseRequest != null) {
-                    IconButton(
-                        onClick = onCloseRequest,
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = stringResource("dialog.close"),
+                    if (title != null) {
+                        CompositionLocalProvider(
+                            LocalTextStyle provides LocalTextStyle.current.merge(AppTextStyles.dialogTitle),
+                            content = title,
                         )
                     }
+                }
+                if (onCloseRequest != null) {
+                    dialogCloseButton(onClick = onCloseRequest)
                 }
             }
         }
@@ -590,10 +961,26 @@ object AppComponents {
      * Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())
      * ```
      *
+     * @param onDismissRequest Called when the dialog is dismissed (e.g. back press or click outside).
+     * @param actions Optional action bar content shown below the scrollable area.
+     * @param modifier Modifier applied to the dialog surface.
+     * @param width Width of the dialog.
+     * @param maxHeightFraction Maximum height as a fraction of the window height (clamped to 0.35–1).
+     * @param properties Dialog properties; only the dismiss behaviours are honoured.
+     * @param shape Shape of the dialog surface.
+     * @param containerColor Background color of the dialog surface.
+     * @param tonalElevation Tonal elevation of the dialog surface.
+     * @param contentPadding Padding around the dialog content.
+     * @param sectionSpacing Spacing between the title bar, content children, and action bar.
+     * @param onCloseRequest Action for the title-bar ✕; defaults to [onDismissRequest], or pass
+     *   `null` to hide it.
+     * @param title Optional title shown in the title bar.
      * @param stickyHeader Optional composable rendered between the title bar and the
      *   scrollable content area, outside the scroll viewport — for controls that must stay
      *   visible regardless of scroll position (e.g. a search field above a long model list).
      *   Each child is separated by [sectionSpacing].
+     * @param showSectionDividers Whether to draw dividers above and below the scrollable content.
+     * @param content The scrollable dialog content.
      */
     @Composable
     fun scaffoldDialog(
@@ -602,18 +989,19 @@ object AppComponents {
         modifier: Modifier = Modifier,
         width: Dp = 650.dp,
         maxHeightFraction: Float = 0.85f,
-        properties: DialogProperties = DialogProperties(),
+        properties: DialogProperties = DialogProperties(dismissOnClickOutside = false),
         shape: Shape = MaterialTheme.shapes.large,
         containerColor: Color = MaterialTheme.colorScheme.surface,
         tonalElevation: Dp = AppColors.popupSurfaceTonalElevation,
         contentPadding: Dp = dialogContentPadding,
         sectionSpacing: Dp = dialogSectionSpacing,
-        onCloseRequest: (() -> Unit)? = null,
+        onCloseRequest: (() -> Unit)? = onDismissRequest,
         title: @Composable (() -> Unit)? = null,
         stickyHeader: (@Composable ColumnScope.() -> Unit)? = null,
         showSectionDividers: Boolean = false,
         content: @Composable ColumnScope.() -> Unit,
     ) {
+        freezeTerminalWhileShown()
         val safeMaxHeightFraction = maxHeightFraction.coerceIn(0.35f, 1f)
         val resolvedProperties = DialogProperties(
             dismissOnBackPress = properties.dismissOnBackPress,
@@ -622,7 +1010,7 @@ object AppComponents {
         )
         val border = AppColors.popupBorderStroke()
         Dialog(onDismissRequest = onDismissRequest, properties = resolvedProperties) {
-            MaterialTheme(colorScheme = AppColors.popupColorScheme()) {
+            appPopupTheme {
                 BoxWithConstraints {
                     Surface(
                         modifier = modifier
@@ -702,25 +1090,28 @@ object AppComponents {
         }
     }
 
+    /** Like [scaffoldDialog], with a lazy list body. Pass no [actions] to drop the bottom action bar. */
     @Composable
     fun scaffoldDialogLazyColumn(
         onDismissRequest: () -> Unit,
-        actions: @Composable RowScope.() -> Unit,
+        actions: (@Composable RowScope.() -> Unit)? = null,
         modifier: Modifier = Modifier,
         width: Dp = 650.dp,
         maxHeightFraction: Float = 0.85f,
-        properties: DialogProperties = DialogProperties(),
+        properties: DialogProperties = DialogProperties(dismissOnClickOutside = false),
         shape: Shape = MaterialTheme.shapes.large,
         containerColor: Color = MaterialTheme.colorScheme.surface,
         tonalElevation: Dp = AppColors.popupSurfaceTonalElevation,
         contentPadding: Dp = dialogContentPadding,
         sectionSpacing: Dp = dialogSectionSpacing,
-        onCloseRequest: (() -> Unit)? = null,
+        onCloseRequest: (() -> Unit)? = onDismissRequest,
         listState: LazyListState = rememberLazyListState(),
+        itemSpacing: Dp = sectionSpacing,
         title: @Composable (() -> Unit)? = null,
         stickyHeader: (@Composable ColumnScope.() -> Unit)? = null,
         content: LazyListScope.() -> Unit,
     ) {
+        freezeTerminalWhileShown()
         val safeMaxHeightFraction = maxHeightFraction.coerceIn(0.35f, 1f)
         val resolvedProperties = DialogProperties(
             dismissOnBackPress = properties.dismissOnBackPress,
@@ -729,7 +1120,7 @@ object AppComponents {
         )
         val border = AppColors.popupBorderStroke()
         Dialog(onDismissRequest = onDismissRequest, properties = resolvedProperties) {
-            MaterialTheme(colorScheme = AppColors.popupColorScheme()) {
+            appPopupTheme {
                 BoxWithConstraints {
                     Surface(
                         modifier = modifier
@@ -768,7 +1159,7 @@ object AppComponents {
                                         .padding(horizontal = contentPadding)
                                         .padding(end = dialogScrollbarPadding)
                                         .padding(vertical = sectionSpacing),
-                                    verticalArrangement = Arrangement.spacedBy(sectionSpacing),
+                                    verticalArrangement = Arrangement.spacedBy(itemSpacing),
                                     content = content,
                                 )
 
@@ -781,21 +1172,124 @@ object AppComponents {
                                 )
                             }
 
-                            Row(
+                            if (actions != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = dialogActionBarMinHeight)
+                                        .padding(horizontal = contentPadding)
+                                        .padding(top = sectionSpacing),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                    content = actions,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Like [scaffoldDialog], with a fixed size taken from the window and a body that does not
+     * scroll. The body fills the rest of the dialog, so its own lazy lists can scroll. Small windows
+     * get [widthFraction] and [heightFraction]; large ones stop at [maxWidthCap] and [maxHeightCap].
+     * [bodyBottomPadding] of 0 lets a body with split panes run its dividers to the dialog's bottom edge, and
+     * [bodyHorizontalPadding] of 0 runs its outer panes to the side edges.
+     */
+    @Composable
+    fun scaffoldDialogFixedBody(
+        onDismissRequest: () -> Unit,
+        modifier: Modifier = Modifier,
+        widthFraction: Float = 0.92f,
+        minWidth: Dp = 720.dp,
+        maxWidthCap: Dp = 1_280.dp,
+        heightFraction: Float = 0.9f,
+        maxHeightCap: Dp = 860.dp,
+        properties: DialogProperties = DialogProperties(dismissOnClickOutside = false),
+        shape: Shape = MaterialTheme.shapes.large,
+        containerColor: Color = MaterialTheme.colorScheme.surface,
+        tonalElevation: Dp = AppColors.popupSurfaceTonalElevation,
+        contentPadding: Dp = dialogContentPadding,
+        bodyBottomPadding: Dp = contentPadding,
+        bodyHorizontalPadding: Dp = contentPadding,
+        sectionSpacing: Dp = dialogSectionSpacing,
+        onCloseRequest: (() -> Unit)? = onDismissRequest,
+        title: @Composable (() -> Unit)? = null,
+        stickyHeader: (@Composable ColumnScope.() -> Unit)? = null,
+        content: @Composable BoxScope.() -> Unit,
+    ) {
+        freezeTerminalWhileShown()
+        val resolvedProperties = DialogProperties(
+            dismissOnBackPress = properties.dismissOnBackPress,
+            dismissOnClickOutside = properties.dismissOnClickOutside,
+            usePlatformDefaultWidth = false,
+        )
+        val border = AppColors.popupBorderStroke()
+        Dialog(onDismissRequest = onDismissRequest, properties = resolvedProperties) {
+            appPopupTheme {
+                BoxWithConstraints {
+                    val size = fixedDialogSize(
+                        windowSize = DpSize(maxWidth, maxHeight),
+                        widthFraction = widthFraction,
+                        minWidth = minWidth,
+                        maxWidthCap = maxWidthCap,
+                        heightFraction = heightFraction,
+                        maxHeightCap = maxHeightCap,
+                    )
+                    Surface(
+                        modifier = modifier
+                            .size(size)
+                            .border(border.width, border.brush, shape),
+                        shape = shape,
+                        color = containerColor,
+                        tonalElevation = tonalElevation,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = contentPadding, bottom = bodyBottomPadding),
+                        ) {
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = dialogActionBarMinHeight)
                                     .padding(horizontal = contentPadding)
-                                    .padding(top = sectionSpacing),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                                content = actions,
+                                    .padding(bottom = sectionSpacing),
+                                verticalArrangement = Arrangement.spacedBy(sectionSpacing),
+                            ) {
+                                scaffoldDialogHeader(title, onCloseRequest, stickyHeader, sectionSpacing)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .padding(horizontal = bodyHorizontalPadding),
+                                content = content,
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    /**
+     * The size of a [scaffoldDialogFixedBody] in a window of [windowSize]: a fraction of the window,
+     * capped on large screens. The width never goes below [minWidth] unless the window is narrower.
+     */
+    internal fun fixedDialogSize(
+        windowSize: DpSize,
+        widthFraction: Float = 0.92f,
+        minWidth: Dp = 720.dp,
+        maxWidthCap: Dp = 1_280.dp,
+        heightFraction: Float = 0.9f,
+        maxHeightCap: Dp = 860.dp,
+    ): DpSize {
+        val width = (windowSize.width * widthFraction)
+            .coerceIn(minOf(minWidth, windowSize.width), maxWidthCap)
+        val height = minOf(windowSize.height * heightFraction, maxHeightCap)
+        return DpSize(width, height)
     }
 
     /**
@@ -807,8 +1301,10 @@ object AppComponents {
      *
      * Bakes in `strokeWidth = 2.dp` (lighter than M3's 4.dp default) for inline use.
      *
+     * @param modifier Modifier applied to the spinner.
      * @param size  Spinner diameter. 16.dp when inline in a button, 18.dp standalone (default).
      * @param color Override only when a dynamic/semantic color is needed (e.g. a status color).
+     * @param trackColor Optional color of the track behind the arc; the default track is used when null.
      */
     @Composable
     fun loadingSpinner(
@@ -859,13 +1355,14 @@ object AppComponents {
         properties: PopupProperties = PopupProperties(focusable = true),
         content: @Composable ColumnScope.() -> Unit,
     ) {
+        freezeTerminalWhileShown()
         val border = AppColors.popupBorderStroke()
         Popup(
             popupPositionProvider = positionProvider,
             onDismissRequest = onDismissRequest,
             properties = properties,
         ) {
-            MaterialTheme(colorScheme = AppColors.popupColorScheme()) {
+            appPopupTheme {
                 Surface(
                     modifier = modifier.border(border.width, border.brush, shape),
                     shape = shape,
@@ -886,8 +1383,12 @@ object AppComponents {
      *
      * Text that already fits the available width never scrolls.
      *
+     * @param text The text to show on a single line.
      * @param isHovered Drives the scroll: `true` starts/holds it, `false` stops it immediately
      *   and the caller's own truncation (`TextOverflow.Ellipsis`) applies.
+     * @param modifier Modifier applied to the text.
+     * @param style Text style.
+     * @param color Text color; [Color.Unspecified] uses the style's color.
      */
     @Composable
     fun marqueeText(
@@ -957,11 +1458,12 @@ object AppComponents {
         labelStyle: TextStyle = AppTextStyles.body,
         hintStyle: TextStyle = AppTextStyles.caption,
         colors: TextFieldColors = AppColors.outlinedTextFieldColors(),
+        maxValue: Int = Int.MAX_VALUE,
     ) {
         var lastValidValue by remember { mutableStateOf(value) }
         var textValue by remember { mutableStateOf(LocalizationManager.formatNumber(value)) }
         var isEditing by remember { mutableStateOf(false) }
-        var showSavedIndicator by remember { mutableStateOf(false) }
+        var isSavedIndicatorVisible by remember { mutableStateOf(false) }
 
         LaunchedEffect(value) {
             if (value != lastValidValue) {
@@ -970,10 +1472,10 @@ object AppComponents {
             }
         }
 
-        LaunchedEffect(showSavedIndicator) {
-            if (showSavedIndicator) {
+        LaunchedEffect(isSavedIndicatorVisible) {
+            if (isSavedIndicatorVisible) {
                 delay(SAVED_INDICATOR_VISIBLE_MS.milliseconds)
-                showSavedIndicator = false
+                isSavedIndicatorVisible = false
             }
         }
 
@@ -991,11 +1493,11 @@ object AppComponents {
                             textValue = lastValidValue.toString()
                         } else {
                             isEditing = false
-                            textValue.toIntOrNull()?.takeIf { it >= minValue }?.let { validInt ->
+                            textValue.toIntOrNull()?.takeIf { it in minValue..maxValue }?.let { validInt ->
                                 if (validInt != lastValidValue) {
                                     lastValidValue = validInt
                                     onValueChange(validInt)
-                                    showSavedIndicator = true
+                                    isSavedIndicatorVisible = true
                                 }
                             }
                             // Reject non-numeric / below-minimum input by reverting instead of
@@ -1005,8 +1507,8 @@ object AppComponents {
                     },
                 textStyle = AppTextStyles.body,
                 singleLine = true,
-                isError = isEditing && (parsedValue == null || parsedValue < minValue),
-                trailingIcon = { savedIndicator(showSavedIndicator) },
+                isError = isEditing && (parsedValue == null || parsedValue !in minValue..maxValue),
+                trailingIcon = { savedIndicator(isSavedIndicatorVisible) },
                 colors = colors,
             )
             Text(text = hint, style = hintStyle)
@@ -1028,7 +1530,7 @@ object AppComponents {
         var lastValidValue by remember { mutableStateOf(value) }
         var textValue by remember { mutableStateOf(LocalizationManager.formatNumber(value)) }
         var isEditing by remember { mutableStateOf(false) }
-        var showSavedIndicator by remember { mutableStateOf(false) }
+        var isSavedIndicatorVisible by remember { mutableStateOf(false) }
 
         LaunchedEffect(value) {
             if (value != lastValidValue) {
@@ -1037,10 +1539,10 @@ object AppComponents {
             }
         }
 
-        LaunchedEffect(showSavedIndicator) {
-            if (showSavedIndicator) {
+        LaunchedEffect(isSavedIndicatorVisible) {
+            if (isSavedIndicatorVisible) {
                 delay(SAVED_INDICATOR_VISIBLE_MS.milliseconds)
-                showSavedIndicator = false
+                isSavedIndicatorVisible = false
             }
         }
 
@@ -1062,7 +1564,7 @@ object AppComponents {
                                 if (validLong != lastValidValue) {
                                     lastValidValue = validLong
                                     onValueChange(validLong)
-                                    showSavedIndicator = true
+                                    isSavedIndicatorVisible = true
                                 }
                             }
                             textValue = LocalizationManager.formatNumber(lastValidValue)
@@ -1071,7 +1573,7 @@ object AppComponents {
                 textStyle = AppTextStyles.body,
                 singleLine = true,
                 isError = isEditing && (parsedValue == null || (minValue != null && parsedValue < minValue)),
-                trailingIcon = { savedIndicator(showSavedIndicator) },
+                trailingIcon = { savedIndicator(isSavedIndicatorVisible) },
                 colors = colors,
             )
             Text(text = hint, style = hintStyle)
@@ -1096,7 +1598,7 @@ object AppComponents {
         var lastValidValue by remember { mutableStateOf(value) }
         var textValue by remember { mutableStateOf(NumberFormatUtil.formatDecimal(value)) }
         var isEditing by remember { mutableStateOf(false) }
-        var showSavedIndicator by remember { mutableStateOf(false) }
+        var isSavedIndicatorVisible by remember { mutableStateOf(false) }
 
         LaunchedEffect(value) {
             if (value != lastValidValue) {
@@ -1105,10 +1607,10 @@ object AppComponents {
             }
         }
 
-        LaunchedEffect(showSavedIndicator) {
-            if (showSavedIndicator) {
+        LaunchedEffect(isSavedIndicatorVisible) {
+            if (isSavedIndicatorVisible) {
                 delay(SAVED_INDICATOR_VISIBLE_MS.milliseconds)
-                showSavedIndicator = false
+                isSavedIndicatorVisible = false
             }
         }
 
@@ -1129,7 +1631,7 @@ object AppComponents {
                                 if (validDouble != lastValidValue) {
                                     lastValidValue = validDouble
                                     onValueChange(validDouble)
-                                    showSavedIndicator = true
+                                    isSavedIndicatorVisible = true
                                 }
                             }
                             textValue = NumberFormatUtil.formatDecimal(lastValidValue)
@@ -1138,7 +1640,7 @@ object AppComponents {
                 textStyle = AppTextStyles.body,
                 singleLine = true,
                 isError = isEditing && textValue.toDoubleOrNull() == null,
-                trailingIcon = { savedIndicator(showSavedIndicator) },
+                trailingIcon = { savedIndicator(isSavedIndicatorVisible) },
                 colors = colors,
             )
             Text(text = hint, style = hintStyle)
@@ -1160,12 +1662,12 @@ object AppComponents {
         colors: TextFieldColors = AppColors.outlinedTextFieldColors(),
     ) {
         var textValue by remember(value) { mutableStateOf(value.joinToString(", ")) }
-        var showSavedIndicator by remember { mutableStateOf(false) }
+        var isSavedIndicatorVisible by remember { mutableStateOf(false) }
 
-        LaunchedEffect(showSavedIndicator) {
-            if (showSavedIndicator) {
+        LaunchedEffect(isSavedIndicatorVisible) {
+            if (isSavedIndicatorVisible) {
                 delay(SAVED_INDICATOR_VISIBLE_MS.milliseconds)
-                showSavedIndicator = false
+                isSavedIndicatorVisible = false
             }
         }
 
@@ -1185,14 +1687,14 @@ object AppComponents {
                                 .toSet()
                             if (parsed != value) {
                                 onValueChange(parsed)
-                                showSavedIndicator = true
+                                isSavedIndicatorVisible = true
                             }
                         }
                     },
                 textStyle = AppTextStyles.body,
                 minLines = 2,
                 maxLines = 5,
-                trailingIcon = { savedIndicator(showSavedIndicator) },
+                trailingIcon = { savedIndicator(isSavedIndicatorVisible) },
                 colors = colors,
             )
             Text(text = hint, style = hintStyle)
@@ -1212,7 +1714,7 @@ object AppComponents {
         labelStyle: TextStyle = AppTextStyles.body,
         hintStyle: TextStyle = AppTextStyles.caption,
     ) {
-        var displayedValue by remember(value) { mutableStateOf(value) }
+        var isDisplayedChecked by remember(value) { mutableStateOf(value) }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1227,10 +1729,10 @@ object AppComponents {
                 Text(text = hint, style = hintStyle)
             }
             Switch(
-                checked = displayedValue,
-                onCheckedChange = {
-                    displayedValue = it
-                    onValueChange(it)
+                checked = isDisplayedChecked,
+                onCheckedChange = { checked ->
+                    isDisplayedChecked = checked
+                    onValueChange(checked)
                 },
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
             )
@@ -1248,7 +1750,7 @@ object AppComponents {
      * localized label without changing the persisted [value].
      */
     @Composable
-    fun <T> settingsDropdownField(
+    fun <T : Any> settingsDropdownField(
         label: String,
         hint: String,
         value: T,
@@ -1258,18 +1760,16 @@ object AppComponents {
         labelStyle: TextStyle = AppTextStyles.fieldLabel,
         hintStyle: TextStyle = AppTextStyles.caption,
     ) {
-        var dropdownExpanded by remember { mutableStateOf(false) }
+        var isDropdownExpanded by remember { mutableStateOf(false) }
 
         var displayedValue by remember(value) { mutableStateOf(value) }
 
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
             Text(text = label, style = labelStyle)
             Box(modifier = Modifier.widthIn(min = 160.dp, max = 240.dp)) {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickableCard { dropdownExpanded = true },
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                clickableCard(
+                    onClick = { isDropdownExpanded = true },
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(Spacing.medium),
@@ -1278,7 +1778,7 @@ object AppComponents {
                     ) {
                         Text(
                             text = displayName(displayedValue),
-                            style = AppTextStyles.body,
+                            style = AppTextStyles.menuItem,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).padding(end = Spacing.small),
@@ -1287,21 +1787,22 @@ object AppComponents {
                             Icons.Default.Edit,
                             contentDescription = "Change $label",
                             tint = AppTextStyles.primaryContent,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
 
                 dropdownMenu(
-                    expanded = dropdownExpanded,
-                    onDismissRequest = { dropdownExpanded = false },
+                    expanded = isDropdownExpanded,
+                    onDismissRequest = { isDropdownExpanded = false },
                 ) {
                     options.forEachIndexed { index, option ->
                         themedDropdownMenuItem(
-                            text = { Text(text = displayName(option), style = AppTextStyles.body) },
+                            text = { Text(text = displayName(option)) },
                             onClick = {
                                 displayedValue = option
                                 onValueChange(option)
-                                dropdownExpanded = false
+                                isDropdownExpanded = false
                             },
                             isSelected = option == displayedValue,
                             showDivider = index < options.lastIndex,

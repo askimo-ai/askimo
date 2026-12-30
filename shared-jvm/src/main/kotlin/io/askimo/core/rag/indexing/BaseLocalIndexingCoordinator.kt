@@ -43,6 +43,7 @@ abstract class BaseLocalIndexingCoordinator<T : KnowledgeSourceConfig>(
     protected val resourceContentProcessor = ResourceContentProcessor(appContext)
     protected val stateManager = IndexStateManager(containerId, stateManagerScope, resourceId)
     protected val hybridIndexer = HybridIndexer(embeddingStore, embeddingModel, containerId)
+    protected val documentSummaryIndexer = DocumentSummaryIndexer(containerId, embeddingModel, appContext)
 
     private val _progress = MutableStateFlow(IndexProgress())
     override val progress: StateFlow<IndexProgress> = _progress
@@ -53,6 +54,18 @@ abstract class BaseLocalIndexingCoordinator<T : KnowledgeSourceConfig>(
 
     override fun markQueued() {
         updateProgress { copy(status = IndexStatus.QUEUED) }
+    }
+
+    /**
+     * Call from the `finally` of an indexing run. Cancellation propagates past the catch blocks
+     * without setting a terminal status, which would otherwise leave this source stuck in
+     * INDEXING (RagIndexer skips sources that still report INDEXING).
+     */
+    protected fun markCancelledIfStillIndexing() {
+        if (progress.value.status == IndexStatus.INDEXING) {
+            log.info("Indexing cancelled for project $containerName")
+            updateProgress { copy(status = IndexStatus.FAILED, error = "Indexing cancelled") }
+        }
     }
 
     protected val processedFilesCounter = AtomicInteger(0)
@@ -213,6 +226,7 @@ abstract class BaseLocalIndexingCoordinator<T : KnowledgeSourceConfig>(
         try {
             for (absoluteFilePath in deletedFiles) {
                 hybridIndexer.removeFileFromIndex(Path.of(absoluteFilePath))
+                documentSummaryIndexer.removeFile(Path.of(absoluteFilePath))
                 log.debug("Removed deleted file from index: $absoluteFilePath")
             }
         } catch (e: Exception) {
@@ -230,6 +244,7 @@ abstract class BaseLocalIndexingCoordinator<T : KnowledgeSourceConfig>(
     override fun clearAll() {
         try {
             hybridIndexer.removeDirectoryFromIndex(Path.of(stateManager.resourceId))
+            documentSummaryIndexer.removeDirectory(Path.of(stateManager.resourceId))
         } catch (e: Exception) {
             log.error("Failed to clear hybrid index for resource ${stateManager.resourceId} in project $containerId", e)
         }

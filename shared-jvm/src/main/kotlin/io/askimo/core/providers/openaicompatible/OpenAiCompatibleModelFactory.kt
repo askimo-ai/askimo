@@ -4,6 +4,7 @@
  */
 package io.askimo.core.providers.openaicompatible
 
+import dev.langchain4j.http.client.HttpClientBuilder
 import dev.langchain4j.model.chat.ChatModel
 import dev.langchain4j.model.chat.StreamingChatModel
 import dev.langchain4j.model.embedding.EmbeddingModel
@@ -54,9 +55,33 @@ class OpenAiCompatibleModelFactory : OpenAiCompatibleChatModelFactory<OpenAiComp
         settings.baseUrl
     }
 
+    /** HTTP client for chat requests, carrying the template's own [OpenAiCompatibleTemplate.requestHeaders]. */
+    private fun httpClientBuilder(settings: OpenAiCompatibleSettings, baseUrl: String): HttpClientBuilder {
+        val headers = settings.templateName
+            ?.let { name -> OpenAiCompatibleTemplate.entries.find { it.name == name } }
+            ?.requestHeaders.orEmpty()
+        return createJdkHttpClientBuilder(baseUrl, settings.httpVersion, extraHeaders = { headers })
+    }
+
     override fun getProvider(): ModelProvider = ModelProvider.OPENAI_COMPATIBLE
     override fun defaultSettings(): OpenAiCompatibleSettings = OpenAiCompatibleSettings()
     override fun resolveApiKey(settings: OpenAiCompatibleSettings): String = safeApiKey(settings.apiKey.ifBlank { "not-needed" })
+
+    /**
+     * Reports `openai-compatible-<template>` when a template is set, else the generic key.
+     * Must not use `:` — downstream consumers (`TelemetryCollector`, `LlmUsageRepository`,
+     * `DiscoverView`, `TelemetryExportService`) split `instanceKey` on the first `:` to
+     * separate provider from model (models can themselves contain `:`, e.g. `llama3:8b`).
+     */
+    override fun telemetryProviderKey(settings: OpenAiCompatibleSettings): String {
+        val template = settings.templateName
+            ?.let { name -> OpenAiCompatibleTemplate.entries.find { it.name == name } }
+        return if (template != null) {
+            "${getProvider().providerKey()}-${template.name.lowercase().replace('_', '-')}"
+        } else {
+            getProvider().providerKey()
+        }
+    }
 
     override fun availableModels(settings: OpenAiCompatibleSettings): List<ModelDTO> {
         if (!canFetchModels(settings)) return emptyList()
@@ -73,7 +98,6 @@ class OpenAiCompatibleModelFactory : OpenAiCompatibleChatModelFactory<OpenAiComp
             ProviderModelUtils.fetchModels(
                 apiKey = resolveApiKey(settings),
                 url = "${baseUrl.trimEnd('/')}/models",
-                providerName = getProvider(),
                 httpVersion = settings.httpVersion.toJdkVersion(),
             )
         }
@@ -104,8 +128,8 @@ class OpenAiCompatibleModelFactory : OpenAiCompatibleChatModelFactory<OpenAiComp
             ?.let { name -> OpenAiCompatibleTemplate.entries.find { it.name == name } }
         // For templates that don't require an API key (Ollama, LM Studio, etc.) we can
         // fetch models without one. For unknown / cloud templates an API key is required.
-        val apiKeyNeeded = template?.apiKeyRequired ?: false
-        return !apiKeyNeeded || settings.apiKey.isNotBlank()
+        val isApiKeyNeeded = template?.isApiKeyRequired == true
+        return !isApiKeyNeeded || settings.apiKey.isNotBlank()
     }
 
     override fun probeThinkingSupport(settings: OpenAiCompatibleSettings): Boolean {
@@ -114,45 +138,45 @@ class OpenAiCompatibleModelFactory : OpenAiCompatibleChatModelFactory<OpenAiComp
             baseUrl = baseUrl,
             apiKey = resolveApiKey(settings),
             modelName = settings.defaultModel,
-            httpClientBuilder = createJdkHttpClientBuilder(baseUrl, settings.httpVersion),
+            httpClientBuilder = httpClientBuilder(settings, baseUrl),
             log = log,
         )
     }
 
     override fun createStreamingModel(settings: OpenAiCompatibleSettings): StreamingChatModel {
-        val listener = createTelemetryListener()
+        val listener = createTelemetryListener(settings)
         val baseUrl = effectiveBaseUrl(settings)
         return delegate(settings).createStreamingModel(
             baseUrl = baseUrl,
             apiKey = resolveApiKey(settings),
             modelName = settings.defaultModel,
-            httpClientBuilder = createJdkHttpClientBuilder(baseUrl, settings.httpVersion),
+            httpClientBuilder = httpClientBuilder(settings, baseUrl),
             listener = listener,
             provider = getProvider(),
         )
     }
 
     override fun createSecondaryModel(settings: OpenAiCompatibleSettings): ChatModel {
-        val listener = createTelemetryListener()
+        val listener = createTelemetryListener(settings)
         val modelName = settings.utilityModel.ifBlank { utilityModelFallback(settings) }
         val baseUrl = effectiveBaseUrl(settings)
         return delegate(settings).createSecondaryModel(
             baseUrl = baseUrl,
             apiKey = resolveApiKey(settings),
             modelName = modelName,
-            httpClientBuilder = createJdkHttpClientBuilder(baseUrl, settings.httpVersion),
+            httpClientBuilder = httpClientBuilder(settings, baseUrl),
             listener = listener,
         )
     }
 
     override fun createModel(settings: OpenAiCompatibleSettings): ChatModel {
-        val listener = createTelemetryListener()
+        val listener = createTelemetryListener(settings)
         val baseUrl = effectiveBaseUrl(settings)
         return delegate(settings).createModel(
             baseUrl = baseUrl,
             apiKey = resolveApiKey(settings),
             modelName = settings.defaultModel,
-            httpClientBuilder = createJdkHttpClientBuilder(baseUrl, settings.httpVersion),
+            httpClientBuilder = httpClientBuilder(settings, baseUrl),
             listener = listener,
             provider = getProvider(),
         )

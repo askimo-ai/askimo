@@ -22,12 +22,12 @@ object SkillExporter {
     private val log = logger<SkillExporter>()
 
     /** Result of an export operation. */
-    sealed class ExportResult {
+    sealed interface ExportResult {
         /** Export succeeded. [skillCount] skill folders were written to [zipFile]. */
-        data class Success(val zipFile: Path, val skillCount: Int) : ExportResult()
+        data class Success(val zipFile: Path, val skillCount: Int) : ExportResult
 
         /** Export failed with [message]. */
-        data class Failure(val message: String) : ExportResult()
+        data class Failure(val message: String) : ExportResult
     }
 
     /**
@@ -70,7 +70,7 @@ object SkillExporter {
             ExportResult.Success(targetZip, skillCount)
         }.getOrElse { e ->
             log.error("Failed to export skills to {}: {}", targetZip, e.message, e)
-            runCatching { Files.deleteIfExists(targetZip) }
+            val _ = runCatching { Files.deleteIfExists(targetZip) }
             ExportResult.Failure("Export failed: ${e.message ?: "Unknown error"}")
         }
     }

@@ -9,11 +9,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Covers the parts of [AudioRecorder] that don't require an actual microphone/audio device —
- * CI runners are typically headless, so [AudioRecorder.start] (which opens a
- * [javax.sound.sampled.TargetDataLine]) can't be exercised here. These tests instead focus on
- * the temp-file-backed capture buffer's safety: calling [AudioRecorder.stop]/[AudioRecorder.cancel]
- * without a prior [AudioRecorder.start] must not throw and must not leak any temp file.
+ * Covers the hardware-free edge of [AudioRecorder] through the public no-arg constructor:
+ * calling [AudioRecorder.stop]/[AudioRecorder.cancel] without a prior [AudioRecorder.start] must
+ * not throw and must not leak any temp file. CI runners are typically headless, so recording
+ * itself is covered in [AudioRecorderCaptureTest] with a fake microphone line.
  */
 class AudioRecorderTest {
     @Test

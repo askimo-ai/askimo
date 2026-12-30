@@ -7,6 +7,7 @@ package io.askimo.core.plan.repository
 import io.askimo.core.logging.logger
 import io.askimo.core.plan.PlanYamlParser
 import io.askimo.core.plan.domain.PlanDef
+import io.askimo.core.plan.domain.PlanScope
 import io.askimo.core.util.AskimoHome
 import io.askimo.core.util.walkResourceDirectory
 import java.nio.file.Files
@@ -14,6 +15,8 @@ import java.nio.file.Path
 import kotlin.io.path.extension
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.nameWithoutExtension
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /**
  * Loads [PlanDef] objects from YAML files.
@@ -24,11 +27,12 @@ import kotlin.io.path.nameWithoutExtension
  * YAML files bundled inside the JAR under `/plans/` are loaded at startup.
  * These are read-only (`builtIn = true`) and cannot be deleted by the user.
  *
- * ### 2. User plans (file system)
+ * ### 2. User plans (file system, PERSONAL scope)
  * YAML files in `~/.askimo/<profile>/plans/` are loaded on demand and can
- * be created, edited, or deleted by the user.
+ * be created, edited, or deleted by the user. Synced across the user's own
+ * devices via [io.askimo.core.event.internal.PushDataToServerEvent].
  *
- * Both sources are merged at [getAll]; user plans shadow built-ins with the same id.
+ * Both sources are merged at [getAll]; precedence is user > built-in when ids collide.
  *
  * ## Caching
  * Built-in plans are cached after first load (they never change at runtime).
@@ -46,18 +50,22 @@ class PlanDefRepository {
     private var builtInYamlCache: Map<String, String> = emptyMap()
 
     /**
-     * Returns the total number of plans (built-ins + user plans) without parsing any YAML.
+     * Returns the total number of plans (built-ins + user + team plans) without parsing any YAML.
      * Deduplication is done by filename (which equals plan id), matching the merge logic in [getAll].
      */
     fun count(): Int {
-        val userIds = userPlanIds()
+        val userIds = planIds(plansDir())
+        val teamIds = planIds(teamPlansDir())
         val builtInIds = builtInIds()
-        return userIds.size + builtInIds.count { it !in userIds }
+        return buildSet {
+            addAll(userIds)
+            addAll(teamIds)
+            builtInIds.filterTo(this) { it !in userIds && it !in teamIds }
+        }.size
     }
 
-    /** Collects plan ids from user-plan filenames without parsing YAML. */
-    private fun userPlanIds(): Set<String> {
-        val dir = plansDir()
+    /** Collects plan ids from a directory's filenames without parsing YAML. */
+    private fun planIds(dir: Path): Set<String> {
         if (!Files.isDirectory(dir)) return emptySet()
         return Files.list(dir)
             .filter { it.isRegularFile() && it.extension == "yml" }
@@ -85,20 +93,25 @@ class PlanDefRepository {
     }
 
     /**
-     * Returns all known plans: built-ins + user plans merged.
-     * User plans take precedence — a user plan with the same id as a built-in shadows it.
+     * Returns all known plans: built-ins + team + user plans merged.
+     * Precedence when ids collide: user (PERSONAL) > team (TEAM) > built-in.
      */
     fun getAll(): List<PlanDef> {
         val builtIns = loadBuiltIns()
+        val teamPlans = loadTeamPlans()
         val userPlans = loadUserPlans()
 
         val userPlanIds = userPlans.map { it.id }.toSet()
-        return (userPlans + builtIns.filter { it.id !in userPlanIds })
-            .sortedBy { it.name }
+        val teamPlanIds = teamPlans.map { it.id }.toSet()
+        return buildList {
+            addAll(userPlans)
+            teamPlans.filterTo(this) { it.id !in userPlanIds }
+            builtIns.filterTo(this) { it.id !in userPlanIds && it.id !in teamPlanIds }
+        }.sortedBy { it.name }
     }
 
     /**
-     * Looks up a plan by id. User plans take precedence over built-ins.
+     * Looks up a plan by id. Precedence: user (PERSONAL) > team (TEAM) > built-in.
      */
     fun findById(id: String): PlanDef? = getAll().find { it.id == id }
 
@@ -114,29 +127,32 @@ class PlanDefRepository {
         val dir = plansDir()
         Files.createDirectories(dir)
         val file = dir.resolve("${plan.id}.yml")
-        Files.writeString(file, yaml)
+        file.writeText(yaml)
         log.debug("Saved user plan '{}' to {}", plan.id, file)
         return plan
     }
 
     /**
      * Returns the raw YAML string for a user plan by id, or null if the file doesn't exist.
-     * Built-in plans are not readable this way (they live inside the JAR).
+     * Built-in and team plans are not readable this way.
      */
     fun loadYaml(id: String): String? {
         val file = plansDir().resolve("$id.yml")
-        return if (Files.isRegularFile(file)) Files.readString(file) else null
+        return if (Files.isRegularFile(file)) file.readText() else null
     }
 
     /**
-     * Returns the raw YAML for either a user plan (from disk) or a built-in plan
-     * (from the classpath cache). Used when duplicating a built-in plan.
+     * Returns the raw YAML for a user plan (from disk), a team plan (from the
+     * team-plans cache), or a built-in plan (from the classpath cache), in that
+     * order. Used when duplicating any plan — including a TEAM plan — into a
+     * new, independently editable copy.
      */
-    fun loadYamlForDuplicate(id: String): String? = loadYaml(id) ?: builtInYamlCache[id]
+    fun loadYamlForDuplicate(id: String): String? = loadYaml(id) ?: loadTeamYaml(id) ?: builtInYamlCache[id]
 
     /**
      * Deletes a user plan file. Does nothing if no file exists for [id].
-     * Built-in plans cannot be deleted.
+     * Built-in and team plans cannot be deleted this way — use [deleteTeamPlan]
+     * for TEAM plans, which is only ever invoked from the sync-pull path.
      *
      * @return `true` if the file was deleted, `false` if it didn't exist.
      */
@@ -150,20 +166,64 @@ class PlanDefRepository {
         }
     }
 
+    /**
+     * Writes/overwrites a TEAM plan in the local read-only cache
+     * (`~/.askimo/<profile>/team-plans/<id>.yml`).
+     *
+     * **Only the sync-pull path should call this** — TEAM plans are
+     * admin-managed server-side; the client never originates them.
+     *
+     * @param yaml Raw YAML text as received from the server pull response.
+     * @return The parsed [PlanDef] written to disk, tagged with [PlanScope.TEAM].
+     */
+    fun saveTeamPlan(yaml: String): PlanDef {
+        val plan = PlanYamlParser.parse(yaml)
+        val dir = teamPlansDir()
+        Files.createDirectories(dir)
+        val file = dir.resolve("${plan.id}.yml")
+        file.writeText(yaml)
+        log.debug("Saved TEAM plan '{}' to {}", plan.id, file)
+        return plan.copy(scope = PlanScope.TEAM)
+    }
+
+    /**
+     * Deletes a TEAM plan from the local read-only cache. Does nothing if no
+     * file exists for [id]. **Only the sync-pull path should call this** —
+     * invoked when the server reports the TEAM plan as soft-deleted.
+     *
+     * @return `true` if the file was deleted, `false` if it didn't exist.
+     */
+    fun deleteTeamPlan(id: String): Boolean {
+        val file = teamPlansDir().resolve("$id.yml")
+        return if (Files.deleteIfExists(file)) {
+            log.debug("Deleted TEAM plan '{}'", id)
+            true
+        } else {
+            false
+        }
+    }
+
+    private fun loadTeamYaml(id: String): String? {
+        val file = teamPlansDir().resolve("$id.yml")
+        return if (Files.isRegularFile(file)) file.readText() else null
+    }
+
     private fun loadBuiltIns(): List<PlanDef> {
         builtInCache?.let { return it }
 
         val loaded = mutableListOf<PlanDef>()
         val rawYamls = mutableMapOf<String, String>()
 
-        fun loadPlanFile(path: Path) = runCatching {
-            val yaml = Files.readString(path)
-            val plan = PlanYamlParser.parse(yaml)
-            loaded += plan.copy(builtIn = true)
-            rawYamls[plan.id] = yaml
-            log.debug("Loaded built-in plan '{}' from {}", plan.id, path.fileName)
-        }.onFailure { e ->
-            log.warn("Skipped built-in plan '{}': {}", path.fileName, e.message)
+        fun loadPlanFile(path: Path) {
+            runCatching {
+                val yaml = path.readText()
+                val plan = PlanYamlParser.parse(yaml)
+                loaded += plan.copy(isBuiltIn = true)
+                rawYamls[plan.id] = yaml
+                log.debug("Loaded built-in plan '{}' from {}", plan.id, path.fileName)
+            }.onFailure { e ->
+                log.warn("Skipped built-in plan '{}': {}", path.fileName, e.message)
+            }
         }
 
         val plansUrl = PlanDefRepository::class.java.getResource("/plans/")
@@ -179,8 +239,11 @@ class PlanDefRepository {
         return loaded
     }
 
-    private fun loadUserPlans(): List<PlanDef> {
-        val dir = plansDir()
+    private fun loadUserPlans(): List<PlanDef> = loadPlansFrom(plansDir(), scope = PlanScope.PERSONAL, label = "user")
+
+    private fun loadTeamPlans(): List<PlanDef> = loadPlansFrom(teamPlansDir(), scope = PlanScope.TEAM, label = "TEAM")
+
+    private fun loadPlansFrom(dir: Path, scope: PlanScope, label: String): List<PlanDef> {
         if (!Files.isDirectory(dir)) return emptyList()
 
         val loaded = mutableListOf<PlanDef>()
@@ -189,18 +252,20 @@ class PlanDefRepository {
             .sorted()
             .forEach { path ->
                 runCatching {
-                    val yaml = Files.readString(path)
+                    val yaml = path.readText()
                     val plan = PlanYamlParser.parse(yaml)
-                    loaded += plan
-                    log.debug("Loaded user plan '{}' from {}", plan.id, path.nameWithoutExtension)
+                    loaded += plan.copy(scope = scope)
+                    log.debug("Loaded {} plan '{}' from {}", label, plan.id, path.nameWithoutExtension)
                 }.onFailure { e ->
-                    log.warn("Skipped user plan '{}': {}", path.fileName, e.message)
+                    log.warn("Skipped {} plan '{}': {}", label, path.fileName, e.message)
                 }
             }
 
-        log.debug("Loaded {} user plan(s) from {}", loaded.size, dir)
+        log.debug("Loaded {} {} plan(s) from {}", loaded.size, label, dir)
         return loaded
     }
 
     private fun plansDir(): Path = AskimoHome.plansDir()
+
+    private fun teamPlansDir(): Path = AskimoHome.teamPlansDir()
 }

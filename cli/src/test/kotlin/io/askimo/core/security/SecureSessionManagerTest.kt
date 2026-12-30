@@ -321,7 +321,7 @@ class SecureSessionManagerTest {
         } catch (_: Exception) {}
 
         val storeResult = SecureKeyManager.storeSecuredKey(TEST_KEYCHAIN_KEY, testKey)
-        assertTrue(storeResult.success, "Should successfully store API key, result: $storeResult")
+        assertTrue(storeResult.isSuccess, "Should successfully store API key, result: $storeResult")
 
         val retrieved = SecureKeyManager.retrieveSecretKey(TEST_KEYCHAIN_KEY)
         if (storeResult.method == SecureKeyManager.StorageMethod.KEYCHAIN) {

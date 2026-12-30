@@ -15,13 +15,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -38,7 +37,6 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.askimo.core.mcp.McpServerDefinition
-import io.askimo.core.mcp.McpServerTemplateRegistry
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
@@ -48,35 +46,69 @@ import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 
 /**
- * Two-panel dialog for picking an MCP server from the built-in catalog or opting for manual setup.
+ * Two-panel dialog for picking an MCP server from a caller-supplied catalog, or opting
+ * for manual setup.
  *
+ * This component is source-agnostic: it only renders whatever [sections] it's given.
+ * Callers decide what templates exist and how they're grouped (e.g. the OSS client
+ * groups its built-in [io.askimo.core.mcp.McpServerTemplateRegistry]; the Team client
+ * additionally supplies an "Organization" section from its own org MCP catalog).
+ *
+ * @param sections          Labeled template groups. An implicit "All" chip (the union of
+ *                           every section, de-duplicated by [McpServerDefinition.id]) is
+ *                           always shown first.
  * @param onSelectTemplate  Called with a pre-filled [McpServerDefinition] when the user picks a catalog entry.
  * @param onManualSetup     Called when the user wants to configure a server from scratch.
+ *                          Pass `null` to hide the "Manual setup" action entirely.
  * @param onDismiss         Called when the dialog is closed without a selection.
  */
 @Composable
 fun mcpServerCatalogDialog(
+    sections: List<McpTemplateSection>,
     onSelectTemplate: (McpServerDefinition) -> Unit,
-    onManualSetup: () -> Unit,
+    onManualSetup: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
 
-    val visibleTemplates = remember(searchQuery, selectedCategory) {
-        McpServerTemplateRegistry.getByCategory(selectedCategory)
-            .let { list ->
-                if (searchQuery.isBlank()) {
-                    list
-                } else {
-                    val q = searchQuery.trim().lowercase()
-                    list.filter {
-                        it.name.lowercase().contains(q) ||
-                            it.description.lowercase().contains(q) ||
-                            it.tags.any { t -> t.contains(q) }
-                    }
-                }
+    val allTemplates = remember(sections) {
+        sections.flatMap { it.templates }.distinctBy { it.id }
+    }
+
+    val categories = remember(sections) {
+        listOf("All") + sections.filter { it.templates.isNotEmpty() }.map { it.label }
+    }
+
+    val templatesByCategory = remember(sections) {
+        sections.associate { it.label to it.templates }
+    }
+
+    // Fallback provenance when a template has no [McpServerDefinition.author] — keyed by
+    // the first section it appears in. Only meaningful for source sections (e.g.
+    // "Organization"), not category groupings like "Popular"/"Dev Tools".
+    val templateSectionLabel = remember(sections) {
+        val map = mutableMapOf<String, String>()
+        sections.forEach { section -> section.templates.forEach { t -> map.putIfAbsent(t.id, section.label) } }
+        map
+    }
+
+    val visibleTemplates = remember(searchQuery, selectedCategory, allTemplates, templatesByCategory) {
+        val byCategory = if (selectedCategory == "All") {
+            allTemplates
+        } else {
+            templatesByCategory[selectedCategory].orEmpty()
+        }
+        if (searchQuery.isBlank()) {
+            byCategory
+        } else {
+            val q = searchQuery.trim().lowercase()
+            byCategory.filter { definition ->
+                definition.name.lowercase().contains(q) ||
+                    definition.description.lowercase().contains(q) ||
+                    definition.tags.any { t -> t.contains(q) }
             }
+        }
     }
 
     AppComponents.scaffoldDialog(
@@ -87,7 +119,6 @@ fun mcpServerCatalogDialog(
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
                 Text(
                     text = stringResource("mcp.catalog.dialog.title"),
-                    style = AppTextStyles.pageTitle,
                 )
                 Text(
                     text = stringResource("mcp.catalog.dialog.description"),
@@ -109,28 +140,16 @@ fun mcpServerCatalogDialog(
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.small),
                 verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                modifier = Modifier.selectableGroup(),
             ) {
-                McpServerTemplateRegistry.CATEGORIES.forEach { cat ->
-                    val isSelected = cat == selectedCategory
-                    FilterChip(
-                        selected = isSelected,
+                // "All" (index 0) stays neutral; sections take hues by position so every chip
+                // in the row is distinct, even when a client prepends its own section.
+                categories.forEachIndexed { index, cat ->
+                    AppComponents.filterChip(
+                        label = cat,
+                        selected = cat == selectedCategory,
                         onClick = { selectedCategory = cat },
-                        label = { Text(cat, style = AppTextStyles.hint) },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = AppColors.surfaceColor(AppColors.Elevation.RAISED),
-                            labelColor = AppColors.contentColorFor(AppColors.Elevation.RAISED),
-                            selectedContainerColor = AppColors.surfaceColor(AppColors.Elevation.SELECTED),
-                            selectedLabelColor = AppColors.contentColorFor(AppColors.Elevation.SELECTED),
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected,
-                            borderColor = AppColors.codeBlockBorderColor(),
-                            selectedBorderColor = MaterialTheme.colorScheme.primary,
-                            borderWidth = 1.dp,
-                            selectedBorderWidth = 1.dp,
-                        ),
+                        hue = if (index == 0) null else AppColors.CategoricalHue.at(index - 1),
                     )
                 }
             }
@@ -145,13 +164,15 @@ fun mcpServerCatalogDialog(
 
             Spacer(Modifier.weight(1f))
 
-            secondaryButton(
-                onClick = onManualSetup,
-                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-            ) {
-                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(Spacing.small))
-                Text(stringResource("mcp.catalog.action.manual"))
+            if (onManualSetup != null) {
+                secondaryButton(
+                    onClick = onManualSetup,
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(Spacing.small))
+                    Text(stringResource("mcp.catalog.action.manual"))
+                }
             }
         },
     ) {
@@ -176,6 +197,11 @@ fun mcpServerCatalogDialog(
                     row.forEach { template ->
                         mcpTemplateCatalogCard(
                             template = template,
+                            // Prefer the real author; categories aren't sources, so only fall
+                            // back to the section label (e.g. "Organization") when there's no
+                            // author and more than one section is shown.
+                            sourceLabel = template.author
+                                ?: if (sections.size > 1) templateSectionLabel[template.id] else null,
                             modifier = Modifier.weight(1f),
                             onSelect = { onSelectTemplate(template) },
                         )
@@ -188,9 +214,23 @@ fun mcpServerCatalogDialog(
     }
 }
 
+/**
+ * A single labeled group of templates to show as a filter chip/category in
+ * [mcpServerCatalogDialog] — e.g. "Popular", "Dev Tools", or "Organization".
+ *
+ * The dialog itself has no knowledge of where templates come from (a built-in
+ * registry, a server-curated catalog, etc.) — each caller composes whatever
+ * [McpTemplateSection]s make sense for its edition.
+ */
+data class McpTemplateSection(
+    val label: String,
+    val templates: List<McpServerDefinition>,
+)
+
 @Composable
 private fun mcpTemplateCatalogCard(
     template: McpServerDefinition,
+    sourceLabel: String?,
     modifier: Modifier = Modifier,
     onSelect: () -> Unit,
 ) {
@@ -235,8 +275,15 @@ private fun mcpTemplateCatalogCard(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            if (sourceLabel != null) {
+                Text(
+                    text = stringResource("mcp.catalog.card.source", sourceLabel),
+                    style = AppTextStyles.hint,
+                )
+            }
+
             val credentialLabel = if (template.parameters.isNotEmpty()) {
-                stringResource("mcp.catalog.card.credentials.required", template.parameters.count { it.required }.toString())
+                stringResource("mcp.catalog.card.credentials.required", template.parameters.count { it.isRequired }.toString())
             } else {
                 stringResource("mcp.catalog.card.no.credentials")
             }

@@ -4,7 +4,9 @@
  */
 package io.askimo.core.skills
 
+import io.askimo.core.agent.AgentToolCall
 import io.askimo.core.agent.ExternalAgentTemplate
+import io.askimo.core.agent.domain.AgentKind
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.logging.logger
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -27,7 +29,7 @@ class ExternalAgentTemplateMaterializeSkillTest {
     /** Minimal concrete agent exposing the protected materialize* methods for testing. */
     private class FakeAgent : ExternalAgentTemplate() {
         override val log = logger<FakeAgent>()
-        override val id = "fake"
+        override val kind = AgentKind.CLAUDE
         override val name = "Fake Agent"
         override val installUrl = ""
 
@@ -44,7 +46,7 @@ class ExternalAgentTemplateMaterializeSkillTest {
         override fun parseStdoutLine(
             line: String,
             onToken: (String) -> Unit,
-            onToolCall: (toolName: String, detail: String?) -> Unit,
+            onToolCall: (AgentToolCall) -> Unit,
             onStatus: (String) -> Unit,
             onThinking: (String) -> Unit,
             output: StringBuilder,
@@ -141,7 +143,7 @@ class ExternalAgentTemplateMaterializeSkillTest {
             // The test's own source fixture (writeSkill) still writes a lowercase `skill.md` —
             // SkillRepository.SKILL_ENTRY (now the canonical "SKILL.md") is matched
             // case-insensitively when *reading* — but the target agent's native discovery
-            // (Claude Code, Codex, Antigravity) requires the file to literally be named
+            // (Claude Code, GitHub Copilot CLI) requires the file to literally be named
             // `SKILL.md`. On a case-sensitive filesystem a preserved-casing copy would be
             // invisible to it.
             val skill = writeSkill("coding/reviewer")

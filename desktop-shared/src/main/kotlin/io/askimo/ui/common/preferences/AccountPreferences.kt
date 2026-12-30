@@ -56,22 +56,30 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
     private val log = logger<AccountPreferences>()
     private val dateFormatter = DateTimeFormatter.ISO_LOCAL_DATE_TIME
 
-    private fun safePut(key: String, value: String) = runCatching { prefs.put(key, value) }
-        .onFailure { log.warn("AccountPreferences.put failed key='$key': ${it.message}") }
+    private fun safePut(key: String, value: String) {
+        runCatching { prefs.put(key, value) }
+            .onFailure { log.warn("AccountPreferences.put failed key='$key': ${it.message ?: it.javaClass.simpleName}") }
+    }
 
     private fun safeGet(key: String, default: String?): String? = runCatching { prefs.get(key, default) }
-        .onFailure { log.warn("AccountPreferences.get failed key='$key': ${it.message}") }
+        .onFailure { log.warn("AccountPreferences.get failed key='$key': ${it.message ?: it.javaClass.simpleName}") }
         .getOrDefault(default)
 
-    private fun safePutBoolean(key: String, value: Boolean) = safePut(key, value.toString())
+    private fun safePutBoolean(key: String, value: Boolean) {
+        safePut(key, value.toString())
+    }
 
     private fun safeGetBoolean(key: String, default: Boolean): Boolean = safeGet(key, null)?.toBooleanStrictOrNull() ?: default
 
-    private fun safePutInt(key: String, value: Int) = safePut(key, value.toString())
+    private fun safePutInt(key: String, value: Int) {
+        safePut(key, value.toString())
+    }
 
     private fun safeGetInt(key: String, default: Int): Int = safeGet(key, null)?.toIntOrNull() ?: default
 
-    private fun safePutLong(key: String, value: Long) = safePut(key, value.toString())
+    private fun safePutLong(key: String, value: Long) {
+        safePut(key, value.toString())
+    }
 
     private fun safeGetLong(key: String, default: Long): Long = safeGet(key, null)?.toLongOrNull() ?: default
 
@@ -79,31 +87,33 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
 
     /** Highest conversation seq received from the server; 0 = full resync needed. */
     fun getLastSyncSeq(): Long = safeGetLong("sync.last_seq", 0L)
-    fun saveLastSyncSeq(seq: Long) = safePutLong("sync.last_seq", seq)
+    fun saveLastSyncSeq(seq: Long) {
+        safePutLong("sync.last_seq", seq)
+    }
 
     /** Highest plan seq received from the server; 0 = full resync needed. */
     fun getLastPlanSyncSeq(): Long = safeGetLong("sync.plan_last_seq", 0L)
-    fun saveLastPlanSyncSeq(seq: Long) = safePutLong("sync.plan_last_seq", seq)
+    fun saveLastPlanSyncSeq(seq: Long) {
+        safePutLong("sync.plan_last_seq", seq)
+    }
 
     /** Last time conversations were synced, or null if never. */
     fun getLastSyncedAt(): LocalDateTime? = safeGet("sync.last_synced_at", null)
         ?.let { runCatching { LocalDateTime.parse(it) }.getOrNull() }
 
     /** Records the last time conversations were synced. */
-    fun saveLastSyncedAt(at: LocalDateTime = LocalDateTime.now()) = safePut("sync.last_synced_at", at.toString())
+    fun saveLastSyncedAt(at: LocalDateTime = LocalDateTime.now()) {
+        safePut("sync.last_synced_at", at.toString())
+    }
 
     /** Last time plans were synced, or null if never. */
     fun getLastPlanSyncedAt(): LocalDateTime? = safeGet("sync.plan_last_synced_at", null)
         ?.let { runCatching { LocalDateTime.parse(it) }.getOrNull() }
 
     /** Records the last time plans were synced. */
-    fun saveLastPlanSyncedAt(at: LocalDateTime = LocalDateTime.now()) = safePut("sync.plan_last_synced_at", at.toString())
-
-    // ── AI model ──────────────────────────────────────────────────────────────
-
-    /** The user's chosen default AI model ID, or null if never set. */
-    fun getDefaultModel(): String? = safeGet("ui.default_model", null)
-    fun setDefaultModel(modelId: String) = safePut("ui.default_model", modelId)
+    fun saveLastPlanSyncedAt(at: LocalDateTime = LocalDateTime.now()) {
+        safePut("sync.plan_last_synced_at", at.toString())
+    }
 
     // ── Plan inputs ───────────────────────────────────────────────────────────
 
@@ -137,7 +147,9 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
     private fun getFirstUseDate(): LocalDateTime? = safeGet("star.first_use_date", null)
         ?.let { runCatching { LocalDateTime.parse(it, dateFormatter) }.getOrNull() }
 
-    private fun setFirstUseDate(date: LocalDateTime) = safePut("star.first_use_date", date.format(dateFormatter))
+    private fun setFirstUseDate(date: LocalDateTime) {
+        safePut("star.first_use_date", date.format(dateFormatter))
+    }
 
     /** Days elapsed since the very first app launch on this device/account. */
     fun getDaysSinceFirstUse(): Long {
@@ -169,7 +181,9 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
         }
     }
 
-    private fun setStarPromptState(state: StarPromptState) = safePut("star.prompt_state", state.name)
+    private fun setStarPromptState(state: StarPromptState) {
+        safePut("star.prompt_state", state.name)
+    }
 
     private fun getSnoozeDate(): LocalDate? = safeGet("star.snoozed_at", null)
         ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
@@ -183,7 +197,9 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
     }
 
     /** User starred, shared, or clicked "Already starred ✓" — never show again. */
-    fun dismissStarPromptPermanently() = setStarPromptState(StarPromptState.PERMANENTLY_DONE)
+    fun dismissStarPromptPermanently() {
+        setStarPromptState(StarPromptState.PERMANENTLY_DONE)
+    }
 
     /**
      * Returns true when the star prompt should be shown.
@@ -218,20 +234,24 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
      * positive from [StarPromptState.PERMANENTLY_DONE] — inferred once, then persisted.
      */
     fun hasStarredPositively(): Boolean {
-        safeGet("star.starred_positively", null)?.let { return it.toBooleanStrictOrNull() ?: false }
-        val inferredPositive = getStarPromptState() == StarPromptState.PERMANENTLY_DONE
-        safePutBoolean("star.starred_positively", inferredPositive)
-        return inferredPositive
+        safeGet("star.starred_positively", null)?.let { return it.toBooleanStrictOrNull() == true }
+        val isInferredPositive = getStarPromptState() == StarPromptState.PERMANENTLY_DONE
+        safePutBoolean("star.starred_positively", isInferredPositive)
+        return isInferredPositive
     }
 
     /** Call from the star prompt's "Star on GitHub" / "Already starred ✓" handlers only. */
-    fun markStarredPositively() = safePutBoolean("star.starred_positively", true)
+    fun markStarredPositively() {
+        safePutBoolean("star.starred_positively", true)
+    }
 
     /**
      * Call when neutral/unhappy feedback reaches [StarPromptState.PERMANENTLY_DONE] without
      * starring, so [hasStarredPositively] doesn't mistake it for a positive star.
      */
-    fun markFeedbackCompletedWithoutStarring() = safePutBoolean("star.starred_positively", false)
+    fun markFeedbackCompletedWithoutStarring() {
+        safePutBoolean("star.starred_positively", false)
+    }
 
     // ── Share prompt state machine (independent of the star prompt) ──────────
     //
@@ -246,7 +266,9 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
         else -> SharePromptState.NEVER_SHOWN
     }
 
-    private fun setSharePromptState(state: SharePromptState) = safePut("share.prompt_state", state.name)
+    private fun setSharePromptState(state: SharePromptState) {
+        safePut("share.prompt_state", state.name)
+    }
 
     private fun getShareSnoozeDate(): LocalDate? = safeGet("share.snoozed_at", null)
         ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
@@ -260,7 +282,9 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
     }
 
     /** User shared — never show the share prompt again. */
-    fun dismissSharePromptPermanently() = setSharePromptState(SharePromptState.PERMANENTLY_DONE)
+    fun dismissSharePromptPermanently() {
+        setSharePromptState(SharePromptState.PERMANENTLY_DONE)
+    }
 
     /**
      * Returns true when the "power user" share nudge should be shown — a milestone-triggered
@@ -303,7 +327,9 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
      * the next launch to resolve VRR/G-Sync frame-rate conflicts on Windows.
      */
     fun getHardwareAccelerationEnabled(): Boolean = safeGetBoolean("perf.hardware_acceleration_enabled", true)
-    fun setHardwareAccelerationEnabled(enabled: Boolean) = safePutBoolean("perf.hardware_acceleration_enabled", enabled)
+    fun setHardwareAccelerationEnabled(enabled: Boolean) {
+        safePutBoolean("perf.hardware_acceleration_enabled", enabled)
+    }
 
     /**
      * Returns true if the user has already seen and dismissed the one-time
@@ -311,7 +337,9 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
      * reappear after a settings reset.
      */
     fun isVrrHintDismissed(): Boolean = safeGetBoolean("perf.vrr_hint_dismissed", false)
-    fun dismissVrrHint() = safePutBoolean("perf.vrr_hint_dismissed", true)
+    fun dismissVrrHint() {
+        safePutBoolean("perf.vrr_hint_dismissed", true)
+    }
 
     /**
      * Optional UI scale set by the user. Null means no explicit preference.
@@ -322,7 +350,7 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
     fun setUiScale(scale: Float?) {
         if (scale == null) {
             runCatching { prefs.remove("perf.ui_scale") }
-                .onFailure { log.warn("AccountPreferences.remove failed key='perf.ui_scale': ${it.message}") }
+                .onFailure { log.warn("AccountPreferences.remove failed key='perf.ui_scale': ${it.message ?: it.javaClass.simpleName}") }
         } else {
             safePut("perf.ui_scale", scale.toString())
         }
@@ -339,11 +367,13 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
     /**
      * Persists [version] so the update popup is not auto-shown again for this release.
      */
-    fun setDismissedUpdateVersion(version: String) = safePut("update.dismissed_version", version)
+    fun setDismissedUpdateVersion(version: String) {
+        safePut("update.dismissed_version", version)
+    }
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
     /** Clears all preferences for this account (e.g. on logout or account removal). */
     fun clearAll() = runCatching { prefs.clear() }
-        .onFailure { log.warn("AccountPreferences.clear() failed: ${it.message}") }
+        .onFailure { log.warn("AccountPreferences.clear() failed: ${it.message ?: it.javaClass.simpleName}") }
 }

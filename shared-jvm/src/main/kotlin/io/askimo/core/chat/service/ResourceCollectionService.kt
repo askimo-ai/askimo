@@ -13,7 +13,6 @@ import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.ContainerDeletedEvent
 import io.askimo.core.event.internal.IndexingRequestedEvent
 import io.askimo.core.logging.logger
-import io.askimo.core.rag.RagIndexer
 import io.askimo.core.rag.container.IndexingContainerType
 import kotlin.time.Clock
 
@@ -31,7 +30,6 @@ import kotlin.time.Clock
  */
 class ResourceCollectionService(
     private val collectionRepository: ResourceCollectionRepository = DatabaseManager.getInstance().getResourceCollectionRepository(),
-    private val ragIndexer: RagIndexer,
 ) {
     private val log = logger<ResourceCollectionService>()
 
@@ -73,7 +71,7 @@ class ResourceCollectionService(
                 IndexingRequestedEvent(
                     containerId = created.id,
                     containerType = IndexingContainerType.RESOURCE_COLLECTION,
-                    watchForChanges = true,
+                    shouldWatchForChanges = true,
                 ),
             )
             log.debug("Emitted indexing event for collection ${created.id}")
@@ -136,17 +134,17 @@ class ResourceCollectionService(
         description: String? = null,
         knowledgeSources: List<KnowledgeSourceConfig> = emptyList(),
     ): Boolean {
-        val updated = collectionRepository.updateCollection(
+        val wasUpdated = collectionRepository.updateCollection(
             collectionId,
             name.trim(),
             description?.takeIf { it.isNotBlank() },
             knowledgeSources,
         )
 
-        if (updated) {
+        if (wasUpdated) {
             log.debug("Updated collection $collectionId")
         }
-        return updated
+        return wasUpdated
     }
 
     /**
@@ -168,20 +166,20 @@ class ResourceCollectionService(
 
         // Merge with existing (or replace — depends on product decision)
         // For now: replace for simplicity
-        val updated = updateCollection(
+        val wasUpdated = updateCollection(
             collectionId,
             collection.name,
             collection.description,
             newKnowledgeSources,
         )
 
-        if (updated) {
+        if (wasUpdated) {
             // Trigger indexing using RagIndexer (collections reuse same infrastructure as projects)
             EventBus.post(
                 IndexingRequestedEvent(
                     containerId = collectionId,
                     containerType = IndexingContainerType.RESOURCE_COLLECTION,
-                    watchForChanges = true,
+                    shouldWatchForChanges = true,
                 ),
             )
             log.debug("Triggered indexing for collection $collectionId with ${newKnowledgeSources.size} knowledge sources")
@@ -191,15 +189,15 @@ class ResourceCollectionService(
     }
 
     /**
-     * Delete a collection. Emits [ContainerDeletedEvent] so [RagIndexer] can clean
+     * Delete a collection. Emits [ContainerDeletedEvent] so [io.askimo.core.rag.RagIndexer] can clean
      * up the collection's coordinators, embedding store, and on-disk index data.
      *
      * @param collectionId The collection id
      * @return true if successfully deleted
      */
     fun deleteCollection(collectionId: String): Boolean {
-        val deleted = collectionRepository.deleteCollection(collectionId)
-        if (deleted) {
+        val wasDeleted = collectionRepository.deleteCollection(collectionId)
+        if (wasDeleted) {
             log.debug("Deleted collection $collectionId")
             EventBus.post(
                 ContainerDeletedEvent(
@@ -208,7 +206,7 @@ class ResourceCollectionService(
                 ),
             )
         }
-        return deleted
+        return wasDeleted
     }
 
     /**

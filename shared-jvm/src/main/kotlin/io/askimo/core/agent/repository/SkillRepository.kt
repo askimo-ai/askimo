@@ -14,7 +14,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import kotlin.io.path.isRegularFile
+import kotlin.io.path.readText
 import kotlin.io.path.relativeTo
+import kotlin.io.path.writeText
 
 /**
  * Filesystem-backed repository for user skills.
@@ -125,7 +127,7 @@ class SkillRepository {
             .forEach { path ->
                 runCatching {
                     val relativePath = path.relativeTo(root).toString().replace("\\", "/")
-                    val raw = Files.readString(path)
+                    val raw = path.readText()
                     val skill = SkillMarkdownParser.parse(raw, relativePath, path)
                     skills += skill
                 }.onFailure { e ->
@@ -162,7 +164,7 @@ class SkillRepository {
         }
         if (entryFile != null) {
             // This folder IS a skill — load it and stop recursing
-            return loadSkillFolder(dir, entryFile, root)?.let { listOf(it) } ?: emptyList()
+            return loadSkillFolder(dir, entryFile, root)?.let { listOf(it) }.orEmpty()
         }
         // Plain category folder — recurse into non-hidden subdirectories
         return entries
@@ -176,7 +178,7 @@ class SkillRepository {
      * Category is derived from the folder's parent path relative to [root].
      */
     private fun loadSkillFolder(skillFolder: Path, entryFile: Path, root: Path): SkillDefinition? = runCatching {
-        val mainContent = Files.readString(entryFile)
+        val mainContent = entryFile.readText()
         val folderName = skillFolder.fileName.toString()
         // Category = parent path relative to skills root (not including the skill folder itself)
         val parentRel = if (skillFolder == root) {
@@ -206,7 +208,7 @@ class SkillRepository {
             .toList() // convert Java stream to Kotlin List
             .mapNotNull { file ->
                 runCatching {
-                    val raw = Files.readString(file)
+                    val raw = file.readText()
                     val label = skillFolder.relativize(file).toString().replace("\\", "/")
                     val body = if (file.fileName.toString().endsWith(".md")) {
                         SkillMarkdownParser.parse(raw, label, file).content
@@ -319,7 +321,7 @@ class SkillRepository {
             Files.isRegularFile(it) && it.fileName.toString().equals(SKILL_ENTRY, ignoreCase = true)
         }
         val skill = entryFile?.let { loadSkillFolder(dir, it, root) }
-        val folderName = skill?.name?.takeIf { it.isNotBlank() } ?: dir.fileName.toString()
+        val folderName = skill?.run { name.takeIf { it.isNotBlank() } } ?: dir.fileName.toString()
         val path = dir.relativeTo(root).toString().replace("\\", "/")
         return SkillTreeNode.Category(
             name = folderName,
@@ -366,7 +368,7 @@ class SkillRepository {
         val rel = file.relativeTo(root).toString().replace("\\", "/")
         val name = file.fileName.toString()
         val skill = if (isSkillEntry || (name.endsWith(".md") && !name.equals(SKILL_ENTRY, ignoreCase = true) && name !in RESERVED_FILENAMES)) {
-            runCatching { SkillMarkdownParser.parse(Files.readString(file), rel, file) }.getOrNull()
+            runCatching { SkillMarkdownParser.parse(file.readText(), rel, file) }.getOrNull()
         } else {
             null
         }
@@ -389,7 +391,7 @@ class SkillRepository {
      * "New Skill" flow (folder literally named `new-skill-<timestamp>`) would keep that
      * placeholder folder name forever even after the user renames it in the editor — and since
      * external-agent materialization derives its destination folder name from this same
-     * relativePath (see [SkillDefinition.slug]), agents like Claude Code/Codex would list the
+     * relativePath (see [SkillDefinition.slug]), agents like Claude Code/Copilot would list the
      * skill under the placeholder name instead of the human-chosen one.
      *
      * If another skill in the *same* category already occupies the target folder name (e.g.
@@ -414,7 +416,7 @@ class SkillRepository {
         val normalizedRelativePath = relativePath.replace("\\", "/")
         var absolute = root.resolve(normalizedRelativePath)
         Files.createDirectories(absolute.parent)
-        Files.writeString(absolute, content)
+        absolute.writeText(content)
         log.debug("Saved skill to {}", absolute)
 
         var effectiveRelativePath = normalizedRelativePath
@@ -429,7 +431,7 @@ class SkillRepository {
             } else {
                 null
             }
-            val targetFolderName = parsedName?.let(::sanitizeFolderName)?.takeIf { it.isNotBlank() }
+            val targetFolderName = parsedName?.let { sanitizeFolderName(it).takeIf(String::isNotBlank) }
             val currentFolder = absolute.parent
             val currentFolderName = currentFolder.fileName.toString()
 
@@ -452,7 +454,7 @@ class SkillRepository {
             }
         }
 
-        return SkillMarkdownParser.parse(Files.readString(absolute), effectiveRelativePath, absolute)
+        return SkillMarkdownParser.parse(absolute.readText(), effectiveRelativePath, absolute)
     }
 
     /**

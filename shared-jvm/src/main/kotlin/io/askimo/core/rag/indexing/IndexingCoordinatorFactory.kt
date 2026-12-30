@@ -41,7 +41,7 @@ object IndexingCoordinatorFactory {
     ): IndexingCoordinator<KnowledgeSourceConfig> {
         val provider = IndexingCoordinatorProviderRegistry.getProvider(knowledgeSource)
             ?: throw IllegalArgumentException(
-                "No provider registered for knowledge source type: ${knowledgeSource::class.simpleName}. " +
+                "No provider registered for knowledge source type: ${knowledgeSource.javaClass.simpleName}. " +
                     "Available types: ${IndexingCoordinatorProviderRegistry.getAllProviders()
                         .joinToString { it.supportedType().simpleName }}",
             )

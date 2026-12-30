@@ -24,6 +24,7 @@ import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.logger
 import io.askimo.core.rag.container.IndexingContainerType
 import io.askimo.ui.shell.ProjectsSidebarState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -72,7 +73,7 @@ class ProjectsViewModel(
      * provider/model changes or a provider instance is saved (including inline overrides
      * made from the AI Provider settings model-config card).
      */
-    var embeddingModelConfigured by mutableStateOf(AppContext.getInstance().isEmbeddingModelConfigured())
+    var isEmbeddingModelConfigured by mutableStateOf(AppContext.getInstance().isEmbeddingModelConfigured())
         private set
 
     /**
@@ -81,7 +82,7 @@ class ProjectsViewModel(
      * never support embeddings — used to switch the "RAG disabled" banner's copy/action from
      * "configure embedding model" to "switch provider" when configuring one is impossible.
      */
-    var embeddingSupportedByProvider by mutableStateOf(AppContext.getInstance().activeProviderSupportsEmbedding())
+    var isEmbeddingSupportedByProvider by mutableStateOf(AppContext.getInstance().activeProviderSupportsEmbedding())
         private set
 
     private var searchDebounceJob: Job? = null
@@ -101,13 +102,13 @@ class ProjectsViewModel(
     }
 
     /**
-     * Re-checks [embeddingModelConfigured] and [embeddingSupportedByProvider] against the
+     * Re-checks [isEmbeddingModelConfigured] and [isEmbeddingSupportedByProvider] against the
      * current [AppContext] state. Called on init and whenever a relevant event fires (see
      * [subscribeToEmbeddingModelEvents]).
      */
     fun refreshEmbeddingModelStatus() {
-        embeddingModelConfigured = AppContext.getInstance().isEmbeddingModelConfigured()
-        embeddingSupportedByProvider = AppContext.getInstance().activeProviderSupportsEmbedding()
+        isEmbeddingModelConfigured = AppContext.getInstance().isEmbeddingModelConfigured()
+        isEmbeddingSupportedByProvider = AppContext.getInstance().activeProviderSupportsEmbedding()
     }
 
     /**
@@ -150,6 +151,8 @@ class ProjectsViewModel(
                     projectRepository.getAllProjects()
                 }
                 log.debug("Loaded ${projects.size} projects")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to load projects", e)
                 projects = emptyList()
@@ -176,6 +179,8 @@ class ProjectsViewModel(
                     }
                 }
                 pagedProjects = result
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(
                     e,
@@ -221,9 +226,9 @@ class ProjectsViewModel(
      * Go to the next page.
      */
     fun nextPage() {
-        pagedProjects?.let {
-            if (it.hasNextPage) {
-                loadProjectsPaged(it.currentPage + 1)
+        pagedProjects?.let { page ->
+            if (page.hasNextPage) {
+                loadProjectsPaged(page.currentPage + 1)
             }
         }
     }
@@ -232,9 +237,9 @@ class ProjectsViewModel(
      * Go to the previous page.
      */
     fun previousPage() {
-        pagedProjects?.let {
-            if (it.hasPreviousPage) {
-                loadProjectsPaged(it.currentPage - 1)
+        pagedProjects?.let { page ->
+            if (page.hasPreviousPage) {
+                loadProjectsPaged(page.currentPage - 1)
             }
         }
     }
@@ -284,14 +289,16 @@ class ProjectsViewModel(
     fun deleteProject(projectId: String) {
         scope.launch {
             try {
-                val deleted = withContext(Dispatchers.IO) {
+                val wasDeleted = withContext(Dispatchers.IO) {
                     projectService.deleteProject(projectId)
                 }
-                if (deleted) {
+                if (wasDeleted) {
                     refresh()
                 } else {
                     errorMessage = LocalizationManager.getString("projects.error.not.found")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(
                     e,
@@ -325,6 +332,8 @@ class ProjectsViewModel(
                     ),
                 )
                 refresh()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to update project $projectId", e)
                 errorMessage = ExceptionHandler.handle(
@@ -338,7 +347,7 @@ class ProjectsViewModel(
 
     /**
      * Requests a re-index, mirroring Resource Collection's re-index action; RagIndexer
-     * clears and rebuilds the index. Callers should guard on [embeddingModelConfigured]
+     * clears and rebuilds the index. Callers should guard on [isEmbeddingModelConfigured]
      * before calling this — RagIndexer silently drops the request otherwise.
      */
     fun reindexProject(projectId: String) {

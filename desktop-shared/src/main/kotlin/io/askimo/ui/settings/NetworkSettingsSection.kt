@@ -107,7 +107,7 @@ private fun proxyConfigurationCard() {
     var proxyUsername by remember { mutableStateOf(raw.username) }
     // Password starts empty; loaded off the UI thread below.
     var proxyPassword by remember { mutableStateOf("") }
-    var proxyTypeDropdownExpanded by remember { mutableStateOf(false) }
+    var isProxyTypeDropdownExpanded by remember { mutableStateOf(false) }
 
     // Resolve the secure password on IO — never block the compose thread.
     LaunchedEffect(Unit) {
@@ -183,7 +183,7 @@ private fun proxyConfigurationCard() {
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickableCard { proxyTypeDropdownExpanded = true },
+                                .clickableCard { isProxyTypeDropdownExpanded = true },
                             colors = AppColors.cardColors(AppColors.Elevation.EMPHASIS),
                         ) {
                             Row(
@@ -195,7 +195,7 @@ private fun proxyConfigurationCard() {
                             ) {
                                 Text(
                                     text = stringResource("settings.proxy.type.${proxyType.name.lowercase()}"),
-                                    style = AppTextStyles.body,
+                                    style = AppTextStyles.menuItem,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f).padding(end = Spacing.small),
@@ -204,14 +204,15 @@ private fun proxyConfigurationCard() {
                                     Icons.Default.Edit,
                                     contentDescription = "Change proxy type",
                                     tint = AppTextStyles.secondaryContent,
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                         }
                     }
 
                     AppComponents.dropdownMenu(
-                        expanded = proxyTypeDropdownExpanded,
-                        onDismissRequest = { proxyTypeDropdownExpanded = false },
+                        expanded = isProxyTypeDropdownExpanded,
+                        onDismissRequest = { isProxyTypeDropdownExpanded = false },
                     ) {
                         val proxyTypes = ProxyType.entries
                         proxyTypes.forEachIndexed { index, type ->
@@ -222,18 +223,17 @@ private fun proxyConfigurationCard() {
                                     ) {
                                         Text(
                                             text = stringResource("settings.proxy.type.${type.name.lowercase()}"),
-                                            style = AppTextStyles.body,
                                         )
                                         Text(
                                             text = stringResource("settings.proxy.type.${type.name.lowercase()}.description"),
-                                            style = AppTextStyles.caption,
+                                            style = AppTextStyles.hint,
                                         )
                                     }
                                 },
                                 onClick = {
                                     proxyType = type
                                     AppConfig.updateField("proxy.type", type.name)
-                                    proxyTypeDropdownExpanded = false
+                                    isProxyTypeDropdownExpanded = false
                                 },
                                 isSelected = type == proxyType,
                                 showDivider = index < proxyTypes.lastIndex,

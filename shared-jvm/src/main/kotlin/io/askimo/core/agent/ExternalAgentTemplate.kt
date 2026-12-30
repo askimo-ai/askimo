@@ -6,6 +6,7 @@ package io.askimo.core.agent
 
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.logging.Logger
+import io.askimo.core.logging.logger
 import io.askimo.core.util.ProcessBuilderExt
 import java.io.BufferedWriter
 import java.io.File
@@ -27,6 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 6. Handle completion and errors
  *
  * Subclasses override [buildCommand], [writeStdin], and [parseStdoutLine] to customize behavior.
+ * Agents using a different bidirectional transport may override [run] and [cancel] instead.
  * This ensures all agents follow consistent patterns for:
  * - Error logging and handling
  * - Process IO management
@@ -39,6 +41,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ```
  */
 abstract class ExternalAgentTemplate : ExternalAgent {
+
+    final override val id: String
+        get() = kind.id
 
     @Volatile
     private var executionSessionId: String? = null
@@ -85,6 +90,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      * @param agentPath       The resolved binary path (from [resolveAgentPath]).
      * @param systemPrompt    The skill's system prompt content.
      * @param userInput       The user's runtime input (may be blank).
+     * @param effectiveWorkDir Directory the agent process runs in.
      * @param resumeSessionId Native session id to resume (from a prior [lastExecutionSessionId]),
      *                        or `null` to start a fresh conversation. Agents that expose a
      *                        native resume flag (e.g. `--resume <id>`) should append it here;
@@ -92,13 +98,33 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      *                        default no-op override does exactly that.
      * @return List of command arguments to pass to ProcessBuilder.
      */
-    protected abstract fun buildCommand(
+    protected open fun buildCommand(
         agentPath: String,
         systemPrompt: String,
         userInput: String,
         effectiveWorkDir: File,
         resumeSessionId: String?,
-    ): List<String>
+    ): List<String> = error("$name must override buildCommand() or run()")
+
+    /**
+     * Mode-aware variant of [buildCommand]. Agents that enforce modes with launch flags override
+     * this one; the default ignores [options] and delegates to the legacy overload.
+     */
+    protected open fun buildCommand(
+        agentPath: String,
+        systemPrompt: String,
+        userInput: String,
+        effectiveWorkDir: File,
+        resumeSessionId: String?,
+        options: AgentRunOptions,
+    ): List<String> = buildCommand(agentPath, systemPrompt, userInput, effectiveWorkDir, resumeSessionId)
+
+    /**
+     * `true` for agents that talk to Askimo over stdin during the turn (e.g. to answer
+     * permission requests). stdin then stays open after [writeStdin] until the agent calls
+     * [AgentTurnChannel.endInput] or the process exits.
+     */
+    protected open val shouldKeepStdinOpen: Boolean get() = false
 
     /**
      * Allows subclasses to customize process settings before start
@@ -134,6 +160,19 @@ abstract class ExternalAgentTemplate : ExternalAgent {
     }
 
     /**
+     * Turn-aware variant of [writeStdin]. Agents with [shouldKeepStdinOpen] write their first message
+     * through [turn] ([AgentTurnChannel.send]) instead of [writer]. Defaults to the legacy overload.
+     */
+    protected open fun writeStdin(
+        writer: BufferedWriter,
+        systemPrompt: String,
+        userInput: String,
+        turn: AgentTurnChannel,
+    ) {
+        writeStdin(writer, systemPrompt, userInput)
+    }
+
+    /**
      * Parses a single line from process stdout.
      * Called for each non-blank line as it arrives.
      * Should call [onToken] to stream response text, [onToolCall] when the agent actually
@@ -141,19 +180,37 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      *
      * @param line      A non-blank line from stdout.
      * @param onToken   Callback to emit response text tokens.
-     * @param onToolCall Callback to emit a discrete tool invocation (name + optional detail).
+     * @param onToolCall Callback to emit a discrete tool invocation (see [AgentToolCall]).
      * @param onStatus  Callback to emit non-tool status messages (e.g. session init, run summary).
      * @param onThinking Callback to emit thinking messages (e.g. "thinking...").
      * @param output    StringBuilder accumulating all processed output (append final result).
      */
-    protected abstract fun parseStdoutLine(
+    protected open fun parseStdoutLine(
         line: String,
         onToken: (String) -> Unit,
-        onToolCall: (toolName: String, detail: String?) -> Unit,
+        onToolCall: (AgentToolCall) -> Unit,
         onStatus: (String) -> Unit,
         onThinking: (String) -> Unit,
         output: StringBuilder,
-    )
+    ) {
+        error("$name must override parseStdoutLine() or run()")
+    }
+
+    /**
+     * Turn-aware variant of [parseStdoutLine] for agents that answer the process during the turn
+     * (permission requests) through [turn]. Defaults to the legacy overload.
+     */
+    protected open fun parseStdoutLine(
+        line: String,
+        onToken: (String) -> Unit,
+        onToolCall: (AgentToolCall) -> Unit,
+        onStatus: (String) -> Unit,
+        onThinking: (String) -> Unit,
+        output: StringBuilder,
+        turn: AgentTurnChannel,
+    ) {
+        parseStdoutLine(line, onToken, onToolCall, onStatus, onThinking, output)
+    }
 
     /**
      * Called for each stderr line.
@@ -185,6 +242,13 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      * clobber user-owned files.
      */
     protected fun materializeSkillFolder(skill: SkillDefinition, skillsRootDir: Path): AutoCloseable = runCatching {
+        copySkillFolder(skill, skillsRootDir)
+    }.onFailure { e ->
+        log.warn("Failed to materialize skill '{}': {}", skill.name, e.message, e)
+    }.getOrElse { AutoCloseable {} }
+
+    /** Does the work of [materializeSkillFolder]; I/O failures propagate to its caller. */
+    private fun copySkillFolder(skill: SkillDefinition, skillsRootDir: Path): AutoCloseable {
         val sourceDir = skill.absolutePath.parent
         if (sourceDir == null || !Files.isDirectory(sourceDir)) {
             log.warn(
@@ -193,7 +257,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
                 skill.absolutePath,
                 sourceDir,
             )
-            return@runCatching AutoCloseable {}
+            return AutoCloseable {}
         }
 
         val folderName = skill.slug
@@ -208,7 +272,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
 
         if (Files.exists(targetDir)) {
             log.debug("Skill '{}' already present at {} — leaving as-is", folderName, targetDir)
-            return@runCatching AutoCloseable {}
+            return AutoCloseable {}
         }
 
         Files.createDirectories(targetDir)
@@ -241,19 +305,19 @@ abstract class ExternalAgentTemplate : ExternalAgent {
                             skill.name,
                             skill.absolutePath,
                         )
-                        return@forEach
-                    }
-                    val dest = if (isCanonicalEntryPoint) {
-                        targetDir.resolve(SkillDefinition.SKILL_ENTRY)
                     } else {
-                        targetDir.resolve(relPath)
+                        val dest = if (isCanonicalEntryPoint) {
+                            targetDir.resolve(SkillDefinition.SKILL_ENTRY)
+                        } else {
+                            targetDir.resolve(relPath)
+                        }
+                        Files.createDirectories(dest.parent)
+                        Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING)
+                        copiedCount++
                     }
-                    Files.createDirectories(dest.parent)
-                    Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING)
-                    copiedCount++
                 }
         }
-        // The agent's native discovery mechanism (Claude/Codex/Antigravity) requires a file
+        // The agent's native discovery mechanism (Claude/Copilot) requires a file
         // named `SKILL.md` (case-insensitive) directly inside the materialized folder — log a
         // warning if it's missing so a silent no-op discovery failure is easy to diagnose from
         // logs alone, without needing to inspect the filesystem by hand.
@@ -271,19 +335,17 @@ abstract class ExternalAgentTemplate : ExternalAgent {
         }
         log.debug("Materialized skill '{}' into {} ({} files copied)", folderName, targetDir, copiedCount)
 
-        AutoCloseable {
+        return AutoCloseable {
             runCatching {
                 Files.walk(targetDir).use { s -> s.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
                 log.debug("Cleaned up materialized skill at {}", targetDir)
             }.onFailure { e -> log.warn("Failed to clean up materialized skill at {}: {}", targetDir, e.message) }
         }
-    }.onFailure { e ->
-        log.warn("Failed to materialize skill '{}': {}", skill.name, e.message, e)
-    }.getOrElse { AutoCloseable {} }
+    }
 
     /**
      * Materializes [skill] into an agent's own native, workspace-scoped skill folder under
-     * [skillsRootDir] (e.g. `<workDir>/.agents/skills/` for Antigravity) by creating a single
+     * [skillsRootDir] (e.g. `<workDir>/.agents/skills/`) by creating a single
      * **symbolic link** pointing at the skill's own source folder, instead of copying files.
      * The destination link name is [SkillDefinition.slug] — a sanitized, category-qualified
      * identifier, not just the skill's leaf folder name — so two skills that happen to share
@@ -297,30 +359,35 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      * never want to clobber user-owned files.
      */
     protected fun materializeSkillSymlink(skill: SkillDefinition, skillsRootDir: Path): AutoCloseable = runCatching {
+        symlinkSkillFolder(skill, skillsRootDir)
+    }.onFailure { e ->
+        log.warn("Failed to symlink skill '{}': {}", skill.name, e.message)
+    }.getOrElse { AutoCloseable {} }
+
+    /** Does the work of [materializeSkillSymlink]; I/O failures propagate to its caller. */
+    private fun symlinkSkillFolder(skill: SkillDefinition, skillsRootDir: Path): AutoCloseable {
         val sourceDir = skill.absolutePath.parent
-        if (sourceDir == null || !Files.isDirectory(sourceDir)) return@runCatching AutoCloseable {}
+        if (sourceDir == null || !Files.isDirectory(sourceDir)) return AutoCloseable {}
 
         val folderName = skill.slug
         val linkPath = skillsRootDir.resolve(folderName)
 
         if (Files.exists(linkPath, LinkOption.NOFOLLOW_LINKS)) {
             log.debug("Skill '{}' already present at {} — leaving as-is", folderName, linkPath)
-            return@runCatching AutoCloseable {}
+            return AutoCloseable {}
         }
 
         Files.createDirectories(skillsRootDir)
         Files.createSymbolicLink(linkPath, sourceDir)
         log.debug("Symlinked skill '{}' -> {} at {}", folderName, sourceDir, linkPath)
 
-        AutoCloseable {
+        return AutoCloseable {
             runCatching {
                 Files.deleteIfExists(linkPath)
                 log.debug("Removed symlinked skill at {}", linkPath)
             }.onFailure { e -> log.warn("Failed to remove symlinked skill at {}: {}", linkPath, e.message) }
         }
-    }.onFailure { e ->
-        log.warn("Failed to symlink skill '{}': {}", skill.name, e.message)
-    }.getOrElse { AutoCloseable {} }
+    }
 
     /**
      * Called when process exits with a non-zero exit code.
@@ -370,13 +437,13 @@ abstract class ExternalAgentTemplate : ExternalAgent {
 
     override fun isBinaryAvailable(): Boolean {
         val path = resolveAgentPath()
-        val found = path != null
-        if (found) {
+        val wasFound = path != null
+        if (wasFound) {
             log.debug("{} binary found on PATH: {}", name, path)
         } else {
             log.debug("{} binary not found on PATH", name)
         }
-        return found
+        return wasFound
     }
 
     /**
@@ -387,13 +454,13 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      */
     private fun terminateProcess(process: Process) {
         process.destroy()
-        val exitedInTime = try {
+        val hasExitedInTime = try {
             process.waitFor(3, TimeUnit.SECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
         }
-        if (!exitedInTime) {
+        if (!hasExitedInTime) {
             log.debug("{} did not exit after destroy(); escalating to destroyForcibly()", id)
             process.destroyForcibly()
         }
@@ -408,7 +475,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      * after that assignment and terminates the process itself if this method ran too early to
      * see it. No-op (beyond recording intent) if nothing is currently tracked.
      */
-    override fun cancel() {
+    open override fun cancel() {
         cancelRequested.set(true)
         val process = currentProcess ?: return
         if (!process.isAlive) return
@@ -416,15 +483,18 @@ abstract class ExternalAgentTemplate : ExternalAgent {
         terminateProcess(process)
     }
 
-    override fun run(
+    open override fun run(
         systemPrompt: String,
         userInput: String,
         workDir: File?,
         resumeSessionId: String?,
         onToken: (String) -> Unit,
-        onToolCall: (toolName: String, detail: String?) -> Unit,
+        onToolCall: (AgentToolCall) -> Unit,
         onStatus: (String) -> Unit,
         onThinking: (String) -> Unit,
+        onApprovalRequest: ((AgentApprovalRequest) -> Unit)?,
+        options: AgentRunOptions,
+        onModeChanged: (mode: AgentMode, reason: String?) -> Unit,
     ): Result<String> = runCatching {
         val agentPath = resolveAgentPath() ?: error("$name binary not found on PATH")
         val effectiveWorkDir = workDir ?: File(System.getProperty("user.home"))
@@ -437,8 +507,8 @@ abstract class ExternalAgentTemplate : ExternalAgent {
         // Capture-then-clear instead of a plain reset: a Stop click can land before this run()
         // call is reached (e.g. while skills are still being materialized). getAndSet(false)
         // does this atomically so a concurrent cancel() can't be clobbered by our own clear.
-        val cancelledBeforeStart = cancelRequested.getAndSet(false)
-        if (cancelledBeforeStart) {
+        val isCancelledBeforeStart = cancelRequested.getAndSet(false)
+        if (isCancelledBeforeStart) {
             log.debug("{} cancel() was requested before this run started; aborting immediately", id)
             throw AgentCancelledException()
         }
@@ -451,7 +521,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
             resumeSessionId != null,
         )
 
-        val cmd = buildCommand(agentPath, systemPrompt, userInput, effectiveWorkDir, resumeSessionId)
+        val cmd = buildCommand(agentPath, systemPrompt, userInput, effectiveWorkDir, resumeSessionId, options)
         log.debug("{} command: {} ({} args)", name, agentPath, cmd.size)
         val processBuilder = ProcessBuilderExt(*cmd.toTypedArray()).apply {
             effectiveWorkDir.mkdirs()
@@ -469,6 +539,16 @@ abstract class ExternalAgentTemplate : ExternalAgent {
             terminateProcess(process)
         }
 
+        val turn = AgentTurnChannel(
+            agentName = name,
+            workDir = effectiveWorkDir,
+            options = options,
+            onApprovalRequest = onApprovalRequest,
+            onStatus = onStatus,
+            onModeChanged = onModeChanged,
+            writer = process.outputStream.bufferedWriter(),
+        )
+
         try {
             // Drain stderr in background to prevent blocking
             val stderrOutput = StringBuilder()
@@ -478,9 +558,9 @@ abstract class ExternalAgentTemplate : ExternalAgent {
                     stderrOutput.appendLine(line)
                     onStderrLine(line, onStatus)
                 }
-            }.also {
-                it.isDaemon = true
-                it.start()
+            }.also { thread ->
+                thread.isDaemon = true
+                thread.start()
             }
 
             var stdinWriteError: IOException? = null
@@ -490,10 +570,10 @@ abstract class ExternalAgentTemplate : ExternalAgent {
             // block on stdin first the agent can't write more output → deadlock → broken pipe.
             val stdinThread = Thread {
                 try {
-                    process.outputStream.bufferedWriter().use { writer ->
-                        writeStdin(writer, systemPrompt, userInput)
-                    }
+                    turn.writeInitial { writer -> writeStdin(writer, systemPrompt, userInput, turn) }
+                    if (!shouldKeepStdinOpen) turn.endInput()
                 } catch (e: IOException) {
+                    turn.endInput()
                     stdinWriteError = e
                     val isStillRunning = process.isAlive
                     val exitCode = if (!isStillRunning) process.exitValue() else -1
@@ -508,10 +588,10 @@ abstract class ExternalAgentTemplate : ExternalAgent {
                     )
                     // Some CLIs close stdin early after consuming enough input — safe to ignore.
                 }
-            }.also {
-                it.isDaemon = true
-                it.name = "$id-stdin"
-                it.start()
+            }.also { thread ->
+                thread.isDaemon = true
+                thread.name = "$id-stdin"
+                thread.start()
             }
 
             // Parse stdout — runs on calling thread while stdin is written concurrently.
@@ -519,9 +599,11 @@ abstract class ExternalAgentTemplate : ExternalAgent {
             // rather than throwing — the cancelRequested check below is what reports it.
             val output = StringBuilder()
             process.inputStream.bufferedReader().forEachLine { line ->
-                if (line.isBlank()) return@forEachLine
-                parseStdoutLine(line, onToken, onToolCall, onStatus, onThinking, output)
+                if (line.isNotBlank()) {
+                    parseStdoutLine(line, onToken, onToolCall, onStatus, onThinking, output, turn)
+                }
             }
+            turn.close()
 
             // Wait for stdin to finish (it is almost always done by the time stdout is drained).
             stdinThread.join(5_000)
@@ -568,6 +650,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
 
             output.toString().trimEnd()
         } finally {
+            turn.close()
             currentProcess = null
             cancelRequested.set(false)
         }
@@ -577,5 +660,96 @@ abstract class ExternalAgentTemplate : ExternalAgent {
         } else {
             log.error("{} run failed: {}", name, e.message, e)
         }
+    }
+}
+
+/**
+ * The live side of one [ExternalAgentTemplate] turn: lets an agent answer its process on stdin
+ * while stdout is still streaming (permission replies), and carries the turn's mode, gate and
+ * callbacks to the parsing hooks. Pending approval cards are denied when the turn ends.
+ */
+class AgentTurnChannel internal constructor(
+    val agentName: String,
+    val workDir: File,
+    val options: AgentRunOptions,
+    val onApprovalRequest: ((AgentApprovalRequest) -> Unit)?,
+    val onStatus: (String) -> Unit,
+    private val onModeChanged: (mode: AgentMode, reason: String?) -> Unit,
+    private val writer: BufferedWriter,
+) {
+    private val lock = Any()
+    private val pendingApprovals = mutableListOf<AgentApprovalRequest>()
+
+    @Volatile
+    private var isInputClosed = false
+
+    /** The mode this turn actually runs in — may drop to a safer mode via [changeMode]. */
+    @Volatile
+    var mode: AgentMode = options.mode
+        private set
+
+    val permissionGate: AgentPermissionGate get() = options.permissionGate
+
+    /** Records that the agent runs in [newMode] instead of the requested mode and tells the caller. */
+    fun changeMode(newMode: AgentMode, reason: String?) {
+        if (newMode == mode) return
+        mode = newMode
+        onModeChanged(newMode, reason)
+    }
+
+    internal fun writeInitial(block: (BufferedWriter) -> Unit) {
+        synchronized(lock) {
+            if (isInputClosed) return
+            block(writer)
+            writer.flush()
+        }
+    }
+
+    /** Writes [line] plus a newline to stdin. Ignored once input is closed or the process is gone. */
+    fun send(line: String) {
+        synchronized(lock) {
+            if (isInputClosed) return
+            try {
+                writer.write(line)
+                writer.newLine()
+                writer.flush()
+            } catch (e: IOException) {
+                log.debug("{}: could not write to stdin: {}", agentName, e.message)
+            }
+        }
+    }
+
+    /** Closes stdin so the agent process can finish. Safe to call more than once. */
+    fun endInput() {
+        synchronized(lock) {
+            if (isInputClosed) return
+            isInputClosed = true
+            val _ = runCatching { writer.close() }
+        }
+    }
+
+    /**
+     * Routes [request] through the gate (see [AgentPermissionGate.handle]) and tracks the card,
+     * if any, so it is denied when the turn ends.
+     */
+    fun requestPermission(
+        request: AgentToolRequest,
+        requestId: String,
+        respond: (allowed: Boolean, denyMessage: String?) -> Unit,
+    ): AgentApprovalRequest? {
+        val approval = permissionGate.handle(mode, request, requestId, agentName, onApprovalRequest, onStatus, respond)
+        if (approval != null && !approval.isResolved) synchronized(pendingApprovals) { pendingApprovals += approval }
+        return approval
+    }
+
+    /** Denies every card still waiting for the user and closes stdin. */
+    internal fun close() {
+        val pending = synchronized(pendingApprovals) { pendingApprovals.toList().also { pendingApprovals.clear() } }
+        pending.forEach { approval -> approval.resolve(AgentPermissionGate.ACTION_DENY) }
+        endInput()
+    }
+
+    private companion object {
+        private val log = logger<AgentTurnChannel>()
     }
 }

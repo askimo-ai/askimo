@@ -42,21 +42,6 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/OpenAI-Supported-412991" alt="OpenAI">
-  <img src="https://img.shields.io/badge/Claude-Supported-542683" alt="Claude">
-  <img src="https://img.shields.io/badge/Gemini-Supported-4285F4" alt="Gemini">
-  <img src="https://img.shields.io/badge/Grok-Supported-1DA1F2" alt="Grok">
-  <img src="https://img.shields.io/badge/Ollama-Supported-000000" alt="Ollama">
-  <img src="https://img.shields.io/badge/LMStudio-Supported-6B46C1" alt="LMStudio">
-  <img src="https://img.shields.io/badge/DockerAI-Supported-2496ED" alt="DockerAI">
-  <img src="https://img.shields.io/badge/OpenRouter-Supported-6366F1" alt="OpenRouter">
-  <img src="https://img.shields.io/badge/NVIDIA_NIM-Supported-76B900" alt="NVIDIA NIM">
-  <img src="https://img.shields.io/badge/Together_AI-Supported-FF6B35" alt="Together AI">
-  <img src="https://img.shields.io/badge/vLLM_Server-Supported-EF4444" alt="vLLM Server">
-  <img src="https://img.shields.io/badge/OpenAI--Compatible-Any_Endpoint-gray" alt="OpenAI-Compatible">
-</p>
-
-<p align="center">
   <a href="https://github.com/askimo-ai/askimo/releases/latest"><strong>📥 Download</strong></a> •
   <a href="https://askimo.chat/docs/"><strong>📖 Documentation</strong></a> •
   <a href="https://github.com/askimo-ai/askimo/discussions"><strong>💬 Discussions</strong></a>
@@ -74,10 +59,10 @@
 
 You shouldn't have to choose between the best AI model, your privacy, and getting real work done.
 
-- **One app, every model.** Stop juggling browser tabs. Chat with OpenAI, Claude, Gemini, Grok, or a local Ollama model, switch in seconds, no copy-pasting.
+- **One app, every model.** Stop juggling browser tabs. Chat with OpenAI, Claude, Gemini, Grok, a local Ollama model, or any OpenAI-compatible API (OpenRouter, Groq, DeepSeek, self-hosted vLLM, and more), switch in seconds, no copy-pasting.
 - **Built as a native desktop app.** Not a web wrapper. Starts fast, runs lean, and stays responsive even after hours of use and thousands of messages in a single conversation.
 - **Long conversations that actually work.** No crashes, no tab reloads, no lost context. Askimo handles deep, extended sessions the way a real desktop app should.
-- **More than just chat.** Delegate real work to autonomous agent CLIs (Claude Code, Codex, Antigravity), chain multi-step AI Plans from a form UI, and connect MCP tools, all from the same app.
+- **More than just chat.** Delegate real work to autonomous agent CLIs (Claude Code, GitHub Copilot CLI), chain multi-step AI Plans from a form UI, and connect MCP tools, all from the same app.
 - **Skills, managed once, used everywhere.** Define a skill independently of any single agent, then run it with whichever agent CLI fits the job. No per-agent duplication or lock-in.
 - **Talk to it, not just type.** Dictate messages and have responses read back to you. Fully local/offline speech-to-text and text-to-speech options included.
 
@@ -112,7 +97,7 @@ You shouldn't have to choose between the best AI model, your privacy, and gettin
 **[Download for macOS, Windows, or Linux →](https://askimo.chat/download/)**
 
 1. Install and open Askimo
-2. Add a provider - paste an API key (OpenAI, Claude, Gemini…) or point it at a running Ollama instance
+2. Add a provider - paste an API key (OpenAI, Claude, Gemini…), point it at a running Ollama/LM Studio instance, or connect any OpenAI-compatible endpoint (OpenRouter, Groq, DeepSeek, self-hosted, etc.)
 3. Start chatting
 
 [Full setup guide →](https://askimo.chat/docs/desktop/ai-providers/)
@@ -130,7 +115,7 @@ You shouldn't have to choose between the best AI model, your privacy, and gettin
 ## Features
 
 **AI & Providers**
-- **Multi-provider** - Switch between OpenAI, Claude, Gemini, Grok, Ollama, LM Studio, Docker AI, OpenRouter, NVIDIA NIM, Together AI, vLLM Server, or any OpenAI-compatible endpoint per session
+- **Multi-provider** - OpenAI, Claude, Gemini, Grok, and Ollama built in, plus one-click templates for OpenRouter, TrustedRouter, Groq, DeepSeek, Together AI, NVIDIA NIM, Hugging Face, Cloudflare AI, and LiteLLM, or connect **any OpenAI-compatible endpoint** (self-hosted vLLM, LocalAI, Docker Model Runner, internal proxies) with a custom base URL
 - **Vision** - Attach images to conversations; works with any multimodal model
 
 **Search & Data**
@@ -138,12 +123,13 @@ You shouldn't have to choose between the best AI model, your privacy, and gettin
 - **Local RAG** - Index local folders, files, and web URLs. Hybrid BM25 + vector retrieval with an AI classifier that skips retrieval when the query doesn't need it. Your data never leaves your machine.
 
 **Workflows & Extensibility**
-- **Plans (agentic workflows)** - Chain multi-step AI pipelines from a form UI. Each step builds on the previous; progress shown live. Export as PDF or Word. Define your own plans in YAML or generate them by describing your workflow in plain English.
+- **Plans (agentic workflows)** - Chain multi-step AI pipelines from a form UI. Each step builds on the previous; progress shown live. Export as PDF, Word, or Markdown. Define your own plans in YAML or generate them by describing your workflow in plain English.
 - **Script runner** - Execute Python, Bash, and JavaScript from chat. Python runs in an auto-managed virtualenv with automatic dependency installation.
+- **Unified export** - Save AI responses, plan results, and whole chat sessions as PDF, Word, or Markdown (sessions also as JSON). LaTeX math symbols and tables are preserved.
 - **MCP tool integration** - Connect MCP-compatible servers via stdio or HTTP
 
 **AI Agents (CLI)**
-- **Run autonomous coding agents** - Delegate a goal to Claude Code, OpenAI Codex, or Google Antigravity directly from Askimo, with live streamed tool calls, thinking, and status
+- **Run autonomous coding agents** - Delegate a goal to Claude Code or GitHub Copilot CLI directly from Askimo, with live streamed tool calls, thinking, and status
 - **Reusable skills** - Define a skill once and materialize it into any supported agent's native skill-discovery folder, so it's just as invocable there as in Askimo's own chat
 
 **Voice**

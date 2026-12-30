@@ -18,11 +18,11 @@ import kotlin.time.Instant
 data class ThinkingSupportDetectedEvent(
     val provider: ModelProvider,
     val model: String,
-    val supportsThinking: Boolean,
+    val isThinkingSupported: Boolean,
     override val timestamp: Instant = Clock.System.now(),
     override val source: EventSource = EventSource.SYSTEM,
 ) : Event {
     override val type = EventType.INTERNAL
 
-    override fun getDetails() = "Thinking support for $model ($provider): $supportsThinking"
+    override fun getDetails() = "Thinking support for $model ($provider): $isThinkingSupported"
 }

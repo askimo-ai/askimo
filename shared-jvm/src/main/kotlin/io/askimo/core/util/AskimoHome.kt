@@ -49,13 +49,27 @@ object AskimoHome {
     // ── Path resolution ──────────────────────────────────────────────────────
 
     /**
-     * Returns the profile home directory (e.g. ~/.askimo/personal).
+     * Returns the data home directory (e.g. ~/.askimo/personal, or ~/.askimo/pro/{account}
+     * in the Pro edition, where it is only available after login).
      * All app data paths resolve under this directory.
      */
     fun base(): Path = get().base()
 
+    /**
+     * Returns the edition profile directory (e.g. ~/.askimo/personal, ~/.askimo/pro), which is
+     * available before login. Use it only for device-level settings; account data belongs under [base].
+     */
+    fun profileBase(): Path = get().profileBase()
+
     fun recipesDir(): Path = base().resolve("recipes")
     fun plansDir(): Path = base().resolve("plans")
+
+    /**
+     * Read-only cache of TEAM-scoped plans pulled from the server's sync feed.
+     * Never written to by the user — only by [io.askimo.core.plan.repository.PlanDefRepository]'s
+     * sync-pull entry points. Mirrors how built-in plans live outside [plansDir].
+     */
+    fun teamPlansDir(): Path = base().resolve("team-plans")
     fun skillsDir(): Path = base().resolve("skills")
     fun skillsWorkspaceDir(): Path = base().resolve("skills-workspace")
     fun projectsDir(): Path = base().resolve("projects")
@@ -110,7 +124,12 @@ object AskimoHome {
             override val profileDirName = profileName
             override fun rootBase() = normalizedBase
         }
-        testBaseOverride.set(testImpl)
+        return withTestBase(testImpl)
+    }
+
+    /** Like [withTestBase] but with a custom [home], e.g. one whose `base()` needs a signed-in account. */
+    fun withTestBase(home: AskimoHomeBase): TestBaseScope {
+        testBaseOverride.set(home)
         return TestBaseScope()
     }
 

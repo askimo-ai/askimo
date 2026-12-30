@@ -32,6 +32,7 @@ import io.askimo.ui.common.theme.Spacing
  *
  * Reused by the projects, project detail, and resource collections views.
  *
+ * @param providerSupportsEmbedding Whether the active provider supports embeddings; selects the message and action.
  * @param onConfigureClick Navigates to the AI Provider settings section.
  * @param notConfiguredMessageKey i18n key shown when an embedding model just needs configuring.
  * @param unsupportedProviderMessageKey i18n key shown when the provider can't support embeddings.

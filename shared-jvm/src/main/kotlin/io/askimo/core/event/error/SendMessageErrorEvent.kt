@@ -17,5 +17,5 @@ class SendMessageErrorEvent(
 ) : Event {
     override val type = EventType.ERROR
 
-    override fun getDetails() = "Can not send message. Reason ${throwable.message}"
+    override fun getDetails() = "Can not send message. Reason ${throwable.message ?: throwable.javaClass.simpleName}"
 }

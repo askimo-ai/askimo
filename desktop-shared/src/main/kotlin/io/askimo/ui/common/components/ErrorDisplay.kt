@@ -19,28 +19,26 @@ import io.askimo.ui.common.theme.Spacing
  * Displays an inline error message with consistent styling.
  * Used in dialogs and forms to show validation errors or operation failures.
  *
- * @param errorMessage The error message to display. If null, nothing is rendered.
+ * @param errorMessage The error message to display.
  * @param modifier The modifier to be applied to the error container
  */
 @Composable
 fun inlineErrorMessage(
-    errorMessage: String?,
+    errorMessage: String,
     modifier: Modifier = Modifier,
 ) {
-    if (errorMessage != null) {
-        Surface(
-            modifier = modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.errorContainer,
-            shape = MaterialTheme.shapes.small,
-        ) {
-            SelectionContainer {
-                Text(
-                    text = errorMessage,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    style = AppTextStyles.caption,
-                    modifier = Modifier.padding(Spacing.medium),
-                )
-            }
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = MaterialTheme.shapes.small,
+    ) {
+        SelectionContainer {
+            Text(
+                text = errorMessage,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                style = AppTextStyles.caption,
+                modifier = Modifier.padding(Spacing.medium),
+            )
         }
     }
 }
@@ -51,28 +49,26 @@ fun inlineErrorMessage(
  *
  * The message text is selectable so users can copy it.
  *
- * @param message The success message to display. If null, nothing is rendered.
+ * @param message The success message to display.
  * @param modifier The modifier to be applied to the container
  */
 @Composable
 fun inlineSuccessMessage(
-    message: String?,
+    message: String,
     modifier: Modifier = Modifier,
 ) {
-    if (message != null) {
-        Surface(
-            modifier = modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.tertiaryContainer,
-            shape = MaterialTheme.shapes.small,
-        ) {
-            SelectionContainer {
-                Text(
-                    text = message,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    style = AppTextStyles.caption,
-                    modifier = Modifier.padding(Spacing.medium),
-                )
-            }
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        shape = MaterialTheme.shapes.small,
+    ) {
+        SelectionContainer {
+            Text(
+                text = message,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                style = AppTextStyles.caption,
+                modifier = Modifier.padding(Spacing.medium),
+            )
         }
     }
 }

@@ -4,6 +4,7 @@
  */
 package io.askimo.core.providers.llama
 
+import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.logger
 import io.askimo.core.util.AskimoHome
 import io.askimo.core.util.StreamingDownloader
@@ -17,6 +18,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.time.Duration
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /**
  * Downloads a [LlamaModelEntry]'s `.gguf` file to [io.askimo.core.util.AskimoHome.llamaModelsDir],
@@ -59,19 +62,18 @@ object LlamaModelDownloader {
     private fun saveMetadata(entry: LlamaModelEntry) {
         runCatching {
             Files.createDirectories(AskimoHome.llamaModelsDir())
-            Files.writeString(metadataPath(entry.fileName), metadataJson.encodeToString(entry))
+            metadataPath(entry.fileName).writeText(metadataJson.encodeToString(entry))
         }.onFailure { e -> log.warn("Failed to save metadata for {}: {}", entry.fileName, e.message) }
     }
 
     /** Loads [fileName]'s metadata sidecar if present/parsable, else `null` — see [metadataPath]'s doc. */
     private fun loadMetadata(fileName: String): LlamaModelEntry? = runCatching {
         val path = metadataPath(fileName)
-        if (!Files.exists(path)) return@runCatching null
-        metadataJson.decodeFromString<LlamaModelEntry>(Files.readString(path))
+        if (Files.exists(path)) metadataJson.decodeFromString<LlamaModelEntry>(path.readText()) else null
     }.getOrNull()
 
     private fun deleteMetadata(fileName: String) {
-        runCatching { Files.deleteIfExists(metadataPath(fileName)) }
+        val _ = runCatching { Files.deleteIfExists(metadataPath(fileName)) }
     }
 
     /**
@@ -134,7 +136,7 @@ object LlamaModelDownloader {
         val expectedBytes = entry.approxSizeBytes
         if (expectedBytes <= 0L) return null
         val ratio = actualBytes.toDouble() / expectedBytes.toDouble()
-        if (ratio < 0.5 || ratio > 3.0) {
+        if (ratio !in 0.5..3.0) {
             val actualMb = actualBytes / (1024 * 1024)
             val expectedMb = expectedBytes / (1024 * 1024)
             return "Model file \"${entry.fileName}\" looks corrupted or incomplete " +
@@ -144,21 +146,61 @@ object LlamaModelDownloader {
     }
 
     /**
+     * Safety margin added on top of [LlamaModelEntry.approxSizeBytes] when checking free disk
+     * space before a download — covers the `.part` file briefly coexisting with (or Hugging
+     * Face's actual size slightly exceeding) the catalog's approximate size.
+     */
+    private const val DISK_SPACE_SAFETY_MARGIN_BYTES = 512L * 1024 * 1024
+
+    /**
+     * Checks free disk space at [AskimoHome.base] against *this specific* [entry]'s size —
+     * a genuine hard failure mode (an out-of-space download corrupts/truncates), unlike RAM
+     * (see [LlamaCapabilityChecker]/[ModelRamFit]), which only affects how well a model *runs*
+     * and is advisory-only. Mirrors how Ollama/LM Studio both check disk space per-download
+     * rather than gating the whole engine on a flat "enough disk free" requirement regardless of
+     * which model is actually being downloaded.
+     *
+     * Entries with unknown size ([LlamaModelEntry.approxSizeBytes] `<= 0`) skip the check — there's
+     * nothing to compare against.
+     *
+     * @return a user-facing error message if there isn't enough free disk space, else `null`.
+     */
+    fun insufficientDiskSpaceError(entry: LlamaModelEntry): String? {
+        if (entry.approxSizeBytes <= 0L) return null
+        val freeBytes = runCatching { AskimoHome.base().toFile().usableSpace }.getOrDefault(Long.MAX_VALUE)
+        val neededBytes = entry.approxSizeBytes + DISK_SPACE_SAFETY_MARGIN_BYTES
+        if (freeBytes >= neededBytes) return null
+
+        fun gb(bytes: Long) = "%.1f".format(LocalizationManager.getCurrentLocale(), bytes / (1024.0 * 1024.0 * 1024.0))
+        return "Not enough free disk space to download \"${entry.fileName}\" " +
+            "(${gb(freeBytes)} GB free, ~${gb(neededBytes)} GB needed). Free up space and try again."
+    }
+
+    /**
      * Downloads [entry] if not already present, reporting progress via [onProgress] as
      * `(bytesDownloaded, totalBytes)`. Downloads to a sibling `.part` file first, then atomically
      * moves it into place on success, after which [validationError] is re-checked against the
      * final file — a corrupted/wrong-sized file is deleted rather than left looking downloaded.
      *
-     * @throws DownloadException on network failure, non-2xx response, or failed [validationError] check.
+     * @throws DownloadException on network failure, non-2xx response, insufficient free disk
+     *   space (see [insufficientDiskSpaceError]), or failed [validationError] check.
      */
     suspend fun download(
         entry: LlamaModelEntry,
         onProgress: (bytesDownloaded: Long, totalBytes: Long) -> Unit = { _, _ -> },
-    ): Path = withContext(Dispatchers.IO) {
+    ): Path = withContext(Dispatchers.IO) { downloadIfMissing(entry, onProgress) }
+
+    /** Does the work of [download]; must run on [Dispatchers.IO]. */
+    private suspend fun downloadIfMissing(
+        entry: LlamaModelEntry,
+        onProgress: (bytesDownloaded: Long, totalBytes: Long) -> Unit,
+    ): Path {
         val finalPath = modelPath(entry)
         if (Files.exists(finalPath) && Files.size(finalPath) > 0) {
-            return@withContext finalPath
+            return finalPath
         }
+
+        insufficientDiskSpaceError(entry)?.let { error -> throw DownloadException(error) }
 
         Files.createDirectories(AskimoHome.llamaModelsDir())
         val partPath = finalPath.resolveSibling("${entry.fileName}.part")
@@ -208,7 +250,7 @@ object LlamaModelDownloader {
 
         saveMetadata(entry)
         log.info("Downloaded llama model {} ({} bytes) to {}", entry.fileName, downloadedBytes, finalPath)
-        finalPath
+        return finalPath
     }
 
     /** Deletes a previously downloaded model file (and its metadata sidecar) to free disk space. */

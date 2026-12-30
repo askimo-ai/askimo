@@ -5,6 +5,7 @@
 package io.askimo.core.event.error
 
 import io.askimo.core.event.Event
+import io.askimo.core.event.EventScope
 import io.askimo.core.event.EventSource
 import io.askimo.core.event.EventType
 import kotlin.time.Clock
@@ -22,6 +23,7 @@ data class IndexingErrorEvent(
     override val source: EventSource = EventSource.SYSTEM,
 ) : Event {
     override val type = EventType.ERROR
+    override val scope = EventScope.GLOBAL
 
     override fun getDetails(): String = "Indexing error for project $projectId: ${errorType.name} - $details"
 }

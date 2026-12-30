@@ -69,10 +69,14 @@ class IndexStateManager(
     fun getStoredPaths(): Set<String> = repository.getPathsForResource(containerId, resourceId)
 
     /** Persist hashes for a batch of changed files without touching unchanged entries. */
-    fun saveFileHashesBatch(fileHashes: Map<String, String>) = repository.upsertFileHashesBatch(containerId, resourceId, sourceType, fileHashes)
+    fun saveFileHashesBatch(fileHashes: Map<String, String>) {
+        repository.upsertFileHashesBatch(containerId, resourceId, sourceType, fileHashes)
+    }
 
     /** Remove state entries for files that were deleted from disk. */
-    fun removeFilePaths(filePaths: Set<String>) = repository.removeFilePaths(containerId, resourceId, filePaths)
+    fun removeFilePaths(filePaths: Set<String>) {
+        repository.removeFilePaths(containerId, resourceId, filePaths)
+    }
 
     /**
      * Compute a lightweight change-detection key from file metadata.
@@ -84,7 +88,7 @@ class IndexStateManager(
         val size = Files.size(filePath)
         "$lastModified-$size"
     } catch (e: Exception) {
-        log.warn("Failed to read metadata for ${filePath.fileName}: ${e.message}", e)
+        log.warn("Failed to read metadata for ${filePath.fileName}: ${e.message ?: e.javaClass.simpleName}", e)
         ""
     }
 

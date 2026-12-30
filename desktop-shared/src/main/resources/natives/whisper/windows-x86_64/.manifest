@@ -9,5 +9,9 @@ ggml-cpu-skylakex.dll
 ggml-cpu-sse42.dll
 ggml-cpu-x64.dll
 ggml.dll
+msvcp140.dll
+vcomp140.dll
+vcruntime140.dll
+vcruntime140_1.dll
 whisper.dll
 

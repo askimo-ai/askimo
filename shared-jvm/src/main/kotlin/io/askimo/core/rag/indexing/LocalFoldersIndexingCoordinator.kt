@@ -62,7 +62,7 @@ class LocalFoldersIndexingCoordinator(
     private val projectRoots = mutableListOf<Path>()
     private var fileWatcher: FileWatcher? = null
 
-    @Volatile private var cancelled = false
+    @Volatile private var isCancelled = false
 
     private fun shouldExcludePath(path: Path): Boolean {
         val absolutePath = path.toAbsolutePath()
@@ -70,7 +70,7 @@ class LocalFoldersIndexingCoordinator(
             try {
                 absolutePath.startsWith(root.toAbsolutePath())
             } catch (e: Exception) {
-                log.warn("Failed to check if path $absolutePath starts with project root $root: ${e.message}", e)
+                log.warn("Failed to check if path $absolutePath starts with project root $root: ${e.message ?: e.javaClass.simpleName}", e)
                 false
             }
         }
@@ -82,7 +82,7 @@ class LocalFoldersIndexingCoordinator(
      * Index all files under [path] sequentially on a single IO thread.
      */
     suspend fun indexPathWithProgress(path: Path): Boolean {
-        cancelled = false
+        isCancelled = false
         updateProgress { IndexProgress(status = IndexStatus.INDEXING) }
 
         projectRoots.clear()
@@ -106,7 +106,7 @@ class LocalFoldersIndexingCoordinator(
                 val skippedNames = mutableListOf<String>()
 
                 for (file in allFiles) {
-                    if (cancelled) break
+                    if (isCancelled) break
                     indexFileIncremental(file, previousHashes, changedHashes, skippedNames)
                 }
 
@@ -114,38 +114,41 @@ class LocalFoldersIndexingCoordinator(
                     stateManager.saveFileHashesBatch(changedHashes)
                 }
 
-                if (!cancelled) {
+                if (!isCancelled) {
                     val currentPathSet = allFiles.mapTo(HashSet()) { it.toAbsolutePath().toString() }
                     val deletedPaths = stateManager.getStoredPaths() - currentPathSet
                     if (deletedPaths.isNotEmpty()) {
                         log.info("Detected ${deletedPaths.size} deleted files, removing from index...")
-                        deletedPaths.forEach { hybridIndexer.removeFileFromIndex(Path.of(it)) }
+                        deletedPaths.forEach { deletedPath ->
+                            hybridIndexer.removeFileFromIndex(Path.of(deletedPath))
+                            documentSummaryIndexer.removeFile(Path.of(deletedPath))
+                        }
                         stateManager.removeFilePaths(deletedPaths)
                     }
                 }
 
                 if (!hybridIndexer.flushRemainingSegments()) {
                     updateProgress { copy(status = IndexStatus.FAILED, error = "Failed to flush remaining segments") }
-                    return@withContext false
+                    false
+                } else {
+                    updateProgress {
+                        copy(
+                            status = IndexStatus.READY,
+                            processedFiles = processedFilesCounter.get(),
+                            skippedFileNames = skippedNames,
+                        )
+                    }
+                    log.info("Completed indexing for project $containerName: ${processedFilesCounter.get()} files processed at path $path")
+                    true
                 }
-
-                updateProgress {
-                    copy(
-                        status = IndexStatus.READY,
-                        processedFiles = processedFilesCounter.get(),
-                        skippedFileNames = skippedNames,
-                    )
-                }
-                log.info("Completed indexing for project $containerName: ${processedFilesCounter.get()} files processed at path $path")
-                true
             } catch (e: CancellationException) {
-                log.info("Indexing cancelled for project $containerName: ${e.message}")
-                updateProgress { copy(status = IndexStatus.FAILED, error = "Indexing cancelled: ${e.message}") }
-                throw e // must rethrow so the coroutine machinery knows it was cancelled
+                throw e
             } catch (e: Exception) {
                 log.error("Indexing failed for project $containerName", e)
                 updateProgress { copy(status = IndexStatus.FAILED, error = e.message ?: "Unknown error") }
                 false
+            } finally {
+                markCancelledIfStillIndexing()
             }
         }
     }
@@ -159,7 +162,7 @@ class LocalFoldersIndexingCoordinator(
                 try {
                     path.listDirectoryEntries().forEach { collectIndexableFiles(it, result) }
                 } catch (e: Exception) {
-                    log.warn("Failed to list directory ${path.pathString}: ${e.message}")
+                    log.warn("Failed to list directory ${path.pathString}: ${e.message ?: e.javaClass.simpleName}")
                 }
             }
         }
@@ -171,7 +174,7 @@ class LocalFoldersIndexingCoordinator(
         changedHashes: MutableMap<String, String>,
         skippedNames: MutableList<String>,
     ) {
-        if (cancelled) {
+        if (isCancelled) {
             log.trace("Indexing cancelled, skipping file: {}", filePath.pathString)
             return
         }
@@ -192,7 +195,13 @@ class LocalFoldersIndexingCoordinator(
                 hybridIndexer.removeFileFromIndex(filePath)
             }
 
-            val segments = resourceContentProcessor.createSegmentsForFile(filePath)
+            val fullText = resourceContentProcessor.extractTextFromFile(filePath)
+            val documentSummary = fullText?.let { documentSummaryIndexer.indexIfEnabled(filePath, it) }
+
+            // Reuse the already-extracted text instead of re-extracting (avoids a second
+            // Tika parse per file); falls back to the path-only overload if extraction failed,
+            // which will also return null rather than re-attempting extraction.
+            val segments = fullText?.let { resourceContentProcessor.createSegmentsForFile(filePath, it, documentSummary) }
 
             if (segments == null) {
                 log.warn("Skipping file with no extractable content: {}", filePath.pathString)
@@ -213,8 +222,8 @@ class LocalFoldersIndexingCoordinator(
             onFileChunksReady(filePath, segments.size)
 
             for ((index, segment) in segments.withIndex()) {
-                if (!hybridIndexer.addSegmentToBatch(segment, filePath)) {
-                    cancelled = true
+                if (!hybridIndexer.addSegmentToBatch(segment.clean, filePath, segment.embedInput)) {
+                    isCancelled = true
                     return
                 }
                 val processedChunks = index + 1
@@ -249,6 +258,8 @@ class LocalFoldersIndexingCoordinator(
             changedHashes[absolutePath] = hash
             log.debug("Indexed {} ({} chunks) in {}ms", filePath.pathString, segments.size, System.currentTimeMillis() - startTime)
             updateProgressAtomic(filePath)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             log.error("Failed to index file {} after {}ms: {}", filePath.pathString, System.currentTimeMillis() - startTime, e.message, e)
         }
@@ -296,10 +307,10 @@ class LocalFoldersIndexingCoordinator(
     }
 
     /**
-     * [cancelled] signals the sequential loop to stop at the next file boundary.
+     * [isCancelled] signals the sequential loop to stop at the next file boundary.
      */
     override fun close() {
-        cancelled = true
+        isCancelled = true
         stopWatching()
         log.debug("Closed LocalFoldersIndexingCoordinator for project $containerId (cancelled in-progress indexing)")
     }

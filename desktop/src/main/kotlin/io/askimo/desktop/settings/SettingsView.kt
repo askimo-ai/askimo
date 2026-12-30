@@ -4,6 +4,7 @@
  */
 package io.askimo.desktop.settings
 
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -18,13 +19,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.outlined.Cable
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Mic
@@ -54,8 +59,10 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import io.askimo.ui.agent.view.agentWorkspaceSettingsSection
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
+import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.LocalBackgroundActive
 import io.askimo.ui.common.theme.Spacing
@@ -67,21 +74,6 @@ import io.askimo.ui.settings.shortcutsSettingsSection
 import org.jetbrains.skia.Image
 import java.awt.Cursor
 
-enum class SettingsSection {
-    APPEARANCE,
-    AI_PROVIDER,
-    NETWORK,
-    WEB_SEARCH,
-    VOICE,
-    LOCAL_LLM,
-    NOTIFICATIONS,
-    SHORTCUTS,
-    MCP_SERVERS,
-    AGENTS,
-    ADVANCED,
-    ABOUT,
-}
-
 @Composable
 fun settingsViewWithSidebar(
     onClose: () -> Unit,
@@ -91,13 +83,13 @@ fun settingsViewWithSidebar(
 ) {
     // Sidebar width as a fraction of screen width (0.0 to 1.0) - load from preferences
     var sidebarWidthFraction by remember { mutableStateOf(ThemePreferences.getSettingsSidebarWidthFraction()) }
-    val backgroundActive = LocalBackgroundActive.current
+    val isBackgroundActive = LocalBackgroundActive.current
 
     // Settings view - full screen replacement with top header bar
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (backgroundActive) Transparent else MaterialTheme.colorScheme.background),
+            .background(if (isBackgroundActive) Transparent else MaterialTheme.colorScheme.background),
     ) {
         // Top Header Bar (full width)
         Row(
@@ -171,85 +163,108 @@ fun settingsViewWithSidebar(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 // Left Sidebar
-                Column(
+                val sidebarScrollState = rememberScrollState()
+                Box(
                     modifier = Modifier
                         .width(calculatedWidth)
                         .fillMaxHeight()
-                        .background(AppColors.sidebarSurfaceColor()),
+                        .background(if (isBackgroundActive) Transparent else MaterialTheme.colorScheme.background),
                 ) {
-                    settingsSidebarItem(
-                        title = stringResource("settings.appearance"),
-                        icon = Icons.Default.Palette,
-                        isSelected = selectedSection == SettingsSection.APPEARANCE,
-                        onClick = { onSectionChange(SettingsSection.APPEARANCE) },
-                    )
-                    settingsSidebarItem(
-                        title = stringResource("settings.ai.provider"),
-                        icon = Icons.Default.SmartToy,
-                        isSelected = selectedSection == SettingsSection.AI_PROVIDER,
-                        onClick = { onSectionChange(SettingsSection.AI_PROVIDER) },
-                    )
-                    settingsSidebarItem(
-                        title = stringResource("settings.network"),
-                        icon = Icons.Outlined.NetworkCheck,
-                        isSelected = selectedSection == SettingsSection.NETWORK,
-                        onClick = { onSectionChange(SettingsSection.NETWORK) },
-                    )
-                    settingsSidebarItem(
-                        title = stringResource("settings.web_search"),
-                        icon = Icons.Outlined.Search,
-                        isSelected = selectedSection == SettingsSection.WEB_SEARCH,
-                        onClick = { onSectionChange(SettingsSection.WEB_SEARCH) },
-                    )
-                    settingsSidebarItem(
-                        title = stringResource("settings.voice"),
-                        icon = Icons.Outlined.Mic,
-                        isSelected = selectedSection == SettingsSection.VOICE,
-                        onClick = { onSectionChange(SettingsSection.VOICE) },
-                    )
-                    settingsSidebarItem(
-                        title = stringResource("settings.local_llm"),
-                        icon = Icons.Outlined.Storage,
-                        isSelected = selectedSection == SettingsSection.LOCAL_LLM,
-                        onClick = { onSectionChange(SettingsSection.LOCAL_LLM) },
-                    )
-                    settingsSidebarItem(
-                        title = stringResource("settings.notifications"),
-                        icon = Icons.Outlined.Notifications,
-                        isSelected = selectedSection == SettingsSection.NOTIFICATIONS,
-                        onClick = { onSectionChange(SettingsSection.NOTIFICATIONS) },
-                    )
-                    settingsSidebarItem(
-                        title = stringResource("settings.shortcuts"),
-                        icon = Icons.Outlined.Keyboard,
-                        isSelected = selectedSection == SettingsSection.SHORTCUTS,
-                        onClick = { onSectionChange(SettingsSection.SHORTCUTS) },
-                    )
-                    settingsSidebarItem(
-                        title = stringResource("settings.mcp.servers"),
-                        icon = Icons.Outlined.Cable,
-                        isSelected = selectedSection == SettingsSection.MCP_SERVERS,
-                        onClick = { onSectionChange(SettingsSection.MCP_SERVERS) },
-                    )
-                    settingsSidebarItem(
-                        title = stringResource("settings.agents"),
-                        icon = Icons.Outlined.Extension,
-                        isSelected = selectedSection == SettingsSection.AGENTS,
-                        onClick = { onSectionChange(SettingsSection.AGENTS) },
-                    )
-                    settingsSidebarItem(
-                        title = stringResource("settings.advanced"),
-                        icon = Icons.Outlined.Tune,
-                        isSelected = selectedSection == SettingsSection.ADVANCED,
-                        onClick = { onSectionChange(SettingsSection.ADVANCED) },
-                    )
-                    settingsSidebarItem(
-                        title = stringResource("settings.about"),
-                        icon = Icons.Default.Info,
-                        isSelected = selectedSection == SettingsSection.ABOUT,
-                        onClick = { onSectionChange(SettingsSection.ABOUT) },
-                    )
-                } // End Left Sidebar Column
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(sidebarScrollState),
+                    ) {
+                        settingsSidebarItem(
+                            title = stringResource("settings.appearance"),
+                            icon = Icons.Default.Palette,
+                            isSelected = selectedSection == SettingsSection.APPEARANCE,
+                            onClick = { onSectionChange(SettingsSection.APPEARANCE) },
+                        )
+                        settingsSidebarItem(
+                            title = stringResource("settings.ai.provider"),
+                            icon = Icons.Default.SmartToy,
+                            isSelected = selectedSection == SettingsSection.AI_PROVIDER,
+                            onClick = { onSectionChange(SettingsSection.AI_PROVIDER) },
+                        )
+                        settingsSidebarItem(
+                            title = stringResource("settings.network"),
+                            icon = Icons.Outlined.NetworkCheck,
+                            isSelected = selectedSection == SettingsSection.NETWORK,
+                            onClick = { onSectionChange(SettingsSection.NETWORK) },
+                        )
+                        settingsSidebarItem(
+                            title = stringResource("settings.web_search"),
+                            icon = Icons.Outlined.Search,
+                            isSelected = selectedSection == SettingsSection.WEB_SEARCH,
+                            onClick = { onSectionChange(SettingsSection.WEB_SEARCH) },
+                        )
+                        settingsSidebarItem(
+                            title = stringResource("settings.voice"),
+                            icon = Icons.Outlined.Mic,
+                            isSelected = selectedSection == SettingsSection.VOICE,
+                            onClick = { onSectionChange(SettingsSection.VOICE) },
+                        )
+                        settingsSidebarItem(
+                            title = stringResource("settings.local_llm"),
+                            icon = Icons.Outlined.Storage,
+                            isSelected = selectedSection == SettingsSection.LOCAL_LLM,
+                            onClick = { onSectionChange(SettingsSection.LOCAL_LLM) },
+                        )
+                        settingsSidebarItem(
+                            title = stringResource("settings.notifications"),
+                            icon = Icons.Outlined.Notifications,
+                            isSelected = selectedSection == SettingsSection.NOTIFICATIONS,
+                            onClick = { onSectionChange(SettingsSection.NOTIFICATIONS) },
+                        )
+                        settingsSidebarItem(
+                            title = stringResource("settings.shortcuts"),
+                            icon = Icons.Outlined.Keyboard,
+                            isSelected = selectedSection == SettingsSection.SHORTCUTS,
+                            onClick = { onSectionChange(SettingsSection.SHORTCUTS) },
+                        )
+                        settingsSidebarItem(
+                            title = stringResource("settings.mcp.servers"),
+                            icon = Icons.Outlined.Cable,
+                            isSelected = selectedSection == SettingsSection.MCP_SERVERS,
+                            onClick = { onSectionChange(SettingsSection.MCP_SERVERS) },
+                        )
+                        settingsSidebarItem(
+                            title = stringResource("settings.agents"),
+                            icon = Icons.Outlined.Extension,
+                            isSelected = selectedSection == SettingsSection.SKILLS,
+                            onClick = { onSectionChange(SettingsSection.SKILLS) },
+                        )
+                        settingsSidebarItem(
+                            title = stringResource("settings.editor"),
+                            icon = Icons.Outlined.Description,
+                            isSelected = selectedSection == SettingsSection.AGENT_WORKSPACE,
+                            onClick = { onSectionChange(SettingsSection.AGENT_WORKSPACE) },
+                        )
+                        settingsSidebarItem(
+                            title = stringResource("settings.advanced"),
+                            icon = Icons.Outlined.Tune,
+                            isSelected = selectedSection == SettingsSection.ADVANCED,
+                            onClick = { onSectionChange(SettingsSection.ADVANCED) },
+                        )
+                        settingsSidebarItem(
+                            title = stringResource("settings.about"),
+                            icon = Icons.Default.Info,
+                            isSelected = selectedSection == SettingsSection.ABOUT,
+                            onClick = { onSectionChange(SettingsSection.ABOUT) },
+                        )
+                    } // End Left Sidebar Column
+
+                    if (sidebarScrollState.maxValue > 0) {
+                        VerticalScrollbar(
+                            adapter = rememberScrollbarAdapter(sidebarScrollState),
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .fillMaxHeight(),
+                            style = AppComponents.scrollbarStyle(),
+                        )
+                    }
+                } // End Left Sidebar Box
 
                 // Draggable divider
                 Box(
@@ -299,6 +314,7 @@ fun settingsViewWithSidebar(
                     when (selectedSection) {
                         SettingsSection.AI_PROVIDER -> aiProviderSettingsSection(settingsViewModel)
                         SettingsSection.APPEARANCE -> appearanceSettingsSection()
+                        SettingsSection.AGENT_WORKSPACE -> agentWorkspaceSettingsSection()
                         SettingsSection.NETWORK -> networkSettingsSection()
                         SettingsSection.WEB_SEARCH -> webSearchSettingsSection()
                         SettingsSection.VOICE -> voiceSettingsSection()
@@ -306,7 +322,7 @@ fun settingsViewWithSidebar(
                         SettingsSection.NOTIFICATIONS -> notificationsSettingsSection()
                         SettingsSection.SHORTCUTS -> shortcutsSettingsSection()
                         SettingsSection.MCP_SERVERS -> mcpServerTemplatesSection()
-                        SettingsSection.AGENTS -> agentsSettingsSection()
+                        SettingsSection.SKILLS -> agentsSettingsSection()
                         SettingsSection.ADVANCED -> advancedSettingsSection()
                         SettingsSection.ABOUT -> aboutSettingsSection()
                     }
@@ -322,13 +338,29 @@ fun settingsViewWithSidebar(
         providerWizardDialog(viewModel = wizard)
     }
 
-    if (settingsViewModel.showSettingsDialog) {
+    if (settingsViewModel.isSettingsDialogVisible) {
         settingsConfigDialog(
             viewModel = settingsViewModel,
             onDismiss = { settingsViewModel.closeSettingsDialog() },
         )
     }
 } // End settingsViewWithSidebar function
+
+enum class SettingsSection {
+    APPEARANCE,
+    AGENT_WORKSPACE,
+    AI_PROVIDER,
+    NETWORK,
+    WEB_SEARCH,
+    VOICE,
+    LOCAL_LLM,
+    NOTIFICATIONS,
+    SHORTCUTS,
+    MCP_SERVERS,
+    SKILLS,
+    ADVANCED,
+    ABOUT,
+}
 
 @Composable
 private fun settingsSidebarItem(
@@ -343,7 +375,7 @@ private fun settingsSidebarItem(
             .clickable(onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand),
         color = if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer
+            AppColors.Selection.background()
         } else {
             Transparent
         },
@@ -358,7 +390,7 @@ private fun settingsSidebarItem(
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = if (isSelected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
+                    AppColors.Selection.content()
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
@@ -367,7 +399,7 @@ private fun settingsSidebarItem(
                 text = title,
                 style = AppTextStyles.body,
                 color = if (isSelected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
+                    AppColors.Selection.content()
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },

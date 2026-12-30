@@ -15,6 +15,7 @@ import io.askimo.core.rag.container.IndexingContainerType
 import io.askimo.core.rag.state.IndexProgress
 import io.askimo.core.rag.state.IndexStateManager
 import io.askimo.core.rag.state.IndexStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,9 +32,9 @@ class UrlIndexingCoordinator(
     private val containerName: String,
     private val containerType: IndexingContainerType,
     override val knowledgeSourceConfig: UrlKnowledgeSourceConfig,
-    private val embeddingStore: EmbeddingStore<TextSegment>,
-    private val embeddingModel: EmbeddingModel,
-    private val appContext: AppContext,
+    embeddingStore: EmbeddingStore<TextSegment>,
+    embeddingModel: EmbeddingModel,
+    appContext: AppContext,
 ) : IndexingCoordinator<UrlKnowledgeSourceConfig> {
     private val log = logger<UrlIndexingCoordinator>()
 
@@ -66,7 +67,7 @@ class UrlIndexingCoordinator(
 
         try {
             val previousState = stateManager.loadPersistedState()
-            val previousHashes: Map<String, String> = previousState?.fileHashes ?: emptyMap()
+            val previousHashes: Map<String, String> = previousState?.fileHashes.orEmpty()
 
             log.info("Starting URL indexing for $containerType $containerId with ${urls.size} URLs")
 
@@ -78,6 +79,8 @@ class UrlIndexingCoordinator(
             for (url in urls) {
                 try {
                     indexUrl(url, urlHashes, previousHashes)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     log.error("Failed to index URL: $url", e)
                 }
@@ -119,6 +122,8 @@ class UrlIndexingCoordinator(
                     "${deletedUrls.size} URLs removed",
             )
             return true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             log.error("URL indexing failed for project $containerId", e)
             _progress.value = _progress.value.copy(
@@ -126,6 +131,13 @@ class UrlIndexingCoordinator(
                 error = e.message ?: "Unknown error",
             )
             return false
+        } finally {
+            // Cancellation skips the catch blocks above; don't leave this source stuck in INDEXING
+            // (RagIndexer skips sources that still report INDEXING).
+            if (_progress.value.status == IndexStatus.INDEXING) {
+                log.info("URL indexing cancelled for project $containerId")
+                _progress.value = _progress.value.copy(status = IndexStatus.FAILED, error = "Indexing cancelled")
+            }
         }
     }
 
@@ -161,7 +173,7 @@ class UrlIndexingCoordinator(
                     "project_name" to containerName,
                     "source_type" to "url",
                     "url" to url,
-                    "title" to (extractedContent.title ?: ""),
+                    "title" to extractedContent.title.orEmpty(),
                     "file_name" to (extractedContent.title ?: extractTitleFromUrl(url)),
                     "content_type" to extractedContent.contentType,
                 ),
@@ -181,6 +193,8 @@ class UrlIndexingCoordinator(
 
             processedUrlsCounter.incrementAndGet()
             _progress.value = _progress.value.copy(processedFiles = processedUrlsCounter.get())
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             log.error("Failed to index URL: $url", e)
             throw e

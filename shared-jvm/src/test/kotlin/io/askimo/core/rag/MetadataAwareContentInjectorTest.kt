@@ -210,4 +210,31 @@ class MetadataAwareContentInjectorTest {
         val resultText = result.singleText()
         assertTrue(resultText.contains("Source: `unknown`"))
     }
+
+    @Test
+    fun `should cite document summaries distinctly from normal chunks`() {
+        val injector = MetadataAwareContentInjector(
+            citationStyle = MetadataAwareContentInjector.CitationStyle.COMPACT,
+            useAbsolutePaths = true,
+        )
+
+        val segment = TextSegment.from(
+            "This document covers X, Y, and Z.",
+            Metadata.from(
+                mapOf(
+                    "file_name" to "architecture.md",
+                    "file_path" to "/Users/test/project/architecture.md",
+                    "source_type" to "document_summary",
+                ),
+            ),
+        )
+
+        val result = injector.inject(listOf(Content.from(segment)), UserMessage.from("What's in the docs?")) as UserMessage
+        val resultText = result.singleText()
+
+        assertTrue(resultText.contains("Document overview:"))
+        assertTrue(resultText.contains("file:///Users/test/project/architecture.md"))
+        // Should not fall through to the line-number chunk-citation format.
+        assertTrue(!resultText.contains("lines"))
+    }
 }

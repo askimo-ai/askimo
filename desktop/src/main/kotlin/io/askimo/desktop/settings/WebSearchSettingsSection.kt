@@ -112,13 +112,13 @@ fun webSearchSettingsSection() {
 @Composable
 private fun webSearchConfigCard() {
     var backend by remember { mutableStateOf(AppConfig.rawWebSearch.backend) }
-    var enabled by remember { mutableStateOf(AppConfig.rawWebSearch.enabled) }
+    var isEnabled by remember { mutableStateOf(AppConfig.rawWebSearch.isEnabled) }
     var searxngEndpoint by remember { mutableStateOf(AppConfig.rawWebSearch.searxngEndpoint) }
     // API keys loaded async from keychain — start blank
     var braveApiKey by remember { mutableStateOf("") }
     var tavilyApiKey by remember { mutableStateOf("") }
     var serplyApiKey by remember { mutableStateOf("") }
-    var backendDropdownExpanded by remember { mutableStateOf(false) }
+    var isBackendDropdownExpanded by remember { mutableStateOf(false) }
 
     var testStatus by remember { mutableStateOf<TestStatus?>(null) }
     var isTesting by remember { mutableStateOf(false) }
@@ -182,9 +182,9 @@ private fun webSearchConfigCard() {
                         style = AppTextStyles.caption,
                     )
                     Switch(
-                        checked = enabled,
+                        checked = isEnabled,
                         onCheckedChange = { newValue ->
-                            enabled = newValue
+                            isEnabled = newValue
                             AppConfig.updateField("webSearch.enabled", newValue)
                         },
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -200,10 +200,7 @@ private fun webSearchConfigCard() {
             // ── Zero-config info banner ───────────────────────────────────────────
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = AppColors.surfaceColor(AppColors.Elevation.SELECTED),
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
+                colors = AppColors.cardColors(AppColors.Elevation.SELECTED),
             ) {
                 Row(
                     modifier = Modifier.padding(Spacing.medium),
@@ -214,12 +211,12 @@ private fun webSearchConfigCard() {
                         Icons.Default.Info,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp).padding(top = Spacing.micro),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        tint = AppColors.contentColorFor(AppColors.Elevation.SELECTED),
                     )
                     Text(
                         text = stringResource("settings.web_search.zero_config_note"),
                         style = AppTextStyles.caption,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = AppColors.contentColorFor(AppColors.Elevation.SELECTED),
                     )
                 }
             }
@@ -245,7 +242,7 @@ private fun webSearchConfigCard() {
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickableCard { backendDropdownExpanded = true },
+                                .clickableCard { isBackendDropdownExpanded = true },
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surface,
                             ),
@@ -259,7 +256,7 @@ private fun webSearchConfigCard() {
                             ) {
                                 Text(
                                     text = stringResource("settings.web_search.backend.${backend.name.lowercase()}"),
-                                    style = AppTextStyles.body,
+                                    style = AppTextStyles.menuItem,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f).padding(end = Spacing.small),
@@ -268,14 +265,15 @@ private fun webSearchConfigCard() {
                                     Icons.Default.Edit,
                                     contentDescription = "Change backend",
                                     tint = AppTextStyles.primaryContent,
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                         }
                     }
 
                     AppComponents.dropdownMenu(
-                        expanded = backendDropdownExpanded,
-                        onDismissRequest = { backendDropdownExpanded = false },
+                        expanded = isBackendDropdownExpanded,
+                        onDismissRequest = { isBackendDropdownExpanded = false },
                     ) {
                         val backends = WebSearchBackend.entries
                         backends.forEachIndexed { index, b ->
@@ -284,18 +282,17 @@ private fun webSearchConfigCard() {
                                     Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
                                         Text(
                                             text = stringResource("settings.web_search.backend.${b.name.lowercase()}"),
-                                            style = AppTextStyles.body,
                                         )
                                         Text(
                                             text = stringResource("settings.web_search.backend.${b.name.lowercase()}.description"),
-                                            style = AppTextStyles.caption,
+                                            style = AppTextStyles.hint,
                                         )
                                     }
                                 },
                                 onClick = {
                                     backend = b
                                     AppConfig.updateField("webSearch.backend", b)
-                                    backendDropdownExpanded = false
+                                    isBackendDropdownExpanded = false
                                     testStatus = null
                                 },
                                 isSelected = b == backend,
@@ -379,7 +376,7 @@ private fun webSearchConfigCard() {
                             }
                         }
                     },
-                    enabled = enabled && !isTesting,
+                    enabled = isEnabled && !isTesting,
                 ) {
                     Text(
                         if (isTesting) {
@@ -428,7 +425,7 @@ private fun braveApiKeyField(
         )
         linkButton(
             onClick = {
-                runCatching {
+                val _ = runCatching {
                     if (Desktop.isDesktopSupported()) {
                         Desktop.getDesktop().browse(URI("https://brave.com/search/api/"))
                     }
@@ -461,7 +458,7 @@ private fun tavilyApiKeyField(
         )
         linkButton(
             onClick = {
-                runCatching {
+                val _ = runCatching {
                     if (Desktop.isDesktopSupported()) {
                         Desktop.getDesktop().browse(URI("https://app.tavily.com"))
                     }
@@ -494,7 +491,7 @@ private fun serplyApiKeyField(
         )
         linkButton(
             onClick = {
-                runCatching {
+                val _ = runCatching {
                     if (Desktop.isDesktopSupported()) {
                         Desktop.getDesktop().browse(URI("https://serply.io"))
                     }
@@ -523,6 +520,7 @@ private fun searxngEndpointField(
         placeholder = { Text(stringResource("settings.web_search.endpoint.placeholder")) },
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
+        colors = AppColors.outlinedTextFieldColors(),
     )
 }
 

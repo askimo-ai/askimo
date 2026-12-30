@@ -57,7 +57,7 @@ object EncryptionManager {
         val combined = iv + encryptedData
         Base64.getEncoder().encodeToString(combined)
     } catch (e: Exception) {
-        log.error("Failed to encrypt API key: ${e.message}", e)
+        log.error("Failed to encrypt API key: ${e.message ?: e.javaClass.simpleName}", e)
         null
     }
 
@@ -83,7 +83,7 @@ object EncryptionManager {
         val decryptedData = cipher.doFinal(encryptedData)
         String(decryptedData, Charsets.UTF_8)
     } catch (e: Exception) {
-        log.error("Failed to decrypt API key: ${e.message}", e)
+        log.error("Failed to decrypt API key: ${e.message ?: e.javaClass.simpleName}", e)
         null
     }
 
@@ -120,7 +120,7 @@ object EncryptionManager {
             file.setReadable(true, true)
             file.setWritable(true, true)
         } catch (e: Exception) {
-            log.error("Failed to set restrictive permissions on key file: ${e.message}", e)
+            log.error("Failed to set restrictive permissions on key file: ${e.message ?: e.javaClass.simpleName}", e)
         }
 
         return secretKey
@@ -146,7 +146,7 @@ object EncryptionManager {
             false
         }
     } catch (e: Exception) {
-        log.error("Failed to delete encryption key: ${e.message}", e)
+        log.error("Failed to delete encryption key: ${e.message ?: e.javaClass.simpleName}", e)
         false
     }
 }

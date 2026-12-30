@@ -18,6 +18,34 @@ import androidx.compose.ui.unit.dp
 import io.askimo.ui.common.theme.AppColors
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Content type icons
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The icon of a kind of content, in the kind's own color. Draw a kind's icon with this, never with a hand-picked
+ * `Icons.*` and hue, so the kind looks the same on every screen (see [AppColors.ContentType]).
+ *
+ * @param type the kind of content.
+ * @param contentDescription Accessibility description, or null if decorative.
+ * @param size icon size.
+ * @param modifier Modifier applied to the icon.
+ */
+@Composable
+fun contentTypeIcon(
+    type: AppColors.ContentType,
+    contentDescription: String? = null,
+    size: Dp = 24.dp,
+    modifier: Modifier = Modifier,
+) {
+    Icon(
+        imageVector = type.icon,
+        contentDescription = contentDescription,
+        tint = AppColors.contentTypeColors(type).fill,
+        modifier = modifier.size(size),
+    )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Status icons
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -25,7 +53,9 @@ import io.askimo.ui.common.theme.AppColors
  * Success / completion icon (CheckCircle).
  * Uses onSurface — safe across all 8 themes including dark mode.
  *
+ * @param contentDescription Accessibility description, or null if decorative.
  * @param size 24.dp standard; use 32/64.dp for hero placement in dialogs.
+ * @param modifier Modifier applied to the icon.
  */
 @Composable
 fun successIcon(
@@ -81,7 +111,9 @@ fun notIndexedIcon(
  * Warning icon. Used for non-destructive but important alerts (e.g. confirm dialogs).
  * Tinted error@80% — visually distinct without being as alarming as a full error.
  *
+ * @param contentDescription Accessibility description, or null if decorative.
  * @param size 24.dp standard; use 32.dp for dialog headers.
+ * @param modifier Modifier applied to the icon.
  */
 @Composable
 fun warningIcon(

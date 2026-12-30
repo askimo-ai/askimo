@@ -34,26 +34,26 @@ internal object PlanConditionEvaluator {
     fun evaluate(expression: String, scope: AgenticScope): Boolean {
         EQUALS_RE.matchEntire(expression)?.let { m ->
             val (key, expected) = m.destructured
-            val actual = scope.readState(key)?.toString() ?: ""
+            val actual = scope.readState(key)?.toString().orEmpty()
             return actual.equals(expected.trim('"', '\''), ignoreCase = true)
         }
 
         NOTEQUAL_RE.matchEntire(expression)?.let { m ->
             val (key, expected) = m.destructured
-            val actual = scope.readState(key)?.toString() ?: ""
+            val actual = scope.readState(key)?.toString().orEmpty()
             return !actual.equals(expected.trim('"', '\''), ignoreCase = true)
         }
 
         CONTAINS_RE.matchEntire(expression)?.let { m ->
             val (key, substring) = m.destructured
-            val actual = scope.readState(key)?.toString() ?: ""
+            val actual = scope.readState(key)?.toString().orEmpty()
             return actual.contains(substring.trim('"', '\''), ignoreCase = true)
         }
 
         // Bare key — truthy if value is present and non-blank
         val bare = expression.trim()
         if (bare.matches(Regex("""\w+"""))) {
-            val value = scope.readState(bare)?.toString() ?: ""
+            val value = scope.readState(bare)?.toString().orEmpty()
             return value.isNotBlank() && value != "false"
         }
 

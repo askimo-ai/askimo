@@ -52,7 +52,7 @@ class ParamsCommandHandler(
         keys.forEach { key ->
             val raw = safeGetValue(key, settings)
             val shown =
-                if (key.secure) {
+                if (key.isSecure) {
                     Masking.maskSecret(raw)
                 } else {
                     (raw ?: "").toString()
@@ -78,7 +78,7 @@ class ParamsCommandHandler(
 
         log.display("Available parameter keys for $model ($provider):")
         ParamKey.supportedFor(settings).forEach { key ->
-            val secureBadge = if (key.secure) " 🔒" else ""
+            val secureBadge = if (key.isSecure) " 🔒" else ""
             val sugg =
                 if (key.suggestions.isNotEmpty()) {
                     "  (suggestions: ${key.suggestions.joinToString(", ")})"

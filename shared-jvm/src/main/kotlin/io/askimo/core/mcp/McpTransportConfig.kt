@@ -8,14 +8,14 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * Base class for transport configurations.
- * Sealed class ensures type-safety and exhaustive when expressions.
+ * Base interface for transport configurations.
+ * Sealed interface ensures type-safety and exhaustive when expressions.
  */
 @Serializable
-sealed class McpTransportConfig {
-    abstract val id: String
-    abstract val name: String
-    abstract val description: String?
+sealed interface McpTransportConfig {
+    val id: String
+    val name: String
+    val description: String?
 }
 
 /**
@@ -30,7 +30,7 @@ data class StdioMcpTransportConfig(
     val command: List<String>,
     val env: Map<String, String> = emptyMap(),
     val workingDirectory: String? = null,
-) : McpTransportConfig()
+) : McpTransportConfig
 
 /**
  * Configuration for HTTP-based MCP transport.
@@ -47,4 +47,4 @@ data class HttpMcpTransportConfig(
     /** Resolved HTTP headers (all template variables already substituted) */
     val headers: Map<String, String> = emptyMap(),
     val timeoutMs: Long = 60_000,
-) : McpTransportConfig()
+) : McpTransportConfig

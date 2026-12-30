@@ -12,24 +12,23 @@ package io.askimo.core.providers
  */
 fun filterChatModels(models: List<ModelDTO>): List<ModelDTO> {
     // Pass 1 – hard-exclude explicitly non-chat categories (no fallback override)
-    val categorySafe = models.filter {
-        when (it.category) {
+    val categorySafe = models.filter { model ->
+        when (model.category) {
             ModelCategory.CHAT, ModelCategory.VISION, null -> true
-            else -> false
+            ModelCategory.IMAGE, ModelCategory.EMBEDDING, ModelCategory.AUDIO -> false
         }
     }
 
     // Pass 2 – additionally exclude untagged models whose ID implies non-chat
     val chatModels = categorySafe.filter { dto ->
-        if (dto.category != null) return@filter true
         val id = dto.modelId.lowercase()
-        NON_CHAT_KEYWORDS.none { kw -> id.contains(kw) }
+        dto.category != null || NON_CHAT_KEYWORDS.none { kw -> id.contains(kw) }
     }
 
     // Fall back to categorySafe only when keyword filtering leaves absolutely nothing,
     // so a single legitimate chat model is never hidden by an over-aggressive keyword hit
     // on a sibling model (e.g. one chat + one embed model in an Ollama instance).
-    return if (chatModels.isNotEmpty()) chatModels else categorySafe
+    return chatModels.ifEmpty { categorySafe }
 }
 
 /**

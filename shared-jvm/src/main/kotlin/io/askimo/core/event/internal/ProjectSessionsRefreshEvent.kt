@@ -20,8 +20,10 @@ import kotlin.time.Instant
  * - Session created in project
  * - Session properties changed within project
  *
- * @param projectId The ID of the project whose sessions should be refreshed
- * @param reason Optional description of why the refresh is needed (for debugging)
+ * @property projectId The ID of the project whose sessions should be refreshed
+ * @property reason Optional description of why the refresh is needed (for debugging)
+ * @property timestamp When the event occurred.
+ * @property source Event source/category for filtering.
  */
 data class ProjectSessionsRefreshEvent(
     val projectId: String,

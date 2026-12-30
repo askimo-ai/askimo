@@ -13,10 +13,11 @@ import io.askimo.core.mcp.TemplateResolver
 import io.askimo.core.mcp.TransportType
 import io.askimo.core.mcp.ValidationResult
 import io.askimo.core.util.AskimoHome
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 private object McpServersConfigObject
 private val log = logger<McpServersConfigObject>()
@@ -70,17 +71,19 @@ object McpServersConfig {
     fun get(id: String): McpServerDefinition? = ephemeral[id] ?: (cached ?: loadFromDisk()).find { it.id == id }
 
     /**
-     * Add a new MCP server definition
+     * Add a new MCP server definition, or replace it in place if one with the same
+     * id already exists (preserves list order on update).
      */
     fun add(definition: McpServerDefinition) {
         synchronized(this) {
             val current = getAll().toMutableList()
 
-            // Remove if already exists (update)
-            current.removeIf { it.id == definition.id }
-
-            // Add new definition
-            current.add(definition)
+            val index = current.indexOfFirst { it.id == definition.id }
+            if (index >= 0) {
+                current[index] = definition
+            } else {
+                current.add(definition)
+            }
 
             // Update cache and persist
             cached = current
@@ -100,7 +103,7 @@ object McpServersConfig {
                 persist(current)
 
                 // Clean up secrets for global instances
-                if (removed?.tags?.contains("global") == true) {
+                if (removed?.run { tags.contains("global") } == true) {
                     ServerDefinitionSecretManager.cleanupSecrets(id)
                 }
             }
@@ -119,10 +122,10 @@ object McpServersConfig {
      */
     fun search(query: String): List<McpServerDefinition> {
         val lowerQuery = query.lowercase()
-        return getAll().filter {
-            it.name.lowercase().contains(lowerQuery) ||
-                it.description.lowercase().contains(lowerQuery) ||
-                it.tags.any { tag -> tag.lowercase().contains(lowerQuery) }
+        return getAll().filter { definition ->
+            definition.name.lowercase().contains(lowerQuery) ||
+                definition.description.lowercase().contains(lowerQuery) ||
+                definition.tags.any { tag -> tag.lowercase().contains(lowerQuery) }
         }
     }
 
@@ -202,7 +205,7 @@ object McpServersConfig {
 
             return if (path.exists()) {
                 try {
-                    val content = Files.readString(path)
+                    val content = path.readText()
                     val wrapper: McpServersWrapper = mcpObjectMapper.readValue(content)
                     cached = wrapper.servers
                     log.debug("Loaded {} MCP server definitions from {}", wrapper.servers.size, path)
@@ -227,7 +230,7 @@ object McpServersConfig {
             path.parent?.createDirectories()
             val wrapper = McpServersWrapper(definitions)
             val yaml = mcpObjectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(wrapper)
-            Files.writeString(path, yaml)
+            path.writeText(yaml)
             log.debug("Persisted {} MCP server definitions to {}", definitions.size, path)
         } catch (e: Exception) {
             displayError("Failed to persist MCP servers config", e)

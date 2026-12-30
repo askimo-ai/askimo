@@ -26,6 +26,7 @@ import io.askimo.core.providers.ModelCapabilitiesCache
 import io.askimo.core.providers.ModelDTO
 import io.askimo.core.providers.ProviderModelUtils
 import io.askimo.core.providers.ProviderSettings
+import io.askimo.core.providers.runAsBackgroundProbe
 import io.askimo.core.telemetry.TelemetryChatModelListener
 import io.askimo.core.util.createJdkHttpClientBuilder
 import io.askimo.core.util.toJdkVersion
@@ -33,6 +34,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Abstract base factory for all OpenAI-compatible API providers.
@@ -44,7 +47,7 @@ import kotlinx.coroutines.launch
  * HTTP version is declared per-provider via [io.askimo.core.providers.ProviderSettings.httpVersion].
  *
  * @param T Provider-specific settings. Must implement both [io.askimo.core.providers.ProviderSettings] and [io.askimo.core.providers.HasBaseUrl].
- * @param apiDelegate Strategy that builds models and probes thinking support. Defaults to
+ * @property apiDelegate Strategy that builds models and probes thinking support. Defaults to
  * [ResponsesApiDelegate]; pass [CompletionsApiDelegate]
  * for providers that target `/v1/chat/completions`.
  */
@@ -135,10 +138,13 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
 
     // ── Shared helpers ─────────────────────────────────────────────────────────
 
+    /** Provider key recorded in telemetry/analytics for models built from [settings]. Override to report a more specific key than [getProvider]. */
+    protected open fun telemetryProviderKey(settings: T): String = getProvider().providerKey()
+
     /**
      * Creates the [TelemetryChatModelListener] attached to every model built by this factory.
      */
-    protected open fun createTelemetryListener(): TelemetryChatModelListener = TelemetryChatModelListener(AppContext.getInstance().telemetry, getProvider().providerKey())
+    protected open fun createTelemetryListener(settings: T): TelemetryChatModelListener = TelemetryChatModelListener(AppContext.getInstance().telemetry, telemetryProviderKey(settings))
 
     // ── ChatModelFactory implementation ────────────────────────────────────────
 
@@ -147,7 +153,6 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
         return ProviderModelUtils.fetchModels(
             apiKey = resolveApiKey(settings),
             url = "${settings.baseUrl.trimEnd('/')}/models",
-            providerName = getProvider(),
             httpVersion = settings.httpVersion.toJdkVersion(),
         ).map { ModelDTO.of(getProvider(), it) }
     }
@@ -162,8 +167,8 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
     ): ChatClient {
         // Probe thinking support once — result is persisted in ModelCapabilitiesCache
         if (!ModelCapabilitiesCache.hasTestedThinkingSupport(getProvider(), settings.defaultModel)) {
-            val supportsThinking = probeThinkingSupport(settings)
-            ModelCapabilitiesCache.setThinkingSupport(getProvider(), settings.defaultModel, supportsThinking)
+            val isThinkingSupported = probeThinkingSupport(settings)
+            ModelCapabilitiesCache.setThinkingSupport(getProvider(), settings.defaultModel, isThinkingSupported)
         }
 
         // Create streaming model once — reused for both the tool probe and the real client
@@ -180,8 +185,10 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
             val provider = getProvider()
             val modelName = settings.defaultModel
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-                val supportsTools = probeToolSupport(modelName, streamingModel, executionMode)
-                ModelCapabilitiesCache.setToolSupport(provider, modelName, supportsTools)
+                runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
+                    val areToolsSupported = probeToolSupport(modelName, streamingModel, executionMode)
+                    ModelCapabilitiesCache.setToolSupport(provider, modelName, areToolsSupported)
+                }
             }
         }
 
@@ -194,8 +201,10 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
             val provider = getProvider()
             val modelName = settings.defaultModel
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-                val supportsImage = probeImageCapability(provider, modelName, streamingModel)
-                ModelCapabilitiesCache.setImageSupport(provider, modelName, supportsImage)
+                runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
+                    val isImageSupported = probeImageCapability(provider, modelName, streamingModel)
+                    ModelCapabilitiesCache.setImageSupport(provider, modelName, isImageSupported)
+                }
             }
         }
 
@@ -204,10 +213,11 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
         // On success the cache is updated and the memory chip re-renders with a real %.
         val modelKey = ModelCapabilitiesCache.modelKey(getProvider(), settings.defaultModel)
         if (!ModelCapabilitiesCache.isContextSizeLearned(modelKey)) {
-            val capturedSettings = settings
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-                probeContextSize(capturedSettings)?.let { size ->
-                    ModelCapabilitiesCache.setContextSize(modelKey, size)
+                runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
+                    probeContextSize(settings)?.let { size ->
+                        ModelCapabilitiesCache.setContextSize(modelKey, size)
+                    }
                 }
             }
         }
@@ -225,7 +235,7 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
     }
 
     override fun createStreamingModel(settings: T): StreamingChatModel {
-        val listener = createTelemetryListener()
+        val listener = createTelemetryListener(settings)
         return apiDelegate.createStreamingModel(
             baseUrl = settings.baseUrl,
             apiKey = resolveApiKey(settings),
@@ -237,7 +247,7 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
     }
 
     override fun createSecondaryModel(settings: T): ChatModel {
-        val listener = createTelemetryListener()
+        val listener = createTelemetryListener(settings)
         val modelName = settings.utilityModel.ifBlank { utilityModelFallback(settings) }
         return apiDelegate.createSecondaryModel(
             baseUrl = settings.baseUrl,
@@ -249,7 +259,7 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
     }
 
     override fun createModel(settings: T): ChatModel {
-        val listener = createTelemetryListener()
+        val listener = createTelemetryListener(settings)
         return apiDelegate.createModel(
             baseUrl = settings.baseUrl,
             apiKey = resolveApiKey(settings),
@@ -265,6 +275,7 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
         .apiKey(resolveApiKey(settings))
         .modelName(settings.imageModel)
         .httpClientBuilder(createJdkHttpClientBuilder(settings.baseUrl, settings.httpVersion))
+        .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds))
         .build()
 
     override fun createUtilityClient(settings: T): ChatClient = AiServices.builder(ChatClient::class.java)
@@ -287,7 +298,8 @@ abstract class OpenAiCompatibleChatModelFactory<T>(
                 .apiKey("not-needed")
                 .baseUrl(baseUrl)
                 .httpClientBuilder(createJdkHttpClientBuilder(baseUrl, settings.httpVersion))
-                .modelName(modelName),
+                .modelName(modelName)
+                .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds)),
         ).build()
     }
 }

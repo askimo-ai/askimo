@@ -23,7 +23,9 @@ import kotlin.time.Instant
  * - Project re-indexed
  * - Any other scenario requiring project list refresh
  *
- * @param reason Optional description of why the refresh is needed (for debugging)
+ * @property reason Optional description of why the refresh is needed (for debugging)
+ * @property timestamp When the event occurred
+ * @property source Event source/category for filtering
  */
 data class ProjectsRefreshEvent(
     val reason: String? = null,

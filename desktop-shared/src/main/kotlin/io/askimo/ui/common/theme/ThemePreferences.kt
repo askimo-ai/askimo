@@ -10,12 +10,13 @@ import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.LogLevel
 import io.askimo.core.logging.LoggingService
 import io.askimo.core.logging.currentFileLogger
+import io.askimo.core.util.AskimoHome
+import io.askimo.ui.common.preferences.PropertyFilePreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.awt.GraphicsEnvironment
 import java.util.Locale
-import java.util.prefs.Preferences
 
 object ThemePreferences {
     private val log = currentFileLogger()
@@ -46,7 +47,10 @@ object ThemePreferences {
     private const val BACKGROUND_IMAGE_KEY = "background_image"
     private const val ACCENT_COLOR_KEY = "accent_color"
     private const val THEME_PALETTE_STYLE_KEY = "theme_palette_style"
-    private val prefs = Preferences.userNodeForPackage(ThemePreferences::class.java)
+
+    // Device-level, not per-account: the theme and window geometry are needed before login.
+    private val prefs: PropertyFilePreferences
+        get() = PropertyFilePreferences(AskimoHome.profileBase().resolve("prefs/theme.properties"))
 
     private val _themeMode = MutableStateFlow(loadThemeMode())
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
@@ -73,7 +77,7 @@ object ThemePreferences {
     val themePaletteStyle: StateFlow<ThemePaletteStyle> = _themePaletteStyle.asStateFlow()
 
     private fun loadThemeMode(): ThemeMode {
-        val themeName = prefs.get(THEME_MODE_KEY, ThemeMode.SYSTEM.name)
+        val themeName = prefs.getString(THEME_MODE_KEY, ThemeMode.SYSTEM.name)
         return try {
             ThemeMode.valueOf(themeName)
         } catch (_: IllegalArgumentException) {
@@ -83,16 +87,16 @@ object ThemePreferences {
     }
 
     private fun loadFontSettings(): FontSettings {
-        val uiFontFamily = prefs.get(UI_FONT_FAMILY_KEY, FontSettings.SYSTEM_DEFAULT)
-        val codeFontFamily = prefs.get(CODE_FONT_FAMILY_KEY, FontSettings.SYSTEM_MONOSPACE)
-        val fontSizeName = prefs.get(FONT_SIZE_KEY, FontSize.MEDIUM.name)
+        val uiFontFamily = prefs.getString(UI_FONT_FAMILY_KEY, FontSettings.SYSTEM_DEFAULT)
+        val codeFontFamily = prefs.getString(CODE_FONT_FAMILY_KEY, FontSettings.SYSTEM_MONOSPACE)
+        val fontSizeName = prefs.getString(FONT_SIZE_KEY, FontSize.MEDIUM.name)
         val fontSize = try {
             FontSize.valueOf(fontSizeName)
         } catch (e: IllegalArgumentException) {
             log.debug("Unknown FontSize '{}', falling back to MEDIUM", fontSizeName, e)
             FontSize.MEDIUM
         }
-        val lineSpacingName = prefs.get(LINE_SPACING_KEY, LineSpacing.NORMAL.name)
+        val lineSpacingName = prefs.getString(LINE_SPACING_KEY, LineSpacing.NORMAL.name)
         val lineSpacing = try {
             LineSpacing.valueOf(lineSpacingName)
         } catch (e: IllegalArgumentException) {
@@ -113,7 +117,7 @@ object ThemePreferences {
     }
 
     private fun loadLayoutDensity(): LayoutDensity {
-        val densityName = prefs.get(LAYOUT_DENSITY_KEY, LayoutDensity.COMFORTABLE.name)
+        val densityName = prefs.getString(LAYOUT_DENSITY_KEY, LayoutDensity.COMFORTABLE.name)
         return LayoutDensity.fromPreference(densityName)
     }
 
@@ -153,7 +157,7 @@ object ThemePreferences {
     }
 
     private fun loadLogLevel(): LogLevel {
-        val levelName = prefs.get(LOG_LEVEL_KEY, LogLevel.INFO.name)
+        val levelName = prefs.getString(LOG_LEVEL_KEY, LogLevel.INFO.name)
         val level = try {
             LogLevel.valueOf(levelName)
         } catch (e: IllegalArgumentException) {
@@ -170,6 +174,19 @@ object ThemePreferences {
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
         prefs.put(THEME_MODE_KEY, mode.name)
+    }
+
+    /**
+     * Dev-only: flips the *effective* appearance between light and dark — a quick way to
+     * visually audit a screen in both themes.
+     */
+    fun toggleDarkLightMode() {
+        val isEffectivelyDark = when (_themeMode.value) {
+            ThemeMode.DARK -> true
+            ThemeMode.LIGHT -> false
+            ThemeMode.SYSTEM -> detectMacOSDarkMode()
+        }
+        setThemeMode(if (isEffectivelyDark) ThemeMode.LIGHT else ThemeMode.DARK)
     }
 
     fun setFontSettings(settings: FontSettings) {
@@ -299,3 +316,17 @@ object ThemePreferences {
         prefs.put(THEME_PALETTE_STYLE_KEY, style.name)
     }
 }
+
+private fun PropertyFilePreferences.getString(key: String, default: String): String = get(key, default) ?: default
+
+private fun PropertyFilePreferences.getInt(key: String, default: Int): Int = get(key, null)?.toIntOrNull() ?: default
+
+private fun PropertyFilePreferences.putInt(key: String, value: Int) = put(key, value.toString())
+
+private fun PropertyFilePreferences.getBoolean(key: String, default: Boolean): Boolean = get(key, null)?.toBooleanStrictOrNull() ?: default
+
+private fun PropertyFilePreferences.putBoolean(key: String, value: Boolean) = put(key, value.toString())
+
+private fun PropertyFilePreferences.getFloat(key: String, default: Float): Float = get(key, null)?.toFloatOrNull() ?: default
+
+private fun PropertyFilePreferences.putFloat(key: String, value: Float) = put(key, value.toString())

@@ -44,6 +44,21 @@ dependencies {
 
     api(libs.bundles.langchain4j)
 
+    // Plain OkHttp — safe to load on every JVM target including Android (unlike java.net.http,
+    // which doesn't exist there). Used only for small, standalone HTTP calls that aren't part
+    // of the model-call HttpClientPlatform abstraction (e.g. TelemetryChatModelListener's
+    // usage-sync POST).
+    implementation(libs.okhttp)
+    implementation(libs.java.diff.utils)
+
+    // Compose Runtime (NOT `compose.desktop.currentOs`/Material/Foundation — those pull in AWT
+    // and desktop-only rendering). `ChatViewModel`/`SessionManager` use `mutableStateOf` for
+    // observable view-model state and nothing else from Compose. `org.jetbrains.compose.runtime:
+    // runtime` is a thin multiplatform-metadata wrapper around the common Compose runtime
+    // artifact shared across all Compose targets, so this is safe to depend on directly from a
+    // plain `kotlin("jvm")` module without pulling in any platform-specific rendering stack.
+    api("org.jetbrains.compose.runtime:runtime:${libs.versions.compose.asProvider().get()}")
+
     api(libs.kotlinx.serialization.json.jvm)
     api(libs.kotlinx.coroutines.core)
     api(kotlin("stdlib"))
@@ -67,8 +82,6 @@ dependencies {
 
     implementation(libs.jsoup)
 
-    implementation(libs.bundles.commonmark)
-
     implementation(libs.jna)
     implementation(libs.jna.platform)
 
@@ -88,6 +101,14 @@ tasks.test {
 
     // Enable Vector API for better JVector performance
     jvmArgs("--add-modules", "jdk.incubator.vector")
+
+    // Find in Files tests that run ripgrep need a binary: -Paskimo.search.rg=<path> or ASKIMO_SEARCH_RG.
+    val ripgrep = providers.gradleProperty("askimo.search.rg").orElse(providers.environmentVariable("ASKIMO_SEARCH_RG")).orNull
+    if (ripgrep != null) systemProperty("askimo.search.rg", ripgrep)
+
+    // Quick Run integration tests run real Gradle and Maven builds: -Paskimo.run.integration=true.
+    val runIntegration = providers.gradleProperty("askimo.run.integration").orNull
+    if (runIntegration != null) systemProperty("askimo.run.integration", runIntegration)
 }
 kotlin {
     jvmToolchain((property("jvmVersion") as String).toInt())

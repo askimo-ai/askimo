@@ -16,8 +16,10 @@ import kotlin.time.Instant
  * Listeners (e.g. ProjectSidePanel) can intercept this to show the file
  * in the in-app file viewer instead of the OS file browser.
  *
- * @param filePath Absolute path on disk (URL fragment stripped).
- * @param lineRange Optional line range parsed from a #LN-LM fragment.
+ * @property filePath Absolute path on disk (URL fragment stripped).
+ * @property lineRange Optional line range parsed from a #LN-LM fragment.
+ * @property timestamp When the event occurred.
+ * @property source Event source/category for filtering.
  */
 data class FilePreviewRequestEvent(
     val filePath: String,
@@ -28,7 +30,7 @@ data class FilePreviewRequestEvent(
     override val type = EventType.INTERNAL
 
     override fun getDetails() = "File preview requested: $filePath" +
-        (lineRange?.let { " (lines ${it.first}-${it.last})" } ?: "")
+        lineRange?.let { " (lines ${it.first}-${it.last})" }.orEmpty()
 }
 
 /**

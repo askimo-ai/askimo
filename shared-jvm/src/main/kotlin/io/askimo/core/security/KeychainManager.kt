@@ -168,7 +168,7 @@ object KeychainManager {
             }
         }
     } catch (e: Exception) {
-        log.error("Failed to store API key in keychain: ${e.message}", e)
+        log.error("Failed to store API key in keychain: ${e.message ?: e.javaClass.simpleName}", e)
         false
     }
 
@@ -192,7 +192,7 @@ object KeychainManager {
             }
         }
     } catch (e: Exception) {
-        log.error("Failed to retrieve API key from keychain: ${e.message}", e)
+        log.error("Failed to retrieve API key from keychain: ${e.message ?: e.javaClass.simpleName}", e)
         null
     }
 
@@ -210,7 +210,7 @@ object KeychainManager {
             UNKNOWN -> false
         }
     } catch (e: Exception) {
-        log.error("Failed to remove API key from keychain: ${e.message}", e)
+        log.error("Failed to remove API key from keychain: ${e.message ?: e.javaClass.simpleName}", e)
         false
     }
 
@@ -331,7 +331,7 @@ object KeychainManager {
                 val exitCode = process.waitFor()
                 return exitCode == 0
             } catch (e: Exception) {
-                log.error("Failed to store API key with secret-tool: ${e.message}", e)
+                log.error("Failed to store API key with secret-tool: ${e.message ?: e.javaClass.simpleName}", e)
                 return false
             }
         }
@@ -373,7 +373,7 @@ object KeychainManager {
                     null
                 }
             } catch (e: Exception) {
-                log.error("Failed to retrieve API key with secret-tool: ${e.message}", e)
+                log.error("Failed to retrieve API key with secret-tool: ${e.message ?: e.javaClass.simpleName}", e)
                 return null
             }
         }
@@ -398,7 +398,7 @@ object KeychainManager {
                 val exitCode = process.waitFor()
                 return exitCode == 0
             } catch (e: Exception) {
-                log.error("Failed to remove API key with secret-tool: ${e.message}", e)
+                log.error("Failed to remove API key with secret-tool: ${e.message ?: e.javaClass.simpleName}", e)
                 return false
             }
         }
@@ -431,13 +431,13 @@ object KeychainManager {
             credential.persist = CredentialApi.CRED_PERSIST_LOCAL_MACHINE
             credential.userName = WString("askimo")
 
-            val result = CredentialApi.INSTANCE.CredWrite(credential, 0)
-            if (!result) {
+            val isWritten = CredentialApi.INSTANCE.CredWrite(credential, 0)
+            if (!isWritten) {
                 log.error("CredWrite failed for target $target (error ${Native.getLastError()})")
             }
-            result
+            isWritten
         } catch (e: Exception) {
-            log.error("Failed to store API key via Credential Manager: ${e.message}", e)
+            log.error("Failed to store API key via Credential Manager: ${e.message ?: e.javaClass.simpleName}", e)
             false
         } finally {
             blobMemory?.clear()
@@ -457,8 +457,8 @@ object KeychainManager {
         val target = "$SERVICE_NAME:askimo-$keyIdentifier"
         val pCredential = PointerByReference()
         return try {
-            val found = CredentialApi.INSTANCE.CredRead(WString(target), CredentialApi.CRED_TYPE_GENERIC, 0, pCredential)
-            if (!found) {
+            val wasFound = CredentialApi.INSTANCE.CredRead(WString(target), CredentialApi.CRED_TYPE_GENERIC, 0, pCredential)
+            if (!wasFound) {
                 log.debug("No credential found for target $target (error ${Native.getLastError()})")
                 return null
             }
@@ -470,7 +470,7 @@ object KeychainManager {
                 CredentialApi.INSTANCE.CredFree(pCredential.value)
             }
         } catch (e: Exception) {
-            log.error("Failed to retrieve API key via Credential Manager: ${e.message}", e)
+            log.error("Failed to retrieve API key via Credential Manager: ${e.message ?: e.javaClass.simpleName}", e)
             null
         }
     }
@@ -484,7 +484,7 @@ object KeychainManager {
         return try {
             CredentialApi.INSTANCE.CredDelete(WString(target), CredentialApi.CRED_TYPE_GENERIC, 0)
         } catch (e: Exception) {
-            log.error("Failed to remove API key via Credential Manager: ${e.message}", e)
+            log.error("Failed to remove API key via Credential Manager: ${e.message ?: e.javaClass.simpleName}", e)
             false
         }
     }

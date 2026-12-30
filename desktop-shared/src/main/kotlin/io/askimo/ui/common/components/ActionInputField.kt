@@ -82,15 +82,17 @@ internal fun actionInputField(
     val canSend = enabled && !isLoading && value.text.isNotBlank()
 
     val keyModifier = Modifier.onImeAwarePreviewKeyEvent(value.composition) { keyEvent ->
-        when (KeyMapManager.handleKeyEvent(keyEvent)) {
-            KeyMapManager.AppShortcut.NEW_LINE -> {
+        // Only two of the many shortcuts apply here, so no exhaustive `when` over AppShortcut.
+        val shortcut = KeyMapManager.handleKeyEvent(keyEvent)
+        when {
+            shortcut == KeyMapManager.AppShortcut.NEW_LINE -> {
                 val cursor = value.selection.start
                 val newText = value.text.substring(0, cursor) + "\n" + value.text.substring(cursor)
                 onValueChange(TextFieldValue(text = newText, selection = TextRange(cursor + 1)))
                 true
             }
 
-            KeyMapManager.AppShortcut.SEND_MESSAGE -> {
+            shortcut == KeyMapManager.AppShortcut.SEND_MESSAGE -> {
                 if (canSend) onSend()
                 true
             }

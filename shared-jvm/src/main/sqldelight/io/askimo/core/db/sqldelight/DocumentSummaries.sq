@@ -1,0 +1,27 @@
+CREATE TABLE IF NOT EXISTS document_summaries (
+    container_id TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    summary_embedding_id TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    created_at TEXT AS kotlin.time.Instant NOT NULL,
+    PRIMARY KEY (container_id, file_path)
+);
+
+upsertSummary:
+INSERT OR REPLACE INTO document_summaries (container_id, file_path, summary_embedding_id, content_hash, created_at)
+VALUES (:containerId, :filePath, :summaryEmbeddingId, :contentHash, :createdAt);
+
+selectByFile:
+SELECT * FROM document_summaries WHERE container_id = :containerId AND file_path = :filePath;
+
+selectByPrefix:
+SELECT * FROM document_summaries WHERE container_id = :containerId AND file_path LIKE :prefix;
+
+deleteByFile:
+DELETE FROM document_summaries WHERE container_id = :containerId AND file_path = :filePath;
+
+deleteByPrefix:
+DELETE FROM document_summaries WHERE container_id = :containerId AND file_path LIKE :prefix;
+
+deleteAllByContainer:
+DELETE FROM document_summaries WHERE container_id = :containerId;

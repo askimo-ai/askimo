@@ -5,6 +5,8 @@
 package io.askimo.core.rag.filter
 
 import io.askimo.core.logging.logger
+import io.askimo.core.util.IgnorePattern
+import io.askimo.core.util.IgnorePatterns
 import io.askimo.core.util.ProcessBuilderExt
 import java.nio.file.Files
 import java.nio.file.Path
@@ -15,15 +17,7 @@ import kotlin.streams.asSequence
  */
 class GitignoreParser(private val rootPath: Path) {
     private val log = logger<GitignoreParser>()
-    private val patterns = mutableListOf<GitignorePattern>()
-
-    data class GitignorePattern(
-        val pattern: String,
-        val isNegation: Boolean,
-        val isDirectoryOnly: Boolean,
-        val regex: Regex,
-        val gitignorePath: Path,
-    )
+    private val patterns = mutableListOf<IgnorePattern>()
 
     init {
         loadGlobalGitignore()
@@ -57,7 +51,7 @@ class GitignoreParser(private val rootPath: Path) {
                 }
             }
         } catch (e: Exception) {
-            log.debug("Could not read git config for global excludesfile: ${e.message}")
+            log.debug("Could not read git config for global excludesfile: ${e.message ?: e.javaClass.simpleName}")
         }
 
         // Add standard locations if they exist
@@ -75,13 +69,8 @@ class GitignoreParser(private val rootPath: Path) {
         // Load patterns from all found global gitignore files
         globalGitignorePaths.forEach { gitignoreFile ->
             try {
-                Files.readAllLines(gitignoreFile)
-                    .map { it.trim() }
-                    .filterNot { it.isEmpty() || it.startsWith("#") }
-                    .forEach { line ->
-                        // Global gitignore patterns apply from the root
-                        patterns.add(parsePattern(line, rootPath))
-                    }
+                // Global gitignore patterns apply from the root
+                patterns.addAll(IgnorePatterns.parseFile(gitignoreFile, rootPath))
                 log.debug("Loaded global .gitignore: $gitignoreFile")
             } catch (e: Exception) {
                 log.warn("Failed to load global .gitignore: $gitignoreFile", e)
@@ -96,13 +85,7 @@ class GitignoreParser(private val rootPath: Path) {
                 .filter { it.fileName.toString() == ".gitignore" }
                 .forEach { gitignoreFile ->
                     try {
-                        val gitignoreDir = gitignoreFile.parent
-                        Files.readAllLines(gitignoreFile)
-                            .map { it.trim() }
-                            .filterNot { it.isEmpty() || it.startsWith("#") }
-                            .forEach { line ->
-                                patterns.add(parsePattern(line, gitignoreDir))
-                            }
+                        patterns.addAll(IgnorePatterns.parseFile(gitignoreFile, gitignoreFile.parent))
                         log.debug("Loaded .gitignore: $gitignoreFile (${patterns.size} patterns)")
                     } catch (e: Exception) {
                         log.warn("Failed to load .gitignore: $gitignoreFile", e)
@@ -111,79 +94,6 @@ class GitignoreParser(private val rootPath: Path) {
         } catch (e: Exception) {
             log.warn("Failed to walk directory tree for .gitignore files", e)
         }
-    }
-
-    private fun parsePattern(line: String, gitignoreDir: Path): GitignorePattern {
-        var pattern = line
-        val isNegation = pattern.startsWith("!")
-        if (isNegation) pattern = pattern.substring(1)
-
-        val isDirectoryOnly = pattern.endsWith("/")
-        if (isDirectoryOnly) pattern = pattern.removeSuffix("/")
-
-        // Check for ** at the beginning
-        val hasLeadingDoubleAsterisk = pattern.startsWith("**/")
-        if (hasLeadingDoubleAsterisk) {
-            pattern = pattern.substring(3) // Remove **/ prefix
-        }
-
-        // Convert .gitignore pattern to regex
-        val regexPattern = buildString {
-            var i = 0
-            while (i < pattern.length) {
-                when (val c = pattern[i]) {
-                    '*' -> {
-                        if (i + 1 < pattern.length && pattern[i + 1] == '*') {
-                            // ** in middle or end - matches any number of directories
-                            append(".*")
-                            i++ // Skip next *
-                        } else {
-                            // * matches anything except /
-                            append("[^/]*")
-                        }
-                    }
-
-                    '?' -> append("[^/]")
-
-                    '.' -> append("\\.")
-
-                    '/' -> append("/")
-
-                    else -> append(Regex.escape(c.toString()))
-                }
-                i++
-            }
-        }
-
-        // Anchor pattern appropriately
-        val finalPattern = when {
-            // Pattern started with **/ - match at any level
-            hasLeadingDoubleAsterisk -> "(^|.*/)$regexPattern(/.*|\$)"
-
-            // Pattern starts with / - anchored to root (relative to .gitignore location)
-            pattern.startsWith("/") -> "^${regexPattern.substring(1)}(/.*|\$)"
-
-            // Pattern contains / - match from current directory down
-            pattern.contains("/") -> "^$regexPattern(/.*|\$)"
-
-            // Pattern contains wildcards (* or ?) - match at any level
-            pattern.contains("*") || pattern.contains("?") -> "(^|.*/)$regexPattern(/.*|\$)"
-
-            // Simple literal pattern without / or wildcards - match only at the .gitignore directory level
-            else -> "^$regexPattern(/.*|\$)"
-        }
-
-        val gitignorePattern = GitignorePattern(
-            pattern = line,
-            isNegation = isNegation,
-            isDirectoryOnly = isDirectoryOnly,
-            regex = Regex(finalPattern),
-            gitignorePath = gitignoreDir,
-        )
-
-        log.trace("Parsed pattern: '$line' -> regex: '$finalPattern' (negation=$isNegation, dirOnly=$isDirectoryOnly)")
-
-        return gitignorePattern
     }
 
     /**
@@ -196,14 +106,14 @@ class GitignoreParser(private val rootPath: Path) {
             return false
         }
 
-        var ignored = false
-        var matchedPattern: GitignorePattern? = null
+        var isIgnored = false
+        var matchedPattern: IgnorePattern? = null
 
         // Apply patterns in order (later patterns override earlier ones)
         for (pattern in patterns) {
             // Get the directory where this .gitignore is located (relative to root)
             val patternDir = try {
-                rootPath.relativize(pattern.gitignorePath).toString().replace('\\', '/')
+                rootPath.relativize(pattern.baseDir).toString().replace('\\', '/')
             } catch (_: Exception) {
                 ""
             }
@@ -222,15 +132,15 @@ class GitignoreParser(private val rootPath: Path) {
             }
 
             // Check if pattern matches the path relative to .gitignore location
-            val matches = pattern.regex.matches(pathRelativeToGitignore)
+            val isMatch = pattern.regex.matches(pathRelativeToGitignore)
 
-            if (matches) {
+            if (isMatch) {
                 // Directory-only patterns only match directories
                 if (pattern.isDirectoryOnly && !isDirectory) {
                     continue
                 }
 
-                ignored = if (pattern.isNegation) {
+                isIgnored = if (pattern.isNegation) {
                     false // Negation pattern un-ignores the file
                 } else {
                     true // Normal pattern ignores the file
@@ -239,11 +149,42 @@ class GitignoreParser(private val rootPath: Path) {
             }
         }
 
-        if (ignored && matchedPattern != null) {
+        // Per gitignore spec, a negated pattern cannot re-include a file if one
+        // of its parent directories is itself ignored.
+        if (!isIgnored && matchedPattern?.isNegation == true && hasIgnoredAncestor(path)) {
+            isIgnored = true
+            log.trace(
+                "Negation pattern '${matchedPattern.pattern}' overridden for $absoluteRelativePath " +
+                    "because a parent directory is ignored",
+            )
+        }
+
+        if (isIgnored && matchedPattern != null) {
             log.trace("Path excluded by gitignore filter: $absoluteRelativePath (pattern: '${matchedPattern.pattern}', regex: '${matchedPattern.regex.pattern}')")
         }
 
-        return ignored
+        return isIgnored
+    }
+
+    /**
+     * Check whether any ancestor directory of [path] (excluding the path
+     * itself and the root) is ignored. Used to prevent negation patterns from
+     * re-including files whose parent directory is already excluded.
+     */
+    private fun hasIgnoredAncestor(path: Path): Boolean {
+        var current = path.parent
+        while (current != null) {
+            val relative = try {
+                rootPath.relativize(current).toString()
+            } catch (_: Exception) {
+                null
+            }
+            if (relative.isNullOrEmpty()) break // Reached (or escaped) the root
+
+            if (shouldIgnore(current, isDirectory = true)) return true
+            current = current.parent
+        }
+        return false
     }
 
     fun hasPatterns(): Boolean = patterns.isNotEmpty()
@@ -279,7 +220,7 @@ class GitignoreFilter : IndexingFilter {
         try {
             GitignoreParser(gitRoot).takeIf { it.hasPatterns() }
         } catch (e: Exception) {
-            log.warn("Failed to parse .gitignore for $gitRoot: ${e.message}")
+            log.warn("Failed to parse .gitignore for $gitRoot: ${e.message ?: e.javaClass.simpleName}")
             null
         }
     }

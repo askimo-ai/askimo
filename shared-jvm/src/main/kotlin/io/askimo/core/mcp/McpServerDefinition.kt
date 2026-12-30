@@ -4,6 +4,8 @@
  */
 package io.askimo.core.mcp
 
+import com.fasterxml.jackson.annotation.JsonProperty
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
@@ -39,11 +41,11 @@ data class McpServerDefinition(
 ) {
     init {
         when (transportType) {
-            TransportType.STDIO -> require(stdioConfig != null) {
+            TransportType.STDIO -> requireNotNull(stdioConfig) {
                 "stdioConfig is required for STDIO transport type"
             }
 
-            TransportType.HTTP -> require(httpConfig != null) {
+            TransportType.HTTP -> requireNotNull(httpConfig) {
                 "httpConfig is required for HTTP transport type"
             }
         }
@@ -135,7 +137,7 @@ data class Parameter(
     /**
      * Whether this parameter is required
      */
-    val required: Boolean = true,
+    @param:JsonProperty("required") @SerialName("required") val isRequired: Boolean = true,
 
     /**
      * Default value if not provided
@@ -168,7 +170,7 @@ data class Parameter(
      * For COMMAND location: "arg1,arg2,arg3"
      * The system will split by comma when processing.
      */
-    val allowMultiple: Boolean = false,
+    @param:JsonProperty("allowMultiple") @SerialName("allowMultiple") val areMultipleAllowed: Boolean = false,
 )
 
 @Serializable

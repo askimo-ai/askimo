@@ -30,7 +30,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
 /** Truncates to whole-hour precision, mirroring java.time's `truncatedTo(ChronoUnit.HOURS)`. */
-private fun Instant.truncatedToHours(): Instant = Instant.fromEpochSeconds((epochSeconds / 3600) * 3600)
+private fun Instant.truncatedToHours(): Instant = Instant.fromEpochSeconds(epochSeconds / 3600 * 3600)
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class SessionSearchServiceIT {
@@ -71,17 +71,17 @@ class SessionSearchServiceIT {
     @AfterEach
     fun tearDown() {
         // Clean up sessions - handle exceptions to ensure all cleanup happens
-        runCatching {
+        val _ = runCatching {
             if (::testSession1.isInitialized) {
                 sessionRepository.deleteSession(testSession1.id)
             }
         }
-        runCatching {
+        val _ = runCatching {
             if (::testSession2.isInitialized) {
                 sessionRepository.deleteSession(testSession2.id)
             }
         }
-        runCatching {
+        val _ = runCatching {
             if (::testProject.isInitialized) {
                 projectRepository.deleteProject(testProject.id)
             }

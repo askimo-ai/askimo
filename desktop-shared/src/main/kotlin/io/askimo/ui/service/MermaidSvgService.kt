@@ -31,7 +31,7 @@ class MermaidSvgService {
     private val log = logger<MermaidSvgService>()
 
     @Volatile
-    private var cachedAvailability: Boolean? = null
+    private var wasAvailableOnLastCheck: Boolean? = null
 
     /**
      * Checks if Mermaid CLI is available on the system.
@@ -47,18 +47,18 @@ class MermaidSvgService {
      * @return true if both Node.js and mmdc are installed and accessible
      */
     fun isMermaidCliAvailable(): Boolean {
-        cachedAvailability?.let { return it }
+        wasAvailableOnLastCheck?.let { return it }
 
-        val result = try {
+        val isAvailable = try {
             // ── Step 1: check Node.js ─────────────────────────────────────────
             log.debug("Mermaid check step 1: checking Node.js...")
             val nodeCheck = ProcessBuilderExt("node", "--version")
                 .redirectErrorStream(true)
                 .start()
             val nodeOutput = nodeCheck.inputStream.bufferedReader().readText().trim()
-            val nodeAvailable = nodeCheck.waitFor(5, TimeUnit.SECONDS) && nodeCheck.exitValue() == 0
+            val isNodeAvailable = nodeCheck.waitFor(5, TimeUnit.SECONDS) && nodeCheck.exitValue() == 0
 
-            if (!nodeAvailable) {
+            if (!isNodeAvailable) {
                 log.warn("Mermaid check step 1 FAILED: Node.js not found on PATH. Install Node.js to enable Mermaid rendering.")
                 false
             } else {
@@ -80,19 +80,19 @@ class MermaidSvgService {
                 }
                 outputReader.start()
 
-                val completed = process.waitFor(10, TimeUnit.SECONDS)
+                val hasCompleted = process.waitFor(10, TimeUnit.SECONDS)
                 outputReader.join(1_000)
 
-                if (!completed) {
+                if (!hasCompleted) {
                     log.warn("Mermaid check step 2 FAILED: mmdc timed out")
                     process.destroyForcibly()
                     false
                 } else {
                     val exitCode = process.exitValue()
                     val output = outputBuilder.toString().trim()
-                    val available = exitCode == 0
+                    val isAvailable = exitCode == 0
 
-                    if (available) {
+                    if (isAvailable) {
                         log.debug("Mermaid check step 2 OK: mmdc found ({})", output)
                     } else {
                         log.warn(
@@ -102,7 +102,7 @@ class MermaidSvgService {
                             output,
                         )
                     }
-                    available
+                    isAvailable
                 }
             }
         } catch (e: Exception) {
@@ -110,8 +110,8 @@ class MermaidSvgService {
             false
         }
 
-        cachedAvailability = result
-        return result
+        wasAvailableOnLastCheck = isAvailable
+        return isAvailable
     }
 
     /**
@@ -120,7 +120,7 @@ class MermaidSvgService {
      * an in-app installation completes.
      */
     fun resetAvailabilityCache() {
-        cachedAvailability = null
+        wasAvailableOnLastCheck = null
     }
 
     /**
@@ -134,13 +134,13 @@ class MermaidSvgService {
             .redirectErrorStream(true)
             .start()
         val output = process.inputStream.bufferedReader().readText().trim()
-        val available = process.waitFor(10, TimeUnit.SECONDS) && process.exitValue() == 0
-        if (available) {
+        val isAvailable = process.waitFor(10, TimeUnit.SECONDS) && process.exitValue() == 0
+        if (isAvailable) {
             log.debug("npm found ({})", output)
         } else {
             log.warn("npm not found on PATH")
         }
-        available
+        isAvailable
     } catch (e: Exception) {
         log.warn("npm availability check threw an exception: {}", e.message)
         false
@@ -177,24 +177,25 @@ class MermaidSvgService {
             }
             outputReader.start()
 
-            val completed = process.waitFor(INSTALL_TIMEOUT_MINUTES, TimeUnit.MINUTES)
-            if (!completed) {
+            val hasCompleted = process.waitFor(INSTALL_TIMEOUT_MINUTES, TimeUnit.MINUTES)
+            if (!hasCompleted) {
                 log.warn("Mermaid CLI installation timed out after {} minutes", INSTALL_TIMEOUT_MINUTES)
                 process.destroyForcibly()
                 outputReader.join(1_000)
                 onOutput("Installation timed out after $INSTALL_TIMEOUT_MINUTES minutes.")
-                return@withContext false
-            }
-            outputReader.join(1_000)
-
-            val success = process.exitValue() == 0
-            if (success) {
-                log.info("Mermaid CLI installed successfully")
-                resetAvailabilityCache()
+                false
             } else {
-                log.warn("Mermaid CLI installation failed with exit code {}", process.exitValue())
+                outputReader.join(1_000)
+
+                val isSuccess = process.exitValue() == 0
+                if (isSuccess) {
+                    log.info("Mermaid CLI installed successfully")
+                    resetAvailabilityCache()
+                } else {
+                    log.warn("Mermaid CLI installation failed with exit code {}", process.exitValue())
+                }
+                isSuccess
             }
-            success
         } catch (e: Exception) {
             log.warn("Mermaid CLI installation threw an exception: {}", e.message)
             onOutput(e.message ?: "Unknown installation error")
@@ -248,9 +249,9 @@ class MermaidSvgService {
 
             val output = process.inputStream.bufferedReader().readText()
 
-            val exitCode = process.waitFor(30, TimeUnit.SECONDS)
+            val hasExited = process.waitFor(30, TimeUnit.SECONDS)
 
-            if (!exitCode || process.exitValue() != 0) {
+            if (!hasExited || process.exitValue() != 0) {
                 // Strip the JS stack trace — keep only the meaningful parse error lines
                 val parseError = output.lines()
                     .takeWhile { !it.trimStart().startsWith("at ") && !it.trimStart().startsWith("Parser3.parseError") }
@@ -295,7 +296,7 @@ class MermaidSvgService {
             throw e // already has the clean parse error message
         } catch (e: Exception) {
             log.error("Failed to convert Mermaid diagram to PNG", e)
-            throw IOException("Failed to convert Mermaid diagram: ${e.message}", e)
+            throw IOException("Failed to convert Mermaid diagram: ${e.message ?: e.javaClass.simpleName}", e)
         } finally {
             try {
                 Files.deleteIfExists(inputFile)

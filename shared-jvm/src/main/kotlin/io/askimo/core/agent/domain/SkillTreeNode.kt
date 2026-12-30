@@ -25,16 +25,16 @@ import java.nio.file.Path
  *     └── skill.md
  * ```
  */
-sealed class SkillTreeNode {
+sealed interface SkillTreeNode {
 
     /**
      * A folder node — either a plain category or a skill folder.
      *
-     * @param name          Display name (folder name, or from `skill.md` frontmatter).
-     * @param path          Slash-joined path relative to skills root, e.g. `"coding/reviewer"`.
-     * @param children      Child nodes (sub-folders and files).
-     * @param isSkillFolder `true` when this folder contains a `skill.md` entry point.
-     * @param skill         The loaded [SkillDefinition] when [isSkillFolder] is true.
+     * @property name       Display name (folder name, or from `skill.md` frontmatter).
+     * @property path       Slash-joined path relative to skills root, e.g. `"coding/reviewer"`.
+     * @property children   Child nodes (sub-folders and files).
+     * @property isSkillFolder `true` when this folder contains a `skill.md` entry point.
+     * @property skill      The loaded [SkillDefinition] when [isSkillFolder] is true.
      */
     data class Category(
         val name: String,
@@ -42,18 +42,18 @@ sealed class SkillTreeNode {
         val children: List<SkillTreeNode> = emptyList(),
         val isSkillFolder: Boolean = false,
         val skill: SkillDefinition? = null,
-    ) : SkillTreeNode()
+    ) : SkillTreeNode
 
     /**
      * A leaf node representing a single file inside the skills directory.
      * This includes `skill.md` entry points, supplemental `.md` files, and all other files.
      *
-     * @param name         File name (e.g. `"examples.md"`, `"Helper.java"`).
-     * @param path         Slash-joined path relative to skills root.
-     * @param absolutePath Absolute filesystem path for reading/writing.
-     * @param skill        Non-null when this file is a `.md` skill/supplement (parsed frontmatter).
+     * @property name      File name (e.g. `"examples.md"`, `"Helper.java"`).
+     * @property path      Slash-joined path relative to skills root.
+     * @property absolutePath Absolute filesystem path for reading/writing.
+     * @property skill     Non-null when this file is a `.md` skill/supplement (parsed frontmatter).
      *                     Null for non-markdown files or files that failed parsing.
-     * @param isSkillEntry `true` when this is the `skill.md` entry point of its parent folder.
+     * @property isSkillEntry `true` when this is the `skill.md` entry point of its parent folder.
      */
     data class Leaf(
         val name: String,
@@ -61,5 +61,5 @@ sealed class SkillTreeNode {
         val absolutePath: Path,
         val skill: SkillDefinition? = null,
         val isSkillEntry: Boolean = false,
-    ) : SkillTreeNode()
+    ) : SkillTreeNode
 }

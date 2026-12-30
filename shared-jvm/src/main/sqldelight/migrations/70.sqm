@@ -1,0 +1,8 @@
+CREATE TABLE IF NOT EXISTS document_summaries (
+    container_id TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    summary_embedding_id TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    created_at TEXT AS kotlin.time.Instant NOT NULL,
+    PRIMARY KEY (container_id, file_path)
+);

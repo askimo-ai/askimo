@@ -49,7 +49,6 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
@@ -207,8 +206,7 @@ fun keyboardShortcutsList(
                         ) {
                             Text(
                                 text = "${shortcuts.size}",
-                                style = AppTextStyles.hint,
-                                fontFamily = FontFamily.Monospace,
+                                style = AppTextStyles.code,
                                 modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.micro),
                             )
                         }
@@ -232,7 +230,7 @@ fun keyboardShortcutsList(
 private fun shortcutRow(description: String, keyBinding: String) {
     val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    var copied by remember { mutableStateOf(false) }
+    var wasCopied by remember { mutableStateOf(false) }
     val rowInteractionSource = remember { MutableInteractionSource() }
     val isHovered by rowInteractionSource.collectIsHoveredAsState()
     val rowBgColor by animateColorAsState(
@@ -265,14 +263,14 @@ private fun shortcutRow(description: String, keyBinding: String) {
                     indication = null,
                 ) {
                     clipboardManager.setText(AnnotatedString(keyBinding))
-                    copied = true
+                    wasCopied = true
                     scope.launch {
                         delay(1500.milliseconds)
-                        copied = false
+                        wasCopied = false
                     }
                 },
         ) {
-            if (copied) {
+            if (wasCopied) {
                 Icon(
                     Icons.Default.Check,
                     contentDescription = "Copied",
@@ -301,8 +299,7 @@ private fun keyChip(key: String) {
     ) {
         Text(
             text = key,
-            style = AppTextStyles.bodySecondary,
-            fontFamily = FontFamily.Monospace,
+            style = AppTextStyles.codeStyle(AppTextStyles.bodySecondary),
             modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
         )
     }

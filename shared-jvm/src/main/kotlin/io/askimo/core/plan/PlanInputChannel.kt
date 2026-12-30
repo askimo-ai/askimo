@@ -26,7 +26,7 @@ class PlanInputChannel {
 
     /** `true` once [answer] has been called (informational only). */
     @Volatile
-    var answered: Boolean = false
+    var isAnswered: Boolean = false
         private set
 
     /**
@@ -44,7 +44,7 @@ class PlanInputChannel {
      * Safe to call from any thread.
      */
     fun answer(response: String) {
-        answered = true
+        isAnswered = true
         queue.offer(response, 5, TimeUnit.SECONDS)
     }
 

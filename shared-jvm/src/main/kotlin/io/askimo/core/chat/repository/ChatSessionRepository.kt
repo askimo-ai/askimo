@@ -95,6 +95,8 @@ class ChatSessionRepository internal constructor(
      * Get sessions with pagination and optional filtering.
      * Sessions are ordered by starred status, then updated time.
      *
+     * @param page 1-based page number; clamped to the valid page range.
+     * @param pageSize Number of sessions per page.
      * @param projectFilter null = all sessions; true = only sessions WITH a project;
      *   false = only sessions WITHOUT a project.
      * @param sortOrderDesc true = newest first (default), false = oldest first.
@@ -132,9 +134,9 @@ class ChatSessionRepository internal constructor(
 
     /** Update the updatedAt timestamp of a session — typically called when a message is added. */
     fun touchSession(sessionId: String): Boolean {
-        val updated = queries.touchSession(Clock.System.now(), sessionId).value > 0
-        if (updated) EventBus.post(PushDataToServerEvent(reason = "session touched"))
-        return updated
+        val wasUpdated = queries.touchSession(Clock.System.now(), sessionId).value > 0
+        if (wasUpdated) EventBus.post(PushDataToServerEvent(reason = "session touched"))
+        return wasUpdated
     }
 
     private fun generateTitle(firstMessage: String): String = TitleGenerator.fallbackTitle(firstMessage)
@@ -148,9 +150,9 @@ class ChatSessionRepository internal constructor(
 
     /** Update the directive for a chat session (null clears it). */
     fun updateSessionDirective(sessionId: String, directiveId: String?): Boolean {
-        val updated = queries.updateDirective(directiveId, Clock.System.now(), sessionId).value > 0
-        if (updated) EventBus.post(PushDataToServerEvent(reason = "session directive changed"))
-        return updated
+        val wasUpdated = queries.updateDirective(directiveId, Clock.System.now(), sessionId).value > 0
+        if (wasUpdated) EventBus.post(PushDataToServerEvent(reason = "session directive changed"))
+        return wasUpdated
     }
 
     /**
@@ -158,13 +160,13 @@ class ChatSessionRepository internal constructor(
      * (chip state — see [ChatSession.activeResourceCollectionIds]).
      */
     fun updateSessionActiveResourceCollections(sessionId: String, collectionIds: List<String>): Boolean {
-        val updated = queries.updateActiveResourceCollectionIds(
+        val wasUpdated = queries.updateActiveResourceCollectionIds(
             encodeStringListJson(collectionIds),
             Clock.System.now(),
             sessionId,
         ).value > 0
-        if (updated) EventBus.post(PushDataToServerEvent(reason = "session active resource collections changed"))
-        return updated
+        if (wasUpdated) EventBus.post(PushDataToServerEvent(reason = "session active resource collections changed"))
+        return wasUpdated
     }
 
     /**
@@ -172,13 +174,13 @@ class ChatSessionRepository internal constructor(
      * selection — see [ChatSession.enabledMcpServerIds]).
      */
     fun updateSessionEnabledMcpServers(sessionId: String, serverIds: List<String>): Boolean {
-        val updated = queries.updateEnabledMcpServerIds(
+        val wasUpdated = queries.updateEnabledMcpServerIds(
             encodeStringListJson(serverIds),
             Clock.System.now(),
             sessionId,
         ).value > 0
-        if (updated) EventBus.post(PushDataToServerEvent(reason = "session enabled MCP servers changed"))
-        return updated
+        if (wasUpdated) EventBus.post(PushDataToServerEvent(reason = "session enabled MCP servers changed"))
+        return wasUpdated
     }
 
     /**
@@ -188,9 +190,9 @@ class ChatSessionRepository internal constructor(
      */
     fun deleteSession(sessionId: String): Boolean {
         log.debug("Deleting session $sessionId")
-        val deleted = queries.deleteById(sessionId).value > 0
+        val wasDeleted = queries.deleteById(sessionId).value > 0
         log.debug("Deleted session $sessionId")
-        return deleted
+        return wasDeleted
     }
 
     /** Delete all sessions (useful for testing). @return Number of deleted records. */
@@ -198,9 +200,9 @@ class ChatSessionRepository internal constructor(
 
     /** Update the starred status of a session. */
     fun updateSessionStarred(sessionId: String, isStarred: Boolean): Boolean {
-        val updated = queries.updateStarred(if (isStarred) 1L else 0L, Clock.System.now(), sessionId).value > 0
-        if (updated) EventBus.post(PushDataToServerEvent(reason = "session starred"))
-        return updated
+        val wasUpdated = queries.updateStarred(if (isStarred) 1L else 0L, Clock.System.now(), sessionId).value > 0
+        if (wasUpdated) EventBus.post(PushDataToServerEvent(reason = "session starred"))
+        return wasUpdated
     }
 
     /** Update the title of a session. */
@@ -208,9 +210,9 @@ class ChatSessionRepository internal constructor(
         val trimmedTitle = title.trim().take(SESSION_TITLE_MAX_LENGTH)
         if (trimmedTitle.isEmpty()) return false
 
-        val updated = queries.updateTitle(trimmedTitle, Clock.System.now(), sessionId).value > 0
-        if (updated) EventBus.post(PushDataToServerEvent(reason = "session title updated"))
-        return updated
+        val wasUpdated = queries.updateTitle(trimmedTitle, Clock.System.now(), sessionId).value > 0
+        if (wasUpdated) EventBus.post(PushDataToServerEvent(reason = "session title updated"))
+        return wasUpdated
     }
 
     /**
@@ -265,9 +267,9 @@ class ChatSessionRepository internal constructor(
 
     /** Update the project of a session. */
     fun updateSessionProject(sessionId: String, projectId: String?): Boolean {
-        val updated = queries.updateProject(projectId, Clock.System.now(), sessionId).value > 0
-        if (updated) EventBus.post(PushDataToServerEvent(reason = "session project changed"))
-        return updated
+        val wasUpdated = queries.updateProject(projectId, Clock.System.now(), sessionId).value > 0
+        if (wasUpdated) EventBus.post(PushDataToServerEvent(reason = "session project changed"))
+        return wasUpdated
     }
 
     /**

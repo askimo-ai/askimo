@@ -8,8 +8,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,17 +48,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -65,6 +72,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -73,23 +81,32 @@ import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.em
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.annotation.ExperimentalCoilApi
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import coil3.svg.SvgDecoder
 import io.askimo.core.executable.RunnableLanguage
 import io.askimo.core.logging.currentFileLogger
 import io.askimo.core.util.JsonUtils.json
 import io.askimo.tools.chart.MermaidChartData
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.math.LatexMathSymbols
+import io.askimo.ui.common.math.findMathRanges
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.LocalCodeFontFamily
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.util.FileDialogUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -108,6 +125,8 @@ import org.commonmark.node.Emphasis
 import org.commonmark.node.FencedCodeBlock
 import org.commonmark.node.HardLineBreak
 import org.commonmark.node.Heading
+import org.commonmark.node.HtmlBlock
+import org.commonmark.node.HtmlInline
 import org.commonmark.node.Image
 import org.commonmark.node.Link
 import org.commonmark.node.ListItem
@@ -117,24 +136,53 @@ import org.commonmark.node.Paragraph
 import org.commonmark.node.SoftLineBreak
 import org.commonmark.node.StrongEmphasis
 import org.commonmark.parser.Parser
+import org.jsoup.Jsoup
 import java.io.ByteArrayInputStream
 import java.net.URI
+import java.net.URLDecoder
+import java.nio.file.Path
 import java.util.Base64
 import javax.imageio.ImageIO
 import kotlin.time.Duration.Companion.milliseconds
+import coil3.size.Size as CoilSize
 import org.commonmark.node.Text as MarkdownText
+import org.jsoup.nodes.Element as HtmlElement
+import org.jsoup.nodes.Node as HtmlNode
+import org.jsoup.nodes.TextNode as HtmlTextNode
 
 private val log = currentFileLogger()
+
+/** Directory that relative image paths resolve against, e.g. the folder of the markdown file being previewed. */
+private val LocalMarkdownBaseDirectory = staticCompositionLocalOf<Path?> { null }
+
+private val URL_SCHEME = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]*):""")
+
+/** Marks handlers that resolve scheme-less markdown links as local file paths. */
+internal fun interface LocalFileLinkClickHandler : (String) -> Unit
+
+internal fun shouldInterceptLink(destination: String, onLinkClick: ((String) -> Unit)?): Boolean = onLinkClick != null &&
+    (
+        destination.startsWith("file://", ignoreCase = true) ||
+            (onLinkClick is LocalFileLinkClickHandler && isLocalFileLink(destination))
+        )
 
 /**
  * Simple Markdown renderer for Compose.
  *
+ * @param markdown The markdown source to render.
+ * @param modifier Modifier applied to the selectable content.
+ * @param viewportTopY Y position (in root coordinates) of the scroll viewport's top, used to keep
+ *   code block copy buttons visible when a block's top is scrolled out of view.
+ * @param isStreaming Whether the markdown is still being streamed; unclosed code fences are closed before parsing.
  * @param onRunRequest Called when the user clicks the Run button on a code block.
  *   The host is responsible for showing the confirmation dialog outside any
  *   SelectionContainer to avoid "layouts are not part of the same hierarchy" crashes.
- * @param onLinkClick Called when any link is clicked. When null the default
- *   [LocalUriHandler] is used. Use this to intercept `file://` links and open
- *   them in the in-app viewer instead of the OS file browser.
+ * @param messageId ID of the message being rendered, used to identify charts it contains.
+ * @param onLinkClick Called when a handled link is clicked. When null the default
+ *   [LocalUriHandler] is used. `file://` links are intercepted by any handler;
+ *   [LocalFileLinkClickHandler] also intercepts scheme-less local paths.
+ * @param baseDirectory Directory that relative image paths (e.g. `public/logo.svg` in a README) resolve
+ *   against. When null, only absolute image URLs are loaded.
  */
 @Composable
 fun markdownText(
@@ -145,6 +193,7 @@ fun markdownText(
     onRunRequest: ((code: String, language: String) -> Unit)? = null,
     messageId: String? = null,
     onLinkClick: ((url: String) -> Unit)? = null,
+    baseDirectory: Path? = null,
 ) {
     // Re-parse only when content or streaming mode actually changes.
     val document = remember(markdown, isStreaming) {
@@ -160,7 +209,10 @@ fun markdownText(
     }
 
     val contentColor = MaterialTheme.colorScheme.onSurface
-    CompositionLocalProvider(LocalContentColor provides contentColor) {
+    CompositionLocalProvider(
+        LocalContentColor provides contentColor,
+        LocalMarkdownBaseDirectory provides baseDirectory,
+    ) {
         SelectionContainer(modifier = modifier) {
             Column {
                 renderNode(document, viewportTopY, isStreaming, onRunRequest, messageId, onLinkClick)
@@ -176,8 +228,14 @@ fun markdownText(
  * Use this for large static documents (system prompts, long responses) where the full render
  * would cause a visible freeze. Content appears smoothly rather than all at once.
  *
+ * @param markdown The markdown source to render.
+ * @param modifier Modifier applied to the selectable content.
  * @param chunkSize Number of top-level AST nodes revealed per tick (default 2).
  * @param tickMs    Delay between reveal ticks in milliseconds (default 8 ≈ 1 frame).
+ * @param onRunRequest Called when the user clicks the Run button on a code block.
+ * @param messageId ID of the message being rendered, used to identify charts it contains.
+ * @param onLinkClick Called when a handled link is clicked. When null the default
+ *   [LocalUriHandler] is used.
  */
 @Composable
 fun revealingMarkdownText(
@@ -264,10 +322,10 @@ fun inlineMarkdownText(
 
     val annotated = buildAnnotatedString {
         var child = document.firstChild
-        var first = true
+        var isFirst = true
         while (child != null) {
-            if (!first) append("\n\n")
-            first = false
+            if (!isFirst) append("\n\n")
+            isFirst = false
             append(buildInlineContent(child, inlineCodeBg, linkColor, codeFontFamily, mathBg, onLinkClick))
             child = child.next
         }
@@ -360,8 +418,7 @@ private fun closeUnclosedFences(markdown: String): String {
 
     val fenceMarker = open.char.toString().repeat(open.len)
     val updatedLines = lines.toMutableList()
-    val infoStr = if (open.info.isNotEmpty()) open.info else ""
-    updatedLines[open.lineIndex] = "$fenceMarker$infoStr|streaming"
+    updatedLines[open.lineIndex] = "$fenceMarker${open.info}|streaming"
     return updatedLines.joinToString("\n") + "\n$fenceMarker\n"
 }
 
@@ -412,6 +469,8 @@ private fun renderSingleNode(node: Node, viewportTopY: Float? = null, isStreamin
 
         is TableBlock -> renderTable(node, onLinkClick)
 
+        is HtmlBlock -> renderHtmlBlock(node, onLinkClick)
+
         is Image -> {
             val destination = node.destination
             if (isVideoUrl(destination)) {
@@ -459,6 +518,305 @@ private fun renderParagraph(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class, ExperimentalCoilApi::class)
+@Composable
+private fun renderHtmlBlock(
+    block: HtmlBlock,
+    onLinkClick: ((url: String) -> Unit)? = null,
+) {
+    val context = LocalPlatformContext.current
+    val density = LocalDensity.current.density
+    val imageLoader = remember(context, density) {
+        // Shares the singleton caches. Density makes SVGs loaded at their original size render sharply.
+        SingletonImageLoader.get(context).newBuilder()
+            .components { add(SvgDecoder.Factory(parser = JsvgSvgParser, density = { density })) }
+            .build()
+    }
+    val htmlNodes = remember(block.literal) { parseMarkdownHtml(block.literal) }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        htmlNodes.forEach { node ->
+            renderHtmlBlockNode(node, imageLoader, onLinkClick)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun renderHtmlBlockNode(
+    node: HtmlNode,
+    imageLoader: ImageLoader,
+    onLinkClick: ((url: String) -> Unit)?,
+) {
+    when (node) {
+        is HtmlTextNode -> {
+            val text = normalizeHtmlText(node.wholeText)
+            if (text.isNotBlank()) {
+                Text(text = text, style = AppTextStyles.body)
+            }
+        }
+
+        is HtmlElement -> when {
+            node.tagName() in HTML_IGNORED_TAGS -> Unit
+
+            node.tagName() == "br" -> Text("\n", style = AppTextStyles.body)
+
+            node.tagName() == "img" -> renderHtmlImage(node, imageLoader)
+
+            node.tagName() == "picture" -> renderHtmlPicture(node, imageLoader)
+
+            node.tagName() == "a" -> renderHtmlInlineNode(node, imageLoader, onLinkClick)
+
+            node.tagName() in setOf("p", "h1", "h2", "h3", "h4", "h5", "h6", "li") -> {
+                val isCentered = node.attr("align").equals("center", ignoreCase = true) ||
+                    node.attr("style").contains("text-align: center", ignoreCase = true)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.extraSmall),
+                    horizontalArrangement = if (isCentered) {
+                        Arrangement.spacedBy(Spacing.small, Alignment.CenterHorizontally)
+                    } else {
+                        Arrangement.spacedBy(Spacing.small)
+                    },
+                    verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                ) {
+                    node.childNodes().forEach { child ->
+                        renderHtmlInlineNode(child, imageLoader, onLinkClick)
+                    }
+                }
+            }
+
+            else -> {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    node.childNodes().forEach { child ->
+                        renderHtmlBlockNode(child, imageLoader, onLinkClick)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun renderHtmlInlineNode(
+    node: HtmlNode,
+    imageLoader: ImageLoader,
+    onLinkClick: ((url: String) -> Unit)?,
+) {
+    when (node) {
+        is HtmlTextNode -> htmlText(node, AppTextStyles.body)
+        is HtmlElement -> renderHtmlInlineElement(node, imageLoader, onLinkClick)
+    }
+}
+
+@Composable
+private fun renderHtmlInlineElement(
+    element: HtmlElement,
+    imageLoader: ImageLoader,
+    onLinkClick: ((url: String) -> Unit)?,
+) {
+    val tag = element.tagName()
+    when {
+        tag in HTML_IGNORED_TAGS -> Unit
+        tag == "br" -> Text("\n", style = AppTextStyles.body)
+        tag == "img" -> renderHtmlImage(element, imageLoader)
+        tag == "picture" -> renderHtmlPicture(element, imageLoader)
+        tag == "a" -> htmlInlineLink(element, imageLoader, onLinkClick)
+        tag in HTML_STYLED_INLINE_TAGS -> htmlStyledInline(element, imageLoader, onLinkClick)
+        else -> Row { htmlInlineChildren(element, imageLoader, onLinkClick) }
+    }
+}
+
+@Composable
+private fun htmlText(node: HtmlTextNode, style: TextStyle) {
+    val text = normalizeHtmlText(node.wholeText)
+    if (text.isNotBlank()) {
+        Text(text = text, style = style)
+    }
+}
+
+@Composable
+private fun htmlInlineChildren(
+    element: HtmlElement,
+    imageLoader: ImageLoader,
+    onLinkClick: ((url: String) -> Unit)?,
+) {
+    element.childNodes().forEach { child ->
+        renderHtmlInlineNode(child, imageLoader, onLinkClick)
+    }
+}
+
+@Composable
+private fun htmlInlineLink(
+    anchor: HtmlElement,
+    imageLoader: ImageLoader,
+    onLinkClick: ((url: String) -> Unit)?,
+) {
+    val href = anchor.attr("href").takeIf(::isSafeHtmlUrl)
+    val uriHandler = LocalUriHandler.current
+    val linkModifier = if (href != null) {
+        Modifier
+            .clickable {
+                if (onLinkClick != null && shouldInterceptLink(href, onLinkClick)) {
+                    onLinkClick(href)
+                } else {
+                    uriHandler.openUri(href)
+                }
+            }
+            .pointerHoverIcon(PointerIcon.Hand)
+    } else {
+        Modifier
+    }
+    Row(modifier = linkModifier) {
+        htmlInlineChildren(anchor, imageLoader, onLinkClick)
+    }
+}
+
+@Composable
+private fun htmlStyledInline(
+    element: HtmlElement,
+    imageLoader: ImageLoader,
+    onLinkClick: ((url: String) -> Unit)?,
+) {
+    val style = when (element.tagName()) {
+        "strong", "b" -> AppTextStyles.body.copy(fontWeight = FontWeight.Bold)
+        "em", "i" -> AppTextStyles.body.copy(fontStyle = FontStyle.Italic)
+        "code" -> AppTextStyles.body.copy(fontFamily = LocalCodeFontFamily.current)
+        else -> AppTextStyles.body
+    }
+    Row {
+        element.childNodes().forEach { child ->
+            if (child is HtmlTextNode) {
+                htmlText(child, style)
+            } else {
+                renderHtmlInlineNode(child, imageLoader, onLinkClick)
+            }
+        }
+    }
+}
+
+/** Renders the `<picture>` candidate a browser would pick for the current theme, using its `<img>` for size and alt. */
+@Composable
+private fun renderHtmlPicture(picture: HtmlElement, imageLoader: ImageLoader) {
+    val image = picture.selectFirst("img") ?: return
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    renderHtmlImage(image, imageLoader, source = selectPictureSource(picture, isDarkTheme) ?: image.attr("src"))
+}
+
+@Composable
+private fun renderHtmlImage(image: HtmlElement, imageLoader: ImageLoader, source: String = image.attr("src")) {
+    val resolvedSource = resolveMarkdownImageSource(source, LocalMarkdownBaseDirectory.current) ?: return
+    val context = LocalPlatformContext.current
+    val width = parseHtmlImageDimension(image.attr("width"))
+    val height = parseHtmlImageDimension(image.attr("height"))
+    val request = remember(resolvedSource, width, height) {
+        ImageRequest.Builder(context)
+            .data(resolvedSource)
+            .crossfade(true)
+            .apply {
+                // Without explicit dimensions, show the image at its natural size (like a browser) instead of
+                // letting Coil scale it to the available layout constraints.
+                if (width == null && height == null) size(CoilSize.ORIGINAL)
+            }
+            .build()
+    }
+    val sizeModifier = when {
+        width != null && height != null -> Modifier.size(width.dp, height.dp)
+        width != null -> Modifier.width(width.dp)
+        height != null -> Modifier.height(height.dp)
+        else -> Modifier
+    }
+
+    AsyncImage(
+        model = request,
+        imageLoader = imageLoader,
+        contentDescription = image.attr("alt").ifBlank { null },
+        contentScale = ContentScale.Fit,
+        modifier = sizeModifier,
+    )
+}
+
+/** Parses an HTML `width`/`height` attribute in CSS pixels, e.g. `120` or `120px`. */
+internal fun parseHtmlImageDimension(value: String): Float? = value.trim().removeSuffix("px").trim().toFloatOrNull()?.takeIf { it > 0f && it.isFinite() }
+
+internal fun parseMarkdownHtml(markdownHtml: String): List<HtmlNode> = Jsoup.parseBodyFragment(markdownHtml).body().childNodes()
+
+private fun normalizeHtmlText(text: String): String = text.replace(Regex("""\s+"""), " ")
+
+/** Tags that can run code or embed foreign content; markdown HTML never renders them. */
+private val HTML_IGNORED_TAGS = setOf("script", "style", "iframe", "object", "embed")
+
+private val HTML_STYLED_INLINE_TAGS = setOf("strong", "b", "em", "i", "code", "span")
+
+private fun isSafeHtmlUrl(url: String): Boolean {
+    val trimmed = url.trim()
+    val scheme = URL_SCHEME.find(trimmed)?.run { groupValues[1] }
+    return scheme == null || scheme.equals("http", ignoreCase = true) ||
+        scheme.equals("https", ignoreCase = true) || scheme.equals("mailto", ignoreCase = true) ||
+        scheme.equals("file", ignoreCase = true)
+}
+
+internal fun isLocalFileLink(destination: String): Boolean {
+    val trimmed = destination.trim()
+    if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("//")) return false
+    if (trimmed.startsWith("file://", ignoreCase = true)) return true
+    if (Regex("""^[A-Za-z]:[/\\]""").containsMatchIn(trimmed)) return true
+    return URL_SCHEME.find(trimmed) == null
+}
+
+/**
+ * Returns a URL the image loader can fetch: http(s) and file URLs are kept, protocol-relative URLs use https, and
+ * relative paths resolve against [baseDirectory]. Returns null for other schemes or when a relative path has no base.
+ */
+internal fun resolveMarkdownImageSource(source: String, baseDirectory: Path?): String? {
+    val trimmed = source.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.startsWith("//")) return "https:$trimmed"
+
+    val scheme = URL_SCHEME.find(trimmed)?.run { groupValues[1].lowercase() }
+    if (scheme != null) return trimmed.takeIf { scheme in setOf("http", "https", "file") }
+    if (baseDirectory == null) return null
+
+    val path = trimmed.substringBefore('#').substringBefore('?')
+    val decodedPath = runCatching { URLDecoder.decode(path.replace("+", "%2B"), Charsets.UTF_8) }.getOrDefault(path)
+    return runCatching { baseDirectory.resolve(decodedPath).normalize().toUri().toString() }.getOrNull()
+}
+
+private val PICTURE_IMAGE_TYPES = setOf(
+    "image/svg+xml",
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/gif",
+    "image/webp",
+    "image/bmp",
+)
+
+/**
+ * Returns the URL of the first `<source>` in [picture] whose `media` and `type` match, like a browser would pick.
+ * Only `prefers-color-scheme` media queries are evaluated; sources with other queries are skipped.
+ */
+internal fun selectPictureSource(picture: HtmlElement, darkTheme: Boolean): String? = picture.children()
+    .filter { it.tagName() == "source" }
+    .firstOrNull { source ->
+        val type = source.attr("type").trim().lowercase()
+        val media = source.attr("media").lowercase().replace(Regex("""\s+"""), "")
+        val isMediaMatch = when {
+            media.isEmpty() || media == "all" || media == "screen" -> true
+            media == "(prefers-color-scheme:dark)" -> darkTheme
+            media == "(prefers-color-scheme:light)" -> !darkTheme
+            else -> false
+        }
+        isMediaMatch && (type.isEmpty() || type in PICTURE_IMAGE_TYPES)
+    }
+    ?.attr("srcset")
+    ?.split(',')
+    ?.firstOrNull()
+    ?.run {
+        trim()
+            .substringBefore(' ')
+            .takeIf { it.isNotEmpty() }
+    }
+
 @Composable
 private fun renderHeading(
     heading: Heading,
@@ -469,14 +827,7 @@ private fun renderHeading(
     val linkColor = MaterialTheme.colorScheme.tertiary
     val mathBg = AppColors.surfaceColor(AppColors.Elevation.RECESSED)
 
-    val style = when (heading.level) {
-        1 -> MaterialTheme.typography.headlineMedium
-        2 -> MaterialTheme.typography.headlineSmall
-        3 -> MaterialTheme.typography.titleLarge
-        4 -> MaterialTheme.typography.titleMedium
-        5 -> MaterialTheme.typography.titleSmall
-        else -> MaterialTheme.typography.bodyLarge
-    }
+    val style = AppTextStyles.heading(heading.level)
 
     Text(
         text = buildInlineContent(heading, inlineCodeBg, linkColor, codeFontFamily, mathBg, onLinkClick),
@@ -558,7 +909,7 @@ private fun renderListItem(
         // Paragraph renders in that exact order instead of all inline content before all blocks.
         // Blocks can't be flattened into inline text anyway: buildInlineContent iterates child
         // nodes, but a FencedCodeBlock stores its text in `.literal`, not as child Text nodes.
-        var markerEmitted = false
+        var hasEmittedMarker = false
         val pendingInline = mutableListOf<Node>()
 
         @Composable
@@ -567,11 +918,11 @@ private fun renderListItem(
             // time anything (inline or block) is rendered for this item, so a block-only item
             // (e.g. a code block with no leading text) still shows its bullet/number, and a
             // later flush never repeats the marker.
-            if (pendingInline.isNotEmpty() || !markerEmitted) {
+            if (pendingInline.isNotEmpty() || !hasEmittedMarker) {
                 val annotatedText = buildAnnotatedString {
-                    if (!markerEmitted) {
+                    if (!hasEmittedMarker) {
                         append(marker)
-                        markerEmitted = true
+                        hasEmittedMarker = true
                     }
                     pendingInline.forEach { node ->
                         append(
@@ -609,6 +960,11 @@ private fun renderListItem(
                     renderSingleNode(child, viewportTopY, isStreaming, onRunRequest, messageId, onLinkClick)
                 }
 
+                is HtmlBlock -> {
+                    flushInline()
+                    renderSingleNode(child, viewportTopY, isStreaming, onRunRequest, messageId, onLinkClick)
+                }
+
                 else -> pendingInline.add(child)
             }
             child = child.next
@@ -617,14 +973,13 @@ private fun renderListItem(
     }
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun renderCodeBlock(codeBlock: FencedCodeBlock, viewportTopY: Float? = null, isStreaming: Boolean = false, onRunRequest: ((String, String) -> Unit)? = null, messageId: String? = null) {
-    val rawInfo = codeBlock.info?.trim() ?: ""
+    val rawInfo = codeBlock.info?.trim().orEmpty()
     // Detect the sentinel injected by closeUnclosedFences() — this block is still being streamed
-    val blockIsStreaming = rawInfo.endsWith("|streaming")
+    val isBlockStreaming = rawInfo.endsWith("|streaming")
     // Strip the sentinel before any downstream use
-    val cleanInfo = if (blockIsStreaming) rawInfo.removeSuffix("|streaming") else rawInfo
+    val cleanInfo = if (isBlockStreaming) rawInfo.removeSuffix("|streaming") else rawInfo
     val language = cleanInfo
         .substringBefore(':') // strip ":filename" suffix if present (e.g. "xml:pom.xml" → "xml")
         .trim()
@@ -632,43 +987,8 @@ private fun renderCodeBlock(codeBlock: FencedCodeBlock, viewportTopY: Float? = n
     val code = codeBlock.literal
 
     // Show partial code while the code block is still being received
-    if (blockIsStreaming) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = Spacing.extraSmall)
-                .border(
-                    width = 1.dp,
-                    color = AppColors.codeBlockBorderColor(),
-                    shape = MaterialTheme.shapes.small,
-                )
-                .clip(MaterialTheme.shapes.small)
-                .background(AppColors.codeBlockBackground()),
-        ) {
-            codeViewerBlock(
-                code = code,
-                language = language,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            // Streaming indicator pinned to top-right
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = Spacing.extraSmall, end = Spacing.small),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(10.dp),
-                    strokeWidth = 1.5.dp,
-                    color = AppColors.tertiaryIconColor(),
-                )
-                Spacer(modifier = Modifier.width(Spacing.extraSmall))
-                Text(
-                    text = if (language != null) language else "code",
-                    style = AppTextStyles.hint,
-                )
-            }
-        }
+    if (isBlockStreaming) {
+        streamingCodeBlock(code, language)
         return
     }
     // Resolved once per code block; null means the Run button should not be shown
@@ -681,81 +1001,134 @@ private fun renderCodeBlock(codeBlock: FencedCodeBlock, viewportTopY: Float? = n
     }
 
     // If we successfully parsed chart data, render it as a chart
-    // Skip rendering while streaming to avoid passing incomplete diagram definitions to Mermaid CLI
     if (chartData != null) {
-        if (isStreaming) {
-            // Show a lightweight placeholder while the response is still being generated
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(400.dp)
-                    .padding(vertical = Spacing.small),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    AppComponents.loadingSpinner(
-                        color = AppColors.tertiaryIconColor(),
-                        trackColor = AppColors.surfaceColor(AppColors.Elevation.RECESSED),
-                    )
-                    Spacer(modifier = Modifier.height(Spacing.small))
-                    Text(
-                        text = "Rendering diagram...",
-                        style = AppTextStyles.caption,
-                    )
-                }
-            }
-            return
-        }
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(400.dp)
-                .padding(vertical = Spacing.small)
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outline,
-                    shape = MaterialTheme.shapes.medium,
-                ),
-            shape = MaterialTheme.shapes.medium,
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-            ),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        ) {
-            mermaidChart(
-                data = chartData,
-                modifier = Modifier.padding(Spacing.large),
-                entityId = messageId,
-            )
-        }
+        chartBlock(chartData, isStreaming, messageId)
         return
     }
 
-    // Render as regular code block
+    regularCodeBlock(code, language, runnableLanguage, viewportTopY, onRunRequest)
+}
+
+/** A code block that is still being received: the partial code plus a language label pinned to the top-right. */
+@Composable
+private fun streamingCodeBlock(code: String, language: String?) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = Spacing.extraSmall)
+            .border(
+                width = 1.dp,
+                color = AppColors.codeBlockBorderColor(),
+                shape = MaterialTheme.shapes.small,
+            )
+            .clip(MaterialTheme.shapes.small)
+            .background(AppColors.codeBlockBackground()),
+    ) {
+        codeViewerBlock(
+            code = code,
+            language = language,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        // Streaming indicator pinned to top-right
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = Spacing.extraSmall, end = Spacing.small),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(10.dp),
+                strokeWidth = 1.5.dp,
+                color = AppColors.tertiaryIconColor(),
+            )
+            Spacer(modifier = Modifier.width(Spacing.extraSmall))
+            Text(
+                text = language ?: "code",
+                style = AppTextStyles.hint,
+            )
+        }
+    }
+}
+
+/**
+ * A parsed diagram. While the response is still streaming only a lightweight placeholder is shown, so incomplete
+ * diagram definitions never reach the Mermaid CLI.
+ */
+@Composable
+private fun chartBlock(chartData: MermaidChartData, isStreaming: Boolean, messageId: String?) {
+    if (isStreaming) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(400.dp)
+                .padding(vertical = Spacing.small),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                AppComponents.loadingSpinner(
+                    color = AppColors.tertiaryIconColor(),
+                    trackColor = AppColors.surfaceColor(AppColors.Elevation.RECESSED),
+                )
+                Spacer(modifier = Modifier.height(Spacing.small))
+                Text(
+                    text = "Rendering diagram...",
+                    style = AppTextStyles.caption,
+                )
+            }
+        }
+        return
+    }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(400.dp)
+            .padding(vertical = Spacing.small)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outline,
+                shape = MaterialTheme.shapes.medium,
+            ),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        mermaidChart(
+            data = chartData,
+            modifier = Modifier.padding(Spacing.large),
+            entityId = messageId,
+        )
+    }
+}
+
+/**
+ * Where the copy/run buttons sit inside a code block: 4 dp from the top, or pushed down into the visible area
+ * when the block's top ([blockTopY], root coordinates) is scrolled above the viewport's top ([viewportTopY]).
+ */
+internal fun codeBlockActionsTopOffset(viewportTopY: Float?, blockTopY: Float?, density: Density): Dp {
+    if (viewportTopY == null || blockTopY == null || blockTopY >= viewportTopY) return 4.dp
+    return with(density) { (viewportTopY - blockTopY + 10f).toDp() }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun regularCodeBlock(
+    code: String,
+    language: String?,
+    runnableLanguage: RunnableLanguage?,
+    viewportTopY: Float?,
+    onRunRequest: ((String, String) -> Unit)?,
+) {
     val backgroundColor = AppColors.codeBlockBackground()
     val clipboardManager = LocalClipboardManager.current
     val density = LocalDensity.current
     var isHovered by remember { mutableStateOf(false) }
-    var showCopyFeedback by remember { mutableStateOf(false) }
+    var isCopyFeedbackVisible by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     var codeBlockPositionInRoot by remember { mutableStateOf<Offset?>(null) }
 
-    // Calculate button offset - simple logic
-    val copyButtonTopOffset = if (viewportTopY != null && codeBlockPositionInRoot != null) {
-        val posInRoot = codeBlockPositionInRoot!!
-        // If position in root is less than viewport top, the top is scrolled out
-        if (posInRoot.y < viewportTopY) {
-            // Position button in visible area
-            with(density) {
-                val offsetPx = viewportTopY - posInRoot.y + 10f
-                offsetPx.toDp()
-            }
-        } else {
-            4.dp
-        }
-    } else {
-        4.dp
-    }
+    val actionsTopOffset = codeBlockActionsTopOffset(viewportTopY, codeBlockPositionInRoot?.y, density)
 
     val codeBlockShape = MaterialTheme.shapes.small
 
@@ -787,88 +1160,100 @@ private fun renderCodeBlock(codeBlock: FencedCodeBlock, viewportTopY: Float? = n
 
         if (isHovered) {
             DisableSelection {
-                Row(
+                codeBlockActions(
+                    showCopyFeedback = isCopyFeedbackVisible,
+                    onRun = runnableLanguage?.let { runnable ->
+                        { onRunRequest?.invoke(runnable.buildTerminalCommand(code), runnable.aliases.first()) }
+                    },
+                    onCopy = {
+                        clipboardManager.setText(AnnotatedString(code.trimEnd('\n', '\r')))
+                        isCopyFeedbackVisible = true
+                        coroutineScope.launch {
+                            delay(2000.milliseconds)
+                            isCopyFeedbackVisible = false
+                        }
+                    },
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = copyButtonTopOffset, end = Spacing.extraSmall),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // Copy feedback
-                    if (showCopyFeedback) {
-                        Text(
-                            text = stringResource("mermaid.feedback.copied"),
-                            modifier = Modifier
-                                .background(
-                                    MaterialTheme.colorScheme.primaryContainer,
-                                    shape = MaterialTheme.shapes.small,
-                                )
-                                .padding(horizontal = Spacing.large, vertical = Spacing.small),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            style = AppTextStyles.groupTitle,
-                        )
-                        Spacer(modifier = Modifier.width(Spacing.small))
-                    }
+                        .padding(top = actionsTopOffset, end = Spacing.extraSmall),
+                )
+            }
+        }
+    }
+}
 
-                    // Run button — shown only when the language is runnable and its executable is on PATH
-                    if (runnableLanguage != null) {
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
-                        ) {
-                            themedTooltip(text = stringResource("code.run")) {
-                                IconButton(
-                                    onClick = {
-                                        onRunRequest?.invoke(
-                                            runnableLanguage.buildTerminalCommand(code),
-                                            runnableLanguage.aliases.first(),
-                                        )
-                                    },
-                                    modifier = Modifier.size(32.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PlayArrow,
-                                        contentDescription = stringResource("code.run.description"),
-                                        modifier = Modifier.size(16.dp).pointerHoverIcon(PointerIcon.Hand),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(Spacing.extraSmall))
-                    }
+/** The hover actions of a code block: a short "Copied!" confirmation, Run (only when [onRun] is set) and Copy. */
+@Composable
+private fun codeBlockActions(
+    showCopyFeedback: Boolean,
+    onRun: (() -> Unit)?,
+    onCopy: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showCopyFeedback) {
+            Text(
+                text = stringResource("mermaid.feedback.copied"),
+                modifier = Modifier
+                    .background(
+                        MaterialTheme.colorScheme.primaryContainer,
+                        shape = MaterialTheme.shapes.small,
+                    )
+                    .padding(horizontal = Spacing.large, vertical = Spacing.small),
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                style = AppTextStyles.groupTitle,
+            )
+            Spacer(modifier = Modifier.width(Spacing.small))
+        }
 
-                    // Copy button
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
-                    ) {
-                        themedTooltip(text = stringResource("code.copy")) {
-                            IconButton(
-                                onClick = {
-                                    clipboardManager.setText(AnnotatedString(codeBlock.literal.trimEnd('\n', '\r')))
-                                    showCopyFeedback = true
-                                    coroutineScope.launch {
-                                        delay(2000.milliseconds)
-                                        showCopyFeedback = false
-                                    }
-                                },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.ContentCopy,
-                                    contentDescription = stringResource("code.copy.description"),
-                                    modifier = Modifier.size(16.dp).pointerHoverIcon(PointerIcon.Hand),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                } // end Row
-            } // end DisableSelection
+        // Run button — shown only when the language is runnable and its executable is on PATH
+        if (onRun != null) {
+            codeBlockActionButton(
+                tooltip = stringResource("code.run"),
+                description = stringResource("code.run.description"),
+                icon = Icons.Default.PlayArrow,
+                onClick = onRun,
+            )
+            Spacer(modifier = Modifier.width(Spacing.extraSmall))
+        }
+
+        codeBlockActionButton(
+            tooltip = stringResource("code.copy"),
+            description = stringResource("code.copy.description"),
+            icon = Icons.Default.ContentCopy,
+            onClick = onCopy,
+        )
+    }
+}
+
+@Composable
+private fun codeBlockActionButton(
+    tooltip: String,
+    description: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+    ) {
+        themedTooltip(text = tooltip) {
+            IconButton(
+                onClick = onClick,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = description,
+                    modifier = Modifier.size(16.dp).pointerHoverIcon(PointerIcon.Hand),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -990,14 +1375,15 @@ private fun renderImage(image: Image) {
                 },
                 onFailure = { error ->
                     Text(
-                        text = "Error loading image: ${error.message}",
+                        text = "Error loading image: ${error.message ?: error.javaClass.simpleName}",
                         style = AppTextStyles.errorText,
                         modifier = Modifier.padding(Spacing.small),
                     )
                 },
             )
         } else {
-            // Regular URL - use AsyncImage
+            // Regular URL - use AsyncImage. Unresolvable sources keep the previous behaviour of loading as-is.
+            val source = resolveMarkdownImageSource(destination, LocalMarkdownBaseDirectory.current) ?: destination
             Box(
                 modifier = Modifier
                     .wrapContentSize(Alignment.TopStart)
@@ -1006,7 +1392,7 @@ private fun renderImage(image: Image) {
             ) {
                 AsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(destination)
+                        .data(source)
                         .crossfade(true)
                         .build(),
                     contentDescription = image.title ?: extractTextContent(image),
@@ -1015,7 +1401,7 @@ private fun renderImage(image: Image) {
 
                 imageDownloadButton(
                     isVisible = isHovered,
-                    onClick = { coroutineScope.launch { downloadImage(imageUrl = destination) } },
+                    onClick = { coroutineScope.launch { downloadImage(imageUrl = source) } },
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(start = Spacing.extraSmall, bottom = Spacing.extraSmall),
@@ -1091,10 +1477,14 @@ private fun renderVideo(videoUrl: String) {
 @Composable
 private fun renderTable(table: TableBlock, onLinkClick: ((url: String) -> Unit)? = null) {
     val borderColor = AppColors.codeBlockBorderColor()
-    val codeFontFamily = LocalCodeFontFamily.current
-    val inlineCodeBg = AppColors.surfaceColor(AppColors.Elevation.EMPHASIS)
-    val linkColor = MaterialTheme.colorScheme.tertiary
-    val mathBg = AppColors.surfaceColor(AppColors.Elevation.RECESSED)
+    val headerBackground = AppColors.surfaceColor(AppColors.Elevation.RAISED)
+    val inlineStyle = InlineContentStyle(
+        inlineCodeBg = AppColors.surfaceColor(AppColors.Elevation.EMPHASIS),
+        linkColor = MaterialTheme.colorScheme.tertiary,
+        codeFontFamily = LocalCodeFontFamily.current,
+        mathBg = AppColors.surfaceColor(AppColors.Elevation.RECESSED),
+        onLinkClick = onLinkClick,
+    )
 
     Column(
         modifier = Modifier
@@ -1102,352 +1492,302 @@ private fun renderTable(table: TableBlock, onLinkClick: ((url: String) -> Unit)?
             .padding(vertical = Spacing.small)
             .border(1.dp, borderColor),
     ) {
-        var child = table.firstChild
-        while (child != null) {
-            when (child) {
-                is TableHead -> {
-                    // Render table header
-                    var headerRow = child.firstChild
-                    while (headerRow != null) {
-                        if (headerRow is TableRow) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(IntrinsicSize.Min)
-                                    .background(
-                                        AppColors.surfaceColor(AppColors.Elevation.RAISED),
-                                    ),
-                            ) {
-                                var cell = headerRow.firstChild
-                                while (cell != null) {
-                                    if (cell is TableCell) {
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxHeight()
-                                                .border(1.dp, borderColor)
-                                                .padding(Spacing.small),
-                                            contentAlignment = Alignment.TopStart,
-                                        ) {
-                                            Text(
-                                                text = buildInlineContentForNode(cell, inlineCodeBg, linkColor, codeFontFamily, mathBg, onLinkClick),
-                                                style = AppTextStyles.body,
-                                            )
-                                        }
-                                    }
-                                    cell = cell.next
-                                }
-                            }
-                        }
-                        headerRow = headerRow.next
-                    }
+        table.childSequence().forEach { section ->
+            when (section) {
+                is TableHead -> section.childSequence().filterIsInstance<TableRow>().forEach { row ->
+                    tableRow(row, headerBackground, borderColor, inlineStyle)
                 }
 
-                is TableBody -> {
-                    // Render table body
-                    var bodyRow = child.firstChild
-                    while (bodyRow != null) {
-                        if (bodyRow is TableRow) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(IntrinsicSize.Min),
-                            ) {
-                                var cell = bodyRow.firstChild
-                                while (cell != null) {
-                                    if (cell is TableCell) {
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxHeight()
-                                                .border(1.dp, borderColor)
-                                                .padding(Spacing.small),
-                                            contentAlignment = Alignment.TopStart,
-                                        ) {
-                                            Text(
-                                                text = buildInlineContentForNode(cell, inlineCodeBg, linkColor, codeFontFamily, mathBg, onLinkClick),
-                                                style = AppTextStyles.body,
-                                            )
-                                        }
-                                    }
-                                    cell = cell.next
-                                }
-                            }
-                        }
-                        bodyRow = bodyRow.next
-                    }
+                is TableBody -> section.childSequence().filterIsInstance<TableRow>().forEach { row ->
+                    tableRow(row, null, borderColor, inlineStyle)
                 }
             }
-            child = child.next
         }
     }
 }
 
-private fun buildInlineContent(
+private fun Node.childSequence(): Sequence<Node> = generateSequence(firstChild) { it.next }
+
+@Composable
+private fun tableRow(row: TableRow, background: Color?, borderColor: Color, inlineStyle: InlineContentStyle) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .then(if (background != null) Modifier.background(background) else Modifier),
+    ) {
+        row.childSequence().filterIsInstance<TableCell>().forEach { cell ->
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .border(1.dp, borderColor)
+                    .padding(Spacing.small),
+                contentAlignment = Alignment.TopStart,
+            ) {
+                Text(
+                    text = buildInlineContent(cell, inlineStyle),
+                    style = AppTextStyles.body,
+                )
+            }
+        }
+    }
+}
+
+/** Theme colors and link handling shared by every node of one inline-content build. */
+private class InlineContentStyle(
+    val inlineCodeBg: Color,
+    val linkColor: Color,
+    val codeFontFamily: FontFamily,
+    val mathBg: Color,
+    val onLinkClick: ((url: String) -> Unit)?,
+)
+
+internal fun buildInlineContent(
     node: Node,
     inlineCodeBg: Color,
     linkColor: Color,
     codeFontFamily: FontFamily,
     mathBg: Color,
     onLinkClick: ((url: String) -> Unit)? = null,
-): AnnotatedString = buildAnnotatedString {
+): AnnotatedString = buildInlineContent(node, InlineContentStyle(inlineCodeBg, linkColor, codeFontFamily, mathBg, onLinkClick))
+
+private fun buildInlineContent(node: Node, style: InlineContentStyle): AnnotatedString = buildAnnotatedString {
+    appendInlineChildren(node, style)
+}
+
+private fun AnnotatedString.Builder.appendInlineChildren(node: Node, style: InlineContentStyle) {
     var child = node.firstChild
     while (child != null) {
-        when (child) {
-            is MarkdownText -> {
-                val text = child.literal
-                var lastIndex = 0
+        appendInlineNode(child, style)
+        child = child.next
+    }
+}
 
-                // Detect inline math expressions wrapped in \[ \] or [ ] or $ $ or $$ $$
-                val mathRanges = mutableListOf<Triple<IntRange, String, Boolean>>() // Triple(range, content, isDisplayMath)
+private fun AnnotatedString.Builder.appendInlineNode(node: Node, style: InlineContentStyle) {
+    when (node) {
+        is MarkdownText -> appendTextWithMath(node.literal, style.mathBg)
 
-                // Find display math \[ ... \] or [ ... ] (markdown parser might strip the backslash)
-                var i = 0
-                while (i < text.length) {
-                    // Check for \[ or just [
-                    val hasBackslash = i < text.length - 1 && text[i] == '\\' && text[i + 1] == '['
-                    val justBracket = text[i] == '[' && (i == 0 || text[i - 1] != '\\')
+        is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+            appendInlineChildren(node, style)
+        }
 
-                    if (hasBackslash || justBracket) {
-                        // Found start of display math
-                        val start = i
-                        val contentStart = if (hasBackslash) i + 2 else i + 1
-                        var j = contentStart
-                        var foundEnd = false
+        is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+            appendInlineChildren(node, style)
+        }
 
-                        while (j < text.length) {
-                            // Check for \] or just ]
-                            val hasEndBackslash = j < text.length - 1 && text[j] == '\\' && text[j + 1] == ']'
-                            val justEndBracket = text[j] == ']' && (j == 0 || text[j - 1] != '\\')
+        is Code -> appendInlineCode(node.literal, style)
 
-                            if (hasEndBackslash || justEndBracket) {
-                                // Found end of display math
-                                val content = text.substring(contentStart, j)
-                                // Only treat as math if it contains typical math content
-                                if (content.contains(Regex("[a-zA-Z\\\\^_{}=+\\-*/()]"))) {
-                                    val endIndex = if (hasEndBackslash) j + 1 else j
-                                    mathRanges.add(Triple(IntRange(start, endIndex), content, true))
-                                    i = endIndex + 1 // Skip past the math expression
-                                    foundEnd = true
-                                    break
-                                }
-                            }
-                            j++
-                        }
+        // Treat fenced code blocks as inline code when they appear in inline contexts
+        is FencedCodeBlock -> appendInlineCode(node.literal, style)
 
-                        // If we didn't find the end, just move past the opening bracket
-                        if (!foundEnd) {
-                            i++
-                        }
-                    } else {
-                        i++
-                    }
-                }
+        is Link -> appendLink(node, style)
 
-                // Find inline math \( ... \)
-                i = 0
-                while (i < text.length - 1) {
-                    if (text[i] == '\\' && text[i + 1] == '(') {
-                        val start = i
-                        val contentStart = i + 2
-                        var j = contentStart
-                        var foundEnd = false
+        is Image -> appendImageLink(node, style.linkColor)
 
-                        while (j < text.length - 1) {
-                            if (text[j] == '\\' && text[j + 1] == ')') {
-                                val content = text.substring(contentStart, j)
-                                // Only treat as math if it contains typical math content
-                                if (content.contains(Regex("[a-zA-Z\\\\^_{}=+\\-*/()]"))) {
-                                    // Check for overlap
-                                    val overlaps = mathRanges.any { (range, _, _) ->
-                                        start in range || j + 1 in range ||
-                                            range.first in start..j + 1 || range.last in start..j + 1
-                                    }
+        is HtmlInline -> append(buildHtmlInlineContent(node.literal, style.linkColor, style.codeFontFamily, style.onLinkClick))
 
-                                    if (!overlaps) {
-                                        mathRanges.add(Triple(IntRange(start, j + 1), content, false))
-                                    }
-                                    i = j + 2
-                                    foundEnd = true
-                                    break
-                                }
-                            }
-                            j++
-                        }
+        is HardLineBreak, is SoftLineBreak -> append("\n")
 
-                        if (!foundEnd) {
-                            i++
-                        }
-                    } else {
-                        i++
-                    }
-                }
+        else -> appendInlineChildren(node, style)
+    }
+}
 
-                // Find dollar notation math $$ ... $$ and $ ... $
-                val dollarRegex = """\$\$(.+?)\$\$|\$([^\$\n]+?)\$""".toRegex()
-                dollarRegex.findAll(text).forEach { match ->
-                    // Check if this range doesn't overlap with already found ranges
-                    val overlaps = mathRanges.any { (range, _, _) ->
-                        match.range.first in range || match.range.last in range ||
-                            range.first in match.range || range.last in match.range
-                    }
-                    if (!overlaps) {
-                        val content = match.groupValues[1].ifEmpty { match.groupValues[2] }
-                        val isDisplayMath = match.value.startsWith("$$")
-                        mathRanges.add(Triple(match.range, content, isDisplayMath))
-                    }
-                }
+private fun AnnotatedString.Builder.appendInlineCode(literal: String, style: InlineContentStyle) {
+    withStyle(SpanStyle(fontFamily = style.codeFontFamily, background = style.inlineCodeBg)) {
+        append(" $literal ")
+    }
+}
 
-                // Sort by position
-                mathRanges.sortBy { it.first.first }
+/**
+ * Appends [text], rendering the inline math expressions found by [findMathRanges] in the math face on
+ * [mathBg] and everything between them verbatim.
+ */
+private fun AnnotatedString.Builder.appendTextWithMath(text: String, mathBg: Color) {
+    var lastIndex = 0
+    findMathRanges(text).forEach { math ->
+        if (math.range.first > lastIndex) {
+            append(text.substring(lastIndex, math.range.first))
+        }
 
-                // Reset lastIndex for building the final string
-                lastIndex = 0
-
-                // Build the annotated string with math expressions
-                mathRanges.forEach { (range, content, _) ->
-                    // Append text before the math expression
-                    if (range.first > lastIndex) {
-                        append(text.substring(lastIndex, range.first))
-                    }
-
-                    // Render the math expression
-                    // For now, we'll use a placeholder and render the image separately
-                    // because Compose Text doesn't support inline images directly
-                    if (content.isNotEmpty()) {
-                        withStyle(
-                            SpanStyle(
-                                fontFamily = FontFamily.Serif,
-                                fontStyle = FontStyle.Italic,
-                                background = mathBg,
-                            ),
-                        ) {
-                            append(" ")
-                            append(parseLatexMath(content.trim()))
-                            append(" ")
-                        }
-                    }
-
-                    lastIndex = range.last + 1
-                }
-
-                // Append remaining text after the last match
-                if (lastIndex < text.length) {
-                    append(text.substring(lastIndex))
-                }
+        // Compose Text doesn't support inline images, so the formula is approximated with styled text
+        if (math.content.isNotEmpty()) {
+            withStyle(
+                SpanStyle(
+                    fontFamily = AppTextStyles.mathFontFamily,
+                    fontStyle = FontStyle.Italic,
+                    background = mathBg,
+                ),
+            ) {
+                append(" ")
+                append(parseLatexMath(math.content.trim()))
+                append(" ")
             }
+        }
 
-            is StrongEmphasis -> {
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                    append(buildInlineContent(child, inlineCodeBg, linkColor, codeFontFamily, mathBg, onLinkClick))
-                }
-            }
+        lastIndex = math.range.last + 1
+    }
 
-            is Emphasis -> {
-                withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
-                    append(buildInlineContent(child, inlineCodeBg, linkColor, codeFontFamily, mathBg, onLinkClick))
-                }
-            }
+    if (lastIndex < text.length) {
+        append(text.substring(lastIndex))
+    }
+}
 
-            is Code -> {
-                withStyle(
-                    SpanStyle(
-                        fontFamily = codeFontFamily,
-                        background = inlineCodeBg,
-                    ),
-                ) {
-                    append(" ${child.literal} ")
-                }
-            }
+private fun AnnotatedString.Builder.appendLink(link: Link, style: InlineContentStyle) {
+    // Build styled content for link children (e.g., inline code with backticks)
+    val displayContent = buildInlineContent(link, style).ifEmpty {
+        AnnotatedString(link.destination)
+    }
 
-            is FencedCodeBlock -> {
-                // Treat fenced code blocks as inline code when they appear in inline contexts
-                withStyle(
-                    SpanStyle(
-                        fontFamily = codeFontFamily,
-                        background = inlineCodeBg,
-                    ),
-                ) {
-                    append(" ${child.literal} ")
-                }
-            }
+    val destination = link.destination
+    val linkSpanStyle = SpanStyle(
+        color = style.linkColor,
+        textDecoration = TextDecoration.Underline,
+    )
+    val linkStyles = TextLinkStyles(style = linkSpanStyle)
 
-            is Link -> {
-                // Add link annotation for clickable links using the new LinkAnnotation API
-                // Build styled content for link children (e.g., inline code with backticks)
-                val linkContent = buildInlineContent(child, inlineCodeBg, linkColor, codeFontFamily, mathBg, onLinkClick)
-                val displayContent = linkContent.ifEmpty {
-                    AnnotatedString(child.destination)
-                }
+    // Intercept local file links so the host can resolve them in its own context.
+    val annotation = if (shouldInterceptLink(destination, style.onLinkClick)) {
+        LinkAnnotation.Clickable(
+            tag = destination,
+            styles = linkStyles,
+            linkInteractionListener = { style.onLinkClick?.invoke(destination) },
+        )
+    } else {
+        LinkAnnotation.Url(
+            url = destination,
+            styles = linkStyles,
+        )
+    }
 
-                val destination = child.destination
-                val linkSpanStyle = SpanStyle(
+    // Explicitly re-apply the link's color/underline as an outer SpanStyle around
+    // the appended content instead of relying solely on LinkAnnotation's `styles`
+    // argument. When the label already carries its own span (e.g. the inline-code
+    // background/font applied above for `` [`code`](url) `` labels), how overlapping
+    // spans get merged at draw time can cause the link's own color/underline to
+    // silently not show through, leaving the label looking like plain (or plain
+    // inline-code) text instead of a clickable link.
+    withLink(annotation) {
+        withStyle(linkSpanStyle) {
+            append(displayContent)
+        }
+    }
+}
+
+/** Inline images are rendered as a clickable link showing the alt text (or the destination when there is none). */
+private fun AnnotatedString.Builder.appendImageLink(image: Image, linkColor: Color) {
+    val displayText = extractTextContent(image).ifEmpty { image.destination }
+
+    withLink(
+        LinkAnnotation.Url(
+            url = image.destination,
+            styles = TextLinkStyles(
+                style = SpanStyle(
                     color = linkColor,
                     textDecoration = TextDecoration.Underline,
-                )
-                val linkStyles = TextLinkStyles(style = linkSpanStyle)
+                ),
+            ),
+        ),
+    ) {
+        append(displayText)
+    }
+}
 
-                // Explicitly re-apply the link's color/underline as an outer SpanStyle around
-                // the appended content instead of relying solely on LinkAnnotation's `styles`
-                // argument. When the label already carries its own span (e.g. the inline-code
-                // background/font applied above for `` [`code`](url) `` labels), how overlapping
-                // spans get merged at draw time can cause the link's own color/underline to
-                // silently not show through, leaving the label looking like plain (or plain
-                // inline-code) text instead of a clickable link.
-                if (destination.startsWith("file://") && onLinkClick != null) {
-                    // Intercept file:// links — fire callback instead of opening OS browser
-                    withLink(
-                        LinkAnnotation.Clickable(
-                            tag = destination,
-                            styles = linkStyles,
-                            linkInteractionListener = { onLinkClick(destination) },
-                        ),
-                    ) {
-                        withStyle(linkSpanStyle) {
-                            append(displayContent)
-                        }
-                    }
-                } else {
-                    withLink(
-                        LinkAnnotation.Url(
-                            url = destination,
-                            styles = linkStyles,
-                        ),
-                    ) {
-                        withStyle(linkSpanStyle) {
-                            append(displayContent)
-                        }
-                    }
-                }
+internal fun buildHtmlInlineContent(
+    html: String,
+    linkColor: Color,
+    codeFontFamily: FontFamily,
+    onLinkClick: ((url: String) -> Unit)?,
+): AnnotatedString = buildAnnotatedString {
+    parseMarkdownHtml(html).forEach { node ->
+        appendHtmlInlineNode(node, linkColor, codeFontFamily, onLinkClick)
+    }
+}
+
+private fun AnnotatedString.Builder.appendHtmlInlineNode(
+    node: HtmlNode,
+    linkColor: Color,
+    codeFontFamily: FontFamily,
+    onLinkClick: ((url: String) -> Unit)?,
+) {
+    when (node) {
+        is HtmlTextNode -> append(normalizeHtmlText(node.wholeText))
+        is HtmlElement -> appendHtmlInlineElement(node, linkColor, codeFontFamily, onLinkClick)
+    }
+}
+
+private fun AnnotatedString.Builder.appendHtmlInlineElement(
+    element: HtmlElement,
+    linkColor: Color,
+    codeFontFamily: FontFamily,
+    onLinkClick: ((url: String) -> Unit)?,
+) {
+    val tag = element.tagName()
+    when {
+        tag in HTML_IGNORED_TAGS -> Unit
+
+        tag == "br" -> append("\n")
+
+        tag == "img" -> append(element.attr("alt"))
+
+        tag == "a" -> appendHtmlLink(element, linkColor, codeFontFamily, onLinkClick)
+
+        else -> {
+            val style = htmlInlineSpanStyle(tag, codeFontFamily)
+            if (style == null) {
+                appendHtmlChildren(element, linkColor, codeFontFamily, onLinkClick)
+            } else {
+                withStyle(style) { appendHtmlChildren(element, linkColor, codeFontFamily, onLinkClick) }
             }
-
-            is Image -> {
-                // For inline images, render as a clickable link with the alt text
-                val altText = extractTextContent(child)
-                val displayText = altText.ifEmpty { child.destination }
-
-                withLink(
-                    LinkAnnotation.Url(
-                        url = child.destination,
-                        styles = TextLinkStyles(
-                            style = SpanStyle(
-                                color = linkColor,
-                                textDecoration = TextDecoration.Underline,
-                            ),
-                        ),
-                    ),
-                ) {
-                    append(displayText)
-                }
-            }
-
-            is HardLineBreak, is SoftLineBreak -> append("\n")
-
-            is Paragraph -> append(buildInlineContent(child, inlineCodeBg, linkColor, codeFontFamily, mathBg, onLinkClick))
-
-            else -> append(buildInlineContent(child, inlineCodeBg, linkColor, codeFontFamily, mathBg, onLinkClick))
         }
-        child = child.next
+    }
+}
+
+private fun AnnotatedString.Builder.appendHtmlChildren(
+    element: HtmlElement,
+    linkColor: Color,
+    codeFontFamily: FontFamily,
+    onLinkClick: ((url: String) -> Unit)?,
+) {
+    element.childNodes().forEach { child ->
+        appendHtmlInlineNode(child, linkColor, codeFontFamily, onLinkClick)
+    }
+}
+
+private fun htmlInlineSpanStyle(tag: String, codeFontFamily: FontFamily): SpanStyle? = when (tag) {
+    "strong", "b" -> SpanStyle(fontWeight = FontWeight.Bold)
+    "em", "i" -> SpanStyle(fontStyle = FontStyle.Italic)
+    "code" -> SpanStyle(fontFamily = codeFontFamily)
+    else -> null
+}
+
+/** Appends an `<a>` as a link annotation; links with an unsafe or missing destination keep only their content. */
+private fun AnnotatedString.Builder.appendHtmlLink(
+    anchor: HtmlElement,
+    linkColor: Color,
+    codeFontFamily: FontFamily,
+    onLinkClick: ((url: String) -> Unit)?,
+) {
+    val destination = anchor.attr("href").takeIf(::isSafeHtmlUrl)
+    if (destination == null) {
+        appendHtmlChildren(anchor, linkColor, codeFontFamily, onLinkClick)
+        return
+    }
+
+    val linkStyle = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)
+    val styles = TextLinkStyles(style = linkStyle)
+    val linkContent = buildAnnotatedString { appendHtmlChildren(anchor, linkColor, codeFontFamily, onLinkClick) }
+    val annotation = if (onLinkClick != null && shouldInterceptLink(destination, onLinkClick)) {
+        LinkAnnotation.Clickable(
+            tag = destination,
+            styles = styles,
+            linkInteractionListener = { onLinkClick(destination) },
+        )
+    } else {
+        LinkAnnotation.Url(destination, styles)
+    }
+    withLink(annotation) {
+        withStyle(linkStyle) { append(linkContent) }
     }
 }
 
@@ -1486,80 +1826,7 @@ private fun parseLatexMath(latex: String): AnnotatedString = buildAnnotatedStrin
         "_($content)"
     }
 
-    // Replace Greek letters and special mathematical symbols
-    val symbols = mapOf(
-        "\\theta" to "θ",
-        "\\pi" to "π",
-        "\\alpha" to "α",
-        "\\beta" to "β",
-        "\\gamma" to "γ",
-        "\\delta" to "δ",
-        "\\epsilon" to "ε",
-        "\\zeta" to "ζ",
-        "\\eta" to "η",
-        "\\lambda" to "λ",
-        "\\mu" to "μ",
-        "\\nu" to "ν",
-        "\\xi" to "ξ",
-        "\\rho" to "ρ",
-        "\\sigma" to "σ",
-        "\\tau" to "τ",
-        "\\phi" to "φ",
-        "\\chi" to "χ",
-        "\\psi" to "ψ",
-        "\\omega" to "ω",
-        "\\Theta" to "Θ",
-        "\\Pi" to "Π",
-        "\\Sigma" to "Σ",
-        "\\Phi" to "Φ",
-        "\\Psi" to "Ψ",
-        "\\Omega" to "Ω",
-        "\\Delta" to "Δ",
-        "\\Gamma" to "Γ",
-        "\\Lambda" to "Λ",
-        "\\infty" to "∞",
-        "\\sum" to "∑",
-        "\\prod" to "∏",
-        "\\int" to "∫",
-        "\\sqrt" to "√",
-        "\\cdot" to "⋅",
-        "\\times" to "×",
-        "\\div" to "÷",
-        "\\pm" to "±",
-        "\\mp" to "∓",
-        "\\neq" to "≠",
-        "\\leq" to "≤",
-        "\\geq" to "≥",
-        "\\approx" to "≈",
-        "\\equiv" to "≡",
-        "\\in" to "∈",
-        "\\notin" to "∉",
-        "\\subset" to "⊂",
-        "\\supset" to "⊃",
-        "\\cup" to "∪",
-        "\\cap" to "∩",
-        "\\forall" to "∀",
-        "\\exists" to "∃",
-        "\\nabla" to "∇",
-        "\\partial" to "∂",
-        "\\propto" to "∝",
-        "\\rightarrow" to "→",
-        "\\leftarrow" to "←",
-        "\\leftrightarrow" to "↔",
-        "\\Rightarrow" to "⇒",
-        "\\Leftarrow" to "⇐",
-        "\\Leftrightarrow" to "⇔",
-        "\\cos" to "cos",
-        "\\sin" to "sin",
-        "\\tan" to "tan",
-        "\\log" to "log",
-        "\\ln" to "ln",
-        "\\exp" to "exp",
-    )
-
-    symbols.forEach { (latex, unicode) ->
-        text = text.replace(latex, unicode)
-    }
+    text = LatexMathSymbols.decode(text)
 
     // Parse and apply styles for superscripts and subscripts
     var i = 0
@@ -1571,7 +1838,7 @@ private fun parseLatexMath(latex: String): AnnotatedString = buildAnnotatedStrin
                 if (end != -1) {
                     withStyle(
                         SpanStyle(
-                            fontSize = 11.sp,
+                            fontSize = 0.75.em,
                             baselineShift = BaselineShift(0.5f),
                         ),
                     ) {
@@ -1590,7 +1857,7 @@ private fun parseLatexMath(latex: String): AnnotatedString = buildAnnotatedStrin
                 if (end != -1) {
                     withStyle(
                         SpanStyle(
-                            fontSize = 11.sp,
+                            fontSize = 0.75.em,
                             baselineShift = BaselineShift(-0.3f),
                         ),
                     ) {
@@ -1705,7 +1972,7 @@ private fun parseChartData(code: String, language: String?): MermaidChartData? =
             try {
                 json.decodeFromString<MermaidChartData>(cleanedCode)
             } catch (e: Exception) {
-                log.trace("Failed to parse Mermaid diagram data (may be incomplete): ${e.message}")
+                log.trace("Failed to parse Mermaid diagram data (may be incomplete): ${e.message ?: e.javaClass.simpleName}")
                 null
             }
         }
@@ -1765,6 +2032,8 @@ private suspend fun downloadImage(
                 }
             }
         }
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         log.error("Failed to save image", e)
     }

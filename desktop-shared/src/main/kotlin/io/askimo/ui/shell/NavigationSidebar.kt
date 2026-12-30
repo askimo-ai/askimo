@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -18,14 +19,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -47,13 +52,11 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -69,6 +72,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
@@ -77,6 +81,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -91,11 +96,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -113,6 +120,7 @@ import io.askimo.core.event.internal.ChatInProgressEvent
 import io.askimo.core.event.internal.ProjectsRefreshEvent
 import io.askimo.core.event.internal.SessionsRefreshEvent
 import io.askimo.core.user.domain.UserProfile
+import io.askimo.ui.common.components.contentTypeIcon
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
@@ -120,6 +128,7 @@ import io.askimo.ui.common.theme.AppComponents.dropdownMenu
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.LocalFontScale
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.theme.appShellHeaderHeight
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.session.SessionActionMenu.sidebarMenu
 import io.askimo.ui.session.SessionDateBucket
@@ -163,6 +172,22 @@ interface PinnedSidebarState {
     val starredSessions: List<ChatSession>
 }
 
+private val NAVIGATION_SIDEBAR_MIN_WIDTH = 200.dp
+private val MAIN_CONTENT_MIN_WIDTH = 360.dp
+
+/** Widest the expanded sidebar can be in [shellWidth] while keeping the main content usable. */
+fun navigationSidebarMaxWidth(shellWidth: Dp): Dp = (shellWidth - MAIN_CONTENT_MIN_WIDTH).coerceAtLeast(NAVIGATION_SIDEBAR_MIN_WIDTH)
+
+/** Expanded sidebar width for the persisted [fraction] of [shellWidth]. */
+fun navigationSidebarWidth(shellWidth: Dp, fraction: Float): Dp = (shellWidth * fraction).coerceIn(NAVIGATION_SIDEBAR_MIN_WIDTH, navigationSidebarMaxWidth(shellWidth))
+
+/** Sidebar width fraction after dragging its divider by [delta]; [shellWidth] must be positive. */
+fun navigationSidebarFractionAfterDrag(shellWidth: Dp, fraction: Float, delta: Dp): Float {
+    val width = (navigationSidebarWidth(shellWidth, fraction) + delta)
+        .coerceIn(NAVIGATION_SIDEBAR_MIN_WIDTH, navigationSidebarMaxWidth(shellWidth))
+    return width / shellWidth
+}
+
 /**
  * Shared navigation sidebar component with collapsible/expandable functionality.
  *
@@ -177,6 +202,8 @@ interface PinnedSidebarState {
 fun navigationSidebar(
     isExpanded: Boolean,
     width: Dp,
+    // Keep this stable for user toggles; change it on screen navigation to snap to the target.
+    widthAnimationKey: Any? = null,
     // Primary nav items — ordered, visibility-controlled, injected by caller
     navItems: List<SidebarNavItem>,
     // Session state
@@ -204,14 +231,19 @@ fun navigationSidebar(
     onEditProject: (String) -> Unit = {},
     onDeleteProject: (String) -> Unit = {},
     onMoveSessionToNewProject: (sessionId: String) -> Unit = {},
+    // Whether the host app supports the Projects feature — controls visibility of
+    // the "Move to Project" menu items (Askimo App/Team edition has no Projects feature).
+    showMoveToProject: Boolean = true,
     // Slot: the caller renders the bottom user-profile row (avatar + menu)
     userProfileContent: @Composable () -> Unit,
 ) {
     val targetWidth = if (isExpanded) width else 72.dp
-    val animatedWidth by animateDpAsState(
-        targetValue = targetWidth,
-        animationSpec = tween(durationMillis = 300),
-    )
+    val animatedWidth by key(widthAnimationKey) {
+        animateDpAsState(
+            targetValue = targetWidth,
+            animationSpec = tween(durationMillis = 300),
+        )
+    }
 
     val scope = rememberCoroutineScope()
 
@@ -263,6 +295,7 @@ fun navigationSidebar(
             onEditProject = onEditProject,
             onDeleteProject = onDeleteProject,
             onMoveSessionToNewProject = onMoveSessionToNewProject,
+            showMoveToProject = showMoveToProject,
             userProfileContent = userProfileContent,
         )
     } else {
@@ -280,7 +313,7 @@ fun navigationSidebar(
     // Rendered here (not inside expandedNavigationSidebar) so it's available regardless of
     // sidebar expand/collapse state, including when opened from SessionsView's table via
     // sessionsViewModel.openManageLabelsDialog with the sidebar collapsed.
-    if (sessionsViewModel.showManageLabelsDialog) {
+    if (sessionsViewModel.isManageLabelsDialogVisible) {
         manageLabelsDialog(
             labels = sessionsViewModel.allLabels,
             usageCounts = sessionsViewModel.labelUsageCounts,
@@ -322,10 +355,11 @@ private fun expandedNavigationSidebar(
     onEditProject: (String) -> Unit,
     onDeleteProject: (String) -> Unit,
     onMoveSessionToNewProject: (sessionId: String) -> Unit,
+    showMoveToProject: Boolean,
     userProfileContent: @Composable () -> Unit,
 ) {
     val fontScale = LocalFontScale.current
-    var showSessionsSearchField by remember { mutableStateOf(false) }
+    var isSessionsSearchFieldVisible by remember { mutableStateOf(false) }
 
     val inProgressSessionIds = remember { mutableStateSetOf<String>() }
     LaunchedEffect(Unit) {
@@ -348,8 +382,9 @@ private fun expandedNavigationSidebar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(appShellHeaderHeight())
                 .background(AppColors.sidebarHeaderColor())
-                .padding(Spacing.large),
+                .padding(horizontal = Spacing.large),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -372,194 +407,203 @@ private fun expandedNavigationSidebar(
 
         // Scrollable nav items, with the Sessions header pinned via stickyHeader while the
         // rest of the sidebar (nav items, Pinned section, session rows) scrolls underneath it.
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = Spacing.small),
-        ) {
-            item {
-                // New Chat
-                themedTooltip(text = stringResource("chat.new.tooltip", Platform.modifierKey)) {
-                    sidebarItem(
-                        icon = { Icon(Icons.Default.EditNote, contentDescription = null) },
-                        label = { Text(stringResource("chat.new"), style = AppTextStyles.groupTitle) },
-                        selected = false,
-                        onClick = onNewChat,
-                        modifier = Modifier
-                            .padding(horizontal = Spacing.small)
-                            .pointerHoverIcon(PointerIcon.Hand),
-                    )
-                }
-            }
-
-            item {
-                // Primary nav items (injected by caller — order and visibility controlled externally)
-                Column {
-                    navItems.filter { it.isVisible }.forEach { navItem ->
-                        sidebarNavItemRow(item = navItem)
-                    }
-                }
-            }
-
-            item {
-                // Pinned section (starred projects + starred sessions)
-                pinnedSection(
-                    starredProjects = projectsState.starredProjects,
-                    starredSessions = pinnedState.starredSessions,
-                    currentSessionId = currentSessionId,
-                    currentProjectId = currentProjectId,
-                    inProgressSessionIds = inProgressSessionIds,
-                    bookmarkCountsBySession = sessionsViewModel.bookmarkCountsBySession,
-                    onSelectProject = onSelectProject,
-                    onResumeSession = onResumeSession,
-                    onStarProject = onStarProject,
-                    onStarSession = onStarSession,
-                    onDeleteSession = onDeleteSession,
-                    onRenameSession = onRenameSession,
-                    onExportSession = onExportSession,
-                    onEditProject = onEditProject,
-                    onDeleteProject = onDeleteProject,
-                    labelsBySessionId = sessionsViewModel.labelsBySessionId,
-                    allLabels = sessionsViewModel.allLabels,
-                    onToggleLabel = sessionsViewModel::toggleSessionLabel,
-                    onManageLabels = sessionsViewModel::openManageLabelsDialog,
-                )
-            }
-
-            item {
-                // Visual separator between pinned and sessions zones
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
-                    color = AppColors.codeBlockBorderColor(),
-                )
-            }
-
-            stickyHeader {
-                Column(modifier = Modifier.background(AppColors.sidebarSurfaceColor())) {
-                    // Sessions header (collapsible)
-                    sidebarItem(
-                        icon = {
-                            Icon(
-                                Icons.Default.History,
-                                contentDescription = null,
-                                modifier = Modifier.size((16 * fontScale).dp),
-                                tint = if (isSessionsSelected) MaterialTheme.colorScheme.onPrimaryContainer else AppTextStyles.secondaryContent,
-                            )
-                        },
-                        label = {
-                            val headerColor = if (isSessionsSelected) MaterialTheme.colorScheme.onPrimaryContainer else AppTextStyles.secondaryContent
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    stringResource("chat.sessions").uppercase(),
-                                    style = AppTextStyles.sidebarSectionHeader,
-                                    color = headerColor,
-                                )
-                                Icon(
-                                    imageVector = if (isSessionsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = if (isSessionsExpanded) "Collapse" else "Expand",
-                                    tint = headerColor,
-                                    modifier = Modifier.size((18 * fontScale).dp),
-                                )
-                            }
-                        },
-                        selected = isSessionsSelected,
-                        onClick = onToggleSessions,
-                        badge = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                            ) {
-                                if (!isSessionsExpanded && sessionsViewModel.totalSessionCount > 0) {
-                                    val count = sessionsViewModel.totalSessionCount
-                                    Text(
-                                        text = if (count > 99) "99+" else "$count",
-                                        style = AppTextStyles.hint,
-                                    )
-                                }
-                                if (isSessionsExpanded) {
-                                    themedTooltip(text = stringResource("sidebar.sessions.search.tooltip")) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size((22 * fontScale).dp)
-                                                .clip(CircleShape)
-                                                .clickable {
-                                                    showSessionsSearchField = !showSessionsSearchField
-                                                    if (!showSessionsSearchField) {
-                                                        sessionsViewModel.sidebarSearchQuery = ""
-                                                    }
-                                                }
-                                                .pointerHoverIcon(PointerIcon.Hand),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Search,
-                                                contentDescription = stringResource("sidebar.sessions.search.tooltip"),
-                                                modifier = Modifier.size((16 * fontScale).dp),
-                                                tint = AppTextStyles.secondaryContent,
-                                            )
-                                        }
-                                    }
-                                    sessionsOrganizeMenu(
-                                        sortOption = sessionsViewModel.sortOption,
-                                        onSelectSort = sessionsViewModel::selectSortOption,
-                                        groupOption = sessionsViewModel.groupOption,
-                                        onSelectGroup = sessionsViewModel::selectGroupOption,
-                                        selectionMode = sessionsViewModel.selectionMode,
-                                        onToggleSelectionMode = sessionsViewModel::toggleSelectionMode,
-                                        allLabels = sessionsViewModel.allLabels,
-                                        selectedLabelFilterIds = sessionsViewModel.selectedLabelFilterIds,
-                                        onToggleLabelFilter = sessionsViewModel::toggleLabelFilter,
-                                        onClearLabelFilter = sessionsViewModel::clearLabelFilter,
-                                    )
-                                }
-                            }
-                        },
-                        modifier = Modifier
-                            .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall)
-                            .pointerHoverIcon(PointerIcon.Hand),
-                    )
-
-                    if (isSessionsExpanded) {
-                        if (showSessionsSearchField) {
-                            sessionsSearchField(
-                                query = sessionsViewModel.sidebarSearchQuery,
-                                onQueryChange = { sessionsViewModel.sidebarSearchQuery = it },
-                                onClear = {
-                                    sessionsViewModel.sidebarSearchQuery = ""
-                                    showSessionsSearchField = false
-                                },
-                            )
-                        }
-
-                        if (sessionsViewModel.selectionMode) {
-                            sessionsBulkActionBar(
-                                sessionsViewModel = sessionsViewModel,
-                                availableProjects = projectsState.projects,
-                                onMoveSessionToNewProject = { onMoveSessionToNewProject(it) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (isSessionsExpanded) {
+        // Wrapped in a Box with an explicit VerticalScrollbar (instead of relying on an
+        // OS-native scroll indicator) so it's always visible, signalling there are more
+        // sessions below the fold even before the user starts scrolling.
+        val sidebarListState = rememberLazyListState()
+        Box(modifier = Modifier.weight(1f)) {
+            LazyColumn(
+                state = sidebarListState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(vertical = Spacing.small),
+            ) {
                 item {
-                    sessionsList(
-                        sessionsViewModel = sessionsViewModel,
+                    // New Chat
+                    themedTooltip(text = stringResource("chat.new.tooltip", Platform.modifierKey)) {
+                        sidebarItem(
+                            icon = { Icon(Icons.Default.EditNote, contentDescription = null) },
+                            label = { Text(stringResource("chat.new"), style = AppTextStyles.groupTitle) },
+                            selected = false,
+                            onClick = onNewChat,
+                            minContentHeight = sidebarRowContentHeight(),
+                            modifier = Modifier
+                                .padding(horizontal = Spacing.small)
+                                .pointerHoverIcon(PointerIcon.Hand),
+                        )
+                    }
+                }
+
+                item {
+                    // Primary nav items (injected by caller — order and visibility controlled externally)
+                    Column {
+                        navItems.filter { it.isVisible }.forEach { navItem ->
+                            sidebarNavItemRow(item = navItem)
+                        }
+                    }
+                }
+
+                item {
+                    // Pinned section (starred projects + starred sessions)
+                    pinnedSection(
+                        starredProjects = projectsState.starredProjects,
+                        starredSessions = pinnedState.starredSessions,
                         currentSessionId = currentSessionId,
+                        currentProjectId = currentProjectId,
                         inProgressSessionIds = inProgressSessionIds,
-                        onNavigateToSessions = onNavigateToSessions,
+                        bookmarkCountsBySession = sessionsViewModel.bookmarkCountsBySession,
+                        onSelectProject = onSelectProject,
                         onResumeSession = onResumeSession,
-                        onDeleteSession = onDeleteSession,
+                        onStarProject = onStarProject,
                         onStarSession = onStarSession,
+                        onDeleteSession = onDeleteSession,
                         onRenameSession = onRenameSession,
                         onExportSession = onExportSession,
-                        onShowSessionSummary = onShowSessionSummary,
-                        availableProjects = projectsState.projects,
-                        onMoveSessionToNewProject = onMoveSessionToNewProject,
+                        onEditProject = onEditProject,
+                        onDeleteProject = onDeleteProject,
+                        labelsBySessionId = sessionsViewModel.labelsBySessionId,
+                        allLabels = sessionsViewModel.allLabels,
+                        onToggleLabel = sessionsViewModel::toggleSessionLabel,
+                        onManageLabels = sessionsViewModel::openManageLabelsDialog,
                     )
                 }
+
+                item {
+                    // Visual separator between pinned and sessions zones
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+                        color = AppColors.codeBlockBorderColor(),
+                    )
+                }
+
+                stickyHeader {
+                    Column(modifier = Modifier.background(AppColors.sidebarSurfaceColor())) {
+                        // Sessions header (collapsible)
+                        sidebarItem(
+                            icon = {
+                                contentTypeIcon(AppColors.ContentType.CHAT, size = (16 * fontScale).dp)
+                            },
+                            label = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        stringResource("chat.sessions").uppercase(),
+                                        style = AppTextStyles.sidebarSectionHeader,
+                                    )
+                                    Icon(
+                                        imageVector = if (isSessionsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = if (isSessionsExpanded) "Collapse" else "Expand",
+                                        modifier = Modifier.size((18 * fontScale).dp),
+                                    )
+                                }
+                            },
+                            selected = isSessionsSelected,
+                            onClick = onToggleSessions,
+                            selectedContainerColor = AppColors.contentTypeColors(AppColors.ContentType.CHAT).softContainer,
+                            selectedContentColor = AppColors.contentTypeColors(AppColors.ContentType.CHAT).fill,
+                            badge = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                                ) {
+                                    if (!isSessionsExpanded && sessionsViewModel.totalSessionCount > 0) {
+                                        val count = sessionsViewModel.totalSessionCount
+                                        Text(
+                                            text = if (count > 99) "99+" else "$count",
+                                            style = AppTextStyles.hint,
+                                        )
+                                    }
+                                    if (isSessionsExpanded) {
+                                        themedTooltip(text = stringResource("sidebar.sessions.search.tooltip")) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size((22 * fontScale).dp)
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        isSessionsSearchFieldVisible = !isSessionsSearchFieldVisible
+                                                        if (!isSessionsSearchFieldVisible) {
+                                                            sessionsViewModel.sidebarSearchQuery = ""
+                                                        }
+                                                    }
+                                                    .pointerHoverIcon(PointerIcon.Hand),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Search,
+                                                    contentDescription = stringResource("sidebar.sessions.search.tooltip"),
+                                                    modifier = Modifier.size((16 * fontScale).dp),
+                                                    tint = AppTextStyles.secondaryContent,
+                                                )
+                                            }
+                                        }
+                                        sessionsOrganizeMenu(
+                                            sortOption = sessionsViewModel.sortOption,
+                                            onSelectSort = sessionsViewModel::selectSortOption,
+                                            groupOption = sessionsViewModel.groupOption,
+                                            onSelectGroup = sessionsViewModel::selectGroupOption,
+                                            selectionMode = sessionsViewModel.isSelectionMode,
+                                            onToggleSelectionMode = sessionsViewModel::toggleSelectionMode,
+                                            allLabels = sessionsViewModel.allLabels,
+                                            selectedLabelFilterIds = sessionsViewModel.selectedLabelFilterIds,
+                                            onToggleLabelFilter = sessionsViewModel::toggleLabelFilter,
+                                            onClearLabelFilter = sessionsViewModel::clearLabelFilter,
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall)
+                                .pointerHoverIcon(PointerIcon.Hand),
+                        )
+
+                        if (isSessionsExpanded) {
+                            if (isSessionsSearchFieldVisible) {
+                                sessionsSearchField(
+                                    query = sessionsViewModel.sidebarSearchQuery,
+                                    onQueryChange = { sessionsViewModel.sidebarSearchQuery = it },
+                                    onClear = {
+                                        sessionsViewModel.sidebarSearchQuery = ""
+                                        isSessionsSearchFieldVisible = false
+                                    },
+                                )
+                            }
+
+                            if (sessionsViewModel.isSelectionMode) {
+                                sessionsBulkActionBar(
+                                    sessionsViewModel = sessionsViewModel,
+                                    availableProjects = projectsState.projects,
+                                    onMoveSessionToNewProject = { onMoveSessionToNewProject(it) },
+                                    showMoveToProject = showMoveToProject,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isSessionsExpanded) {
+                    item {
+                        sessionsList(
+                            sessionsViewModel = sessionsViewModel,
+                            currentSessionId = currentSessionId,
+                            inProgressSessionIds = inProgressSessionIds,
+                            onNavigateToSessions = onNavigateToSessions,
+                            onResumeSession = onResumeSession,
+                            onDeleteSession = onDeleteSession,
+                            onStarSession = onStarSession,
+                            onRenameSession = onRenameSession,
+                            onExportSession = onExportSession,
+                            onShowSessionSummary = onShowSessionSummary,
+                            availableProjects = projectsState.projects,
+                            onMoveSessionToNewProject = onMoveSessionToNewProject,
+                            showMoveToProject = showMoveToProject,
+                        )
+                    }
+                }
             }
+            VerticalScrollbar(
+                adapter = rememberScrollbarAdapter(sidebarListState),
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                style = AppComponents.scrollbarStyle(),
+            )
         }
 
         // Bottom: user profile slot
@@ -579,8 +623,12 @@ private fun expandedNavigationSidebar(
 // Collapsed sidebar
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * The narrow rail shown while the sidebar is collapsed. Its right edge has a 1dp border, so the rail reads as a panel
+ * next to the content; the expanded sidebar has the drag handle there instead.
+ */
 @Composable
-private fun collapsedNavigationSidebar(
+internal fun collapsedNavigationSidebar(
     animatedWidth: Dp,
     navItems: List<SidebarNavItem>,
     isSessionsSelected: Boolean,
@@ -590,12 +638,19 @@ private fun collapsedNavigationSidebar(
     userProfileContent: @Composable () -> Unit,
 ) {
     val fontScale = LocalFontScale.current
+    val borderColor = AppColors.codeBlockBorderColor()
 
     Column(
         modifier = Modifier
             .width(animatedWidth)
             .fillMaxHeight()
-            .background(AppColors.sidebarSurfaceColor()),
+            .background(AppColors.sidebarSurfaceColor())
+            // Drawn over the content, since the header row paints its own background across the whole width.
+            .drawWithContent {
+                drawContent()
+                val thickness = 1.dp.toPx()
+                drawRect(borderColor, topLeft = Offset(size.width - thickness, 0f), size = Size(thickness, size.height))
+            },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val headerInteractionSource = remember { MutableInteractionSource() }
@@ -607,7 +662,7 @@ private fun collapsedNavigationSidebar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(AppColors.sidebarHeaderColor())
-                    .padding(vertical = Spacing.large)
+                    .height(appShellHeaderHeight())
                     .hoverable(headerInteractionSource)
                     .clickable(
                         interactionSource = headerInteractionSource,
@@ -656,25 +711,33 @@ private fun collapsedNavigationSidebar(
 
             navItems.filter { it.isVisible }.forEach { item ->
                 themedTooltip(text = stringResource(item.labelRes)) {
+                    val selectionColors = AppColors.contentTypeColors(item.type)
                     NavigationRailItem(
-                        icon = { Icon(item.icon, contentDescription = stringResource(item.labelRes)) },
+                        icon = { contentTypeIcon(item.type, contentDescription = stringResource(item.labelRes)) },
                         label = null,
                         selected = item.isSelected,
                         onClick = item.onClick,
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        colors = AppColors.navigationRailItemColors(),
+                        colors = AppColors.navigationRailItemColors(
+                            selectedIconColor = selectionColors.fill,
+                            indicatorColor = selectionColors.softContainer,
+                        ),
                     )
                 }
             }
 
             themedTooltip(text = stringResource("chat.sessions.tooltip")) {
+                val sessionsColors = AppColors.contentTypeColors(AppColors.ContentType.CHAT)
                 NavigationRailItem(
-                    icon = { Icon(Icons.Default.History, contentDescription = stringResource("chat.sessions")) },
+                    icon = { contentTypeIcon(AppColors.ContentType.CHAT, contentDescription = stringResource("chat.sessions")) },
                     label = null,
                     selected = isSessionsSelected,
                     onClick = onNavigateToSessions,
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    colors = AppColors.navigationRailItemColors(),
+                    colors = AppColors.navigationRailItemColors(
+                        selectedIconColor = sessionsColors.fill,
+                        indicatorColor = sessionsColors.softContainer,
+                    ),
                 )
             }
         }
@@ -688,10 +751,14 @@ private fun collapsedNavigationSidebar(
 // Nav item row (expanded sidebar)
 // ────────────────────────────────────────────────────────────────────────────
 
+/** Test tag of the type icon of [item]'s row in the expanded sidebar. */
+internal fun sidebarNavIconTag(item: SidebarNavItem) = "sidebar.nav.${item.id}.icon"
+
 @Composable
-private fun sidebarNavItemRow(item: SidebarNavItem) {
+internal fun sidebarNavItemRow(item: SidebarNavItem) {
     val interactionSource = remember(item.id) { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
+    val selectionColors = AppColors.contentTypeColors(item.type)
 
     Box(
         modifier = Modifier
@@ -699,21 +766,31 @@ private fun sidebarNavItemRow(item: SidebarNavItem) {
             .hoverable(interactionSource),
     ) {
         sidebarItem(
-            icon = { Icon(item.icon, contentDescription = null) },
+            icon = { contentTypeIcon(item.type, modifier = Modifier.testTag(sidebarNavIconTag(item))) },
             label = {
                 Text(
                     stringResource(item.labelRes),
                     style = AppTextStyles.groupTitle,
-                    color = if (item.isSelected) MaterialTheme.colorScheme.onPrimaryContainer else AppTextStyles.primaryContent,
+                    color = if (item.isSelected) selectionColors.fill else AppTextStyles.primaryContent,
                 )
             },
             selected = item.isSelected,
             onClick = item.onClick,
             badge = item.badge?.let { badgeFn -> { badgeFn(isHovered) } },
+            minContentHeight = sidebarRowContentHeight(),
             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            selectedContainerColor = selectionColors.softContainer,
+            selectedContentColor = selectionColors.fill,
         )
     }
 }
+
+/**
+ * Content height shared by nav, project and session rows so they line up. The 24dp floor fits
+ * the nav icons; the scaled size fits a session row's hover menu button at larger font sizes.
+ */
+@Composable
+private fun sidebarRowContentHeight(): Dp = maxOf(24.dp, (24 * LocalFontScale.current).dp)
 
 @Composable
 private fun sidebarItem(
@@ -724,9 +801,12 @@ private fun sidebarItem(
     icon: (@Composable () -> Unit)? = null,
     badge: (@Composable () -> Unit)? = null,
     shape: Shape = AppComponents.navigationItemShape,
+    minContentHeight: Dp = Dp.Unspecified,
+    selectedContainerColor: Color = AppColors.Selection.background(),
+    selectedContentColor: Color = AppColors.Selection.content(),
 ) {
-    val containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-    val contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val containerColor = if (selected) selectedContainerColor else Color.Transparent
+    val contentColor = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant
 
     CompositionLocalProvider(LocalContentColor provides contentColor) {
         Box(
@@ -739,7 +819,8 @@ private fun sidebarItem(
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .heightIn(min = minContentHeight),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -775,6 +856,9 @@ private fun sidebarItem(
  *   header's collapse button. When `false`, it shrinks to a thin strip on the left (mirrors the
  *   collapsed rail) — used on the collapsed header's hover-to-expand icon — so the two toggle
  *   buttons read as mirror images of each other rather than two unrelated icons.
+ * @param tint Color of the frame, divider and shaded sidebar portion.
+ * @param modifier Modifier applied to the icon canvas.
+ * @param contentDescription Accessibility description of the icon.
  */
 @Composable
 private fun sidebarPanelToggleIcon(
@@ -785,7 +869,7 @@ private fun sidebarPanelToggleIcon(
 ) {
     Canvas(
         modifier = modifier.semantics {
-            this.contentDescription = contentDescription ?: ""
+            this.contentDescription = contentDescription.orEmpty()
             role = Role.Image
         },
     ) {
@@ -799,7 +883,8 @@ private fun sidebarPanelToggleIcon(
         // isExpanded swaps which side (left) gets the big vs. small share.
         val bigShare = 0.62f
         val smallShare = 0.38f
-        val dividerX = frameTopLeft.x + frameSize.width * (if (isExpanded) bigShare else smallShare)
+        val leftShare = if (isExpanded) bigShare else smallShare
+        val dividerX = frameTopLeft.x + frameSize.width * leftShare
 
         val framePath = Path().apply {
             addRoundRect(
@@ -930,7 +1015,6 @@ private fun pinnedSection(
                     Icons.Default.Star,
                     contentDescription = null,
                     modifier = Modifier.size((16 * fontScale).dp),
-                    tint = AppTextStyles.secondaryContent,
                 )
             },
             label = {
@@ -942,7 +1026,6 @@ private fun pinnedSection(
                     Icon(
                         imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = null,
-                        tint = AppTextStyles.secondaryContent,
                         modifier = Modifier.size((18 * fontScale).dp),
                     )
                 }
@@ -1000,7 +1083,7 @@ private fun pinnedProjectItem(
     onEdit: () -> Unit = {},
     onDelete: () -> Unit = {},
 ) {
-    var showMenu by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val fontScale = LocalFontScale.current
@@ -1012,29 +1095,30 @@ private fun pinnedProjectItem(
     ) {
         themedTooltip(text = project.name) {
             sidebarItem(
-                icon = { Icon(Icons.Default.Workspaces, contentDescription = null, modifier = Modifier.size((16 * fontScale).dp)) },
+                icon = { contentTypeIcon(AppColors.ContentType.PROJECT, size = (16 * fontScale).dp) },
                 label = {
                     navigationItemLabelWithMenu(
                         text = project.name,
-                        onMenuClick = { showMenu = true },
-                        isHovered = isHovered || showMenu,
+                        onMenuClick = { isMenuVisible = true },
+                        isHovered = isHovered || isMenuVisible,
                         isSelected = isSelected,
                     )
                 },
                 selected = isSelected,
                 onClick = { onSelectProject(project.id) },
+                minContentHeight = sidebarRowContentHeight(),
                 modifier = Modifier
                     .pointerHoverIcon(PointerIcon.Hand),
             )
         }
 
         Box(modifier = Modifier.align(Alignment.CenterEnd).padding(end = Spacing.small)) {
-            dropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            dropdownMenu(expanded = isMenuVisible, onDismissRequest = { isMenuVisible = false }) {
                 DropdownMenuItem(
                     text = { Text(stringResource("action.unpin")) },
                     leadingIcon = { Icon(Icons.Default.Star, contentDescription = null, tint = AppTextStyles.secondaryContent) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onUnpin()
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1043,7 +1127,7 @@ private fun pinnedProjectItem(
                     text = { Text(stringResource("action.open")) },
                     leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onSelectProject(project.id)
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1052,7 +1136,7 @@ private fun pinnedProjectItem(
                     text = { Text(stringResource("action.edit")) },
                     leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onEdit()
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1062,7 +1146,7 @@ private fun pinnedProjectItem(
                     text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
                     leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onDelete()
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1088,19 +1172,19 @@ private fun pinnedSessionItem(
     onToggleLabel: (labelId: String) -> Unit = {},
     onManageLabels: () -> Unit = {},
 ) {
-    var showMenu by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
+    var isDeleteDialogVisible by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
-    if (showDeleteDialog) {
+    if (isDeleteDialogVisible) {
         deleteSessionDialog(
             sessionTitle = session.title,
             onConfirm = {
-                showDeleteDialog = false
+                isDeleteDialogVisible = false
                 onDelete()
             },
-            onDismiss = { showDeleteDialog = false },
+            onDismiss = { isDeleteDialogVisible = false },
         )
     }
 
@@ -1113,23 +1197,23 @@ private fun pinnedSessionItem(
             session = session,
             isSelected = isSelected,
             isChatInProgress = isChatInProgress,
-            isHovered = isHovered || showMenu,
+            isHovered = isHovered || isMenuVisible,
             onResumeSession = onResumeSession,
-            onMenuClick = { showMenu = true },
+            onMenuClick = { isMenuVisible = true },
             bookmarkCount = bookmarkCount,
             labels = labels,
         )
 
         Box(modifier = Modifier.align(Alignment.CenterEnd).padding(end = Spacing.small)) {
             dropdownMenu(
-                expanded = showMenu,
-                onDismissRequest = { showMenu = false },
+                expanded = isMenuVisible,
+                onDismissRequest = { isMenuVisible = false },
             ) {
                 DropdownMenuItem(
                     text = { Text(stringResource("action.unpin")) },
                     leadingIcon = { Icon(Icons.Default.Star, contentDescription = null, tint = AppTextStyles.secondaryContent) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onUnpin()
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1138,7 +1222,7 @@ private fun pinnedSessionItem(
                     text = { Text(stringResource("action.rename")) },
                     leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onRename()
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1147,7 +1231,7 @@ private fun pinnedSessionItem(
                     text = { Text(stringResource("action.export")) },
                     leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onExport()
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -1157,18 +1241,18 @@ private fun pinnedSessionItem(
                     assignedLabelIds = labels.map { it.id }.toSet(),
                     onToggleLabel = onToggleLabel,
                     onManageLabels = {
-                        showMenu = false
+                        isMenuVisible = false
                         onManageLabels()
                     },
-                    onDismiss = { showMenu = false },
+                    onDismiss = { isMenuVisible = false },
                 )
                 HorizontalDivider()
                 DropdownMenuItem(
                     text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
                     leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                     onClick = {
-                        showMenu = false
-                        showDeleteDialog = true
+                        isMenuVisible = false
+                        isDeleteDialogVisible = true
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                 )
@@ -1195,6 +1279,7 @@ private fun sessionsList(
     onShowSessionSummary: (String) -> Unit = {},
     availableProjects: List<Project>,
     onMoveSessionToNewProject: (sessionId: String) -> Unit,
+    showMoveToProject: Boolean = true,
 ) {
     Column(
         modifier = Modifier.padding(
@@ -1248,8 +1333,9 @@ private fun sessionsList(
                         onShowSessionSummary = onShowSessionSummary,
                         availableProjects = availableProjects,
                         onMoveSessionToNewProject = onMoveSessionToNewProject,
+                        showMoveToProject = showMoveToProject,
                         bookmarkCount = sessionsViewModel.bookmarkCountsBySession[session.id] ?: 0,
-                        selectionMode = sessionsViewModel.selectionMode,
+                        selectionMode = sessionsViewModel.isSelectionMode,
                         isSessionSelected = session.id in sessionsViewModel.selectedSessionIds,
                         onToggleSessionSelected = sessionsViewModel::toggleSessionSelected,
                         labels = sessionsViewModel.labelsBySessionId[session.id].orEmpty(),
@@ -1336,10 +1422,10 @@ private fun sessionsOrganizeMenu(
     onToggleLabelFilter: (labelId: String) -> Unit = {},
     onClearLabelFilter: () -> Unit = {},
 ) {
-    var showMenu by remember { mutableStateOf(false) }
-    var showSortSubmenu by remember { mutableStateOf(false) }
-    var showGroupSubmenu by remember { mutableStateOf(false) }
-    var showLabelFilterSubmenu by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
+    var isSortSubmenuVisible by remember { mutableStateOf(false) }
+    var isGroupSubmenuVisible by remember { mutableStateOf(false) }
+    var isLabelFilterSubmenuVisible by remember { mutableStateOf(false) }
     var sortItemWidth by remember { mutableStateOf(0.dp) }
     var groupItemWidth by remember { mutableStateOf(0.dp) }
     var labelFilterItemWidth by remember { mutableStateOf(0.dp) }
@@ -1347,10 +1433,10 @@ private fun sessionsOrganizeMenu(
     val fontScale = LocalFontScale.current
 
     fun closeAll() {
-        showMenu = false
-        showSortSubmenu = false
-        showLabelFilterSubmenu = false
-        showGroupSubmenu = false
+        isMenuVisible = false
+        isSortSubmenuVisible = false
+        isLabelFilterSubmenuVisible = false
+        isGroupSubmenuVisible = false
     }
 
     @Composable
@@ -1374,7 +1460,7 @@ private fun sessionsOrganizeMenu(
                 modifier = Modifier
                     .size((22 * fontScale).dp)
                     .clip(CircleShape)
-                    .clickable { showMenu = true }
+                    .clickable { isMenuVisible = true }
                     .pointerHoverIcon(PointerIcon.Hand),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1400,7 +1486,7 @@ private fun sessionsOrganizeMenu(
             }
         }
 
-        dropdownMenu(expanded = showMenu, onDismissRequest = { closeAll() }) {
+        dropdownMenu(expanded = isMenuVisible, onDismissRequest = { closeAll() }) {
             Column {
                 AppComponents.menuItem(
                     text = { Text(stringResource("sidebar.sessions.select")) },
@@ -1424,8 +1510,8 @@ private fun sessionsOrganizeMenu(
                     AppComponents.menuItem(
                         text = { Text(stringResource("sidebar.sessions.sortBy")) },
                         onClick = {
-                            showSortSubmenu = !showSortSubmenu
-                            showGroupSubmenu = false
+                            isSortSubmenuVisible = !isSortSubmenuVisible
+                            isGroupSubmenuVisible = false
                         },
                         leadingIcon = {
                             Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null)
@@ -1442,9 +1528,9 @@ private fun sessionsOrganizeMenu(
                         },
                     )
 
-                    if (showSortSubmenu) {
+                    if (isSortSubmenuVisible) {
                         Box(modifier = Modifier.offset(x = sortItemWidth, y = -Spacing.small)) {
-                            dropdownMenu(expanded = showSortSubmenu, onDismissRequest = { showSortSubmenu = false }) {
+                            dropdownMenu(expanded = isSortSubmenuVisible, onDismissRequest = { isSortSubmenuVisible = false }) {
                                 SessionSortOption.entries.forEach { option ->
                                     AppComponents.menuItem(
                                         text = { Text(sortLabelFor(option)) },
@@ -1470,8 +1556,8 @@ private fun sessionsOrganizeMenu(
                     AppComponents.menuItem(
                         text = { Text(stringResource("sidebar.sessions.groupBy")) },
                         onClick = {
-                            showGroupSubmenu = !showGroupSubmenu
-                            showSortSubmenu = false
+                            isGroupSubmenuVisible = !isGroupSubmenuVisible
+                            isSortSubmenuVisible = false
                         },
                         leadingIcon = {
                             Icon(Icons.Default.Category, contentDescription = null)
@@ -1488,9 +1574,9 @@ private fun sessionsOrganizeMenu(
                         },
                     )
 
-                    if (showGroupSubmenu) {
+                    if (isGroupSubmenuVisible) {
                         Box(modifier = Modifier.offset(x = groupItemWidth, y = -Spacing.small)) {
-                            dropdownMenu(expanded = showGroupSubmenu, onDismissRequest = { showGroupSubmenu = false }) {
+                            dropdownMenu(expanded = isGroupSubmenuVisible, onDismissRequest = { isGroupSubmenuVisible = false }) {
                                 SessionGroupOption.entries.forEach { option ->
                                     AppComponents.menuItem(
                                         text = { Text(groupLabelFor(option)) },
@@ -1516,9 +1602,9 @@ private fun sessionsOrganizeMenu(
                     AppComponents.menuItem(
                         text = { Text(stringResource("sidebar.sessions.filterByLabel")) },
                         onClick = {
-                            showLabelFilterSubmenu = !showLabelFilterSubmenu
-                            showSortSubmenu = false
-                            showGroupSubmenu = false
+                            isLabelFilterSubmenuVisible = !isLabelFilterSubmenuVisible
+                            isSortSubmenuVisible = false
+                            isGroupSubmenuVisible = false
                         },
                         leadingIcon = {
                             Icon(Icons.AutoMirrored.Filled.Label, contentDescription = null)
@@ -1542,11 +1628,11 @@ private fun sessionsOrganizeMenu(
                         },
                     )
 
-                    if (showLabelFilterSubmenu) {
+                    if (isLabelFilterSubmenuVisible) {
                         Box(modifier = Modifier.offset(x = labelFilterItemWidth, y = -Spacing.small)) {
                             dropdownMenu(
-                                expanded = showLabelFilterSubmenu,
-                                onDismissRequest = { showLabelFilterSubmenu = false },
+                                expanded = isLabelFilterSubmenuVisible,
+                                onDismissRequest = { isLabelFilterSubmenuVisible = false },
                             ) {
                                 Column {
                                     AppComponents.menuItem(
@@ -1632,20 +1718,20 @@ private fun sessionsBulkActionBar(
     sessionsViewModel: SessionsViewModel,
     availableProjects: List<Project>,
     onMoveSessionToNewProject: (sessionId: String) -> Unit,
+    showMoveToProject: Boolean = true,
 ) {
-    var showDeleteDialog by remember { mutableStateOf(false) }
-    val fontScale = LocalFontScale.current
+    var isDeleteDialogVisible by remember { mutableStateOf(false) }
     val selectedCount = sessionsViewModel.selectedSessionIds.size
     val visibleIds = sessionsViewModel.sidebarVisibleSessions.filter { !it.isStarred }.map { it.id }
 
-    if (showDeleteDialog) {
+    if (isDeleteDialogVisible) {
         bulkDeleteSessionsDialog(
             count = selectedCount,
             onConfirm = {
-                showDeleteDialog = false
+                isDeleteDialogVisible = false
                 sessionsViewModel.bulkDeleteSelected()
             },
-            onDismiss = { showDeleteDialog = false },
+            onDismiss = { isDeleteDialogVisible = false },
         )
     }
 
@@ -1664,79 +1750,94 @@ private fun sessionsBulkActionBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
         ) {
-            val allVisibleSelected = visibleIds.isNotEmpty() && visibleIds.all { it in sessionsViewModel.selectedSessionIds }
-            val selectAllLabel = if (allVisibleSelected) {
-                stringResource("sidebar.sessions.deselectAll")
-            } else {
-                stringResource("sidebar.sessions.selectAll")
-            }
-            themedTooltip(text = selectAllLabel) {
-                IconButton(
-                    onClick = {
-                        if (allVisibleSelected) {
-                            sessionsViewModel.clearSelection()
-                        } else {
-                            sessionsViewModel.selectAllVisible(visibleIds)
-                        }
-                    },
-                    modifier = Modifier.size((24 * fontScale).dp).pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(
-                        if (allVisibleSelected) Icons.Default.Deselect else Icons.Default.DoneAll,
-                        contentDescription = selectAllLabel,
-                    )
-                }
-            }
-
-            Box {
-                var showMoveMenu by remember { mutableStateOf(false) }
-                themedTooltip(text = stringResource("session.move.to.project")) {
-                    IconButton(
-                        onClick = { showMoveMenu = true },
-                        enabled = selectedCount > 0,
-                        modifier = Modifier.size((24 * fontScale).dp).pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = stringResource("session.move.to.project"))
-                    }
-                }
-                dropdownMenu(expanded = showMoveMenu, onDismissRequest = { showMoveMenu = false }) {
-                    moveToProjectMenuItem(
-                        projects = availableProjects,
-                        onNewProject = {
-                            showMoveMenu = false
-                            val firstSelected = sessionsViewModel.selectedSessionIds.firstOrNull()
-                            if (firstSelected != null) onMoveSessionToNewProject(firstSelected)
-                        },
-                        onSelectProject = { project ->
-                            showMoveMenu = false
-                            sessionsViewModel.bulkMoveSelectedToProject(project.id)
-                        },
-                        onDismiss = { showMoveMenu = false },
-                    )
-                }
-            }
-
-            themedTooltip(text = stringResource("action.delete")) {
-                IconButton(
-                    onClick = { showDeleteDialog = true },
-                    enabled = selectedCount > 0,
-                    modifier = Modifier.size((24 * fontScale).dp).pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(Icons.Default.Delete, contentDescription = stringResource("action.delete"), tint = MaterialTheme.colorScheme.error)
-                }
-            }
-
-            themedTooltip(text = stringResource("action.cancel")) {
-                IconButton(
-                    onClick = { sessionsViewModel.toggleSelectionMode() },
-                    modifier = Modifier.size((24 * fontScale).dp).pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = stringResource("action.cancel"))
-                }
-            }
+            bulkSelectAllButton(sessionsViewModel, visibleIds)
+            bulkMoveToProjectButton(sessionsViewModel, availableProjects, onMoveSessionToNewProject, showMoveToProject)
+            bulkActionIconButton(
+                label = stringResource("action.delete"),
+                icon = Icons.Default.Delete,
+                onClick = { isDeleteDialogVisible = true },
+                enabled = selectedCount > 0,
+                tint = MaterialTheme.colorScheme.error,
+            )
+            bulkActionIconButton(
+                label = stringResource("action.cancel"),
+                icon = Icons.Default.Close,
+                onClick = { sessionsViewModel.toggleSelectionMode() },
+            )
         }
     }
     HorizontalDivider(modifier = Modifier.padding(horizontal = Spacing.small))
+}
+
+@Composable
+private fun bulkSelectAllButton(sessionsViewModel: SessionsViewModel, visibleIds: List<String>) {
+    val areAllVisibleSelected = visibleIds.isNotEmpty() && visibleIds.all { it in sessionsViewModel.selectedSessionIds }
+    bulkActionIconButton(
+        label = stringResource(if (areAllVisibleSelected) "sidebar.sessions.deselectAll" else "sidebar.sessions.selectAll"),
+        icon = if (areAllVisibleSelected) Icons.Default.Deselect else Icons.Default.DoneAll,
+        onClick = {
+            if (areAllVisibleSelected) {
+                sessionsViewModel.clearSelection()
+            } else {
+                sessionsViewModel.selectAllVisible(visibleIds)
+            }
+        },
+    )
+}
+
+@Composable
+private fun bulkMoveToProjectButton(
+    sessionsViewModel: SessionsViewModel,
+    availableProjects: List<Project>,
+    onMoveSessionToNewProject: (sessionId: String) -> Unit,
+    showMoveToProject: Boolean,
+) {
+    var isMoveMenuVisible by remember { mutableStateOf(false) }
+    Box {
+        if (showMoveToProject) {
+            bulkActionIconButton(
+                label = stringResource("session.move.to.project"),
+                icon = Icons.AutoMirrored.Filled.DriveFileMove,
+                onClick = { isMoveMenuVisible = true },
+                enabled = sessionsViewModel.selectedSessionIds.isNotEmpty(),
+            )
+            dropdownMenu(expanded = isMoveMenuVisible, onDismissRequest = { isMoveMenuVisible = false }) {
+                moveToProjectMenuItem(
+                    projects = availableProjects,
+                    onNewProject = {
+                        isMoveMenuVisible = false
+                        sessionsViewModel.selectedSessionIds.firstOrNull()?.let(onMoveSessionToNewProject)
+                    },
+                    onSelectProject = { project ->
+                        isMoveMenuVisible = false
+                        sessionsViewModel.bulkMoveSelectedToProject(project.id)
+                    },
+                    onDismiss = { isMoveMenuVisible = false },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun bulkActionIconButton(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    tint: Color? = null,
+) {
+    val fontScale = LocalFontScale.current
+    themedTooltip(text = label) {
+        IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = Modifier.size((24 * fontScale).dp).pointerHoverIcon(PointerIcon.Hand),
+        ) {
+            // Read inside the button so the default follows its enabled and disabled content color.
+            Icon(icon, contentDescription = label, tint = tint ?: LocalContentColor.current)
+        }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1756,6 +1857,7 @@ private fun sessionItemWithMenu(
     onShowSessionSummary: (String) -> Unit = {},
     availableProjects: List<Project>,
     onMoveSessionToNewProject: (sessionId: String) -> Unit,
+    showMoveToProject: Boolean = true,
     bookmarkCount: Int = 0,
     selectionMode: Boolean = false,
     isSessionSelected: Boolean = false,
@@ -1765,20 +1867,20 @@ private fun sessionItemWithMenu(
     onToggleLabel: (labelId: String) -> Unit = {},
     onManageLabels: () -> Unit = {},
 ) {
-    var showMenu by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
+    var isDeleteDialogVisible by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val sessionRepository = remember { DatabaseManager.getInstance().getChatSessionRepository() }
 
-    if (showDeleteDialog) {
+    if (isDeleteDialogVisible) {
         deleteSessionDialog(
             sessionTitle = session.title,
             onConfirm = {
-                showDeleteDialog = false
+                isDeleteDialogVisible = false
                 onDeleteSession(session.id)
             },
-            onDismiss = { showDeleteDialog = false },
+            onDismiss = { isDeleteDialogVisible = false },
         )
     }
 
@@ -1791,9 +1893,9 @@ private fun sessionItemWithMenu(
             session = session,
             isSelected = isSelected,
             isChatInProgress = isChatInProgress,
-            isHovered = isHovered || showMenu,
+            isHovered = isHovered || isMenuVisible,
             onResumeSession = onResumeSession,
-            onMenuClick = { showMenu = true },
+            onMenuClick = { isMenuVisible = true },
             bookmarkCount = bookmarkCount,
             selectionMode = selectionMode,
             isSessionSelected = isSessionSelected,
@@ -1804,8 +1906,8 @@ private fun sessionItemWithMenu(
         if (!selectionMode) {
             Box(modifier = Modifier.align(Alignment.CenterEnd).padding(end = Spacing.small)) {
                 dropdownMenu(
-                    expanded = showMenu,
-                    onDismissRequest = { showMenu = false },
+                    expanded = isMenuVisible,
+                    onDismissRequest = { isMenuVisible = false },
                 ) {
                     sidebarMenu(
                         isStarred = session.isStarred,
@@ -1814,11 +1916,11 @@ private fun sessionItemWithMenu(
                         onRename = { onRenameSession(session.id, session.title) },
                         onStar = { onStarSession(session.id, !session.isStarred) },
                         onDelete = {
-                            showMenu = false
-                            showDeleteDialog = true
+                            isMenuVisible = false
+                            isDeleteDialogVisible = true
                         },
                         onMoveToNewProject = {
-                            showMenu = false
+                            isMenuVisible = false
                             onMoveSessionToNewProject(session.id)
                         },
                         onMoveToExistingProject = { selectedProject ->
@@ -1827,14 +1929,15 @@ private fun sessionItemWithMenu(
                             EventBus.post(SessionsRefreshEvent(reason = "Session ${session.id} moved to project ${selectedProject.id}"))
                         },
                         onShowSessionSummary = { onShowSessionSummary(session.id) },
-                        onDismiss = { showMenu = false },
+                        onDismiss = { isMenuVisible = false },
                         allLabels = allLabels,
                         assignedLabelIds = labels.map { it.id }.toSet(),
                         onToggleLabel = onToggleLabel,
                         onManageLabels = {
-                            showMenu = false
+                            isMenuVisible = false
                             onManageLabels()
                         },
+                        showMoveToProject = showMoveToProject,
                     )
                 }
             }
@@ -1847,7 +1950,7 @@ private fun sessionItemWithMenu(
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun sessionDrawerItemContent(
+internal fun sessionDrawerItemContent(
     session: ChatSession,
     isSelected: Boolean,
     isChatInProgress: Boolean,
@@ -1901,6 +2004,7 @@ private fun sessionDrawerItemContent(
                     onResumeSession(session.id)
                 }
             },
+            minContentHeight = sidebarRowContentHeight(),
             modifier = Modifier
                 .fillMaxWidth()
                 .pointerHoverIcon(PointerIcon.Hand),
@@ -1918,11 +2022,9 @@ private fun navigationItemLabelWithMenu(
     labels: List<Label> = emptyList(),
 ) {
     val fontScale = LocalFontScale.current
-    val textColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+    val textColor = if (isSelected) AppColors.Selection.content() else MaterialTheme.colorScheme.onSurface
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = Spacing.extraSmall),
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1937,9 +2039,7 @@ private fun navigationItemLabelWithMenu(
             labelBadgeRow(labels = labels, modifier = Modifier.padding(start = Spacing.extraSmall))
         }
         Box(
-            modifier = Modifier
-                .padding(start = Spacing.extraSmall)
-                .heightIn(min = (24 * fontScale).dp),
+            modifier = Modifier.padding(start = Spacing.extraSmall),
             contentAlignment = Alignment.Center,
         ) {
             if (isHovered) {
@@ -1954,12 +2054,12 @@ private fun navigationItemLabelWithMenu(
                     Icon(
                         Icons.Default.MoreVert,
                         contentDescription = "More options",
-                        tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else AppTextStyles.secondaryContent,
+                        tint = if (isSelected) AppColors.Selection.content() else AppTextStyles.secondaryContent,
                         modifier = Modifier.size((18 * fontScale).dp),
                     )
                 }
             } else if (bookmarkCount > 0) {
-                val bookmarkColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else AppColors.countBadgeAccentColor()
+                val bookmarkColor = if (isSelected) AppColors.Selection.content() else AppColors.countBadgeAccentColor()
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.micro),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1988,7 +2088,7 @@ private fun navigationItemLabelWithMenu(
 fun sidebarUserAvatar(
     profile: UserProfile?,
     avatarImage: ImageBitmap?,
-    textStyle: TextStyle = MaterialTheme.typography.titleMedium,
+    textStyle: TextStyle = AppTextStyles.avatarInitials,
 ) {
     if (avatarImage != null) {
         Image(
@@ -1998,14 +2098,16 @@ fun sidebarUserAvatar(
             contentScale = ContentScale.Crop,
         )
     } else {
-        val initials = profile?.name?.split(" ")
-            ?.mapNotNull { it.firstOrNull()?.uppercase() }
-            ?.take(2)
-            ?.joinToString("") ?: "?"
+        val initials = profile?.name?.run {
+            split(" ")
+                .mapNotNull { it.firstOrNull()?.uppercase() }
+                .take(2)
+                .joinToString("")
+        } ?: "?"
         Text(
             text = initials,
             style = textStyle,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            color = AppColors.Selection.content(),
         )
     }
 }
@@ -2019,41 +2121,38 @@ fun sidebarUserAvatar(
  */
 @Composable
 fun rememberAvatarImage(profile: UserProfile?, serverBaseUrl: String? = null): ImageBitmap? {
-    val avatarPath = profile?.preferences?.get("serverAvatarUrl")
-        ?: profile?.preferences?.get("avatarPath")
+    val avatarPath = profile?.run { preferences["serverAvatarUrl"] }
+        ?: profile?.run { preferences["avatarPath"] }
 
-    return remember(avatarPath, serverBaseUrl) {
-        if (avatarPath == null) return@remember null
-        try {
-            when {
-                (avatarPath.startsWith("/") && serverBaseUrl != null) ||
-                    avatarPath.startsWith("http://") || avatarPath.startsWith("https://") -> {
-                    val url = if (avatarPath.startsWith("/")) "$serverBaseUrl$avatarPath" else avatarPath
-                    val cleanUrl = url.substringBefore("?")
-                    val http = HttpClient.newBuilder()
-                        .connectTimeout(Duration.ofSeconds(10))
-                        .version(HttpClient.Version.HTTP_1_1)
-                        .build()
-                    val request = HttpRequest.newBuilder()
-                        .uri(URI.create(cleanUrl))
-                        .timeout(Duration.ofSeconds(15))
-                        .GET()
-                        .build()
-                    val response = http.send(request, BodyHandlers.ofByteArray())
-                    if (response.statusCode() in 200..299) {
-                        SkiaImage.makeFromEncoded(response.body()).toComposeImageBitmap()
-                    } else {
-                        null
-                    }
-                }
+    return remember(avatarPath, serverBaseUrl) { avatarPath?.let { loadAvatarImage(it, serverBaseUrl) } }
+}
 
-                else -> {
-                    val file = File(avatarPath)
-                    if (file.exists()) SkiaImage.makeFromEncoded(file.readBytes()).toComposeImageBitmap() else null
-                }
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
+internal fun loadAvatarImage(path: String, serverBaseUrl: String?): ImageBitmap? = try {
+    val url = avatarRemoteUrl(path, serverBaseUrl)
+    val bytes = if (url != null) downloadAvatar(url) else File(path).takeIf { it.exists() }?.readBytes()
+    bytes?.let { SkiaImage.makeFromEncoded(it).toComposeImageBitmap() }
+} catch (_: Exception) {
+    null
+}
+
+/** The query-less URL for a remote avatar, or null when [path] is a local file. */
+internal fun avatarRemoteUrl(path: String, serverBaseUrl: String?): String? = when {
+    path.startsWith("http://") || path.startsWith("https://") -> path
+    path.startsWith("/") && serverBaseUrl != null -> serverBaseUrl + path
+    else -> null
+}?.substringBefore("?")
+
+/** The avatar bytes, or null when the server doesn't answer with a 2xx status. */
+private fun downloadAvatar(url: String): ByteArray? {
+    val http = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(10))
+        .version(HttpClient.Version.HTTP_1_1)
+        .build()
+    val request = HttpRequest.newBuilder()
+        .uri(URI.create(url))
+        .timeout(Duration.ofSeconds(15))
+        .GET()
+        .build()
+    val response = http.send(request, BodyHandlers.ofByteArray())
+    return response.body().takeIf { response.statusCode() in 200..299 }
 }

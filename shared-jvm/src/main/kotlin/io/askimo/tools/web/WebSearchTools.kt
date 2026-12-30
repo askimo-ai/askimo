@@ -30,6 +30,18 @@ object WebSearchTools {
     private val log = logger<WebSearchTools>()
 
     /**
+     * Resolves which [SearchBackend] to use. Defaults to BYOK resolution via
+     * [WebSearchDispatcher] against the local [AppConfig.webSearch] settings. Overridable
+     * at startup for consumers that need different backend resolution. A settable var
+     * rather than constructor injection, since [WebSearchTools] stays a Kotlin `object`
+     * (required by [io.askimo.core.tools.ToolProviderImpl]'s reflection-based tool
+     * invocation).
+     */
+    var backendProvider: SearchBackendProvider = SearchBackendProvider {
+        WebSearchDispatcher.activeBackend(AppConfig.webSearch)
+    }
+
+    /**
      * Search the web for current information using the configured backend.
      *
      * @param query      The search query string.
@@ -64,14 +76,14 @@ Always cite the source URLs in your response.
         require(query.isNotBlank()) { "Query cannot be blank" }
 
         val config = AppConfig.webSearch
-        if (!config.enabled) {
+        if (!config.isEnabled) {
             return ToolResponseBuilder.failure(
                 error = "Web search is disabled. Enable it in Settings → Web Search.",
             )
         }
 
         val safeMax = maxResults.coerceIn(1, 10)
-        val backend = WebSearchDispatcher.activeBackend(config)
+        val backend = backendProvider.get()
 
         log.debug("searchWeb: query='{}', backend='{}', maxResults={}", query, backend.name, safeMax)
 
@@ -102,7 +114,7 @@ Always cite the source URLs in your response.
     } catch (e: Exception) {
         log.error("searchWeb failed for query '{}': {}", query, e.message)
         ToolResponseBuilder.failure(
-            error = "Web search failed: ${e.message}",
+            error = "Web search failed: ${e.message ?: e.javaClass.simpleName}",
             metadata = mapOf(
                 "query" to query,
                 "exception" to (e::class.simpleName ?: "Exception"),
@@ -112,9 +124,9 @@ Always cite the source URLs in your response.
 
     /**
      * Fetch and extract the readable text content of a web page.
+     * The extracted text is truncated to 100,000 characters.
      *
      * @param url The URL of the web page to read
-     * @param maxChars Maximum number of characters to return (default 8000)
      * @return JSON with the page title, url, and extracted text content
      */
     @Tool(
@@ -179,12 +191,12 @@ Keep your summary focused on what the user actually asked about.
         )
     } catch (e: HttpStatusException) {
         ToolResponseBuilder.failure(
-            error = "Failed to fetch page (HTTP ${e.statusCode}): ${e.message}",
+            error = "Failed to fetch page (HTTP ${e.statusCode}): ${e.message ?: e.javaClass.simpleName}",
             metadata = mapOf("url" to url, "statusCode" to e.statusCode),
         )
     } catch (e: Exception) {
         ToolResponseBuilder.failure(
-            error = "Failed to read web page: ${e.message}",
+            error = "Failed to read web page: ${e.message ?: e.javaClass.simpleName}",
             metadata = mapOf(
                 "url" to url,
                 "exception" to (e::class.simpleName ?: "Exception"),

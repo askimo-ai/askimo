@@ -48,7 +48,7 @@ fun asyncImage(
                 log.error("Avatar file does not exist: $imagePath")
             }
         } catch (e: Exception) {
-            log.error("Failed to load avatar: ${e.message}", e)
+            log.error("Failed to load avatar: ${e.message ?: e.javaClass.simpleName}", e)
         }
     }
 

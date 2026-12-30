@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.askimo.core.db.DatabaseManager
+import io.askimo.core.logging.currentFileLogger
 import io.askimo.core.search.DateFilter
 import io.askimo.core.search.SearchResult
 import io.askimo.core.search.SessionSearchService
@@ -63,12 +64,15 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.focusRequesterAutoFocus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.time.toJavaInstant
+
+private val log = currentFileLogger()
 
 /**
  * Global Search Dialog for searching across all chat sessions
@@ -82,8 +86,8 @@ fun globalSearchDialog(
     onNavigateToMessage: (sessionId: String, messageId: String) -> Unit = { _, _ -> },
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    var dateFilterExpanded by remember { mutableStateOf(false) }
-    var sortByExpanded by remember { mutableStateOf(false) }
+    var isDateFilterExpanded by remember { mutableStateOf(false) }
+    var isSortByExpanded by remember { mutableStateOf(false) }
 
     val allTime = stringResource("global.search.date.all.time")
     val today = stringResource("global.search.date.today")
@@ -148,8 +152,10 @@ fun globalSearchDialog(
                     )
                 }
                 searchResults = results
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                e.printStackTrace()
+                log.error("Session search failed", e)
                 searchResults = emptyList()
             } finally {
                 isSearching = false
@@ -165,7 +171,6 @@ fun globalSearchDialog(
         title = {
             Text(
                 text = stringResource("global.search.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         stickyHeader = {
@@ -202,8 +207,8 @@ fun globalSearchDialog(
                     label = stringResource("global.search.filter.date"),
                     selectedOption = selectedDateFilter,
                     options = dateFilterOptions,
-                    expanded = dateFilterExpanded,
-                    onExpandedChange = { dateFilterExpanded = it },
+                    expanded = isDateFilterExpanded,
+                    onExpandedChange = { isDateFilterExpanded = it },
                     onOptionSelected = { selectedDateFilter = it },
                 )
 
@@ -213,8 +218,8 @@ fun globalSearchDialog(
                     label = stringResource("global.search.sort.by"),
                     selectedOption = selectedSortBy,
                     options = sortByOptions,
-                    expanded = sortByExpanded,
-                    onExpandedChange = { sortByExpanded = it },
+                    expanded = isSortByExpanded,
+                    onExpandedChange = { isSortByExpanded = it },
                     onOptionSelected = { selectedSortBy = it },
                 )
             }
@@ -364,12 +369,17 @@ private fun filterDropdown(
                 ) {
                     Text(
                         text = selectedOption,
-                        style = AppTextStyles.body,
+                        style = AppTextStyles.menuItem,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(end = Spacing.small),
                     )
-                    Icon(Icons.Default.Edit, contentDescription = null, tint = AppTextStyles.primaryContent)
+                    Icon(
+                        Icons.Default.Edit,
+                        contentDescription = null,
+                        tint = AppTextStyles.primaryContent,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
             }
             AppComponents.dropdownMenu(
@@ -378,7 +388,7 @@ private fun filterDropdown(
             ) {
                 options.forEachIndexed { index, option ->
                     AppComponents.themedDropdownMenuItem(
-                        text = { Text(option, style = AppTextStyles.body) },
+                        text = { Text(option) },
                         onClick = {
                             onOptionSelected(option)
                             onExpandedChange(false)

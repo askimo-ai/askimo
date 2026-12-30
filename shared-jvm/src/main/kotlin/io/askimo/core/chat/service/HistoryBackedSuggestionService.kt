@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
  * the active one.
  *
  * ### Caching
- * App-lifetime singleton (see `DesktopModule`) holding a bounded, content-keyed map ([cache])
+ * App-lifetime singleton (see `DesktopModule`) holding a bounded, content-keyed map (`cache`)
  * of the last [HISTORY_SCAN_LIMIT] distinct, eligible user messages. Seeded once from the DB
  * on the first [suggest] call, then kept in sync via [UserMessageAddedEvent] — no further DB
  * reads on the typing path. Repeats bump [HistoryEntry.count]/recency instead of adding a
@@ -88,7 +88,7 @@ class HistoryBackedSuggestionService(
     private var order = 0L
 
     @Volatile
-    private var seeded = false
+    private var isSeeded = false
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -129,9 +129,9 @@ class HistoryBackedSuggestionService(
      * Usually stops after one cheap 200-row fetch.
      */
     private fun seedIfNeeded() {
-        if (seeded) return
+        if (isSeeded) return
         synchronized(cacheLock) {
-            if (seeded) return
+            if (isSeeded) return
             val maxFetchLimit = HISTORY_SCAN_LIMIT * SEED_OVERFETCH_FACTOR
             var fetchLimit = HISTORY_SCAN_LIMIT
 
@@ -144,12 +144,12 @@ class HistoryBackedSuggestionService(
                 order = 0
                 rows.map { it.content }.asReversed().forEach { addOrTouch(it) }
 
-                val dbExhausted = rows.size < fetchLimit
-                val gotEnough = cache.size >= HISTORY_SCAN_LIMIT
-                if (gotEnough || dbExhausted || fetchLimit >= maxFetchLimit) break
+                val isDbExhausted = rows.size < fetchLimit
+                val hasEnough = cache.size >= HISTORY_SCAN_LIMIT
+                if (hasEnough || isDbExhausted || fetchLimit >= maxFetchLimit) break
                 fetchLimit = (fetchLimit + HISTORY_SCAN_LIMIT).coerceAtMost(maxFetchLimit)
             }
-            seeded = true
+            isSeeded = true
         }
     }
 

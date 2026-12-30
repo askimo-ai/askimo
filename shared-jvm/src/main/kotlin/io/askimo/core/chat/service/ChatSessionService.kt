@@ -48,7 +48,10 @@ import io.askimo.core.logging.logger
 import io.askimo.core.memory.MemoryMessage
 import io.askimo.core.memory.TokenAwareSummarizingMemory
 import io.askimo.core.providers.ChatClient
+import io.askimo.core.providers.HasBaseUrl
 import io.askimo.core.providers.ModelProvider
+import io.askimo.core.providers.runAsBackgroundProbe
+import io.askimo.core.rag.KnowledgeSourceMinScoreResolver
 import io.askimo.core.rag.KnowledgeSourcePriorityResolver
 import io.askimo.core.rag.RagUtils
 import io.askimo.core.rag.container.IndexingContainer
@@ -58,6 +61,7 @@ import io.askimo.core.util.formatFileSize
 import io.askimo.core.vision.toUserMessage
 import io.github.reactivecircus.cache4k.Cache
 import io.github.reactivecircus.cache4k.CacheEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -67,6 +71,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.toJavaInstant
 
@@ -91,7 +96,7 @@ data class BookmarkGroup(
  * Result of resuming a chat session.
  */
 data class ResumeSessionResult(
-    val success: Boolean,
+    val isSuccess: Boolean,
     val sessionId: String,
     val messages: List<ChatMessageDTO> = emptyList(),
     val errorMessage: String? = null,
@@ -101,7 +106,7 @@ data class ResumeSessionResult(
  * Result of resuming a chat session with pagination.
  */
 data class ResumeSessionPaginatedResult(
-    val success: Boolean,
+    val isSuccess: Boolean,
     val sessionId: String,
     val title: String? = null,
     val directiveId: String?,
@@ -126,6 +131,8 @@ data class ResumeSessionPaginatedResult(
  * @param messageRepository The chat message repository
  * @param sessionMemoryRepository The session memory repository
  * @param projectRepository The project repository
+ * @param resourceCollectionRepository The resource collection repository
+ * @param labelRepository The session label repository
  * @param appContext The application context
  */
 class ChatSessionService(
@@ -194,7 +201,7 @@ class ChatSessionService(
         is CacheEvent.Removed -> value
         is CacheEvent.Expired -> value
         is CacheEvent.Evicted -> value
-        else -> null
+        is CacheEvent.Created, is CacheEvent.Updated -> null
     }
 
     /**
@@ -211,8 +218,8 @@ class ChatSessionService(
      * @param enabled   true to include web results in RAG retrieval.
      */
     fun setWebSearchForSession(sessionId: String, enabled: Boolean) {
-        val previous = sessionWebSearchState.put(sessionId, enabled)
-        if (previous != enabled) {
+        val wasEnabled = sessionWebSearchState.put(sessionId, enabled)
+        if (wasEnabled != enabled) {
             sessionContextCache.invalidate(sessionId)
             log.debug(
                 "Web search in RAG {} for session {}, context cache invalidated",
@@ -285,14 +292,14 @@ class ChatSessionService(
         // Reuse shared memory across regular and vision clients
         val sharedMemory = getOrCreateSharedMemory(sessionId)
 
-        val useWebSearch = sessionWebSearchState[sessionId] ?: false
+        val useWebSearch = sessionWebSearchState[sessionId] == true
 
         val container = resolveActiveContainer(sessionId)
 
         // Content retriever only if a container is active
-        val retriever = container?.let {
-            log.debug("Session {} using RAG container: {} {}, useWebSearch={}", sessionId, it.type, it.id, useWebSearch)
-            createRetrieverForContainer(appContext.createUtilityClient(), it, useWebSearch)
+        val retriever = container?.let { indexingContainer ->
+            log.debug("Session {} using RAG container: {} {}, useWebSearch={}", sessionId, indexingContainer.type, indexingContainer.id, useWebSearch)
+            createRetrieverForContainer(appContext.createUtilityClient(), indexingContainer, useWebSearch)
         }
 
         val chatClient = appContext.createStatefulChatSession(
@@ -397,6 +404,15 @@ class ChatSessionService(
 
             val ragConfig = AppConfig.rag
 
+            // The stock vector retriever must use the loosest configured cutoff (global default
+            // or any per-source override, whichever is lower), not the strict global default —
+            // otherwise a source configured to be more lenient than the global default would have
+            // its results dropped here before HybridContentRetriever ever sees them. The real
+            // per-source (or global) cutoff is enforced downstream in HybridContentRetriever via
+            // KnowledgeSourceMinScoreResolver.
+            val configuredOverrides = currentKnowledgeSources(container).mapNotNull { it.minScoreOverride }
+            val vectorRetrieverFloorMinScore = (configuredOverrides + ragConfig.vectorSearchMinScore).min()
+
             val vectorRetriever = RagUtils.enrichContentRetrieverWithLucene(
                 classifierChatClient,
                 container.id,
@@ -404,11 +420,13 @@ class ChatSessionService(
                     .embeddingStore(embeddingStore)
                     .embeddingModel(embeddingModel)
                     .maxResults(ragConfig.vectorSearchMaxResults)
-                    .minScore(ragConfig.vectorSearchMinScore)
+                    .minScore(vectorRetrieverFloorMinScore)
                     .build(),
                 container.knowledgeSources.map { it.resourceIdentifier },
                 useWebSearch = useWebSearch,
                 priorityResolver = KnowledgeSourcePriorityResolver { currentKnowledgeSources(container) },
+                embeddingModel = embeddingModel,
+                minScoreResolver = KnowledgeSourceMinScoreResolver { currentKnowledgeSources(container) },
             )
 
             return vectorRetriever
@@ -455,6 +473,7 @@ class ChatSessionService(
      *
      * @param page The page number (1-indexed)
      * @param pageSize The number of sessions per page
+     * @param sortOrder Sort direction by updated time; [SortOrder.DESC] (newest first) by default
      * @return PagedSessions containing the sessions for the requested page and pagination info
      */
     fun getSessionsPagedWithoutProject(page: Int, pageSize: Int, sortOrder: SortOrder = SortOrder.DESC): Pageable<ChatSession> = sessionRepository.getSessionsPaged(page, pageSize, projectFilter = false, sortOrderDesc = sortOrder == SortOrder.DESC)
@@ -533,38 +552,51 @@ class ChatSessionService(
         // The trimmed title is already persisted — this is a best-effort improvement.
         if (session.title.isNotBlank()) {
             eventScope.launch {
-                try {
-                    val prompt = """
-                        Generate a short, concise title (150 words max, no quotes, no punctuation at end)
-                        for a conversation that starts with this user message:
-                        "${session.title}"
-                        Respond with only the title, nothing else.
-                    """.trimIndent()
-                    val utilityChatClient = appContext.createUtilityClient()
+                val generateTitle: suspend () -> Unit = {
+                    try {
+                        val prompt = """
+                            Generate a short, concise title (150 words max, no quotes, no punctuation at end)
+                            for a conversation that starts with this user message:
+                            "${session.title}"
+                            Respond with only the title, nothing else.
+                        """.trimIndent()
+                        val utilityChatClient = appContext.createUtilityClient()
 
-                    // Normalize to a single line and cap length before persisting/broadcasting
-                    // (mirrors TitleGenerator.fallbackTitle) since the model may not honor
-                    // the "short, no punctuation" instruction.
-                    val aiTitle = utilityChatClient.sendMessage(prompt)
-                        .trim()
-                        .replace("\n", " ")
-                        .take(SESSION_TITLE_MAX_LENGTH)
+                        // Normalize to a single line and cap length before persisting/broadcasting
+                        // (mirrors TitleGenerator.fallbackTitle) since the model may not honor
+                        // the "short, no punctuation" instruction.
+                        val aiTitle = utilityChatClient.sendMessage(prompt)
+                            .trim()
+                            .replace("\n", " ")
+                            .take(SESSION_TITLE_MAX_LENGTH)
 
-                    if (aiTitle.isNotBlank()) {
-                        sessionRepository.updateSessionTitle(createdSession.id, aiTitle)
+                        if (aiTitle.isNotBlank()) {
+                            sessionRepository.updateSessionTitle(createdSession.id, aiTitle)
 
-                        EventBus.emit(
-                            SessionTitleUpdatedEvent(
-                                sessionId = createdSession.id,
-                                newTitle = aiTitle,
-                            ),
-                        )
+                            EventBus.emit(
+                                SessionTitleUpdatedEvent(
+                                    sessionId = createdSession.id,
+                                    newTitle = aiTitle,
+                                ),
+                            )
 
-                        log.debug("AI title generated for session {}: {}", createdSession.id, aiTitle)
+                            log.debug("AI title generated for session {}: {}", createdSession.id, aiTitle)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        log.debug("Failed to generate AI title for session {}: {}", createdSession.id, e.message)
                     }
-                } catch (e: Exception) {
-                    log.debug("Failed to generate AI title for session {}: {}", createdSession.id, e.message)
                 }
+
+                // Defer title generation until the user's real first response lands, then
+                // serialize it against other background requests (capability probes, etc.)
+                // for the same provider endpoint — this keeps the first visible response
+                // from racing or queuing behind background work on any provider, not just
+                // local single-slot servers (see runAsBackgroundProbe).
+                val gateKey = (appContext.getCurrentProviderSettings() as? HasBaseUrl)?.baseUrl
+                    ?: appContext.getActiveProvider().providerKey()
+                runAsBackgroundProbe(createdSession.id, gateKey, AppConfig.models.requestTimeoutInSeconds.seconds, generateTitle)
             }
         }
 
@@ -637,7 +669,7 @@ class ChatSessionService(
         try {
             getOrCreateSharedMemory(forkedSession.id).loadFromFilteredMemory(forkedMemoryMessages)
         } catch (e: Exception) {
-            log.debug("Could not pre-populate memory for forked session ${forkedSession.id}: ${e.message}")
+            log.debug("Could not pre-populate memory for forked session ${forkedSession.id}: ${e.message ?: e.javaClass.simpleName}")
         }
 
         // Reflect the bulk write in the session's updatedAt
@@ -650,7 +682,7 @@ class ChatSessionService(
                 getOrCreateClientForSession(forkedSession.id)
                 log.debug("Pre-created chat client for forked session ${forkedSession.id} in background")
             } catch (e: Exception) {
-                log.debug("Could not pre-create chat client for forked session ${forkedSession.id}: ${e.message}")
+                log.debug("Could not pre-create chat client for forked session ${forkedSession.id}: ${e.message ?: e.javaClass.simpleName}")
             }
         }
 
@@ -694,11 +726,11 @@ class ChatSessionService(
         // Attachment files are cleaned up via reference counting in the repository layer
         // (deleteMessagesBySession calls deleteAttachmentsByMessageId for each message)
 
-        val deleted = sessionRepository.deleteSession(sessionId)
-        if (deleted) {
+        val wasDeleted = sessionRepository.deleteSession(sessionId)
+        if (wasDeleted) {
             EventBus.post(SessionDeletedEvent(sessionId = sessionId))
         }
-        return deleted
+        return wasDeleted
     }
 
     /**
@@ -735,11 +767,11 @@ class ChatSessionService(
      * @return true if the session was renamed, false if it didn't exist or the title is invalid
      */
     fun renameTitle(sessionId: String, newTitle: String): Boolean {
-        val renamed = sessionRepository.updateSessionTitle(sessionId, newTitle)
-        if (renamed) {
+        val wasRenamed = sessionRepository.updateSessionTitle(sessionId, newTitle)
+        if (wasRenamed) {
             sessionRepository.markAsUserRenamed(sessionId)
         }
-        return renamed
+        return wasRenamed
     }
 
     /**
@@ -763,14 +795,14 @@ class ChatSessionService(
      * @return true if the session was updated, false if it didn't exist
      */
     fun updateSessionActiveResourceCollections(sessionId: String, collectionIds: List<String>): Boolean {
-        val updated = sessionRepository.updateSessionActiveResourceCollections(sessionId, collectionIds)
-        if (updated) {
+        val wasUpdated = sessionRepository.updateSessionActiveResourceCollections(sessionId, collectionIds)
+        if (wasUpdated) {
             // Invalidate the cached client/retriever so the next message rebuilds the
             // RAG pipeline against the newly selected collection (or none, if cleared).
             sessionContextCache.invalidate(sessionId)
             log.debug("Active resource collections updated for session {}, context cache invalidated", sessionId)
         }
-        return updated
+        return wasUpdated
     }
 
     /**
@@ -907,7 +939,7 @@ class ChatSessionService(
         try {
             getOrCreateSharedMemory(sessionId).loadFromFilteredMemory(memoryMessages)
         } catch (e: Exception) {
-            log.debug("Could not rebuild memory for session $sessionId after deleting a turn: ${e.message}")
+            log.debug("Could not rebuild memory for session $sessionId after deleting a turn: ${e.message ?: e.javaClass.simpleName}")
         }
 
         log.debug(
@@ -939,7 +971,7 @@ class ChatSessionService(
         val paginatedResult = resumeSessionPaginated(sessionId, limit = Int.MAX_VALUE)
 
         return ResumeSessionResult(
-            success = paginatedResult.success,
+            isSuccess = paginatedResult.isSuccess,
             sessionId = paginatedResult.sessionId,
             messages = paginatedResult.messages,
             errorMessage = paginatedResult.errorMessage,
@@ -974,7 +1006,7 @@ class ChatSessionService(
             try {
                 getOrCreateSharedMemory(sessionId)
             } catch (e: Exception) {
-                log.debug("Could not eagerly create shared memory for session $sessionId: ${e.message}")
+                log.debug("Could not eagerly create shared memory for session $sessionId: ${e.message ?: e.javaClass.simpleName}")
             }
 
             // Pre-create the full chat client (model + retriever) in the background —
@@ -984,12 +1016,12 @@ class ChatSessionService(
                     getOrCreateClientForSession(sessionId)
                     log.debug("Pre-created chat client for session $sessionId in background")
                 } catch (e: Exception) {
-                    log.debug("Could not pre-create chat client for session $sessionId: ${e.message}")
+                    log.debug("Could not pre-create chat client for session $sessionId: ${e.message ?: e.javaClass.simpleName}")
                 }
             }
 
             ResumeSessionPaginatedResult(
-                success = true,
+                isSuccess = true,
                 sessionId = sessionId,
                 title = existingSession.title,
                 directiveId = existingSession.directiveId,
@@ -1002,7 +1034,7 @@ class ChatSessionService(
             )
         } else {
             ResumeSessionPaginatedResult(
-                success = true,
+                isSuccess = true,
                 sessionId = sessionId,
                 title = null,
                 directiveId = null,
@@ -1097,10 +1129,10 @@ class ChatSessionService(
             val attachmentsWithStorage = try {
                 AttachmentStorageManager.saveAttachments(userMessage.attachments)
             } catch (e: FileSizeExceededException) {
-                log.error("Attachment file too large: ${e.message}")
+                log.error("Attachment file too large: ${e.message ?: e.javaClass.simpleName}")
                 throw e // Re-throw to prevent message persist
             } catch (e: AttachmentStorageException) {
-                log.error("Attachment storage failed: ${e.message}")
+                log.error("Attachment storage failed: ${e.message ?: e.javaClass.simpleName}")
                 throw e // Re-throw to prevent message persist
             }
 
@@ -1113,11 +1145,11 @@ class ChatSessionService(
             }
             messageRepository.addMessage(
                 ChatMessage(
-                    id = userMessage.id!!,
+                    id = requireNotNull(userMessage.id) { "A user message must have an id to be persisted" },
                     sessionId = sessionId,
                     role = MessageRole.USER,
                     content = userMessage.content,
-                    attachments = attachmentsWithStorage.toDomain(sessionId),
+                    attachments = attachmentsWithStorage.toDomain(),
                 ),
                 syncedAt = preSyncedAt,
             )
@@ -1222,7 +1254,7 @@ class ChatSessionService(
             log.error("File too large: ${attachment.fileName} (${e.fileSize} bytes, max: ${e.maxAllowedSize} bytes)")
             throw e // Re-throw to be handled by the UI
         } catch (e: Exception) {
-            log.error("Failed to extract content from ${attachment.fileName}: ${e.message}", e)
+            log.error("Failed to extract content from ${attachment.fileName}: ${e.message ?: e.javaClass.simpleName}", e)
             null
         }
     }

@@ -17,8 +17,8 @@ sealed class AppError(message: String, cause: Throwable? = null) : Exception(mes
 
     /**
      * A requested entity could not be found.
-     * @param id         The identifier that was looked up.
-     * @param entityType Optional human-readable type label, e.g. "Provider instance".
+     * @property id         The identifier that was looked up.
+     * @property entityType Optional human-readable type label, e.g. "Provider instance".
      */
     class NotFound(
         val id: String,
@@ -29,8 +29,8 @@ sealed class AppError(message: String, cause: Throwable? = null) : Exception(mes
 
     /**
      * A uniqueness constraint was violated.
-     * @param field The constrained field name, e.g. "display name".
-     * @param value The conflicting value.
+     * @property field The constrained field name, e.g. "display name".
+     * @property value The conflicting value.
      */
     class DuplicateEntry(
         val field: String,

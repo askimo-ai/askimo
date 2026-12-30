@@ -24,15 +24,15 @@ object SkillImporter {
     /**
      * Result of an import operation.
      */
-    sealed class ImportResult {
+    sealed interface ImportResult {
         /**
          * Import succeeded. [skillCount] skills were found in [targetDir].
          * The directory is a full git clone — users can pull updates, commit changes, and push.
          */
-        data class Success(val targetDir: Path, val skillCount: Int) : ImportResult()
+        data class Success(val targetDir: Path, val skillCount: Int) : ImportResult
 
         /** Import failed with [message]. */
-        data class Failure(val message: String) : ImportResult()
+        data class Failure(val message: String) : ImportResult
     }
 
     /**
@@ -91,7 +91,7 @@ object SkillImporter {
 
             val skillRoot = if (subDir != null) targetDir.resolve(subDir) else targetDir
             if (!Files.isDirectory(skillRoot)) {
-                return ImportResult.Failure("Subdirectory '$subDir' not found in repository.")
+                return ImportResult.Failure("Subdirectory '${subDir ?: "."}' not found in repository.")
             }
 
             val skillCount = SkillRepository.countSkills(skillRoot)
@@ -99,7 +99,7 @@ object SkillImporter {
             ImportResult.Success(targetDir, skillCount)
         }.getOrElse { e ->
             log.error("Failed to import skills from GitHub: {}", e.message, e)
-            runCatching { targetDir.toFile().deleteRecursively() }
+            val _ = runCatching { targetDir.toFile().deleteRecursively() }
             ImportResult.Failure("Import failed: ${e.message ?: "Unknown error"}")
         }
     }
@@ -137,7 +137,7 @@ object SkillImporter {
 
             val importedCount = SkillRepository().importFromDirectory(tempDir, targetName)
             if (importedCount <= 0) {
-                runCatching { targetDir.toFile().deleteRecursively() }
+                val _ = runCatching { targetDir.toFile().deleteRecursively() }
                 return ImportResult.Failure(
                     "No skills found in ZIP archive. Make sure it contains folders with a skill.md file.",
                 )
@@ -147,10 +147,10 @@ object SkillImporter {
             ImportResult.Success(targetDir, importedCount)
         }.getOrElse { e ->
             log.error("Failed to import skills from ZIP {}: {}", normalizedZip, e.message, e)
-            runCatching { targetDir.toFile().deleteRecursively() }
+            val _ = runCatching { targetDir.toFile().deleteRecursively() }
             ImportResult.Failure("ZIP import failed: ${e.message ?: "Unknown error"}")
         }.also {
-            runCatching { tempDir.toFile().deleteRecursively() }
+            val _ = runCatching { tempDir.toFile().deleteRecursively() }
         }
     }
 

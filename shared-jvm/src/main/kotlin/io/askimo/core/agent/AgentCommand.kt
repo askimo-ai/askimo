@@ -7,13 +7,13 @@ package io.askimo.core.agent
 /**
  * Describes a slash-command supported by an [ExternalAgent].
  *
- * Commands are passed directly in the user-input field (e.g. `/tools desc`)
- * and forwarded verbatim to the agent process via the `-p` / `--print` flag.
+ * Commands are inserted into the user's input (e.g. `/tools desc`) and forwarded to the
+ * agent through its native non-interactive prompt mechanism.
  *
- * @param name        Command name including the leading slash, e.g. `/tools`.
- * @param description Short description shown in the command picker.
- * @param usage       Optional usage hint, e.g. `/tools [desc|nodesc]`.
- * @param subCommands Nested sub-commands, if any.
+ * @property name        Command name including the leading slash, e.g. `/tools`.
+ * @property description Short description shown in the command picker.
+ * @property usage       Optional usage hint, e.g. `/tools [desc|nodesc]`.
+ * @property subCommands Nested sub-commands, if any.
  */
 data class AgentCommand(
     val name: String,

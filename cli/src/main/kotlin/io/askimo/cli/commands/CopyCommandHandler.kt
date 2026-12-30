@@ -80,7 +80,7 @@ class CopyCommandHandler : CommandHandler {
 
             true
         } catch (e: Exception) {
-            log.display("❌ Failed to copy to clipboard: ${e.message}")
+            log.display("❌ Failed to copy to clipboard: ${e.message ?: e.javaClass.simpleName}")
             log.error("Failed to copy to clipboard", e)
             false
         }

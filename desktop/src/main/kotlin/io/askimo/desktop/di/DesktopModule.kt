@@ -95,7 +95,7 @@ val desktopModule = module {
     }
     single { ChatDirectiveService(repository = get(), userProfileRepository = get(), projectRepository = get()) }
 
-    single { ResourceCollectionService(ragIndexer = get()) }
+    single { ResourceCollectionService() }
 
     single { get<DatabaseManager>().getUserPhraseSuggestionRepository() }
 
@@ -161,11 +161,13 @@ val desktopModule = module {
     }
 
     factory { (scope: CoroutineScope) ->
+        val mcpInstanceService: McpInstanceService = get()
         DiscoverViewModel(
             scope = scope,
             chatSessionRepository = get(),
             projectRepository = get(),
             planDefRepository = get(),
+            countMcpInstances = { mcpInstanceService.getInstances().size },
         )
     }
 

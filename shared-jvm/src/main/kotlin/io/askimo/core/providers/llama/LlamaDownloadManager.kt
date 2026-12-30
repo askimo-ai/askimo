@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
@@ -46,9 +47,9 @@ object LlamaDownloadManager {
     // ── Binary ───────────────────────────────────────────────────────────────────────────────
 
     /**
-     * @param downloadedBytes Bytes downloaded so far.
-     * @param totalBytes Server-reported total size, or `-1` if unknown.
-     * @param error Non-null once failed; cleared by [startBinaryDownload] or [clearBinaryError].
+     * @property downloadedBytes Bytes downloaded so far.
+     * @property totalBytes Server-reported total size, or `-1` if unknown.
+     * @property error Non-null once failed; cleared by [startBinaryDownload] or [clearBinaryError].
      */
     data class BinaryDownloadState(
         val downloadedBytes: Long = 0L,
@@ -83,18 +84,21 @@ object LlamaDownloadManager {
                 _binaryDownload.value = null
                 EventBus.emit(LlamaBinaryDownloadCompletedEvent(platformId, platformLabel))
             } catch (e: CancellationException) {
-                // User-initiated cancel (see cancelBinaryDownload) — StreamingDownloader.download
-                // already deletes the partial file; just clear the tracked state (not an error,
-                // and not reported as a failure event) and tell the notification footer to drop
-                // the in-progress card.
-                _binaryDownload.value = null
-                EventBus.emit(LlamaBinaryDownloadCancelledEvent(platformId))
                 throw e
             } catch (e: Exception) {
                 log.warn("llama-server binary download failed", e)
                 val message = e.message ?: "Unknown error"
                 _binaryDownload.update { it?.copy(error = message) }
                 EventBus.emit(LlamaBinaryDownloadFailedEvent(platformId, platformLabel, message))
+            } finally {
+                if (!isActive) {
+                    // User-initiated cancel (see cancelBinaryDownload) — StreamingDownloader.download
+                    // already deletes the partial file; just clear the tracked state (not an error,
+                    // and not reported as a failure event) and tell the notification footer to drop
+                    // the in-progress card.
+                    _binaryDownload.value = null
+                    EventBus.emit(LlamaBinaryDownloadCancelledEvent(platformId))
+                }
             }
         }
     }
@@ -167,12 +171,6 @@ object LlamaDownloadManager {
                 _modelDownloads.update { it - fileName }
                 EventBus.emit(LlamaModelDownloadCompletedEvent(fileName, label))
             } catch (e: CancellationException) {
-                // User-initiated cancel (see cancelModelDownload) — StreamingDownloader.download
-                // already deletes the partial file; just clear the tracked state (not an error,
-                // and not reported as a failure event) and tell the notification footer to drop
-                // the in-progress card.
-                _modelDownloads.update { it - fileName }
-                EventBus.emit(LlamaModelDownloadCancelledEvent(fileName))
                 throw e
             } catch (e: Exception) {
                 log.warn("Model download failed for {}", fileName, e)
@@ -182,6 +180,15 @@ object LlamaDownloadManager {
                     map + (fileName to current.copy(error = message))
                 }
                 EventBus.emit(LlamaModelDownloadFailedEvent(fileName, label, message))
+            } finally {
+                if (!isActive) {
+                    // User-initiated cancel (see cancelModelDownload) — StreamingDownloader.download
+                    // already deletes the partial file; just clear the tracked state (not an error,
+                    // and not reported as a failure event) and tell the notification footer to drop
+                    // the in-progress card.
+                    _modelDownloads.update { it - fileName }
+                    EventBus.emit(LlamaModelDownloadCancelledEvent(fileName))
+                }
             }
         }
         modelDownloadJobs[fileName] = job

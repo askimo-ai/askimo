@@ -64,10 +64,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,17 +83,18 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.askimo.core.AppConstants.DOMAIN
 import io.askimo.core.agent.ExternalAgentLoader
+import io.askimo.core.agent.PopularSkillRepos
 import io.askimo.core.agent.SkillExporter
 import io.askimo.core.agent.SkillImporter
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.SkillTreeNode
 import io.askimo.core.agent.repository.SkillRepository
+import io.askimo.core.logging.currentFileLogger
 import io.askimo.core.util.AskimoHome
 import io.askimo.ui.common.components.dangerButton
 import io.askimo.ui.common.components.inlineErrorMessage
@@ -118,17 +121,132 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.relativeTo
 
-@Composable
-fun agentsSettingsSection() {
-    val skillRepository = remember { SkillRepository() }
-    var refreshKey by remember { mutableStateOf(0) }
-    val tree by remember(refreshKey) { mutableStateOf(skillRepository.getTree()) }
+private val log = currentFileLogger()
+
+/** What the skills page is showing in a dialog; at most one is open at a time. */
+internal sealed interface SkillsDialog {
+    data class ImportGitHub(val prefillRepoUrl: String = "") : SkillsDialog
+
+    data object ImportZip : SkillsDialog
+
+    data class AddFile(val parentPath: String) : SkillsDialog
+
+    data class AddFolder(val parentPath: String) : SkillsDialog
+
+    data object Export : SkillsDialog
+}
+
+/** The skill tree, the current selection and the operations that change them. */
+@Stable
+internal class SkillsScreenState(private val repository: SkillRepository) {
+    var refreshKey by mutableStateOf(0)
+        private set
+    var selectedSkill by mutableStateOf<SkillDefinition?>(null)
+        private set
+
+    // The selected file node, for files that are not a skill's entry file
+    var selectedLeaf by mutableStateOf<SkillTreeNode.Leaf?>(null)
+        private set
+
+    fun loadTree(): List<SkillTreeNode> = repository.getTree()
+
     fun refresh() {
         refreshKey++
     }
-    var selectedSkill by remember { mutableStateOf<SkillDefinition?>(null) }
-    // Currently selected file node (for non-skill files)
-    var selectedLeaf by remember { mutableStateOf<SkillTreeNode.Leaf?>(null) }
+
+    private fun clearSelection() {
+        selectedSkill = null
+        selectedLeaf = null
+    }
+
+    fun selectSkill(skill: SkillDefinition) {
+        selectedSkill = skill
+        selectedLeaf = null
+    }
+
+    fun selectFile(leaf: SkillTreeNode.Leaf) {
+        val entrySkill = leaf.skill?.takeIf { leaf.isSkillEntry }
+        if (entrySkill != null) {
+            selectSkill(entrySkill)
+        } else {
+            selectedLeaf = leaf
+            selectedSkill = null
+        }
+    }
+
+    fun goHome() = clearSelection()
+
+    fun saveSkill(relativePath: String, content: String) {
+        val saved = repository.save(relativePath, content)
+        refresh()
+        selectedSkill = saved
+    }
+
+    fun saveFile(absolutePath: Path, content: String) {
+        Files.writeString(absolutePath, content)
+        refresh()
+    }
+
+    fun createBlankSkill() {
+        val folderName = "new-skill-${System.currentTimeMillis()}"
+        val blankContent = "---\nname: New Skill\ndescription: \ntags: []\n---\n\nYou are a helpful assistant.\n"
+        val saved = repository.save("$folderName/${SkillDefinition.SKILL_ENTRY}", blankContent)
+        refresh()
+        selectSkill(saved)
+    }
+
+    fun deleteSkill(skill: SkillDefinition) {
+        repository.delete(skill.relativePath)
+        if (selectedSkill?.relativePath == skill.relativePath) clearSelection()
+        refresh()
+    }
+
+    fun deleteFile(relativePath: String) {
+        repository.deleteFile(relativePath)
+        if (selectedLeaf?.path == relativePath) selectedLeaf = null
+        refresh()
+    }
+
+    fun deleteFolder(folderRelativePath: String) {
+        repository.deleteFolder(folderRelativePath)
+        if (selectedSkill?.run { relativePath.startsWith(folderRelativePath) } == true) selectedSkill = null
+        if (selectedLeaf?.run { path.startsWith(folderRelativePath) } == true) selectedLeaf = null
+        refresh()
+    }
+
+    fun deleteAll() {
+        repository.deleteAll()
+        clearSelection()
+        refresh()
+    }
+
+    fun createFile(parentPath: String, fileName: String) {
+        val absoluteDir = AskimoHome.skillsDir().resolve(parentPath)
+        val absoluteFile = absoluteDir.resolve(fileName)
+        Files.createDirectories(absoluteDir)
+        if (!Files.exists(absoluteFile)) Files.createFile(absoluteFile)
+        refresh()
+        selectedLeaf = SkillTreeNode.Leaf(
+            name = fileName,
+            path = "$parentPath/$fileName",
+            absolutePath = absoluteFile,
+            skill = null,
+            isSkillEntry = false,
+        )
+        selectedSkill = null
+    }
+
+    fun createFolder(parentPath: String, folderName: String) {
+        Files.createDirectories(AskimoHome.skillsDir().resolve(parentPath).resolve(folderName))
+        refresh()
+    }
+}
+
+@Composable
+fun agentsSettingsSection() {
+    val state = remember { SkillsScreenState(SkillRepository()) }
+    val tree by remember(state.refreshKey) { mutableStateOf(state.loadTree()) }
+    var activeDialog by remember { mutableStateOf<SkillsDialog?>(null) }
 
     var isPanelExpanded by remember { mutableStateOf(ApplicationPreferences.getSkillsSidePanelExpanded()) }
     var panelWidth by remember { mutableStateOf(ApplicationPreferences.getSkillsSidePanelWidth().dp) }
@@ -142,53 +260,23 @@ fun agentsSettingsSection() {
         animationSpec = tween(durationMillis = 250),
     )
 
-    // New folder / pack dialog state
-    var newItemParentPath by remember { mutableStateOf("") } // context path for in-folder creation
-    var showNewSkillInFolderDialog by remember { mutableStateOf(false) }
-    var showImportGitHubDialog by remember { mutableStateOf(false) }
-    var showImportZipDialog by remember { mutableStateOf(false) }
-    var showAddFileDialog by remember { mutableStateOf(false) }
-    var showAddFolderDialog by remember { mutableStateOf(false) }
-    var addItemParentPath by remember { mutableStateOf("") }
-    var showExportDialog by remember { mutableStateOf(false) }
-
     Row(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
             skillsMainContent(
-                selectedSkill = selectedSkill,
-                selectedLeaf = selectedLeaf,
-                onSaveSkill = { relativePath, content ->
-                    val saved = skillRepository.save(relativePath, content)
-                    refresh()
-                    selectedSkill = saved
-                },
-                onSaveFile = { absolutePath, content ->
-                    Files.writeString(absolutePath, content)
-                    refresh()
-                },
+                selectedSkill = state.selectedSkill,
+                selectedLeaf = state.selectedLeaf,
+                onSaveSkill = state::saveSkill,
+                onSaveFile = state::saveFile,
                 hasSkills = tree.isNotEmpty(),
+                onImportPopularRepo = { repoUrl -> activeDialog = SkillsDialog.ImportGitHub(repoUrl) },
+                onNavigateHome = state::goHome,
             )
         }
 
         if (isPanelExpanded) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.outlineVariant)
-                    .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.W_RESIZE_CURSOR)))
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                val newWidth = panelWidth - dragAmount.x.toDp()
-                                panelWidth = newWidth.coerceIn(220.dp, 500.dp)
-                            },
-                            onDragEnd = {
-                                ApplicationPreferences.setSkillsSidePanelWidth(panelWidth.value.toInt())
-                            },
-                        )
-                    },
+            skillsPanelResizeHandle(
+                onResize = { delta -> panelWidth = (panelWidth - delta).coerceIn(220.dp, 500.dp) },
+                onResizeEnd = { ApplicationPreferences.setSkillsSidePanelWidth(panelWidth.value.toInt()) },
             )
         }
 
@@ -200,223 +288,156 @@ fun agentsSettingsSection() {
             if (isPanelExpanded) {
                 skillsTreePanel(
                     tree = tree,
-                    selectedSkill = selectedSkill,
-                    onSelectSkill = { skill ->
-                        selectedSkill = skill
-                        selectedLeaf = null
-                    },
-                    onSelectFile = { leaf ->
-                        if (leaf.isSkillEntry && leaf.skill != null) {
-                            selectedSkill = leaf.skill
-                            selectedLeaf = null
-                        } else {
-                            selectedLeaf = leaf
-                            selectedSkill = null
-                        }
-                    },
-                    onDeleteSkill = { skill ->
-                        skillRepository.delete(skill.relativePath)
-                        if (selectedSkill?.relativePath == skill.relativePath) {
-                            selectedSkill = null
-                            selectedLeaf = null
-                        }
-                        refresh()
-                    },
-                    onDeleteFile = { relativePath ->
-                        skillRepository.deleteFile(relativePath)
-                        if (selectedLeaf?.path == relativePath) selectedLeaf = null
-                        refresh()
-                    },
-                    onDeleteFolder = { folderRelativePath ->
-                        skillRepository.deleteFolder(folderRelativePath)
-                        if (selectedSkill?.relativePath?.startsWith(folderRelativePath) == true) selectedSkill = null
-                        if (selectedLeaf?.path?.startsWith(folderRelativePath) == true) selectedLeaf = null
-                        refresh()
-                    },
+                    selectedSkill = state.selectedSkill,
+                    onSelectSkill = state::selectSkill,
+                    onSelectFile = state::selectFile,
+                    onDeleteSkill = state::deleteSkill,
+                    onDeleteFile = state::deleteFile,
+                    onDeleteFolder = state::deleteFolder,
                     onCollapse = { isPanelExpanded = false },
-                    onNewSkill = {
-                        val folderName = "new-skill-${System.currentTimeMillis()}"
-                        val blankContent = "---\nname: New Skill\ndescription: \ntags: []\n---\n\nYou are a helpful assistant.\n"
-                        val saved = skillRepository.save("$folderName/${SkillDefinition.SKILL_ENTRY}", blankContent)
-                        refresh()
-                        selectedSkill = saved
-                        selectedLeaf = null
-                    },
-                    onNewSkillInFolder = { parentPath ->
-                        newItemParentPath = parentPath
-                        showNewSkillInFolderDialog = true
-                    },
-                    onImportFromGitHub = { showImportGitHubDialog = true },
-                    onImportFromZip = { showImportZipDialog = true },
-                    onExportAll = { showExportDialog = true },
-                    onAddFileInFolder = { parentPath ->
-                        addItemParentPath = parentPath
-                        showAddFileDialog = true
-                    },
-                    onAddFolderInFolder = { parentPath ->
-                        addItemParentPath = parentPath
-                        showAddFolderDialog = true
-                    },
-                    onDeleteAll = {
-                        skillRepository.deleteAll()
-                        selectedSkill = null
-                        selectedLeaf = null
-                        refresh()
-                    },
+                    onNewSkill = state::createBlankSkill,
+                    onImportFromGitHub = { activeDialog = SkillsDialog.ImportGitHub() },
+                    onImportFromZip = { activeDialog = SkillsDialog.ImportZip },
+                    onExportAll = { activeDialog = SkillsDialog.Export },
+                    onAddFileInFolder = { parentPath -> activeDialog = SkillsDialog.AddFile(parentPath) },
+                    onAddFolderInFolder = { parentPath -> activeDialog = SkillsDialog.AddFolder(parentPath) },
+                    onDeleteAll = state::deleteAll,
                 )
             } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(AppColors.surfaceColor(AppColors.Elevation.RECESSED))
-                        .padding(vertical = Spacing.medium),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Top,
-                ) {
-                    IconButton(
-                        onClick = { isPanelExpanded = true },
-                        modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            Icons.Default.ChevronLeft,
-                            contentDescription = "Expand skills panel",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
+                skillsCollapsedStrip(onExpand = { isPanelExpanded = true })
             }
         }
     }
 
-    // Dialogs
-    // New skill inside a specific folder
-    if (showNewSkillInFolderDialog) {
-        newSkillInFolderDialog(
-            parentPath = newItemParentPath,
-            onDismiss = { showNewSkillInFolderDialog = false },
-            onConfirm = { skillFolderName ->
-                if (skillFolderName.isNotBlank()) {
-                    val relativePath = "$newItemParentPath/$skillFolderName/${SkillDefinition.SKILL_ENTRY}"
-                    val blankContent = "---\nname: ${skillFolderName.replace('-', ' ').replaceFirstChar { it.uppercase() }}\ndescription: \ntags: []\n---\n\nYou are a helpful assistant.\n"
-                    val saved = skillRepository.save(relativePath, blankContent)
-                    refresh()
-                    selectedSkill = saved
-                    selectedLeaf = null
-                }
-                showNewSkillInFolderDialog = false
-            },
-        )
-    }
+    skillsDialogHost(
+        dialog = activeDialog,
+        state = state,
+        onClose = { activeDialog = null },
+    )
+}
 
-    // Add file inside a folder
-    if (showAddFileDialog) {
-        addFileInFolderDialog(
-            parentPath = addItemParentPath,
-            onDismiss = { showAddFileDialog = false },
+/** The draggable divider between the main content and the skills tree panel. */
+@Composable
+internal fun skillsPanelResizeHandle(onResize: (delta: Dp) -> Unit, onResizeEnd: () -> Unit) {
+    val currentOnResize by rememberUpdatedState(onResize)
+    val currentOnResizeEnd by rememberUpdatedState(onResizeEnd)
+    Box(
+        modifier = Modifier
+            .width(4.dp)
+            .fillMaxHeight()
+            .background(MaterialTheme.colorScheme.outlineVariant)
+            .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.W_RESIZE_CURSOR)))
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        currentOnResize(dragAmount.x.toDp())
+                    },
+                    onDragEnd = { currentOnResizeEnd() },
+                )
+            },
+    )
+}
+
+@Composable
+internal fun skillsCollapsedStrip(onExpand: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AppColors.surfaceColor(AppColors.Elevation.RECESSED))
+            .padding(vertical = Spacing.medium),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Top,
+    ) {
+        IconButton(
+            onClick = onExpand,
+            modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
+        ) {
+            Icon(
+                Icons.Default.ChevronLeft,
+                contentDescription = "Expand skills panel",
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun skillsDialogHost(dialog: SkillsDialog?, state: SkillsScreenState, onClose: () -> Unit) {
+    when (dialog) {
+        null -> Unit
+
+        is SkillsDialog.AddFile -> addFileInFolderDialog(
+            parentPath = dialog.parentPath,
+            onDismiss = onClose,
             onConfirm = { fileName ->
-                if (fileName.isNotBlank()) {
-                    val absoluteDir = AskimoHome.skillsDir().resolve(addItemParentPath)
-                    val absoluteFile = absoluteDir.resolve(fileName)
-                    Files.createDirectories(absoluteDir)
-                    if (!Files.exists(absoluteFile)) Files.createFile(absoluteFile)
-                    refresh()
-                    // Select the newly created leaf
-                    val relativePath = "$addItemParentPath/$fileName"
-                    val leaf = SkillTreeNode.Leaf(
-                        name = fileName,
-                        path = relativePath,
-                        absolutePath = absoluteFile,
-                        skill = null,
-                        isSkillEntry = false,
-                    )
-                    selectedLeaf = leaf
-                    selectedSkill = null
-                }
-                showAddFileDialog = false
+                if (fileName.isNotBlank()) state.createFile(dialog.parentPath, fileName)
+                onClose()
             },
         )
-    }
 
-    // Add sub-folder inside a folder
-    if (showAddFolderDialog) {
-        addFolderInFolderDialog(
-            parentPath = addItemParentPath,
-            onDismiss = { showAddFolderDialog = false },
+        is SkillsDialog.AddFolder -> addFolderInFolderDialog(
+            parentPath = dialog.parentPath,
+            onDismiss = onClose,
             onConfirm = { folderName ->
-                if (folderName.isNotBlank()) {
-                    val absoluteDir = AskimoHome.skillsDir().resolve(addItemParentPath).resolve(folderName)
-                    Files.createDirectories(absoluteDir)
-                    refresh()
-                }
-                showAddFolderDialog = false
+                if (folderName.isNotBlank()) state.createFolder(dialog.parentPath, folderName)
+                onClose()
             },
         )
-    }
 
-    // Import from GitHub
-    if (showImportGitHubDialog) {
-        var importSuccessMessage by remember { mutableStateOf<String?>(null) }
-
-        if (importSuccessMessage != null) {
-            importSuccessDialog(
-                message = importSuccessMessage!!,
-                onDismiss = {
-                    importSuccessMessage = null
-                    showImportGitHubDialog = false
-                },
-            )
-        } else {
+        is SkillsDialog.ImportGitHub -> importWithSuccessDialog(onClose = onClose, onImported = state::refresh) { onImportedMessage ->
             importFromGitHubDialog(
-                onDismiss = { showImportGitHubDialog = false },
-                onImported = { message ->
-                    importSuccessMessage = message
-                    refresh()
-                },
+                initialRepoUrl = dialog.prefillRepoUrl,
+                onDismiss = onClose,
+                onImported = onImportedMessage,
             )
         }
-    }
 
-    // Import from ZIP
-    if (showImportZipDialog) {
-        var importSuccessMessage by remember { mutableStateOf<String?>(null) }
-
-        if (importSuccessMessage != null) {
-            importSuccessDialog(
-                message = importSuccessMessage!!,
-                onDismiss = {
-                    importSuccessMessage = null
-                    showImportZipDialog = false
-                },
-            )
-        } else {
+        SkillsDialog.ImportZip -> importWithSuccessDialog(onClose = onClose, onImported = state::refresh) { onImportedMessage ->
             importFromZipDialog(
-                onDismiss = { showImportZipDialog = false },
-                onImported = { message ->
-                    importSuccessMessage = message
-                    refresh()
-                },
+                onDismiss = onClose,
+                onImported = onImportedMessage,
             )
         }
-    }
 
-    // Export all skills as ZIP
-    if (showExportDialog) {
-        exportAllSkillsDialog(
-            onDismiss = { showExportDialog = false },
-        )
+        SkillsDialog.Export -> exportAllSkillsDialog(onDismiss = onClose)
+    }
+}
+
+/**
+ * Shows [importDialog] until it reports an import, then refreshes the tree and
+ * replaces it with a success message that closes the flow when dismissed.
+ */
+@Composable
+internal fun importWithSuccessDialog(
+    onClose: () -> Unit,
+    onImported: () -> Unit,
+    importDialog: @Composable (onImported: (message: String) -> Unit) -> Unit,
+) {
+    var importSuccessMessage by remember { mutableStateOf<String?>(null) }
+    val successMessage = importSuccessMessage
+    if (successMessage != null) {
+        importSuccessDialog(message = successMessage, onDismiss = onClose)
+    } else {
+        importDialog { message ->
+            importSuccessMessage = message
+            onImported()
+        }
     }
 }
 
 // ── Main content ──────────────────────────────────────────────────────────────
 
 @Composable
-private fun skillsMainContent(
+internal fun skillsMainContent(
     selectedSkill: SkillDefinition?,
     selectedLeaf: SkillTreeNode.Leaf?,
     onSaveSkill: (relativePath: String, content: String) -> Unit,
     onSaveFile: (absolutePath: Path, content: String) -> Unit,
     hasSkills: Boolean,
+    onImportPopularRepo: (String) -> Unit = {},
+    onNavigateHome: () -> Unit = {},
 ) {
     val scrollState = rememberScrollState()
 
@@ -434,120 +455,34 @@ private fun skillsMainContent(
                     .padding(start = Spacing.extraLarge, top = Spacing.extraLarge, bottom = Spacing.extraLarge, end = Spacing.scrollbarGutter),
                 verticalArrangement = Arrangement.spacedBy(Spacing.large),
             ) {
-                // Header row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource("settings.agents"),
-                            style = AppTextStyles.pageTitle,
-                        )
-                        val runtimes = ExternalAgentLoader.displayNames()
-                        val runtimesLabel = runtimes.mapIndexed { i, r ->
-                            if (i == runtimes.lastIndex) "or $r" else r
-                        }.joinToString(", ")
-                        Spacer(Modifier.height(Spacing.extraSmall))
-                        Text(
-                            text = stringResource("settings.agents.description", runtimesLabel),
-                            style = AppTextStyles.bodySecondary,
-                        )
-                        Spacer(Modifier.height(Spacing.small))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                        ) {
-                            Text(
-                                text = stringResource("settings.agents.runtimes"),
-                                style = AppTextStyles.caption,
-                            )
-                            runtimes.forEach { runtime ->
-                                Surface(
-                                    shape = MaterialTheme.shapes.small,
-                                    color = AppColors.surfaceColor(AppColors.Elevation.RECESSED),
-                                ) {
-                                    Text(
-                                        text = runtime,
-                                        style = AppTextStyles.hint,
-                                        modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.micro),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    themedTooltip(text = stringResource("agents.view.docs.tooltip")) {
-                        IconButton(
-                            onClick = { runCatching { Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/desktop/skills/")) } },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(
-                                Icons.Default.Info,
-                                contentDescription = stringResource("agents.view.docs.tooltip"),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
+                skillsPageHeader()
 
                 HorizontalDivider()
 
-                if (selectedSkill == null && selectedLeaf == null) {
-                    if (!hasSkills) {
-                        // Directory info card — only shown on empty state
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(Spacing.large),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Icon(Icons.Default.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Column {
-                                        Text(
-                                            text = stringResource("settings.agents.directory"),
-                                            style = AppTextStyles.fieldLabel,
-                                            color = AppTextStyles.secondaryContent,
-                                        )
-                                        Text(
-                                            text = AskimoHome.skillsDir().toString(),
-                                            style = AppTextStyles.caption,
-                                        )
-                                    }
-                                }
-                                TextButton(
-                                    onClick = { openSkillsFolder(AskimoHome.skillsDir()) },
-                                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                    colors = ButtonDefaults.textButtonColors(
-                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    ),
-                                ) {
-                                    Text(stringResource("settings.agents.open.folder"))
-                                }
-                            }
-                        }
-                        skillsMainEmptyState()
-                    } else {
-                        skillsMainSelectPrompt()
-                    }
-                } else if (selectedSkill != null) {
-                    skillEditorContent(
+                if (selectedSkill != null || selectedLeaf != null) {
+                    skillsBreadcrumb(
+                        currentName = selectedSkill?.name ?: selectedLeaf?.name.orEmpty(),
+                        onNavigateHome = onNavigateHome,
+                    )
+                }
+
+                when {
+                    selectedSkill != null -> skillEditorContent(
                         skill = selectedSkill,
                         onSave = onSaveSkill,
                     )
-                } else if (selectedLeaf != null) {
-                    fileEditorContent(
+
+                    selectedLeaf != null -> fileEditorContent(
                         leaf = selectedLeaf,
                         onSave = onSaveFile,
                     )
+
+                    hasSkills -> skillsMainSelectPrompt(onImportPopularRepo = onImportPopularRepo)
+
+                    else -> {
+                        skillsDirectoryCard()
+                        skillsMainEmptyState(onImportPopularRepo = onImportPopularRepo)
+                    }
                 }
             } // end inner Column (widthIn)
         } // end outer Column (scroll)
@@ -561,7 +496,136 @@ private fun skillsMainContent(
 }
 
 @Composable
-private fun skillsMainSelectPrompt() {
+private fun skillsPageHeader() {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource("settings.agents"),
+                style = AppTextStyles.pageTitle,
+            )
+            val runtimes = ExternalAgentLoader.displayNames()
+            val runtimesLabel = runtimes.mapIndexed { i, r ->
+                if (i == runtimes.lastIndex) "or $r" else r
+            }.joinToString(", ")
+            Spacer(Modifier.height(Spacing.extraSmall))
+            Text(
+                text = stringResource("settings.agents.description", runtimesLabel),
+                style = AppTextStyles.bodySecondary,
+            )
+            Spacer(Modifier.height(Spacing.small))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+            ) {
+                Text(
+                    text = stringResource("settings.agents.runtimes"),
+                    style = AppTextStyles.caption,
+                )
+                runtimes.forEach { runtime ->
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = AppColors.surfaceColor(AppColors.Elevation.RECESSED),
+                    ) {
+                        Text(
+                            text = runtime,
+                            style = AppTextStyles.hint,
+                            modifier = Modifier.padding(horizontal = Spacing.small, vertical = Spacing.micro),
+                        )
+                    }
+                }
+            }
+        }
+        themedTooltip(text = stringResource("agents.view.docs.tooltip")) {
+            IconButton(
+                onClick = { val _ = runCatching { Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/desktop/skills/")) } },
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            ) {
+                Icon(
+                    Icons.Default.Info,
+                    contentDescription = stringResource("agents.view.docs.tooltip"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun skillsBreadcrumb(currentName: String, onNavigateHome: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+    ) {
+        Text(
+            text = stringResource("settings.agents.breadcrumb.home"),
+            style = AppTextStyles.caption,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .clickable(onClick = onNavigateHome)
+                .pointerHoverIcon(PointerIcon.Hand),
+        )
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            modifier = Modifier.size(14.dp),
+            tint = AppTextStyles.secondaryContent,
+        )
+        Text(
+            text = currentName,
+            style = AppTextStyles.caption,
+        )
+    }
+}
+
+/** The skills directory path with an open-folder button; shown only on the empty state. */
+@Composable
+private fun skillsDirectoryCard() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Row(
+            modifier = Modifier.padding(Spacing.large),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Default.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column {
+                    Text(
+                        text = stringResource("settings.agents.directory"),
+                        style = AppTextStyles.fieldLabel,
+                        color = AppTextStyles.secondaryContent,
+                    )
+                    Text(
+                        text = AskimoHome.skillsDir().toString(),
+                        style = AppTextStyles.caption,
+                    )
+                }
+            }
+            TextButton(
+                onClick = { openSkillsFolder(AskimoHome.skillsDir()) },
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            ) {
+                Text(stringResource("settings.agents.open.folder"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun skillsMainSelectPrompt(onImportPopularRepo: (String) -> Unit = {}) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -582,12 +646,15 @@ private fun skillsMainSelectPrompt() {
                 text = stringResource("settings.agents.select.prompt"),
                 style = AppTextStyles.bodySecondary,
             )
+
+            Spacer(Modifier.height(Spacing.large))
+            popularSkillReposList(onImportPopularRepo = onImportPopularRepo)
         }
     }
 }
 
 @Composable
-private fun skillsMainEmptyState() {
+private fun skillsMainEmptyState(onImportPopularRepo: (String) -> Unit = {}) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -612,6 +679,62 @@ private fun skillsMainEmptyState() {
                 text = stringResource("settings.agents.empty.hint"),
                 style = AppTextStyles.caption,
             )
+
+            Spacer(Modifier.height(Spacing.large))
+            popularSkillReposList(onImportPopularRepo = onImportPopularRepo)
+        }
+    }
+}
+
+/**
+ * Shared list of built-in [PopularSkillRepos] suggestions shown in both
+ * [skillsMainEmptyState] (no skills imported yet) and [skillsMainSelectPrompt]
+ * (skills already exist, but none selected) so the shortcut stays visible either way.
+ */
+@Composable
+private fun popularSkillReposList(onImportPopularRepo: (String) -> Unit) {
+    Text(
+        text = stringResource("settings.agents.import.github.popular"),
+        style = AppTextStyles.fieldLabel,
+    )
+    Column(
+        modifier = Modifier.widthIn(max = 480.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.small),
+    ) {
+        PopularSkillRepos.all.forEach { repo ->
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = AppColors.surfaceColor(AppColors.Elevation.RAISED),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Spacing.medium, vertical = Spacing.small),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.micro),
+                    ) {
+                        Text(
+                            text = repo.name,
+                            style = AppTextStyles.itemTitle,
+                        )
+                        Text(
+                            text = stringResource(repo.descriptionKey),
+                            style = AppTextStyles.caption,
+                        )
+                    }
+                    secondaryButton(
+                        onClick = { onImportPopularRepo(repo.url) },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    ) {
+                        Text(stringResource("settings.agents.import.github.button"))
+                    }
+                }
+            }
         }
     }
 }
@@ -624,6 +747,7 @@ private fun skillsMainEmptyState() {
  * unit-testable without a Compose runtime — see the two branches below for why this can't
  * just be recomputed from [SkillDefinition.relativePath] alone.
  *
+ * @param skill     The skill whose entry file is being saved.
  * @param skillsDir Root skills directory, passed in (rather than read via [AskimoHome] here)
  *                  purely so tests can point this at an arbitrary temp directory.
  */
@@ -650,7 +774,7 @@ internal fun deriveSkillMdRelativePath(skill: SkillDefinition, skillsDir: Path):
 }
 
 @Composable
-private fun skillEditorContent(
+internal fun skillEditorContent(
     skill: SkillDefinition,
     onSave: (relativePath: String, content: String) -> Unit,
 ) {
@@ -662,15 +786,7 @@ private fun skillEditorContent(
     // Read the raw skill.md body (not the merged content used for AI execution)
     val rawSkillMdBody = remember(skill.relativePath) {
         runCatching {
-            val absolute = AskimoHome.skillsDir().resolve(skillMdRelativePath)
-            val raw = Files.readString(absolute)
-            val lines = raw.lines()
-            if (lines.firstOrNull()?.trim() == "---") {
-                val closingIdx = lines.drop(1).indexOfFirst { it.trim() == "---" }
-                if (closingIdx >= 0) lines.drop(closingIdx + 2).joinToString("\n") else raw
-            } else {
-                raw
-            }
+            stripFrontMatter(Files.readString(AskimoHome.skillsDir().resolve(skillMdRelativePath)))
         }.getOrDefault(skill.content)
     }
 
@@ -716,177 +832,179 @@ private fun skillEditorContent(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.large)) {
-        // ── Header: name (inline edit) · description (inline edit) · path ──
+        // ── Header: name (inline edit) · description (inline edit) ──
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Name + description column
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.micro)) {
-                // ── Name row ──
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (isEditingName) {
-                        OutlinedTextField(
-                            value = nameInput,
-                            onValueChange = { nameInput = it },
-                            singleLine = true,
-                            textStyle = AppTextStyles.sectionTitle,
-                            colors = AppColors.outlinedTextFieldColors(),
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = { commitName() },
-                            modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(Icons.Default.Check, contentDescription = "Confirm", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurface)
-                        }
-                        IconButton(
-                            onClick = {
-                                nameInput = name
-                                isEditingName = false
-                            },
-                            modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Cancel", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    } else {
-                        Text(
-                            text = name.ifBlank { stringResource("settings.agents.new.skill") },
-                            style = AppTextStyles.sectionTitle,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = {
-                                nameInput = name
-                                isEditingName = true
-                            },
-                            modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(Icons.Default.Edit, contentDescription = "Edit name", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-                // ── Description row ──
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (isEditingDesc) {
-                        OutlinedTextField(
-                            value = descInput,
-                            onValueChange = { descInput = it },
-                            singleLine = true,
-                            textStyle = AppTextStyles.caption,
-                            colors = AppColors.outlinedTextFieldColors(),
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = { commitDesc() },
-                            modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(Icons.Default.Check, contentDescription = "Confirm", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurface)
-                        }
-                        IconButton(
-                            onClick = {
-                                descInput = description
-                                isEditingDesc = false
-                            },
-                            modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Cancel", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    } else {
-                        Text(
-                            text = description.ifBlank { stringResource("settings.agents.editor.description") },
-                            style = AppTextStyles.caption,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = {
-                                descInput = description
-                                isEditingDesc = true
-                            },
-                            modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(Icons.Default.Edit, contentDescription = "Edit description", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
+                inlineEditableRow(
+                    displayText = name.ifBlank { stringResource("settings.agents.new.skill") },
+                    textStyle = AppTextStyles.sectionTitle,
+                    editContentDescription = "Edit name",
+                    isEditing = isEditingName,
+                    input = nameInput,
+                    onInputChange = { nameInput = it },
+                    onStartEdit = {
+                        nameInput = name
+                        isEditingName = true
+                    },
+                    onCommit = { commitName() },
+                    onCancel = {
+                        nameInput = name
+                        isEditingName = false
+                    },
+                )
+                inlineEditableRow(
+                    displayText = description.ifBlank { stringResource("settings.agents.editor.description") },
+                    textStyle = AppTextStyles.caption,
+                    editContentDescription = "Edit description",
+                    isEditing = isEditingDesc,
+                    input = descInput,
+                    onInputChange = { descInput = it },
+                    onStartEdit = {
+                        descInput = description
+                        isEditingDesc = true
+                    },
+                    onCommit = { commitDesc() },
+                    onCancel = {
+                        descInput = description
+                        isEditingDesc = false
+                    },
+                )
             }
         }
 
-        // ── System prompt editor (auto-save on focus loss) ────────────────────
-        var isPreviewMode by remember(skill.relativePath) { mutableStateOf(true) }
-        Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text(
-                        text = stringResource("settings.agents.editor.system.prompt"),
-                        style = AppTextStyles.fieldLabel,
-                        fontWeight = FontWeight.SemiBold,
+        systemPromptEditor(
+            stateKey = skill.relativePath,
+            body = body,
+            onBodyChange = { body = it },
+            onFocusLost = { autoSave() },
+        )
+    }
+}
+
+/** Returns [raw] without its leading `---` front matter block, or [raw] itself when there is none. */
+internal fun stripFrontMatter(raw: String): String {
+    val lines = raw.lines()
+    if (lines.firstOrNull()?.trim() != "---") return raw
+    val closingIdx = lines.drop(1).indexOfFirst { it.trim() == "---" }
+    return if (closingIdx >= 0) lines.drop(closingIdx + 2).joinToString("\n") else raw
+}
+
+/** A line of text with an edit button that swaps to a text field with confirm and cancel buttons. */
+@Composable
+private fun inlineEditableRow(
+    displayText: String,
+    textStyle: TextStyle,
+    editContentDescription: String,
+    isEditing: Boolean,
+    input: String,
+    onInputChange: (String) -> Unit,
+    onStartEdit: () -> Unit,
+    onCommit: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (isEditing) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = onInputChange,
+                singleLine = true,
+                textStyle = textStyle,
+                colors = AppColors.outlinedTextFieldColors(),
+                modifier = Modifier.weight(1f),
+            )
+            inlineEditIconButton(Icons.Default.Check, "Confirm", MaterialTheme.colorScheme.onSurface, onCommit)
+            inlineEditIconButton(Icons.Default.Close, "Cancel", MaterialTheme.colorScheme.onSurfaceVariant, onCancel)
+        } else {
+            Text(
+                text = displayText,
+                style = textStyle,
+                modifier = Modifier.weight(1f),
+            )
+            inlineEditIconButton(Icons.Default.Edit, editContentDescription, MaterialTheme.colorScheme.onSurfaceVariant, onStartEdit)
+        }
+    }
+}
+
+@Composable
+private fun inlineEditIconButton(icon: ImageVector, description: String, tint: Color, onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
+    ) {
+        Icon(icon, contentDescription = description, modifier = Modifier.size(14.dp), tint = tint)
+    }
+}
+
+/** The system prompt with a Read / Edit toggle; [onFocusLost] fires when the edit field loses focus. */
+@Composable
+private fun systemPromptEditor(
+    stateKey: String,
+    body: String,
+    onBodyChange: (String) -> Unit,
+    onFocusLost: () -> Unit,
+) {
+    var isPreviewMode by remember(stateKey) { mutableStateOf(true) }
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text(
+                    text = stringResource("settings.agents.editor.system.prompt"),
+                    style = AppTextStyles.fieldLabel,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = stringResource("settings.agents.editor.system.prompt.hint"),
+                    style = AppTextStyles.hint,
+                )
+            }
+            readEditToggle(isPreviewMode = isPreviewMode, onToggle = { isPreviewMode = it })
+        }
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 260.dp),
+            shape = MaterialTheme.shapes.medium,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
+            Box(modifier = Modifier.padding(Spacing.large)) {
+                if (isPreviewMode) {
+                    revealingMarkdownText(
+                        markdown = body.ifBlank { "*${stringResource("settings.agents.editor.system.prompt.placeholder")}*" },
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    Text(
-                        text = stringResource("settings.agents.editor.system.prompt.hint"),
-                        style = AppTextStyles.hint,
+                } else {
+                    BasicTextField(
+                        value = body,
+                        onValueChange = onBodyChange,
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) onFocusLost() },
+                        textStyle = AppTextStyles.editor.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        decorationBox = { innerTextField ->
+                            if (body.isEmpty()) {
+                                Text(
+                                    text = stringResource("settings.agents.editor.system.prompt.placeholder"),
+                                    style = AppTextStyles.editor.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
+                                )
+                            }
+                            innerTextField()
+                        },
                     )
                 }
-                // Read / Edit segmented toggle
-                readEditToggle(isPreviewMode = isPreviewMode, onToggle = { isPreviewMode = it })
             }
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 260.dp),
-                shape = MaterialTheme.shapes.medium,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                color = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            ) {
-                Box(modifier = Modifier.padding(Spacing.large)) {
-                    if (isPreviewMode) {
-                        revealingMarkdownText(
-                            markdown = body.ifBlank { "*${stringResource("settings.agents.editor.system.prompt.placeholder")}*" },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    } else {
-                        BasicTextField(
-                            value = body,
-                            onValueChange = { body = it },
-                            modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) autoSave() },
-                            textStyle = TextStyle(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                lineHeight = 21.sp,
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            decorationBox = { innerTextField ->
-                                if (body.isEmpty()) {
-                                    Text(
-                                        text = stringResource("settings.agents.editor.system.prompt.placeholder"),
-                                        style = TextStyle(
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 13.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        ),
-                                    )
-                                }
-                                innerTextField()
-                            },
-                        )
-                    }
-                } // end Box padding
-            } // end Surface
         }
     }
 }
@@ -894,7 +1012,7 @@ private fun skillEditorContent(
 // ── Generic file editor ──────────────────────────────────────────────────────
 
 @Composable
-private fun fileEditorContent(
+internal fun fileEditorContent(
     leaf: SkillTreeNode.Leaf,
     onSave: (absolutePath: Path, content: String) -> Unit,
 ) {
@@ -913,19 +1031,12 @@ private fun fileEditorContent(
     // Track current display name (updated after successful rename)
     var currentName by remember(leaf.path) { mutableStateOf(leaf.name) }
 
-    val fileEmoji = when {
-        currentName.endsWith(".md") -> "📄"
-        currentName.endsWith(".java") || currentName.endsWith(".kt") -> "☕"
-        currentName.endsWith(".json") -> "🔧"
-        currentName.endsWith(".txt") -> "📃"
-        else -> "📎"
-    }
-
     // Track the actual current absolute path (updates after rename)
     var currentAbsolutePath by remember(leaf.path) { mutableStateOf(leaf.absolutePath) }
 
     fun saveContent() {
         runCatching { Files.writeString(currentAbsolutePath, body) }
+            .onFailure { log.warn("Failed to save skill file $currentAbsolutePath", it) }
         onSave(currentAbsolutePath, body)
     }
 
@@ -939,128 +1050,40 @@ private fun fileEditorContent(
                 currentName = newName
                 currentAbsolutePath = newAbsolute
                 onSave(newAbsolute, body)
-            }
+            }.onFailure { log.warn("Failed to rename skill file $currentAbsolutePath to $newName", it) }
         }
         isRenaming = false
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.large)) {
-        // ── Header: emoji · filename (with inline rename)  |  Read/Edit toggle ──
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // Left: file icon + filename or rename input (takes all available space)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = if (isRenaming) Modifier.fillMaxWidth() else Modifier.weight(1f),
-            ) {
-                themedTooltip(text = leaf.path) {
-                    Text(fileEmoji, style = AppTextStyles.sectionTitle)
-                }
-                if (isRenaming) {
-                    OutlinedTextField(
-                        value = renameInput,
-                        onValueChange = { renameInput = it },
-                        singleLine = true,
-                        textStyle = AppTextStyles.sectionTitle,
-                        colors = AppColors.outlinedTextFieldColors(),
-                        modifier = Modifier.weight(1f),
-                    )
-                    // OK button — commit rename
-                    IconButton(
-                        onClick = { commitRename() },
-                        modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            Icons.Default.Check,
-                            contentDescription = "Confirm rename",
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    // Cancel rename — discard without saving
-                    IconButton(
-                        onClick = {
-                            renameInput = currentName
-                            isRenaming = false
-                        },
-                        modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Cancel rename",
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                } else {
-                    Text(
-                        text = currentName,
-                        style = AppTextStyles.sectionTitle,
-                    )
-                    // Rename is not allowed for skill.md entry files
-                    if (!leaf.isSkillEntry) {
-                        IconButton(
-                            onClick = {
-                                renameInput = currentName
-                                isRenaming = true
-                            },
-                            modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(
-                                Icons.Default.Edit,
-                                contentDescription = "Rename file",
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
+        fileEditorHeader(
+            tooltipText = leaf.path,
+            fileName = currentName,
+            isRenaming = isRenaming,
+            renameInput = renameInput,
+            canRename = !leaf.isSkillEntry,
+            showReadEditToggle = isMarkdown,
+            isPreviewMode = isPreviewMode,
+            onPreviewModeChange = { isPreviewMode = it },
+            onRenameInputChange = { renameInput = it },
+            onStartRename = {
+                renameInput = currentName
+                isRenaming = true
+            },
+            onCommitRename = { commitRename() },
+            onCancelRename = {
+                renameInput = currentName
+                isRenaming = false
+            },
+        )
 
-            // Right: Read/Edit toggle (md only) — hidden while renaming
-            if (isMarkdown && !isRenaming) {
-                readEditToggle(isPreviewMode = isPreviewMode, onToggle = { isPreviewMode = it })
-            }
-        }
+        fileEditorSurface(
+            body = body,
+            onBodyChange = { body = it },
+            showPreview = isMarkdown && isPreviewMode,
+            onFocusLost = { saveContent() },
+        )
 
-        // ── Editor / preview (auto-save on focus loss) ────────────────────────
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 320.dp),
-            shape = MaterialTheme.shapes.medium,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            color = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ) {
-            Box(modifier = Modifier.padding(Spacing.large).fillMaxSize()) {
-                if (isMarkdown && isPreviewMode) {
-                    revealingMarkdownText(
-                        markdown = body.ifBlank { "*${stringResource("settings.agents.editor.empty.file")}*" },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    BasicTextField(
-                        value = body,
-                        onValueChange = { body = it },
-                        modifier = Modifier.fillMaxSize().onFocusChanged { if (!it.isFocused) saveContent() },
-                        textStyle = TextStyle(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            lineHeight = 21.sp,
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    )
-                }
-            } // end Box padding
-        } // end Surface
-
-        // ── Footer: line count ────────────────────────────────────────────────
         Text(
             text = if (lineCount == 1) {
                 stringResource("settings.agents.editor.line.count").replace("{0}", "$lineCount")
@@ -1072,10 +1095,123 @@ private fun fileEditorContent(
     }
 }
 
+/** The file emoji and name (with inline rename) on the left, and the Read / Edit toggle for markdown on the right. */
+@Composable
+private fun fileEditorHeader(
+    tooltipText: String,
+    fileName: String,
+    isRenaming: Boolean,
+    renameInput: String,
+    canRename: Boolean,
+    showReadEditToggle: Boolean,
+    isPreviewMode: Boolean,
+    onPreviewModeChange: (Boolean) -> Unit,
+    onRenameInputChange: (String) -> Unit,
+    onStartRename: () -> Unit,
+    onCommitRename: () -> Unit,
+    onCancelRename: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = if (isRenaming) Modifier.fillMaxWidth() else Modifier.weight(1f),
+        ) {
+            themedTooltip(text = tooltipText) {
+                Text(fileTypeEmoji(fileName), style = AppTextStyles.sectionTitle)
+            }
+            if (isRenaming) {
+                OutlinedTextField(
+                    value = renameInput,
+                    onValueChange = onRenameInputChange,
+                    singleLine = true,
+                    textStyle = AppTextStyles.sectionTitle,
+                    colors = AppColors.outlinedTextFieldColors(),
+                    modifier = Modifier.weight(1f),
+                )
+                renameIconButton(Icons.Default.Check, "Confirm rename", MaterialTheme.colorScheme.onSurface, onCommitRename)
+                renameIconButton(Icons.Default.Close, "Cancel rename", MaterialTheme.colorScheme.onSurfaceVariant, onCancelRename)
+            } else {
+                Text(
+                    text = fileName,
+                    style = AppTextStyles.sectionTitle,
+                )
+                if (canRename) {
+                    IconButton(
+                        onClick = onStartRename,
+                        modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
+                    ) {
+                        Icon(
+                            Icons.Default.Edit,
+                            contentDescription = "Rename file",
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (showReadEditToggle && !isRenaming) {
+            readEditToggle(isPreviewMode = isPreviewMode, onToggle = onPreviewModeChange)
+        }
+    }
+}
+
+@Composable
+private fun renameIconButton(icon: ImageVector, description: String, tint: Color, onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
+    ) {
+        Icon(icon, contentDescription = description, modifier = Modifier.size(16.dp), tint = tint)
+    }
+}
+
+/** The file body as rendered markdown when [showPreview] is set, otherwise as an editable text field. */
+@Composable
+private fun fileEditorSurface(
+    body: String,
+    onBodyChange: (String) -> Unit,
+    showPreview: Boolean,
+    onFocusLost: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 320.dp),
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Box(modifier = Modifier.padding(Spacing.large).fillMaxSize()) {
+            if (showPreview) {
+                revealingMarkdownText(
+                    markdown = body.ifBlank { "*${stringResource("settings.agents.editor.empty.file")}*" },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                BasicTextField(
+                    value = body,
+                    onValueChange = onBodyChange,
+                    modifier = Modifier.fillMaxSize().onFocusChanged { if (!it.isFocused) onFocusLost() },
+                    textStyle = AppTextStyles.editor.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                )
+            }
+        }
+    }
+}
+
 // ── Skills tree panel ─────────────────────────────────────────────────────────
 
 @Composable
-private fun skillsTreePanel(
+internal fun skillsTreePanel(
     tree: List<SkillTreeNode>,
     selectedSkill: SkillDefinition?,
     onSelectSkill: (SkillDefinition) -> Unit,
@@ -1085,7 +1221,6 @@ private fun skillsTreePanel(
     onDeleteFolder: (folderRelativePath: String) -> Unit = {},
     onCollapse: () -> Unit,
     onNewSkill: () -> Unit,
-    onNewSkillInFolder: (parentPath: String) -> Unit = {},
     onImportFromGitHub: () -> Unit = {},
     onImportFromZip: () -> Unit = {},
     onExportAll: () -> Unit = {},
@@ -1094,8 +1229,8 @@ private fun skillsTreePanel(
     onDeleteAll: () -> Unit = {},
 ) {
     val scrollState = rememberScrollState()
-    var showAddMenu by remember { mutableStateOf(false) }
-    var showDeleteAllConfirm by remember { mutableStateOf(false) }
+    var isAddMenuVisible by remember { mutableStateOf(false) }
+    var isDeleteAllConfirmVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     val filteredTree = remember(tree, searchQuery) {
         filterSkillTree(tree, searchQuery)
@@ -1118,19 +1253,19 @@ private fun skillsTreePanel(
                 // + dropdown button
                 Box {
                     IconButton(
-                        onClick = { showAddMenu = true },
+                        onClick = { isAddMenuVisible = true },
                         modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
                     ) {
                         Icon(Icons.Default.Add, contentDescription = "Add", modifier = Modifier.size(18.dp))
                     }
                     AppComponents.dropdownMenu(
-                        expanded = showAddMenu,
-                        onDismissRequest = { showAddMenu = false },
+                        expanded = isAddMenuVisible,
+                        onDismissRequest = { isAddMenuVisible = false },
                     ) {
                         DropdownMenuItem(
-                            text = { Text(stringResource("settings.agents.new.skill"), style = AppTextStyles.body) },
+                            text = { Text(stringResource("settings.agents.new.skill")) },
                             onClick = {
-                                showAddMenu = false
+                                isAddMenuVisible = false
                                 onNewSkill()
                             },
                             leadingIcon = { Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(16.dp)) },
@@ -1138,18 +1273,18 @@ private fun skillsTreePanel(
                         )
                         HorizontalDivider()
                         DropdownMenuItem(
-                            text = { Text(stringResource("settings.agents.import.github"), style = AppTextStyles.body) },
+                            text = { Text(stringResource("settings.agents.import.github")) },
                             onClick = {
-                                showAddMenu = false
+                                isAddMenuVisible = false
                                 onImportFromGitHub()
                             },
                             leadingIcon = { Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp)) },
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         )
                         DropdownMenuItem(
-                            text = { Text(stringResource("settings.agents.import.zip"), style = AppTextStyles.body) },
+                            text = { Text(stringResource("settings.agents.import.zip")) },
                             onClick = {
-                                showAddMenu = false
+                                isAddMenuVisible = false
                                 onImportFromZip()
                             },
                             leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp)) },
@@ -1159,7 +1294,7 @@ private fun skillsTreePanel(
                 }
                 // Delete all button
                 IconButton(
-                    onClick = { showDeleteAllConfirm = true },
+                    onClick = { isDeleteAllConfirmVisible = true },
                     modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
                 ) {
                     Icon(Icons.Default.Delete, contentDescription = "Delete all skills", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
@@ -1206,11 +1341,11 @@ private fun skillsTreePanel(
         )
         HorizontalDivider()
 
-        if (showDeleteAllConfirm) {
+        if (isDeleteAllConfirmVisible) {
             deleteAllSkillsDialog(
-                onDismiss = { showDeleteAllConfirm = false },
+                onDismiss = { isDeleteAllConfirmVisible = false },
                 onConfirm = {
-                    showDeleteAllConfirm = false
+                    isDeleteAllConfirmVisible = false
                     onDeleteAll()
                 },
             )
@@ -1240,18 +1375,30 @@ private fun skillsTreePanel(
                         )
                     }
                 } else {
-                    filteredTree.forEach { node ->
-                        skillTreeNodeItem(
-                            node = node,
-                            selectedSkill = selectedSkill,
+                    val treeActions = remember(
+                        onSelectSkill,
+                        onSelectFile,
+                        onDeleteSkill,
+                        onDeleteFile,
+                        onDeleteFolder,
+                        onAddFileInFolder,
+                        onAddFolderInFolder,
+                    ) {
+                        SkillTreeActions(
                             onSelectSkill = onSelectSkill,
                             onSelectFile = onSelectFile,
                             onDeleteSkill = onDeleteSkill,
                             onDeleteFile = onDeleteFile,
                             onDeleteFolder = onDeleteFolder,
-                            onNewSkillInFolder = onNewSkillInFolder,
                             onAddFileInFolder = onAddFileInFolder,
                             onAddFolderInFolder = onAddFolderInFolder,
+                        )
+                    }
+                    filteredTree.forEach { node ->
+                        skillTreeNodeItem(
+                            node = node,
+                            selectedSkillPath = selectedSkill?.relativePath,
+                            actions = treeActions,
                             forceExpanded = searchQuery.isNotBlank(),
                         )
                     }
@@ -1267,246 +1414,297 @@ private fun skillsTreePanel(
     }
 }
 
+/** The callbacks the skills tree reports to, bundled so one value can be passed down the tree's recursion. */
+internal class SkillTreeActions(
+    val onSelectSkill: (SkillDefinition) -> Unit,
+    val onSelectFile: (SkillTreeNode.Leaf) -> Unit,
+    val onDeleteSkill: (SkillDefinition) -> Unit,
+    val onDeleteFile: (relativePath: String) -> Unit,
+    val onDeleteFolder: (folderRelativePath: String) -> Unit,
+    val onAddFileInFolder: (folderRelativePath: String) -> Unit,
+    val onAddFolderInFolder: (folderRelativePath: String) -> Unit,
+)
+
 @Composable
-private fun skillTreeNodeItem(
+internal fun skillTreeNodeItem(
     node: SkillTreeNode,
     depth: Int = 0,
-    selectedSkill: SkillDefinition?,
-    onSelectSkill: (SkillDefinition) -> Unit,
-    onSelectFile: (SkillTreeNode.Leaf) -> Unit,
-    onDeleteSkill: (SkillDefinition) -> Unit,
-    onDeleteFile: (relativePath: String) -> Unit = {},
-    onDeleteFolder: (folderRelativePath: String) -> Unit = {},
-    onNewSkillInFolder: (parentPath: String) -> Unit = {},
-    onAddFileInFolder: (folderRelativePath: String) -> Unit = {},
-    onAddFolderInFolder: (folderRelativePath: String) -> Unit = {},
+    selectedSkillPath: String?,
+    actions: SkillTreeActions,
     forceExpanded: Boolean = false,
 ) {
     when (node) {
-        is SkillTreeNode.Category -> {
-            var isExpanded by remember { mutableStateOf(true) }
-            var showDeleteConfirm by remember { mutableStateOf(false) }
-            var showAddMenu by remember { mutableStateOf(false) }
-            val interactionSource = remember { MutableInteractionSource() }
-            val isHovered by interactionSource.collectIsHoveredAsState()
-            val isSkillFolder = node.isSkillFolder && node.skill != null
-            val isSelected = isSkillFolder && selectedSkill?.relativePath == node.skill?.relativePath
-            val isExpandedNow = if (forceExpanded) true else isExpanded
+        is SkillTreeNode.Category -> skillTreeCategoryItem(node, depth, selectedSkillPath, actions, forceExpanded)
+        is SkillTreeNode.Leaf -> skillTreeLeafItem(node, depth, selectedSkillPath, actions)
+    }
+}
 
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.small)
-                        .background(
-                            if (isSelected) AppColors.surfaceColor(AppColors.Elevation.SELECTED) else Color.Transparent,
-                            shape = MaterialTheme.shapes.small,
-                        )
-                        .hoverable(interactionSource)
-                        .clickable {
-                            if (isSkillFolder) {
-                                onSelectSkill(node.skill!!)
-                            } else if (!forceExpanded) {
-                                isExpanded = !isExpanded
-                            }
-                        }
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .padding(start = (depth * 12).dp, top = Spacing.extraSmall, bottom = Spacing.extraSmall, end = Spacing.extraSmall),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                ) {
-                    // Expand/collapse arrow for all folders
-                    if (node.children.isNotEmpty()) {
-                        Icon(
-                            if (isExpandedNow) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = if (isExpandedNow) "Collapse" else "Expand",
-                            modifier = Modifier.size(14.dp).clickable {
-                                if (!forceExpanded) {
-                                    isExpanded = !isExpanded
-                                }
-                            },
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        Spacer(Modifier.size(14.dp))
-                    }
-                    Icon(
-                        if (isSkillFolder) Icons.Default.Extension else Icons.Default.FolderOpen,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = node.name,
-                        style = AppTextStyles.fieldLabel,
-                        color = if (isSkillFolder) AppTextStyles.primaryContent else AppTextStyles.secondaryContent,
-                        fontWeight = if (isSkillFolder) FontWeight.SemiBold else FontWeight.Normal,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (isHovered || showAddMenu) {
-                        // + button with dropdown
-                        Box {
-                            IconButton(
-                                onClick = { showAddMenu = true },
-                                modifier = Modifier.size(20.dp).pointerHoverIcon(PointerIcon.Hand),
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = "Add", modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            AppComponents.dropdownMenu(
-                                expanded = showAddMenu,
-                                onDismissRequest = { showAddMenu = false },
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource("settings.agents.add.file"), style = AppTextStyles.body) },
-                                    leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                                    onClick = {
-                                        showAddMenu = false
-                                        onAddFileInFolder(node.path)
-                                    },
-                                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource("settings.agents.add.folder"), style = AppTextStyles.body) },
-                                    leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                                    onClick = {
-                                        showAddMenu = false
-                                        onAddFolderInFolder(node.path)
-                                    },
-                                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = {
-                                runCatching {
-                                    val absoluteDir = AskimoHome.skillsDir().resolve(node.path).toFile()
-                                    Desktop.getDesktop().open(absoluteDir.also { it.mkdirs() })
-                                }
-                            },
-                            modifier = Modifier.size(20.dp).pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(Icons.Default.FolderOpen, contentDescription = "Open folder", modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        IconButton(
-                            onClick = { showDeleteConfirm = true },
-                            modifier = Modifier.size(20.dp).pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(Icons.Default.Delete, contentDescription = "Delete", modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                }
-                if (isExpandedNow && node.children.isNotEmpty()) {
-                    node.children.forEach { child ->
-                        skillTreeNodeItem(
-                            node = child,
-                            depth = depth + 1,
-                            selectedSkill = selectedSkill,
-                            onSelectSkill = onSelectSkill,
-                            onSelectFile = onSelectFile,
-                            onDeleteSkill = onDeleteSkill,
-                            onDeleteFile = onDeleteFile,
-                            onDeleteFolder = onDeleteFolder,
-                            onNewSkillInFolder = onNewSkillInFolder,
-                            onAddFileInFolder = onAddFileInFolder,
-                            onAddFolderInFolder = onAddFolderInFolder,
-                            forceExpanded = forceExpanded,
-                        )
-                    }
-                }
-            }
+@Composable
+private fun skillTreeCategoryItem(
+    node: SkillTreeNode.Category,
+    depth: Int,
+    selectedSkillPath: String?,
+    actions: SkillTreeActions,
+    forceExpanded: Boolean,
+) {
+    var isExpanded by remember { mutableStateOf(true) }
+    var isDeleteConfirmVisible by remember { mutableStateOf(false) }
+    val folderSkill = if (node.isSkillFolder) node.skill else null
+    val isExpandedNow = forceExpanded || isExpanded
 
-            if (showDeleteConfirm) {
-                deleteFolderConfirmDialog(
-                    folderName = node.name,
-                    onDismiss = { showDeleteConfirm = false },
-                    onConfirm = {
-                        showDeleteConfirm = false
-                        onDeleteFolder(node.path)
-                    },
-                )
-            }
-        }
-
-        is SkillTreeNode.Leaf -> {
-            val isSelected = selectedSkill?.relativePath == node.path ||
-                (selectedSkill?.relativePath == node.skill?.relativePath && node.skill != null)
-            val interactionSource = remember { MutableInteractionSource() }
-            val isHovered by interactionSource.collectIsHoveredAsState()
-            var showDeleteConfirm by remember { mutableStateOf(false) }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = (depth * 12).dp)
-                    .background(
-                        if (isSelected) AppColors.surfaceColor(AppColors.Elevation.SELECTED) else Color.Transparent,
-                        shape = MaterialTheme.shapes.small,
-                    )
-                    .hoverable(interactionSource)
-                    .clickable { onSelectFile(node) }
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    // File type indicator
-                    Text(
-                        text = when {
-                            node.isSkillEntry -> "📋"
-                            node.name.endsWith(".md") -> "📄"
-                            node.name.endsWith(".java") || node.name.endsWith(".kt") -> "☕"
-                            node.name.endsWith(".json") -> "🔧"
-                            node.name.endsWith(".txt") -> "📃"
-                            else -> "📎"
-                        },
-                        style = AppTextStyles.hint,
-                    )
-                    Column {
-                        Text(
-                            text = if (node.isSkillEntry) node.name else node.name,
-                            style = AppTextStyles.caption,
-                            fontWeight = if (isSelected || node.isSkillEntry) FontWeight.SemiBold else FontWeight.Normal,
-                            color = AppTextStyles.primaryContent,
-                        )
-                        if (node.skill?.description?.isNotBlank() == true && node.isSkillEntry) {
-                            Text(
-                                text = node.skill?.description ?: "",
-                                style = AppTextStyles.hint,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-                if (isHovered && !node.isSkillEntry) {
-                    IconButton(
-                        onClick = { showDeleteConfirm = true },
-                        modifier = Modifier.size(20.dp).pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete", modifier = Modifier.size(11.dp), tint = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-
-            if (showDeleteConfirm) {
-                deleteFileConfirmDialog(
-                    fileName = node.name,
-                    onDismiss = { showDeleteConfirm = false },
-                    onConfirm = {
-                        showDeleteConfirm = false
-                        val skill = node.skill
-                        if (skill != null) onDeleteSkill(skill) else onDeleteFile(node.path)
-                    },
+    Column(modifier = Modifier.fillMaxWidth()) {
+        skillCategoryRow(
+            node = node,
+            depth = depth,
+            folderSkill = folderSkill,
+            isSelected = folderSkill != null && selectedSkillPath == folderSkill.relativePath,
+            isExpanded = isExpandedNow,
+            onToggleExpanded = { if (!forceExpanded) isExpanded = !isExpanded },
+            actions = actions,
+            onRequestDelete = { isDeleteConfirmVisible = true },
+        )
+        if (isExpandedNow) {
+            node.children.forEach { child ->
+                skillTreeNodeItem(
+                    node = child,
+                    depth = depth + 1,
+                    selectedSkillPath = selectedSkillPath,
+                    actions = actions,
+                    forceExpanded = forceExpanded,
                 )
             }
         }
     }
+
+    if (isDeleteConfirmVisible) {
+        deleteFolderConfirmDialog(
+            folderName = node.name,
+            onDismiss = { isDeleteConfirmVisible = false },
+            onConfirm = {
+                isDeleteConfirmVisible = false
+                actions.onDeleteFolder(node.path)
+            },
+        )
+    }
 }
 
-private fun filterSkillTree(
+/** A folder row: the expand arrow, the folder or skill icon and name, and, while hovered, its actions. */
+@Composable
+private fun skillCategoryRow(
+    node: SkillTreeNode.Category,
+    depth: Int,
+    folderSkill: SkillDefinition?,
+    isSelected: Boolean,
+    isExpanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    actions: SkillTreeActions,
+    onRequestDelete: () -> Unit,
+) {
+    var isAddMenuVisible by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val isSkillFolder = folderSkill != null
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .background(selectedRowColor(isSelected), shape = MaterialTheme.shapes.small)
+            .hoverable(interactionSource)
+            .clickable { if (folderSkill != null) actions.onSelectSkill(folderSkill) else onToggleExpanded() }
+            .pointerHoverIcon(PointerIcon.Hand)
+            .padding(start = (depth * 12).dp, top = Spacing.extraSmall, bottom = Spacing.extraSmall, end = Spacing.extraSmall),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+    ) {
+        skillCategoryArrow(hasChildren = node.children.isNotEmpty(), isExpanded = isExpanded, onToggleExpanded = onToggleExpanded)
+        Icon(
+            if (isSkillFolder) Icons.Default.Extension else Icons.Default.FolderOpen,
+            contentDescription = null,
+            modifier = Modifier.size(14.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = node.name,
+            style = AppTextStyles.fieldLabel,
+            color = if (isSkillFolder) AppTextStyles.primaryContent else AppTextStyles.secondaryContent,
+            fontWeight = if (isSkillFolder) FontWeight.SemiBold else FontWeight.Normal,
+            modifier = Modifier.weight(1f),
+        )
+        if (isHovered || isAddMenuVisible) {
+            skillCategoryActions(
+                node = node,
+                isAddMenuVisible = isAddMenuVisible,
+                onAddMenuVisibleChange = { isAddMenuVisible = it },
+                actions = actions,
+                onRequestDelete = onRequestDelete,
+            )
+        }
+    }
+}
+
+@Composable
+private fun skillCategoryArrow(hasChildren: Boolean, isExpanded: Boolean, onToggleExpanded: () -> Unit) {
+    if (hasChildren) {
+        Icon(
+            if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = if (isExpanded) "Collapse" else "Expand",
+            modifier = Modifier.size(14.dp).clickable(onClick = onToggleExpanded),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    } else {
+        Spacer(Modifier.size(14.dp))
+    }
+}
+
+/** The add (file or folder), open and delete buttons of a hovered folder row. */
+@Composable
+private fun skillCategoryActions(
+    node: SkillTreeNode.Category,
+    isAddMenuVisible: Boolean,
+    onAddMenuVisibleChange: (Boolean) -> Unit,
+    actions: SkillTreeActions,
+    onRequestDelete: () -> Unit,
+) {
+    Box {
+        skillTreeActionButton(Icons.Default.Add, "Add", MaterialTheme.colorScheme.onSurfaceVariant) { onAddMenuVisibleChange(true) }
+        AppComponents.dropdownMenu(
+            expanded = isAddMenuVisible,
+            onDismissRequest = { onAddMenuVisibleChange(false) },
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource("settings.agents.add.file")) },
+                leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                onClick = {
+                    onAddMenuVisibleChange(false)
+                    actions.onAddFileInFolder(node.path)
+                },
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource("settings.agents.add.folder")) },
+                leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                onClick = {
+                    onAddMenuVisibleChange(false)
+                    actions.onAddFolderInFolder(node.path)
+                },
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            )
+        }
+    }
+    skillTreeActionButton(Icons.Default.FolderOpen, "Open folder", MaterialTheme.colorScheme.onSurfaceVariant) {
+        openSkillsFolder(AskimoHome.skillsDir().resolve(node.path))
+    }
+    skillTreeActionButton(Icons.Default.Delete, "Delete", MaterialTheme.colorScheme.error, onClick = onRequestDelete)
+}
+
+@Composable
+private fun skillTreeActionButton(
+    icon: ImageVector,
+    description: String,
+    tint: Color,
+    iconSize: Dp = 12.dp,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(20.dp).pointerHoverIcon(PointerIcon.Hand),
+    ) {
+        Icon(icon, contentDescription = description, modifier = Modifier.size(iconSize), tint = tint)
+    }
+}
+
+@Composable
+private fun selectedRowColor(isSelected: Boolean): Color = if (isSelected) AppColors.surfaceColor(AppColors.Elevation.SELECTED) else Color.Transparent
+
+@Composable
+private fun skillTreeLeafItem(
+    node: SkillTreeNode.Leaf,
+    depth: Int,
+    selectedSkillPath: String?,
+    actions: SkillTreeActions,
+) {
+    val isSelected = isLeafSelected(node, selectedSkillPath)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    var isDeleteConfirmVisible by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = (depth * 12).dp)
+            .background(selectedRowColor(isSelected), shape = MaterialTheme.shapes.small)
+            .hoverable(interactionSource)
+            .clickable { actions.onSelectFile(node) }
+            .pointerHoverIcon(PointerIcon.Hand)
+            .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(
+                text = if (node.isSkillEntry) "📋" else fileTypeEmoji(node.name),
+                style = AppTextStyles.hint,
+            )
+            skillLeafLabel(node, isSelected)
+        }
+        if (isHovered && !node.isSkillEntry) {
+            skillTreeActionButton(Icons.Default.Delete, "Delete", MaterialTheme.colorScheme.error, iconSize = 11.dp) {
+                isDeleteConfirmVisible = true
+            }
+        }
+    }
+
+    if (isDeleteConfirmVisible) {
+        deleteFileConfirmDialog(
+            fileName = node.name,
+            onDismiss = { isDeleteConfirmVisible = false },
+            onConfirm = {
+                isDeleteConfirmVisible = false
+                val skill = node.skill
+                if (skill != null) actions.onDeleteSkill(skill) else actions.onDeleteFile(node.path)
+            },
+        )
+    }
+}
+
+@Composable
+private fun skillLeafLabel(node: SkillTreeNode.Leaf, isSelected: Boolean) {
+    Column {
+        Text(
+            text = node.name,
+            style = AppTextStyles.caption,
+            fontWeight = if (isSelected || node.isSkillEntry) FontWeight.SemiBold else FontWeight.Normal,
+            color = AppTextStyles.primaryContent,
+        )
+        val entryDescription = node.skill?.run { description.takeIf { node.isSkillEntry && it.isNotBlank() } }
+        if (entryDescription != null) {
+            Text(
+                text = entryDescription,
+                style = AppTextStyles.hint,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+internal fun isLeafSelected(leaf: SkillTreeNode.Leaf, selectedSkillPath: String?): Boolean {
+    val skill = leaf.skill
+    return selectedSkillPath == leaf.path || (skill != null && selectedSkillPath == skill.relativePath)
+}
+
+internal fun fileTypeEmoji(fileName: String): String = when {
+    fileName.endsWith(".md") -> "📄"
+    fileName.endsWith(".java") || fileName.endsWith(".kt") -> "☕"
+    fileName.endsWith(".json") -> "🔧"
+    fileName.endsWith(".txt") -> "📃"
+    else -> "📎"
+}
+
+internal fun filterSkillTree(
     tree: List<SkillTreeNode>,
     query: String,
 ): List<SkillTreeNode> {
@@ -1517,15 +1715,15 @@ private fun filterSkillTree(
         is SkillTreeNode.Category -> {
             name.lowercase().contains(normalizedQuery) ||
                 path.lowercase().contains(normalizedQuery) ||
-                (skill?.name?.lowercase()?.contains(normalizedQuery) == true) ||
-                (skill?.description?.lowercase()?.contains(normalizedQuery) == true)
+                skill?.run { name.lowercase().contains(normalizedQuery) } == true ||
+                skill?.run { description.lowercase().contains(normalizedQuery) } == true
         }
 
         is SkillTreeNode.Leaf -> {
             name.lowercase().contains(normalizedQuery) ||
                 path.lowercase().contains(normalizedQuery) ||
-                (skill?.name?.lowercase()?.contains(normalizedQuery) == true) ||
-                (skill?.description?.lowercase()?.contains(normalizedQuery) == true)
+                skill?.run { name.lowercase().contains(normalizedQuery) } == true ||
+                skill?.run { description.lowercase().contains(normalizedQuery) } == true
         }
     }
 
@@ -1625,59 +1823,20 @@ private fun previewEditSegmentButton(
 }
 
 private fun openSkillsFolder(path: Path) {
-    runCatching { Desktop.getDesktop().open(path.toFile().also { it.mkdirs() }) }
+    val _ = runCatching { Desktop.getDesktop().open(path.toFile().apply { mkdirs() }) }
 }
 
 // ── Dialogs ───────────────────────────────────────────────────────────────────
 
 @Composable
-private fun newSkillInFolderDialog(
-    parentPath: String,
-    onDismiss: () -> Unit,
-    onConfirm: (skillFileName: String) -> Unit,
-) {
-    var fileName by remember { mutableStateOf("") }
-    AppComponents.alertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource("settings.agents.new.skill")) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                Text(
-                    text = "📁 $parentPath/",
-                    style = AppTextStyles.hint,
-                )
-                OutlinedTextField(
-                    value = fileName,
-                    onValueChange = { fileName = it.replace(" ", "-").lowercase() },
-                    label = { Text(stringResource("settings.agents.editor.name")) },
-                    placeholder = { Text(stringResource("settings.agents.new.skill.placeholder")) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            primaryButton(
-                onClick = { onConfirm(fileName.trim()) },
-                enabled = fileName.isNotBlank(),
-            ) { Text(stringResource("action.create")) }
-        },
-        dismissButton = {
-            secondaryButton(onClick = onDismiss) {
-                Text(stringResource("action.cancel"))
-            }
-        },
-    )
-}
-
-@Composable
 private fun importFromGitHubDialog(
     onDismiss: () -> Unit,
     onImported: (message: String) -> Unit,
+    initialRepoUrl: String = "",
 ) {
     val scope = rememberCoroutineScope()
     val importSuccessTemplate = stringResource("settings.agents.import.success.message")
-    var repoUrl by remember { mutableStateOf("") }
+    var repoUrl by remember { mutableStateOf(initialRepoUrl) }
     var isImporting by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -1690,10 +1849,11 @@ private fun importFromGitHubDialog(
                     text = stringResource("settings.agents.import.github.description"),
                     style = AppTextStyles.caption,
                 )
+
                 appOutlinedTextField(
                     value = repoUrl,
-                    onValueChange = {
-                        repoUrl = it
+                    onValueChange = { url ->
+                        repoUrl = url
                         errorMessage = null
                     },
                     label = { Text(stringResource("settings.agents.import.github.url.label")) },
@@ -1703,7 +1863,9 @@ private fun importFromGitHubDialog(
                     enabled = !isImporting,
                 )
 
-                inlineErrorMessage(errorMessage)
+                errorMessage?.let { message ->
+                    inlineErrorMessage(message)
+                }
             }
         },
         confirmButton = {
@@ -1760,74 +1922,43 @@ private fun importFromZipDialog(
         onDismissRequest = { if (!isImporting) onDismiss() },
         title = { Text(stringResource("settings.agents.import.zip")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                Text(
-                    text = stringResource("settings.agents.import.zip.description"),
-                    style = AppTextStyles.caption,
-                )
-
-                secondaryButton(
-                    onClick = {
+            importZipDialogBody(
+                selectedZipPath = selectedZipPath,
+                errorMessage = errorMessage,
+                isImporting = isImporting,
+                onPick = {
+                    if (!isImporting) {
+                        errorMessage = null
                         scope.launch {
-                            if (isImporting) return@launch
-                            errorMessage = null
-                            val path = FileDialogUtils.pickFilePath(
-                                title = zipPickerTitle,
-                                extensions = listOf("zip"),
-                            ) ?: return@launch
-                            selectedZipPath = path
+                            FileDialogUtils.pickFilePath(title = zipPickerTitle, extensions = listOf("zip"))
+                                ?.let { selectedZipPath = it }
                         }
-                    },
-                    enabled = !isImporting,
-                ) {
-                    Text(stringResource("settings.agents.import.zip.pick.button"))
-                }
-
-                if (selectedZipPath != null) {
-                    Text(
-                        text = Path.of(selectedZipPath!!).fileName.toString(),
-                        style = AppTextStyles.hint,
-                    )
-                }
-
-                inlineErrorMessage(errorMessage)
-            }
+                    }
+                },
+            )
         },
         confirmButton = {
             primaryButton(
                 onClick = {
-                    scope.launch {
-                        val path = selectedZipPath ?: return@launch
+                    selectedZipPath?.let { path ->
                         isImporting = true
                         errorMessage = null
-                        val result = withContext(Dispatchers.IO) {
-                            SkillImporter.importFromZip(Path.of(path))
-                        }
-                        when (result) {
-                            is SkillImporter.ImportResult.Success -> {
-                                onImported(
-                                    importSuccessTemplate
-                                        .replace("{0}", result.skillCount.toString())
-                                        .replace("{1}", result.targetDir.fileName.toString()),
-                                )
-                            }
-
-                            is SkillImporter.ImportResult.Failure -> {
-                                errorMessage = result.message
-                                isImporting = false
-                            }
+                        scope.launch {
+                            importSkillsZip(
+                                zipPath = path,
+                                successTemplate = importSuccessTemplate,
+                                onImported = onImported,
+                                onFailed = { message ->
+                                    errorMessage = message
+                                    isImporting = false
+                                },
+                            )
                         }
                     }
                 },
                 enabled = selectedZipPath != null && !isImporting,
             ) {
-                Text(
-                    if (isImporting) {
-                        stringResource("settings.agents.import.zip.importing")
-                    } else {
-                        stringResource("settings.agents.import.zip.button")
-                    },
-                )
+                Text(stringResource(if (isImporting) "settings.agents.import.zip.importing" else "settings.agents.import.zip.button"))
             }
         },
         dismissButton = {
@@ -1836,6 +1967,57 @@ private fun importFromZipDialog(
             }
         },
     )
+}
+
+@Composable
+private fun importZipDialogBody(
+    selectedZipPath: String?,
+    errorMessage: String?,
+    isImporting: Boolean,
+    onPick: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+        Text(
+            text = stringResource("settings.agents.import.zip.description"),
+            style = AppTextStyles.caption,
+        )
+
+        secondaryButton(onClick = onPick, enabled = !isImporting) {
+            Text(stringResource("settings.agents.import.zip.pick.button"))
+        }
+
+        selectedZipPath?.let { path ->
+            Text(
+                text = Path.of(path).fileName.toString(),
+                style = AppTextStyles.hint,
+            )
+        }
+
+        errorMessage?.let { message ->
+            inlineErrorMessage(message)
+        }
+    }
+}
+
+/** Imports the skills in [zipPath] off the main thread, then reports either [onImported] or [onFailed]. */
+internal suspend fun importSkillsZip(
+    zipPath: String,
+    successTemplate: String,
+    onImported: (message: String) -> Unit,
+    onFailed: (message: String) -> Unit,
+) {
+    val result = withContext(Dispatchers.IO) {
+        SkillImporter.importFromZip(Path.of(zipPath))
+    }
+    when (result) {
+        is SkillImporter.ImportResult.Success -> onImported(
+            successTemplate
+                .replace("{0}", result.skillCount.toString())
+                .replace("{1}", result.targetDir.fileName.toString()),
+        )
+
+        is SkillImporter.ImportResult.Failure -> onFailed(result.message)
+    }
 }
 
 /**
@@ -1852,19 +2034,21 @@ private fun exportAllSkillsDialog(
     var exportSuccessMessage by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
+    val successMessage = exportSuccessMessage
+    val exportError = errorMessage
     when {
-        exportSuccessMessage != null -> {
+        successMessage != null -> {
             importSuccessDialog(
-                message = exportSuccessMessage!!,
+                message = successMessage,
                 onDismiss = onDismiss,
             )
         }
 
-        errorMessage != null -> {
+        exportError != null -> {
             AppComponents.alertDialog(
                 onDismissRequest = onDismiss,
                 title = { Text(stringResource("settings.agents.export.failed.title")) },
-                text = { Text(text = errorMessage!!, style = AppTextStyles.body) },
+                text = { Text(text = exportError, style = AppTextStyles.body) },
                 confirmButton = {
                     primaryButton(onClick = onDismiss) { Text(stringResource("action.ok")) }
                 },
@@ -1883,20 +2067,20 @@ private fun exportAllSkillsDialog(
                 )
                 if (target == null) {
                     onDismiss()
-                    return@LaunchedEffect
-                }
-                val result = withContext(Dispatchers.IO) {
-                    SkillExporter.exportAll(target.toPath())
-                }
-                when (result) {
-                    is SkillExporter.ExportResult.Success -> {
-                        exportSuccessMessage = exportSuccessTemplate
-                            .replace("{0}", result.skillCount.toString())
-                            .replace("{1}", result.zipFile.toString())
+                } else {
+                    val result = withContext(Dispatchers.IO) {
+                        SkillExporter.exportAll(target.toPath())
                     }
+                    when (result) {
+                        is SkillExporter.ExportResult.Success -> {
+                            exportSuccessMessage = exportSuccessTemplate
+                                .replace("{0}", result.skillCount.toString())
+                                .replace("{1}", result.zipFile.toString())
+                        }
 
-                    is SkillExporter.ExportResult.Failure -> {
-                        errorMessage = result.message
+                        is SkillExporter.ExportResult.Failure -> {
+                            errorMessage = result.message
+                        }
                     }
                 }
             }

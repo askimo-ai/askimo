@@ -50,9 +50,11 @@ internal class PlanExecutionListener(
         startTimes[key(agentRequest.agentId(), stepName)] = System.nanoTime()
 
         val inputSummary = agentRequest.inputs()
-            ?.entries?.take(5)
-            ?.joinToString { (k, v) -> "$k=${truncate(v.toString())}" }
-            ?: ""
+            ?.run {
+                entries
+                    .take(5)
+                    .joinToString { (k, v) -> "$k=${truncate(v.toString())}" }
+            }.orEmpty()
         log.debug("[{}] ▶ step '{}' starting | inputs: {}", planId, stepName, inputSummary)
 
         post(
@@ -69,7 +71,7 @@ internal class PlanExecutionListener(
         val stepName = agentResponse.agentName()
         val durationMs = elapsed(startTimes.remove(key(agentResponse.agentId(), stepName)))
         val output = agentResponse.output()
-        val outputStr = output?.toString() ?: ""
+        val outputStr = output?.toString().orEmpty()
 
         val tokenUsage = agentResponse.chatResponse()
             ?.metadata()

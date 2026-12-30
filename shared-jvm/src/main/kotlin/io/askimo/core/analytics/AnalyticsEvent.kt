@@ -5,11 +5,14 @@
 package io.askimo.core.analytics
 
 import io.askimo.core.VersionInfo
+import io.askimo.core.logging.logger
 import io.askimo.core.util.AskimoHome
 import kotlinx.serialization.Serializable
 import java.nio.file.Files
 import java.util.Locale
 import java.util.UUID
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /**
  * Wire payload sent to the Askimo ingest endpoint.
@@ -57,6 +60,8 @@ data class AnalyticsEventPayload(
 
 /** Cached device-level facts resolved once at class-load time. */
 internal object AnalyticsDeviceInfo {
+    private val log = logger<AnalyticsDeviceInfo>()
+
     /**
      * File name (relative to [AskimoHome.base()]) storing the anonymous install-scoped UUID.
      * Generated once as a random UUID v4 on first access and reused for all subsequent sessions.
@@ -69,19 +74,21 @@ internal object AnalyticsDeviceInfo {
      * Stable across app sessions for the same installation; regenerated on reinstall.
      * Falls back to `"unknown"` only when the home directory is completely inaccessible.
      */
-    val installId: String by lazy {
+    val installId: String by lazy { loadOrCreateInstallId() }
+
+    private fun loadOrCreateInstallId(): String {
         val path = runCatching { AskimoHome.base().resolve(INSTALL_ID_FILE) }.getOrNull()
-            ?: return@lazy "unknown"
+            ?: return "unknown"
         if (Files.exists(path)) {
-            val existing = runCatching { Files.readString(path).trim() }.getOrNull()
-            if (!existing.isNullOrBlank()) return@lazy existing
+            val existing = runCatching { path.readText().trim() }.getOrNull()
+            if (!existing.isNullOrBlank()) return existing
         }
         val id = UUID.randomUUID().toString()
         runCatching {
             Files.createDirectories(path.parent)
-            Files.writeString(path, id)
-        }
-        id
+            path.writeText(id)
+        }.onFailure { log.debug("Install id not saved, a new one is made next launch: ${it.message ?: it.javaClass.simpleName}") }
+        return id
     }
 
     /** `"native"` when running under GraalVM substrate, otherwise the JVM major version. */
@@ -250,6 +257,32 @@ enum class AnalyticsEvent(
         "User opened the integrated terminal panel.",
     ),
 
+    // ── Quick Runs ───────────────────────────────────────────────────────────
+
+    /**
+     * User started or restarted a Quick Run process in the Agent view: a saved Quick Run, or a main or test run
+     * from the editor or the file tree, including all the tests in a test folder.
+     * Properties: `action=start|restart`, `origin=saved|target`, and for targets
+     * `mode=run|debug`, `kind=application|test_class|test_method|test_directory` and `build=gradle|maven`. Never includes class
+     * names, the command, environment, or paths.
+     */
+    QUICK_RUN_STARTED(
+        "quick_run_started",
+        "Quick Run process started. Properties: action, origin, mode, kind, build.",
+    ),
+
+    // ── Agent windows ────────────────────────────────────────────────────────
+
+    /**
+     * User opened an Agent workspace in its own window (header button, switcher, menu or Dock).
+     * Properties: `open_windows=1|2|3+` (Agent windows open, this one included).
+     * Pair with [SKILL_AGENT_RUN] for adoption; never includes the workspace name or path.
+     */
+    AGENT_WINDOW_OPENED(
+        "agent_window_opened",
+        "Agent window opened. Properties: open_windows.",
+    ),
+
     // ── Other features ───────────────────────────────────────────────────────
 
     /**
@@ -265,7 +298,7 @@ enum class AnalyticsEvent(
 
     /**
      * A skill was executed via an external agent.
-     * Properties: `agent=antigravity|claude`, `has_user_input=true|false`,
+     * Properties: `agent=claude|copilot`, `has_user_input=true|false`,
      * `success=true|false`, `duration_bucket=<5s|5-30s|30-120s|>120s`.
      */
     SKILL_AGENT_RUN(
@@ -277,11 +310,13 @@ enum class AnalyticsEvent(
 
     /**
      * A categorised error occurred.
-     * Properties: `error_type=provider_timeout|rate_limit|auth_error|context_length|connection_refused|model_not_found|server_error|local_server_error|insufficient_credits|unsupported_sampling|malformed_tool_call|max_tool_calling_round_trips|invalid_request|system_error|provider_error`,
+     * Properties: `error_type=provider_timeout|rate_limit|auth_error|context_length|connection_refused|model_not_found|server_error|local_server_error|insufficient_credits|unsupported_sampling|malformed_tool_call|max_tool_calling_round_trips|invalid_request|system_error|provider_error|git_status_failed`,
      * `provider` (when relevant), `message_key` (fixed i18n key, e.g. "error.local_server" —
      * zero leak risk, defined entirely in our own codebase), `error_excerpt` (REDACTED
      * root-cause text via [io.askimo.core.util.redactErrorText], max 500 chars —
-     * emails/URLs/API keys/file paths/long IDs are scrubbed before this ever leaves the client).
+     * emails/URLs/API keys/file paths/long IDs are scrubbed before this ever leaves the client),
+     * and `error_class` (fixed failure category; used by `git_status_failed`, which has no provider
+     * or message_key).
      *
      * `error_type` and `message_key` are both derived from
      * [io.askimo.core.exception.ExceptionMapper] (the same classifier that powers user-facing

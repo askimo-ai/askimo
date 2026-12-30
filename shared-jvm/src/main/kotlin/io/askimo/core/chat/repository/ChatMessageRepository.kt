@@ -69,6 +69,7 @@ class ChatMessageRepository internal constructor(
     /**
      * Inserts [message] into the local database.
      *
+     * @param message The message to insert; a random id is assigned when its id is blank.
      * @param syncedAt When non-null, the `syncedAt` column is set during the INSERT so the
      *   message is immediately invisible to [getUnsyncedMessages]. Use this for messages that
      *   are already persisted server-side (e.g. via the Askimo Team proxy call) to avoid a
@@ -179,7 +180,7 @@ class ChatMessageRepository internal constructor(
         val attachmentsMap = loadAttachmentsForMessageIds(messageIds)
 
         return messages.map { message ->
-            message.copy(attachments = attachmentsMap[message.id] ?: emptyList())
+            message.copy(attachments = attachmentsMap[message.id].orEmpty())
         }
     }
 
@@ -224,17 +225,17 @@ class ChatMessageRepository internal constructor(
         val fetchLimit = (limit + 1).toLong()
 
         val messages = when {
-            cursor == null && direction == PaginationDirection.FORWARD ->
+            cursor == null -> if (direction == PaginationDirection.FORWARD) {
                 queries.selectBySessionAscFromStart(sessionId, fetchLimit).executeAsList()
-
-            cursor == null && direction == PaginationDirection.BACKWARD ->
+            } else {
                 queries.selectBySessionDescFromEnd(sessionId, fetchLimit).executeAsList()
+            }
 
             direction == PaginationDirection.FORWARD ->
-                queries.selectBySessionAfterCursorAsc(sessionId, cursor!!, fetchLimit).executeAsList()
+                queries.selectBySessionAfterCursorAsc(sessionId, cursor, fetchLimit).executeAsList()
 
             else ->
-                queries.selectBySessionBeforeCursorDesc(sessionId, cursor!!, fetchLimit).executeAsList()
+                queries.selectBySessionBeforeCursorDesc(sessionId, cursor, fetchLimit).executeAsList()
         }.map { it.toChatMessage() }
 
         // Check if there are more messages
@@ -249,7 +250,7 @@ class ChatMessageRepository internal constructor(
         val attachmentsMap = loadAttachmentsForMessageIds(messageIds)
 
         val messagesWithAttachments = orderedMessages.map { message ->
-            message.copy(attachments = attachmentsMap[message.id] ?: emptyList())
+            message.copy(attachments = attachmentsMap[message.id].orEmpty())
         }
 
         // Calculate next cursor
@@ -337,7 +338,7 @@ class ChatMessageRepository internal constructor(
         val attachmentsMap = loadAttachmentsForMessageIds(messageIds)
 
         return messages.map { message ->
-            message.copy(attachments = attachmentsMap[message.id] ?: emptyList())
+            message.copy(attachments = attachmentsMap[message.id].orEmpty())
         }
     }
 
@@ -380,7 +381,7 @@ class ChatMessageRepository internal constructor(
         val attachmentsMap = loadAttachmentsForMessageIds(messageIds)
 
         return messages.map { message ->
-            message.copy(attachments = attachmentsMap[message.id] ?: emptyList())
+            message.copy(attachments = attachmentsMap[message.id].orEmpty())
         }
     }
 
@@ -459,23 +460,23 @@ class ChatMessageRepository internal constructor(
             userMessage.role != MessageRole.USER.value ||
             userMessage.deleted_at != null
         ) {
-            return@transactionWithResult emptyList()
+            emptyList()
+        } else {
+            val nextUserCreatedAt = queries.selectNextUserCreatedAt(
+                sessionId = sessionId,
+                role = MessageRole.USER.value,
+                createdAt = userMessage.created_at,
+            ).executeAsOneOrNull()
+
+            val turnIds = queries.selectActiveIdsInRange(
+                sessionId = sessionId,
+                fromCreatedAt = userMessage.created_at,
+                toCreatedAt = nextUserCreatedAt,
+            ).executeAsList()
+
+            queries.softDeleteByIds(Clock.System.now(), turnIds)
+            turnIds
         }
-
-        val nextUserCreatedAt = queries.selectNextUserCreatedAt(
-            sessionId = sessionId,
-            role = MessageRole.USER.value,
-            createdAt = userMessage.created_at,
-        ).executeAsOneOrNull()
-
-        val turnIds = queries.selectActiveIdsInRange(
-            sessionId = sessionId,
-            fromCreatedAt = userMessage.created_at,
-            toCreatedAt = nextUserCreatedAt,
-        ).executeAsList()
-
-        queries.softDeleteByIds(Clock.System.now(), turnIds)
-        turnIds
     }
 
     /**
@@ -490,19 +491,24 @@ class ChatMessageRepository internal constructor(
 
         val attachmentsMap = mutableMapOf<String, MutableList<FileAttachment>>()
 
-        db.attachmentReferencesQueries.selectAttachmentsForMessageIds(messageIds).executeAsList().forEach { row ->
-            if (row.id != null) {
-                val attachment = FileAttachment(
-                    id = row.id,
-                    fileName = row.file_name!!,
-                    mimeType = row.mime_type!!,
-                    size = row.size!!,
-                    createdAt = row.created_at!!,
-                    storagePath = row.storage_path,
-                    content = null,
-                )
-                attachmentsMap.getOrPut(row.message_id) { mutableListOf() }.add(attachment)
-            }
+        for (row in db.attachmentReferencesQueries.selectAttachmentsForMessageIds(messageIds).executeAsList()) {
+            // LEFT JOIN: the file_attachments columns are all null when the attachment row is missing.
+            val id = row.id
+            val fileName = row.file_name
+            val mimeType = row.mime_type
+            val size = row.size
+            val createdAt = row.created_at
+            if (id == null || fileName == null || mimeType == null || size == null || createdAt == null) continue
+            val attachment = FileAttachment(
+                id = id,
+                fileName = fileName,
+                mimeType = mimeType,
+                size = size,
+                createdAt = createdAt,
+                storagePath = row.storage_path,
+                content = null,
+            )
+            attachmentsMap.getOrPut(row.message_id) { mutableListOf() }.add(attachment)
         }
 
         return attachmentsMap.mapValues { it.value.toList() }
@@ -532,13 +538,12 @@ class ChatMessageRepository internal constructor(
             }
 
             val safeMessages = messages.filter { it.sessionId in knownSessionIds }
-            if (safeMessages.isEmpty()) return@transaction
 
             for (message in safeMessages) {
                 val existing = queries.selectMessageById(message.id).executeAsOneOrNull()
-                val isOutdated = if (message.isOutdated) 1L else 0L
-                val isEdited = if (message.isEdited) 1L else 0L
-                val isFailed = if (message.isFailed) 1L else 0L
+                val outdatedFlag = if (message.isOutdated) 1L else 0L
+                val editedFlag = if (message.isEdited) 1L else 0L
+                val failedFlag = if (message.isFailed) 1L else 0L
                 val contentJson = encodeChatContentBlocks(message.contentBlocks)
                 val syncedAt = message.createdAt
 
@@ -549,10 +554,10 @@ class ChatMessageRepository internal constructor(
                         role = message.role.value,
                         content = message.content,
                         createdAt = message.createdAt,
-                        isOutdated = isOutdated,
+                        isOutdated = outdatedFlag,
                         editParentId = message.editParentId,
-                        isEdited = isEdited,
-                        isFailed = isFailed,
+                        isEdited = editedFlag,
+                        isFailed = failedFlag,
                         inputTokens = message.inputTokens?.toLong(),
                         outputTokens = message.outputTokens?.toLong(),
                         totalTokens = message.totalTokens?.toLong(),
@@ -566,10 +571,10 @@ class ChatMessageRepository internal constructor(
                         role = message.role.value,
                         content = message.content,
                         createdAt = message.createdAt,
-                        isOutdated = isOutdated,
+                        isOutdated = outdatedFlag,
                         editParentId = message.editParentId,
-                        isEdited = isEdited,
-                        isFailed = isFailed,
+                        isEdited = editedFlag,
+                        isFailed = failedFlag,
                         inputTokens = message.inputTokens?.toLong(),
                         outputTokens = message.outputTokens?.toLong(),
                         totalTokens = message.totalTokens?.toLong(),

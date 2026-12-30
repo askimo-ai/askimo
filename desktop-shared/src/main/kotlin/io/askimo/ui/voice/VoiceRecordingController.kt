@@ -108,12 +108,12 @@ class VoiceRecordingController internal constructor(
     // see VoiceConfig.isLocalWhisperModelMissing). The caller composable observes this to show
     // a download prompt (see voiceModelRequiredDialog) instead of starting a recording that
     // would only fail later at transcribe time.
-    var modelDownloadPromptRequested by mutableStateOf(false)
+    var isModelDownloadPromptRequested by mutableStateOf(false)
         private set
 
-    /** Dismisses the "model required" prompt shown when [modelDownloadPromptRequested] is true. */
+    /** Dismisses the "model required" prompt shown when [isModelDownloadPromptRequested] is true. */
     fun dismissModelDownloadPrompt() {
-        modelDownloadPromptRequested = false
+        isModelDownloadPromptRequested = false
     }
 
     // Rolling window of recent mic amplitude samples (0f..1f), fed from AudioRecorder's
@@ -151,7 +151,7 @@ class VoiceRecordingController internal constructor(
     // True whenever a start()/stop()/cancel() call is queued or running — blocks toggle() from
     // enqueuing a conflicting operation until the current one finishes.
     @Volatile
-    private var recorderOperationPending = false
+    private var isRecorderOperationPending = false
 
     // Bumped every time [cancelAll]/[cancelIfRecording] invalidates the current lifecycle
     // (workspace switch, "New chat", preload, or dispose). A start()/stop() task can take real
@@ -182,7 +182,7 @@ class VoiceRecordingController internal constructor(
         // generation check); the queued cancel task below runs strictly after it (FIFO on the
         // same executor) and tears the line down if it did end up open.
         operationGeneration++
-        recorderOperationPending = true
+        isRecorderOperationPending = true
         recorderExecutor.execute {
             try {
                 if (audioRecorder.isRecording) {
@@ -191,7 +191,7 @@ class VoiceRecordingController internal constructor(
                 activeStream?.cancel()
                 activeStream = null
             } finally {
-                recorderOperationPending = false
+                isRecorderOperationPending = false
             }
         }
     }
@@ -230,7 +230,7 @@ class VoiceRecordingController internal constructor(
         val generation = operationGeneration
         voiceRecordingState = VoiceRecordingState.TRANSCRIBING
         Snapshot.withMutableSnapshot { voiceWaveformSamples = emptyList() }
-        recorderOperationPending = true
+        isRecorderOperationPending = true
         transcriptionJob = scope.launch {
             try {
                 // Capture+clear `activeStream` on the same executor that set it, to avoid a
@@ -241,7 +241,7 @@ class VoiceRecordingController internal constructor(
                     activeStream = null
                     bytes to s
                 }
-                recorderOperationPending = false
+                isRecorderOperationPending = false
                 val transcript = withContext(Dispatchers.IO) {
                     // A live stream's finish() already has the full transcript from incremental
                     // passes — reuse it instead of re-transcribing the batch WAV (wasteful,
@@ -269,7 +269,7 @@ class VoiceRecordingController internal constructor(
                 }
                 Snapshot.withMutableSnapshot { liveTranscript = "" }
                 transcriptionJob = null
-                recorderOperationPending = false
+                isRecorderOperationPending = false
             }
         }
     }
@@ -279,13 +279,13 @@ class VoiceRecordingController internal constructor(
      * Cmd/Ctrl+Shift+M keyboard shortcut (TOGGLE_VOICE_RECORDING) so behavior stays identical.
      */
     fun toggle() {
-        if (busyProvider() || recorderOperationPending) return
+        if (busyProvider() || isRecorderOperationPending) return
         when (voiceRecordingState) {
             VoiceRecordingState.IDLE -> {
                 // Gate on a missing local Whisper model before touching the recorder at all —
                 // failing at transcribe time instead would be a worse UX.
                 if (AppConfig.voice.isLocalWhisperModelMissing()) {
-                    modelDownloadPromptRequested = true
+                    isModelDownloadPromptRequested = true
                     return
                 }
                 // Run on recorderExecutor so this start() is ordered after any in-flight
@@ -293,7 +293,7 @@ class VoiceRecordingController internal constructor(
                 // call so a concurrent cancelAll() can be detected afterward and torn down
                 // instead of publishing RECORDING into an already-invalidated context.
                 val generation = operationGeneration
-                recorderOperationPending = true
+                isRecorderOperationPending = true
                 recorderExecutor.execute {
                     try {
                         Snapshot.withMutableSnapshot {
@@ -306,7 +306,7 @@ class VoiceRecordingController internal constructor(
                         // instead of only after the user stops. Non-streaming providers are
                         // unaffected — activeStream stays null for them.
                         val sttService = VoiceServiceRegistry.speechToText(voiceConfig)
-                        activeStream = if (voiceConfig.liveTranscriptionEnabled) {
+                        activeStream = if (voiceConfig.isLiveTranscriptionEnabled) {
                             (sttService as? StreamingSpeechToTextService)?.startStream { partial ->
                                 // Fires from the stream's own background coroutine, not the
                                 // capture thread — safe to mutate Compose state directly.
@@ -328,7 +328,7 @@ class VoiceRecordingController internal constructor(
                                     voiceWaveformSamples = (voiceWaveformSamples + boostedLevel).takeLast(MAX_WAVEFORM_SAMPLES)
                                 }
                             },
-                            onSilenceTimeout = if (voiceConfig.autoStopOnSilence) {
+                            onSilenceTimeout = if (voiceConfig.shouldAutoStopOnSilence) {
                                 {
                                     // Fires on the capture thread — hop onto `scope` before
                                     // touching recording state/UI.
@@ -353,7 +353,7 @@ class VoiceRecordingController internal constructor(
                     } catch (e: MicrophoneUnavailableException) {
                         EventBus.post(AppErrorEvent(title = errorTitleProvider(), message = e.message ?: "Microphone unavailable"))
                     } finally {
-                        recorderOperationPending = false
+                        isRecorderOperationPending = false
                     }
                 }
             }
@@ -444,16 +444,17 @@ fun voiceWaveform(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        if (samples.isEmpty()) return@Canvas
-        val barWidth = size.width / samples.size
-        val gap = barWidth * 0.3f
-        samples.forEachIndexed { index, level ->
-            val barHeight = (level * size.height).coerceIn(2f, size.height)
-            drawRect(
-                color = color,
-                topLeft = Offset(index * barWidth, (size.height - barHeight) / 2f),
-                size = Size((barWidth - gap).coerceAtLeast(1f), barHeight),
-            )
+        if (samples.isNotEmpty()) {
+            val barWidth = size.width / samples.size
+            val gap = barWidth * 0.3f
+            samples.forEachIndexed { index, level ->
+                val barHeight = (level * size.height).coerceIn(2f, size.height)
+                drawRect(
+                    color = color,
+                    topLeft = Offset(index * barWidth, (size.height - barHeight) / 2f),
+                    size = Size((barWidth - gap).coerceAtLeast(1f), barHeight),
+                )
+            }
         }
     }
 }
@@ -463,9 +464,11 @@ fun voiceWaveform(
  * timer + waveform, or a "Transcribing…" spinner), driven by [controller]. Emits its pieces
  * directly (no wrapping `Row`) so callers can splice it into an existing `Row`'s content
  *
+ * @param controller The voice recording controller whose state drives the controls and which the mic button toggles.
  * @param enabled Whether the mic button itself can be toggled (e.g. `!isLoading`/`!isRunning`).
  *   The status affordances (dot/waveform/spinner) are shown purely based on
  *   [VoiceRecordingController.voiceRecordingState], regardless of [enabled].
+ * @param modifier Modifier applied to the mic button.
  */
 @Composable
 fun voiceRecordingControls(
@@ -548,7 +551,7 @@ fun voiceRecordingControls(
                 // keyboard focus, and accessibleFocusable() draws a persistent border while
                 // focused. Without this, that border reads as "the icon changed" even though
                 // the recording state never did.
-                if (controller.modelDownloadPromptRequested) {
+                if (controller.isModelDownloadPromptRequested) {
                     focusManager.clearFocus()
                 }
             },

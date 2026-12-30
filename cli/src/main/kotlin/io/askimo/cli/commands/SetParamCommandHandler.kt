@@ -67,7 +67,7 @@ class SetParamCommandHandler(
             }
             log.display("✅ '${key.key}' is updated")
         } catch (e: IllegalArgumentException) {
-            log.displayError("❌ Invalid value for '$keyInput': ${e.message}", e)
+            log.displayError("❌ Invalid value for '$keyInput': ${e.message ?: e.javaClass.simpleName}", e)
         }
     }
 }

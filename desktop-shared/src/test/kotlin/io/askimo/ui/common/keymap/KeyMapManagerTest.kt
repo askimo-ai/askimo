@@ -8,12 +8,27 @@ import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import io.askimo.ui.common.AppMode
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 @OptIn(InternalComposeUiApi::class)
 class KeyMapManagerTest {
+
+    private val originalScheme = KeyMapManager.modifierScheme
+
+    @BeforeTest
+    fun pinStandardScheme() {
+        KeyMapManager.modifierScheme = StandardKeyModifierScheme
+    }
+
+    @AfterTest
+    fun restoreScheme() {
+        KeyMapManager.modifierScheme = originalScheme
+    }
 
     private fun keyEvent(
         key: Key,
@@ -47,11 +62,24 @@ class KeyMapManagerTest {
     }
 
     @Test
+    fun `Ctrl+1 and Ctrl+2 navigate to Chat and Agents`() {
+        assertEquals(
+            KeyMapManager.AppShortcut.NAVIGATE_TO_CHAT,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.One, ctrl = true)),
+        )
+        assertEquals(
+            KeyMapManager.AppShortcut.NAVIGATE_TO_AGENTS,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.Two, ctrl = true)),
+        )
+    }
+
+    @Test
     fun `Ctrl+Shift+N matches CREATE_PROJECT, not NEW_CHAT`() {
         assertEquals(
             KeyMapManager.AppShortcut.CREATE_PROJECT,
             KeyMapManager.handleKeyEvent(keyEvent(Key.N, ctrl = true, shift = true)),
         )
+        assertNull(KeyMapManager.handleKeyEvent(keyEvent(Key.N, ctrl = true, shift = true), AppMode.AGENT))
     }
 
     @Test
@@ -82,11 +110,112 @@ class KeyMapManagerTest {
     }
 
     @Test
-    fun `Ctrl+Shift+F matches GLOBAL_SEARCH`() {
+    fun `Ctrl+Shift+V matches TOGGLE_MARKDOWN_PREVIEW`() {
+        assertEquals(
+            KeyMapManager.AppShortcut.TOGGLE_MARKDOWN_PREVIEW,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.V, ctrl = true, shift = true)),
+        )
+    }
+
+    @Test
+    fun `Ctrl+O matches OPEN_AGENT_FILE`() {
+        assertEquals(
+            KeyMapManager.AppShortcut.OPEN_AGENT_FILE,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.O, ctrl = true)),
+        )
+    }
+
+    @Test
+    fun `Alt+F1 matches REVEAL_OPEN_AGENT_FILE`() {
+        assertEquals(
+            KeyMapManager.AppShortcut.REVEAL_OPEN_AGENT_FILE,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.F1, alt = true)),
+        )
+    }
+
+    @Test
+    fun `Ctrl+Shift+F matches GLOBAL_SEARCH without a mode and in Chat mode`() {
         assertEquals(
             KeyMapManager.AppShortcut.GLOBAL_SEARCH,
             KeyMapManager.handleKeyEvent(keyEvent(Key.F, ctrl = true, shift = true)),
         )
+        assertEquals(
+            KeyMapManager.AppShortcut.GLOBAL_SEARCH,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.F, ctrl = true, shift = true), AppMode.CHAT),
+        )
+    }
+
+    @Test
+    fun `Ctrl+Shift+F matches FIND_IN_FILES only in Agent mode`() {
+        assertEquals(
+            KeyMapManager.AppShortcut.FIND_IN_FILES,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.F, ctrl = true, shift = true), AppMode.AGENT),
+        )
+    }
+
+    @Test
+    fun `Ctrl+Shift+R matches REPLACE_IN_FILES only in Agent mode`() {
+        val event = keyEvent(Key.R, ctrl = true, shift = true)
+        assertEquals(KeyMapManager.AppShortcut.REPLACE_IN_FILES, KeyMapManager.handleKeyEvent(event, AppMode.AGENT))
+        assertNull(KeyMapManager.handleKeyEvent(event, AppMode.CHAT))
+        assertNull(KeyMapManager.handleKeyEvent(event))
+    }
+
+    @Test
+    fun `Ctrl+R matches REPLACE_IN_EDITOR only in Agent mode`() {
+        val event = keyEvent(Key.R, ctrl = true)
+        assertEquals(KeyMapManager.AppShortcut.REPLACE_IN_EDITOR, KeyMapManager.handleKeyEvent(event, AppMode.AGENT))
+        assertNull(KeyMapManager.handleKeyEvent(event, AppMode.CHAT))
+        assertNull(KeyMapManager.handleKeyEvent(event))
+    }
+
+    @Test
+    fun `Ctrl+B and Alt+F7 go to definition and find usages only in Agent mode`() {
+        val goToDefinition = keyEvent(Key.B, ctrl = true)
+        val findUsages = keyEvent(Key.F7, alt = true)
+        assertEquals(KeyMapManager.AppShortcut.GO_TO_DEFINITION, KeyMapManager.handleKeyEvent(goToDefinition, AppMode.AGENT))
+        assertEquals(KeyMapManager.AppShortcut.FIND_USAGES, KeyMapManager.handleKeyEvent(findUsages, AppMode.AGENT))
+        assertNull(KeyMapManager.handleKeyEvent(goToDefinition, AppMode.CHAT))
+        assertNull(KeyMapManager.handleKeyEvent(findUsages))
+    }
+
+    @Test
+    fun `Shift+Alt+F formats only in Agent mode and leaves Ctrl+Alt+F to full screen`() {
+        val event = keyEvent(Key.F, shift = true, alt = true)
+        assertEquals(KeyMapManager.AppShortcut.FORMAT_DOCUMENT, KeyMapManager.handleKeyEvent(event, AppMode.AGENT))
+        assertNull(KeyMapManager.handleKeyEvent(event, AppMode.CHAT))
+        assertNull(KeyMapManager.handleKeyEvent(event))
+        assertEquals(
+            KeyMapManager.AppShortcut.ENTER_FULLSCREEN,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.F, ctrl = true, alt = true), AppMode.AGENT),
+        )
+        assertEquals("Shift+Alt+F", KeyMapManager.AppShortcut.FORMAT_DOCUMENT.getDisplayString())
+    }
+
+    @Test
+    fun `Run at Caret is Ctrl+Shift+F10 on Windows and Linux and Ctrl+Shift+R on macOS, apart from Replace in Files`() {
+        val standard = keyEvent(Key.F10, ctrl = true, shift = true)
+        val ctrlShiftR = keyEvent(Key.R, ctrl = true, shift = true)
+        assertEquals(KeyMapManager.AppShortcut.RUN_AT_CARET, KeyMapManager.handleKeyEvent(standard, AppMode.AGENT))
+        assertNull(KeyMapManager.handleKeyEvent(standard, AppMode.CHAT))
+        assertEquals(KeyMapManager.AppShortcut.REPLACE_IN_FILES, KeyMapManager.handleKeyEvent(ctrlShiftR, AppMode.AGENT))
+        assertEquals("Ctrl+Shift+F10", KeyMapManager.AppShortcut.RUN_AT_CARET.getDisplayString())
+
+        KeyMapManager.modifierScheme = MacKeyModifierScheme
+        assertEquals(KeyMapManager.AppShortcut.RUN_AT_CARET, KeyMapManager.handleKeyEvent(ctrlShiftR, AppMode.AGENT))
+        assertEquals(
+            KeyMapManager.AppShortcut.REPLACE_IN_FILES,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.R, meta = true, shift = true), AppMode.AGENT),
+        )
+        assertNull(KeyMapManager.handleKeyEvent(standard, AppMode.AGENT))
+        assertEquals("⌃⇧R", KeyMapManager.AppShortcut.RUN_AT_CARET.getDisplayString())
+    }
+
+    @Test
+    fun `function keys are labelled by name`() {
+        assertEquals("Alt+F7", KeyMapManager.AppShortcut.FIND_USAGES.getDisplayString())
+        assertEquals("Alt+F1", KeyMapManager.AppShortcut.REVEAL_OPEN_AGENT_FILE.getDisplayString())
+        assertEquals("F7", MacKeyModifierScheme.keyLabel(Key.F7))
     }
 
     @Test
@@ -155,6 +284,34 @@ class KeyMapManagerTest {
         assertEquals(
             KeyMapManager.AppShortcut.TOGGLE_LAST_RESPONSE_PLAYBACK,
             KeyMapManager.handleKeyEvent(keyEvent(Key.L, ctrl = true, shift = true)),
+        )
+    }
+
+    @Test
+    fun `Ctrl+Tab and Ctrl+Shift+Tab match Agent tab navigation`() {
+        assertEquals(
+            KeyMapManager.AppShortcut.NEXT_AGENT_TAB,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.Tab, ctrl = true)),
+        )
+        assertEquals(
+            KeyMapManager.AppShortcut.PREVIOUS_AGENT_TAB,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.Tab, ctrl = true, shift = true)),
+        )
+    }
+
+    @Test
+    fun `Agent tab close and jump shortcuts match their modifiers`() {
+        assertEquals(
+            KeyMapManager.AppShortcut.CLOSE_AGENT_TAB,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.W, ctrl = true)),
+        )
+        assertEquals(
+            KeyMapManager.AppShortcut.REOPEN_CLOSED_AGENT_TAB,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.W, ctrl = true, shift = true)),
+        )
+        assertEquals(
+            KeyMapManager.AppShortcut.SELECT_AGENT_TAB_1,
+            KeyMapManager.handleKeyEvent(keyEvent(Key.One, alt = true)),
         )
     }
 

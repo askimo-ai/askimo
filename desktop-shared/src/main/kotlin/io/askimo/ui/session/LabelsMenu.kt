@@ -29,7 +29,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppComponents
-import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.LocalFontScale
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.core.chat.domain.Label as ChatLabel
@@ -53,7 +52,7 @@ fun labelsMenuItem(
     onManageLabels: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var showSubmenu by remember { mutableStateOf(false) }
+    var isSubmenuVisible by remember { mutableStateOf(false) }
     var itemWidth by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
     val fontScale = LocalFontScale.current
@@ -61,7 +60,7 @@ fun labelsMenuItem(
     Box {
         AppComponents.menuItem(
             text = { Text(stringResource("session.labels")) },
-            onClick = { showSubmenu = !showSubmenu },
+            onClick = { isSubmenuVisible = !isSubmenuVisible },
             leadingIcon = {
                 Icon(
                     Icons.AutoMirrored.Filled.Label,
@@ -83,11 +82,11 @@ fun labelsMenuItem(
             },
         )
 
-        if (showSubmenu) {
+        if (isSubmenuVisible) {
             Box(modifier = Modifier.offset(x = itemWidth, y = -Spacing.small)) {
                 AppComponents.dropdownMenu(
-                    expanded = showSubmenu,
-                    onDismissRequest = { showSubmenu = false },
+                    expanded = isSubmenuVisible,
+                    onDismissRequest = { isSubmenuVisible = false },
                 ) {
                     Column {
                         if (allLabels.isEmpty()) {
@@ -95,7 +94,6 @@ fun labelsMenuItem(
                                 text = {
                                     Text(
                                         stringResource("session.labels.empty"),
-                                        style = AppTextStyles.caption,
                                     )
                                 },
                                 onClick = { /* no-op */ },
@@ -121,7 +119,7 @@ fun labelsMenuItem(
                         AppComponents.menuItem(
                             text = { Text(stringResource("session.labels.manage")) },
                             onClick = {
-                                showSubmenu = false
+                                isSubmenuVisible = false
                                 onDismiss()
                                 onManageLabels()
                             },

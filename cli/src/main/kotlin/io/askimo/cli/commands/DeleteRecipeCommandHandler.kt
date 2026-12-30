@@ -43,7 +43,7 @@ class DeleteRecipeCommandHandler : CommandHandler {
         }
 
         print("⚠️  Delete recipe '$name'? [y/N]: ")
-        val confirm = readlnOrNull()?.trim()?.lowercase()
+        val confirm = readlnOrNull()?.run { trim().lowercase() }
         if (confirm != "y") {
             log.display("✋ Aborted.")
             return
@@ -53,7 +53,7 @@ class DeleteRecipeCommandHandler : CommandHandler {
             Files.delete(path)
             log.display("🗑️  Deleted '$name'")
         } catch (e: Exception) {
-            log.display("❌ Failed to delete: ${e.message}")
+            log.display("❌ Failed to delete: ${e.message ?: e.javaClass.simpleName}")
             log.error("Failed to delete $name", e)
         }
     }
@@ -82,7 +82,7 @@ class DeleteRecipeCommandHandler : CommandHandler {
         }
 
         print("⚠️  Delete ALL ${recipeFiles.size} recipe(s)? This cannot be undone! [y/N]: ")
-        val confirm = readlnOrNull()?.trim()?.lowercase()
+        val confirm = readlnOrNull()?.run { trim().lowercase() }
         if (confirm != "y") {
             log.display("✋ Aborted.")
             return
@@ -99,7 +99,7 @@ class DeleteRecipeCommandHandler : CommandHandler {
                 log.display("🗑️  Deleted '$recipeName'")
             } catch (e: Exception) {
                 failedCount++
-                log.displayError("❌ Failed to delete '$recipeName': ${e.message}", e)
+                log.displayError("❌ Failed to delete '$recipeName': ${e.message ?: e.javaClass.simpleName}", e)
             }
         }
 

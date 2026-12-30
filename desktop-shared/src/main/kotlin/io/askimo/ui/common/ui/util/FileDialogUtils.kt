@@ -31,7 +31,9 @@ object FileDialogUtils {
     /**
      * Opens a native folder picker and returns the selected directory path, or null if cancelled.
      */
-    suspend fun pickFolderPath(title: String): String? = FileKit.openDirectoryPicker()?.path
+    suspend fun pickFolderPath(title: String): String? = FileKit.openDirectoryPicker(
+        dialogSettings = dialogSettings(title),
+    )?.path
 
     /**
      * Opens a native single-file picker filtered to [extensions] and returns the
@@ -42,7 +44,8 @@ object FileDialogUtils {
         title: String,
         extensions: List<String>? = FileTypeSupport.supportedExtensions(),
     ): String? = FileKit.openFilePicker(
-        type = FileKitType.File(extensions ?: emptyList()),
+        type = FileKitType.File(extensions.orEmpty()),
+        dialogSettings = dialogSettings(title),
     )?.path
 
     /**
@@ -54,15 +57,17 @@ object FileDialogUtils {
         title: String,
         extensions: List<String>? = FileTypeSupport.supportedExtensions(),
     ): List<String> = FileKit.openFilePicker(
-        type = FileKitType.File(extensions ?: emptyList()),
+        type = FileKitType.File(extensions.orEmpty()),
         mode = FileKitMode.Multiple(),
-    )?.map { it.path } ?: emptyList()
+        dialogSettings = dialogSettings(title),
+    )?.map { it.path }.orEmpty()
 
     /**
      * Opens a native image-file picker and returns the selected file path, or null if cancelled.
      */
     suspend fun pickImagePath(title: String): String? = FileKit.openFilePicker(
         type = FileKitType.Image,
+        dialogSettings = dialogSettings(title),
     )?.path
 
     /**
@@ -70,6 +75,7 @@ object FileDialogUtils {
      *
      * @param suggestedName Default file name shown in the dialog (without extension).
      * @param extension     File extension without dot, e.g. `"pdf"`.
+     * @param title         Dialog title; blank keeps the native dialog's default title.
      */
     suspend fun pickSavePath(
         suggestedName: String,
@@ -78,6 +84,9 @@ object FileDialogUtils {
     ): File? = FileKit.openFileSaver(
         suggestedName = suggestedName,
         extension = extension,
-        dialogSettings = FileKitDialogSettings.createDefault(),
+        dialogSettings = dialogSettings(title),
     )?.let { File(it.path) }
+
+    /** On macOS the title is shown as the panel's message, since native panels have no title bar. */
+    private fun dialogSettings(title: String): FileKitDialogSettings = FileKitDialogSettings(title = title.ifBlank { null })
 }

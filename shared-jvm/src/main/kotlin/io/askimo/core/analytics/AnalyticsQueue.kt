@@ -11,6 +11,8 @@ import kotlinx.serialization.builtins.ListSerializer
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /**
  * Thread-safe in-memory queue for [AnalyticsEventPayload]s.
@@ -59,24 +61,24 @@ internal class AnalyticsQueue {
     /** Deletes the on-disk queue file — called on opt-out. */
     fun deleteDisk() {
         runCatching { Files.deleteIfExists(queuePath) }
-            .onFailure { log.debug("Analytics: failed to delete queue file: ${it.message}") }
+            .onFailure { log.debug("Analytics: failed to delete queue file: ${it.message ?: it.javaClass.simpleName}") }
     }
 
     private fun persistToDisk() {
         runCatching {
             Files.createDirectories(queuePath.parent)
             val json = appJson.encodeToString(ListSerializer(AnalyticsEventPayload.serializer()), events.toList())
-            Files.writeString(queuePath, json, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)
-        }.onFailure { log.debug("Analytics: queue persist failed: ${it.message}") }
+            queuePath.writeText(json, Charsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)
+        }.onFailure { log.debug("Analytics: queue persist failed: ${it.message ?: it.javaClass.simpleName}") }
     }
 
     private fun loadFromDisk() {
         runCatching {
             if (!Files.exists(queuePath)) return
-            val json = Files.readString(queuePath)
+            val json = queuePath.readText()
             val loaded = appJson.decodeFromString(ListSerializer(AnalyticsEventPayload.serializer()), json)
             events.addAll(loaded.takeLast(MAX_EVENTS))
             log.debug("Analytics: loaded ${events.size} queued events from disk")
-        }.onFailure { log.debug("Analytics: queue load failed: ${it.message}") }
+        }.onFailure { log.debug("Analytics: queue load failed: ${it.message ?: it.javaClass.simpleName}") }
     }
 }

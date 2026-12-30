@@ -38,7 +38,6 @@ fun aboutDialog(
         title = {
             Text(
                 text = stringResource("about.title", VersionInfo.name),
-                style = AppTextStyles.pageTitle,
             )
         },
         text = {

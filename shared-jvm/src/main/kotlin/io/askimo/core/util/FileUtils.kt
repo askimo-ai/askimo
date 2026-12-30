@@ -4,10 +4,12 @@
  */
 package io.askimo.core.util
 
+import io.askimo.core.i18n.LocalizationManager
 import java.net.URL
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.nio.file.FileSystem
+import java.nio.file.FileSystemAlreadyExistsException
 import java.nio.file.FileSystemNotFoundException
 import java.nio.file.FileSystems
 import java.nio.file.Files
@@ -23,11 +25,14 @@ import java.nio.file.StandardCopyOption
 fun formatFileSize(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"
     bytes < 1024 * 1024 -> "${bytes / 1024} KB"
-    else -> "${String.format("%.1f", bytes / (1024.0 * 1024))} MB"
+    else -> "${String.format(LocalizationManager.getCurrentLocale(), "%.1f", bytes / (1024.0 * 1024))} MB"
 }
 
 /** Sentinel used to resolve classpath resources from within top-level functions. */
 private object ResourceAnchor
+
+/** Guards jar [FileSystem] creation to avoid a get/create race across threads/coroutines. */
+private val jarFsLock = Any()
 
 /**
  * Walks a classpath resource directory and invokes [action] for each matching file.
@@ -53,10 +58,18 @@ fun walkResourceDirectory(
         val uri = resourceUrl.toURI()
         if (uri.scheme == "jar") {
             var ownedFs: FileSystem? = null
-            val fs = try {
-                FileSystems.getFileSystem(uri)
-            } catch (_: FileSystemNotFoundException) {
-                FileSystems.newFileSystem(uri, emptyMap<String, Any>()).also { ownedFs = it }
+            val fs = synchronized(jarFsLock) {
+                try {
+                    FileSystems.getFileSystem(uri)
+                } catch (_: FileSystemNotFoundException) {
+                    try {
+                        FileSystems.newFileSystem(uri, emptyMap<String, Any>()).also { ownedFs = it }
+                    } catch (_: FileSystemAlreadyExistsException) {
+                        // Another thread created it between getFileSystem() and newFileSystem();
+                        // reuse the one that won the race instead of owning/closing it here.
+                        FileSystems.getFileSystem(uri)
+                    }
+                }
             }
             ownedFs.use { _ ->
                 Files.walk(fs.getPath(jarPath))
@@ -132,9 +145,9 @@ fun parseFileUrl(rawUrl: String): ParsedFileUrl {
         .let { URLDecoder.decode(it, StandardCharsets.UTF_8) }
 
     // Handle non-standard but observed forms such as file://Users/... (missing 3rd slash)
-    val looksLikeUnixPathMissingLeadingSlash =
+    val isLikelyUnixPathMissingLeadingSlash =
         !filePath.startsWith("/") && !Regex("""^[A-Za-z]:[/\\].*""").matches(filePath)
-    if (looksLikeUnixPathMissingLeadingSlash) {
+    if (isLikelyUnixPathMissingLeadingSlash) {
         filePath = "/$filePath"
     }
 
@@ -143,16 +156,15 @@ fun parseFileUrl(rawUrl: String): ParsedFileUrl {
         filePath = filePath.removePrefix("/")
     }
 
+    val rangeMatch = Regex("""^L(\d+)-L(\d+)$""").matchEntire(fragment)
+    val singleLineMatch = Regex("""^L(\d+)$""").matchEntire(fragment)
     val lineRange = when {
         fragment.isBlank() -> null
 
-        Regex("""^L(\d+)-L(\d+)$""").matches(fragment) -> {
-            val m = Regex("""^L(\d+)-L(\d+)$""").find(fragment)!!
-            m.groupValues[1].toInt()..m.groupValues[2].toInt()
-        }
+        rangeMatch != null -> rangeMatch.groupValues[1].toInt()..rangeMatch.groupValues[2].toInt()
 
-        Regex("""^L(\d+)$""").matches(fragment) -> {
-            val line = Regex("""^L(\d+)$""").find(fragment)!!.groupValues[1].toInt()
+        singleLineMatch != null -> {
+            val line = singleLineMatch.groupValues[1].toInt()
             line..line
         }
 

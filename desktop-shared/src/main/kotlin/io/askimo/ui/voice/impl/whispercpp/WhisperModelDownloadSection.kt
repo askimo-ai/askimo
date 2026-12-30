@@ -14,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +36,7 @@ import io.askimo.core.config.VoiceConfig
 import io.askimo.core.config.VoiceProvider
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.clickableCard
@@ -66,26 +66,82 @@ fun whisperModelDownloadSection(
     // running (and this screen picks its progress back up) even if the user navigates away.
     val downloadState by WhisperModelDownloadManager.state.collectAsState()
 
-    val currentTier = WhisperModelCatalog.entries.find { WhisperModelDownloader.modelPath(it).toString() == modelPath }
     // Prefer the manager's active tier over the persisted path — otherwise a recreated composable
     // mid-download would select the stale tier, breaking the progress/error gating below and
     // leaving a dead Download button.
-    var selectedTier by remember {
-        mutableStateOf(downloadState?.takeIf { it.isActive }?.tier ?: currentTier ?: WhisperModelCatalog.BALANCED)
-    }
-    val downloading = downloadState?.tier == selectedTier && downloadState?.isActive == true
-    val downloadError = downloadState?.takeIf { it.tier == selectedTier }?.error
-    val downloadedBytes = downloadState?.takeIf { it.tier == selectedTier }?.downloadedBytes ?: 0L
-    val totalBytes = downloadState?.takeIf { it.tier == selectedTier }?.totalBytes ?: -1L
+    var selectedTier by remember { mutableStateOf(initialWhisperTier(downloadState, modelPath)) }
+    val selectedTierState = downloadState?.takeIf { it.tier == selectedTier }
+    val isDownloading = selectedTierState?.isActive == true
 
     var localModelPath by remember(modelPath) { mutableStateOf(modelPath) }
-    val isDownloaded = localModelPath.isNotBlank() && WhisperModelDownloader.isDownloaded(selectedTier) &&
-        WhisperModelDownloader.modelPath(selectedTier).toString() == localModelPath
+    val isDownloaded = isWhisperModelDownloaded(selectedTier, localModelPath)
 
-    // Syncs localModelPath off downloadState (a StateFlow, always latest) rather than the
-    // one-shot WhisperModelDownloadFileReadyEvent, whose replay=0 could miss a completion emitted
-    // while this screen wasn't mounted. Detects success as an active→null transition (failure
-    // instead leaves state non-null with .error set) and re-reads the fresh path from AppConfig.
+    syncModelPathOnCompletion(downloadState) { freshPath ->
+        localModelPath = freshPath
+        onModelPathChange(freshPath)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+        Text(text = stringResource("settings.voice.whisper_model.title"), style = AppTextStyles.fieldLabel)
+
+        whisperTierPicker(selectedTier = selectedTier, enabled = !isDownloading) { tier ->
+            selectedTier = tier
+            WhisperModelDownloadManager.clearError()
+        }
+
+        when {
+            selectedTierState?.isActive == true -> whisperDownloadingRow(
+                progress = whisperDownloadProgressOf(selectedTier, selectedTierState.downloadedBytes, selectedTierState.totalBytes),
+                onCancel = { WhisperModelDownloadManager.cancelDownload() },
+            )
+
+            isDownloaded -> whisperDownloadedRow(
+                onDelete = {
+                    WhisperModelDownloader.delete(selectedTier)
+                    localModelPath = ""
+                    onModelPathChange("")
+                },
+            )
+
+            else -> whisperNotDownloadedColumn(
+                error = selectedTierState?.error,
+                onDownload = {
+                    WhisperModelDownloadManager.startDownload(
+                        tier = selectedTier,
+                        baseUrl = AppConfig.rawVoice.whisperModelBaseUrl,
+                    )
+                },
+            )
+        }
+    }
+}
+
+/** The tier to select when the section appears: the one downloading now, else the saved one, else Balanced. */
+internal fun initialWhisperTier(
+    downloadState: WhisperModelDownloadManager.DownloadState?,
+    modelPath: String,
+): WhisperModelCatalog = downloadState?.takeIf { it.isActive }?.tier
+    ?: WhisperModelCatalog.entries.find { WhisperModelDownloader.modelPath(it).toString() == modelPath }
+    ?: WhisperModelCatalog.BALANCED
+
+/** Whether [tier]'s model is on disk and is the file that [localModelPath] points to. */
+internal fun isWhisperModelDownloaded(tier: WhisperModelCatalog, localModelPath: String): Boolean = localModelPath.isNotBlank() &&
+    WhisperModelDownloader.isDownloaded(tier) &&
+    WhisperModelDownloader.modelPath(tier).toString() == localModelPath
+
+/**
+ * Calls [onCompleted] with the freshly saved model path once a download ends.
+ *
+ * Syncs off [downloadState] (a StateFlow, always latest) rather than the one-shot
+ * WhisperModelDownloadFileReadyEvent, whose replay=0 could miss a completion emitted while this
+ * screen wasn't mounted. Detects success as an active→null transition (failure instead leaves
+ * state non-null with .error set) and re-reads the fresh path from AppConfig.
+ */
+@Composable
+private fun syncModelPathOnCompletion(
+    downloadState: WhisperModelDownloadManager.DownloadState?,
+    onCompleted: (freshPath: String) -> Unit,
+) {
     var lastActiveTier by remember { mutableStateOf<WhisperModelCatalog?>(null) }
     LaunchedEffect(downloadState) {
         val state = downloadState
@@ -93,143 +149,141 @@ fun whisperModelDownloadSection(
             state?.isActive == true -> lastActiveTier = state.tier
 
             state == null && lastActiveTier != null -> {
-                val freshPath = AppConfig.rawVoice.localWhisperModelPath
-                localModelPath = freshPath
-                onModelPathChange(freshPath)
+                onCompleted(AppConfig.rawVoice.localWhisperModelPath)
                 lastActiveTier = null
             }
 
             else -> lastActiveTier = null
         }
     }
+}
 
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-        Text(text = stringResource("settings.voice.whisper_model.title"), style = AppTextStyles.fieldLabel)
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-        ) {
-            WhisperModelCatalog.entries.forEach { tier ->
-                val isSelected = tier == selectedTier
-                Card(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickableCard {
-                            if (!downloading) {
-                                selectedTier = tier
-                                WhisperModelDownloadManager.clearError()
-                            }
-                        },
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                    ),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(Spacing.small),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(text = stringResource(tier.labelKey), style = AppTextStyles.body)
-                        Text(
-                            text = "${tier.approxSizeBytes / (1024 * 1024)} MB",
-                            style = AppTextStyles.caption,
-                            color = AppTextStyles.secondaryContent,
-                        )
-                    }
-                }
-            }
+/** One card per model tier; taps are ignored while [enabled] is false. */
+@Composable
+internal fun whisperTierPicker(
+    selectedTier: WhisperModelCatalog,
+    enabled: Boolean,
+    onSelect: (WhisperModelCatalog) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+    ) {
+        WhisperModelCatalog.entries.forEach { tier ->
+            whisperTierCard(
+                tier = tier,
+                isSelected = tier == selectedTier,
+                modifier = Modifier.weight(1f),
+                onClick = { if (enabled) onSelect(tier) },
+            )
         }
+    }
+}
 
-        when {
-            downloading -> {
-                val progress = if (totalBytes > 0) (downloadedBytes.toFloat() / totalBytes.toFloat()) else 0f
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                val percent = (progress * 100).toInt()
-                val downloadedMb = downloadedBytes / (1024 * 1024)
-                val totalMb = if (totalBytes > 0) totalBytes / (1024 * 1024) else selectedTier.approxSizeBytes / (1024 * 1024)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = LocalizationManager.getString(
-                            "settings.voice.whisper_model.downloading",
-                            percent,
-                            downloadedMb,
-                            totalMb,
-                        ),
-                        style = AppTextStyles.caption,
-                    )
-                    // Lets the user abort an in-progress download — the downloader already
-                    // deletes the partial `.part` file on cancellation.
-                    OutlinedButton(
-                        onClick = { WhisperModelDownloadManager.cancelDownload() },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Text(stringResource("action.cancel"), style = AppTextStyles.caption)
-                    }
-                }
-            }
+@Composable
+private fun whisperTierCard(
+    tier: WhisperModelCatalog,
+    isSelected: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    Card(
+        modifier = modifier.clickableCard(onClick = onClick),
+        colors = AppColors.cardColors(
+            if (isSelected) AppColors.Elevation.SELECTED else AppColors.Elevation.RAISED,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(Spacing.small),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(text = stringResource(tier.labelKey), style = AppTextStyles.body)
+            Text(
+                text = "${tier.approxSizeBytes / BYTES_PER_MB} MB",
+                style = AppTextStyles.caption,
+                color = AppTextStyles.secondaryContent,
+            )
+        }
+    }
+}
 
-            isDownloaded -> Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource("settings.voice.whisper_model.downloaded"),
-                    style = AppTextStyles.caption,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                OutlinedButton(
-                    onClick = {
-                        WhisperModelDownloader.delete(selectedTier)
-                        localModelPath = ""
-                        onModelPathChange("")
-                    },
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = stringResource("settings.voice.whisper_model.delete"),
-                        modifier = Modifier.padding(start = Spacing.extraSmall),
-                    )
-                }
-            }
+@Composable
+internal fun whisperDownloadingRow(progress: WhisperDownloadProgress, onCancel: () -> Unit) {
+    LinearProgressIndicator(
+        progress = { progress.fraction },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = LocalizationManager.getString(
+                "settings.voice.whisper_model.downloading",
+                progress.percent,
+                progress.downloadedMb,
+                progress.totalMb,
+            ),
+            style = AppTextStyles.caption,
+        )
+        // Lets the user abort an in-progress download — the downloader already
+        // deletes the partial `.part` file on cancellation.
+        OutlinedButton(
+            onClick = onCancel,
+            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+        ) {
+            Text(stringResource("action.cancel"), style = AppTextStyles.caption)
+        }
+    }
+}
 
-            else -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
-                Text(
-                    text = stringResource("settings.voice.whisper_model.not_downloaded"),
-                    style = AppTextStyles.caption,
-                    color = AppTextStyles.secondaryContent,
-                )
-                Button(
-                    onClick = {
-                        WhisperModelDownloadManager.startDownload(
-                            tier = selectedTier,
-                            baseUrl = AppConfig.rawVoice.whisperModelBaseUrl,
-                        )
-                    },
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Text(stringResource("settings.voice.whisper_model.download"))
-                }
-                downloadError?.let { error ->
-                    Text(
-                        text = LocalizationManager.getString("settings.voice.whisper_model.download_failed", error),
-                        style = AppTextStyles.caption,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
+@Composable
+internal fun whisperDownloadedRow(onDelete: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource("settings.voice.whisper_model.downloaded"),
+            style = AppTextStyles.caption,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        OutlinedButton(
+            onClick = onDelete,
+            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+        ) {
+            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+            Text(
+                text = stringResource("settings.voice.whisper_model.delete"),
+                modifier = Modifier.padding(start = Spacing.extraSmall),
+            )
+        }
+    }
+}
+
+/** The hint, Download button and the last download [error], if any. */
+@Composable
+internal fun whisperNotDownloadedColumn(error: String?, onDownload: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
+        Text(
+            text = stringResource("settings.voice.whisper_model.not_downloaded"),
+            style = AppTextStyles.caption,
+            color = AppTextStyles.secondaryContent,
+        )
+        Button(
+            onClick = onDownload,
+            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+        ) {
+            Text(stringResource("settings.voice.whisper_model.download"))
+        }
+        error?.let { message ->
+            Text(
+                text = LocalizationManager.getString("settings.voice.whisper_model.download_failed", message),
+                style = AppTextStyles.caption,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
     }
 }

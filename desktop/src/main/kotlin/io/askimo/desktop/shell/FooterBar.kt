@@ -59,6 +59,11 @@ import io.askimo.core.providers.llama.LlamaServerDownloader
 import io.askimo.core.providers.llama.LlamaServerProcessManager
 import io.askimo.core.providers.openaicompatible.OpenAiCompatibleSettings
 import io.askimo.core.providers.openaicompatible.OpenAiCompatibleTemplate
+import io.askimo.core.util.suspendRunCatching
+import io.askimo.ui.common.AppMode
+import io.askimo.ui.common.footer.FooterContent
+import io.askimo.ui.common.footer.LocalFooterSlot
+import io.askimo.ui.common.footer.footerContentLayout
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppTextStyles
@@ -114,15 +119,7 @@ private fun localLlmStatusBadge(
     }
 }
 
-/**
- * Standalone "Local LLM" status pill shown in the footer next to the notification bell —
- * independent of which provider instance is currently active, since the `llama-server` engine
- * can be started/stopped from Settings (or right here) regardless of what's selected for chat
- * right now. Clicking it toggles the proxy: starts it when stopped, stops it when running.
- * Visibility is bound to [LlamaServerDownloader.binaryEnabled] (whether the engine binary is
- * downloaded) — reflects a Settings-page enable/disable toggle immediately in the same session,
- * and correctly shows/hides again after an app restart since that flag is re-seeded from disk.
- */
+/** Shows Local LLM engine status in the default chat footer when its binary is installed. */
 @Composable
 private fun localLlmEngineStatusPill() {
     val platform = remember { LlamaServerCatalog.detectCurrentPlatform() }
@@ -131,22 +128,26 @@ private fun localLlmEngineStatusPill() {
             LlamaServerDownloader.refreshBinaryStatus(platform)
         }
     }
-    val binaryDownloaded by LlamaServerDownloader.binaryEnabled.collectAsState()
-    if (!binaryDownloaded) return
+    val isBinaryDownloaded by LlamaServerDownloader.binaryEnabled.collectAsState()
+    if (!isBinaryDownloaded) return
 
     val scope = rememberCoroutineScope()
     val proxyStatus by LlamaServerProcessManager.proxyStatus.collectAsState()
     val llmStatus by LlamaServerProcessManager.status.collectAsState()
 
-    // Status color still reflects the 3-state reality (stopped/idle/ready); the icon now
-    // separately conveys the *action* a click will take (▶ to start, ■ to stop), so the
-    // affordance isn't just "a colored dot" — it's unambiguous even without reading the tooltip.
-    val (statusColor, tooltip) = when {
-        !proxyStatus.running -> MaterialTheme.colorScheme.error to stringResource("footer.local_llm.stopped")
-        !llmStatus.running -> AppColors.warningColor() to stringResource("footer.local_llm.idle", llmStatus.port ?: proxyStatus.port ?: 0)
-        else -> MaterialTheme.colorScheme.primary to stringResource("footer.local_llm.ready", llmStatus.port ?: proxyStatus.port ?: 0)
+    // Color indicates engine state; the icon indicates the available action.
+    val activePort = llmStatus.port ?: proxyStatus.port ?: 0
+    val statusColor = when {
+        !proxyStatus.isRunning -> MaterialTheme.colorScheme.error
+        !llmStatus.isRunning -> AppColors.warningColor()
+        else -> MaterialTheme.colorScheme.primary
     }
-    val actionIcon = if (proxyStatus.running) Icons.Default.Stop else Icons.Default.PlayArrow
+    val tooltip = when {
+        !proxyStatus.isRunning -> stringResource("footer.local_llm.stopped")
+        !llmStatus.isRunning -> stringResource("footer.local_llm.idle", activePort)
+        else -> stringResource("footer.local_llm.ready", activePort)
+    }
+    val actionIcon = if (proxyStatus.isRunning) Icons.Default.Stop else Icons.Default.PlayArrow
 
     themedTooltip(text = tooltip) {
         Row(
@@ -156,8 +157,8 @@ private fun localLlmEngineStatusPill() {
                 .pointerHoverIcon(PointerIcon.Hand)
                 .clickable {
                     scope.launch {
-                        runCatching {
-                            if (proxyStatus.running) {
+                        val _ = suspendRunCatching {
+                            if (proxyStatus.isRunning) {
                                 LlamaServerProcessManager.stopProxy()
                             } else {
                                 LlamaServerProcessManager.startProxy()
@@ -219,13 +220,20 @@ private fun aiConfigInfo(
             LlamaServerDownloader.refreshBinaryStatus(localLlmPlatform)
         }
     }
-    val localLlmBinaryInstalled by LlamaServerDownloader.binaryEnabled.collectAsState()
+    val isLocalLlmBinaryInstalled by LlamaServerDownloader.binaryEnabled.collectAsState()
 
-    val noProvider = configInfo.provider == ModelProvider.UNKNOWN
+    val hasNoProvider = configInfo.provider == ModelProvider.UNKNOWN
+    val providerIdentity = remember(configInfo.instanceId, configInfo.provider) {
+        appContext.getActiveInstance()?.let(::providerBadgeIdentity)
+            ?: providerBadgeIdentity(configInfo.provider)
+    }
+    val providerIconTint = providerIdentity.hue
+        ?.let { AppColors.categoricalColors(it).fill }
+        ?: MaterialTheme.colorScheme.onSurface
 
     // When no provider is configured, show a prominent "Add Provider" CTA so
     // users have an obvious entry point directly in the footer.
-    if (noProvider) {
+    if (hasNoProvider) {
         themedTooltip(text = stringResource("provider.setup.required.title")) {
             Card(
                 modifier = Modifier
@@ -259,7 +267,7 @@ private fun aiConfigInfo(
     }
 
     val panelState = remember(appContext) { ProviderModelPanelState(scope, appContext, providerInstanceService) }
-    var panelExpanded by remember { mutableStateOf(false) }
+    var isPanelExpanded by remember { mutableStateOf(false) }
 
     // Measure the trigger card width so the panel can be centred beneath it.
     var triggerWidthPx by remember { mutableIntStateOf(0) }
@@ -275,9 +283,9 @@ private fun aiConfigInfo(
             Card(
                 modifier = Modifier
                     .clickableCard {
-                        if (!panelExpanded) {
+                        if (!isPanelExpanded) {
                             panelState.init()
-                            panelExpanded = true
+                            isPanelExpanded = true
                         }
                     }
                     .widthIn(min = 120.dp, max = 320.dp),
@@ -295,15 +303,15 @@ private fun aiConfigInfo(
                             imageVector = Icons.Default.AutoAwesome,
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSurface,
+                            tint = providerIconTint,
                         )
-                        if (isLocalLlm && localLlmBinaryInstalled) {
+                        if (isLocalLlm && isLocalLlmBinaryInstalled) {
                             Box(modifier = Modifier.align(Alignment.BottomEnd)) {
                                 localLlmStatusBadge(
-                                    proxyRunning = proxyStatus.running,
-                                    modelLoaded = llmStatus.running,
+                                    proxyRunning = proxyStatus.isRunning,
+                                    modelLoaded = llmStatus.isRunning,
                                     port = llmStatus.port ?: proxyStatus.port,
-                                    onClick = { scope.launch { runCatching { LlamaServerProcessManager.startProxy() } } },
+                                    onClick = { scope.launch { val _ = runCatching { LlamaServerProcessManager.startProxy() } } },
                                 )
                             }
                         }
@@ -331,7 +339,7 @@ private fun aiConfigInfo(
                         )
                     }
                     Icon(
-                        imageVector = if (panelExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        imageVector = if (isPanelExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = null,
                         modifier = Modifier.size(14.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -346,17 +354,17 @@ private fun aiConfigInfo(
         val menuOffsetX = -(MODEL_PANEL_WIDTH / 2 - triggerWidthDp / 2)
 
         providerModelPanel(
-            expanded = panelExpanded,
+            expanded = isPanelExpanded,
             state = panelState,
             currentInstanceId = configInfo.instanceId,
             currentModel = configInfo.model,
             menuOffset = DpOffset(x = menuOffsetX, y = 0.dp),
             onDismiss = {
-                panelExpanded = false
+                isPanelExpanded = false
                 panelState.reset()
             },
             onAddProvider = {
-                panelExpanded = false
+                isPanelExpanded = false
                 panelState.reset()
                 onAddProvider()
             },
@@ -366,11 +374,26 @@ private fun aiConfigInfo(
 
 // ── Footer bar ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * The window footer. Content comes from [LocalFooterSlot] when a view fills it, otherwise from [mode]:
+ * the Chat footer (provider/model badge and Local LLM pill) or an empty Agent footer. The bell is always last.
+ */
 @Composable
 fun footerBar(
+    mode: AppMode,
     onShowUpdateDetails: () -> Unit = {},
     onAddProvider: () -> Unit = {},
 ) {
+    val content = LocalFooterSlot.current?.content
+        ?: when (mode) {
+            AppMode.CHAT -> FooterContent(
+                center = { chatFooterContent(onAddProvider) },
+                end = { localLlmEngineStatusPill() },
+            )
+
+            AppMode.AGENT -> FooterContent()
+        }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -378,25 +401,27 @@ fun footerBar(
     ) {
         HorizontalDivider()
 
-        Box(
+        footerContentLayout(
+            start = content.start,
+            center = content.center,
+            // Right — view-specific status (e.g. Local LLM engine in chat) + notification bell
+            end = {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    content.end()
+                    notificationIcon(onShowUpdateDetails = onShowUpdateDetails)
+                }
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = Spacing.large, vertical = Spacing.small),
-        ) {
-            // Centre — unified provider + model selector
-            Box(modifier = Modifier.align(Alignment.Center)) {
-                aiConfigInfo(onAddProvider = onAddProvider)
-            }
-
-            // Right — Local LLM engine status + notification bell
-            Row(
-                modifier = Modifier.align(Alignment.CenterEnd),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                localLlmEngineStatusPill()
-                notificationIcon(onShowUpdateDetails = onShowUpdateDetails)
-            }
-        }
+        )
     }
+}
+
+@Composable
+private fun chatFooterContent(onAddProvider: () -> Unit) {
+    aiConfigInfo(onAddProvider = onAddProvider)
 }

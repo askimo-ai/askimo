@@ -15,7 +15,9 @@ import kotlin.time.Instant
  * Allows the sync layer to propagate the deletion to the server without
  * tight coupling between the repository and the sync service.
  *
- * @param directiveId The ID of the deleted directive.
+ * @property directiveId The ID of the deleted directive.
+ * @property timestamp When the event occurred.
+ * @property source Event source/category for filtering.
  */
 data class DirectiveDeletedEvent(
     val directiveId: String,

@@ -6,7 +6,6 @@ package io.askimo.core.rag
 
 import dev.langchain4j.data.segment.TextSegment
 import io.askimo.core.logging.logger
-import org.apache.lucene.analysis.standard.StandardAnalyzer
 import org.apache.lucene.document.Document
 import org.apache.lucene.document.Field
 import org.apache.lucene.document.StoredField
@@ -37,7 +36,7 @@ class LuceneIndexer private constructor(
 ) {
 
     private val log = logger<LuceneIndexer>()
-    private val analyzer = StandardAnalyzer()
+    private val analyzer = CodeAwareAnalyzer()
     private val directory: Directory
 
     // Reuse single IndexWriter instance (thread-safe for concurrent writes)
@@ -52,6 +51,7 @@ class LuceneIndexer private constructor(
 
     companion object {
         const val FIELD_CONTENT = "content"
+        const val FIELD_FILE_NAME = "file_name"
         const val FIELD_META_PREFIX = "m_" // prevent collisions with Lucene internal/your own fields
 
         private val instances = mutableMapOf<String, LuceneIndexer>()
@@ -103,6 +103,14 @@ class LuceneIndexer private constructor(
                     val safeKey = FIELD_META_PREFIX + key
                     val safeValue = if (key == "file_path") value.toString().replace('\\', '/') else value.toString()
                     add(StoredField(safeKey, safeValue))
+                }
+
+                // Also index file_name as its own tokenized/searchable field (separate from the
+                // stored-only "m_file_name" field above) so MultiFieldQueryParser can boost
+                // matches against it — see LuceneKeywordRetriever.
+                val fileName = textSegment.metadata().getString("file_name")
+                if (!fileName.isNullOrBlank()) {
+                    add(TextField(FIELD_FILE_NAME, fileName, Field.Store.NO))
                 }
             }
         }

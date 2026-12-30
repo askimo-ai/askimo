@@ -8,6 +8,7 @@ import io.askimo.core.AppConstants.DOMAIN
 import io.askimo.core.logging.logger
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -56,33 +57,35 @@ class DuckDuckGoBackend : SearchBackend {
 
         for (div in resultDivs) {
             if (results.size >= maxResults) break
-
-            // Title and raw (redirected) href
-            val titleEl = div.selectFirst("a.result__a") ?: continue
-            val rawHref = titleEl.attr("href")
-            val title = titleEl.text().trim()
-            if (title.isBlank()) continue
-
-            // Decode the actual destination URL from DDG's redirect wrapper
-            val destinationUrl = extractRealUrl(rawHref) ?: continue
-
-            // Skip DDG-internal or empty links
-            if (destinationUrl.contains("duckduckgo.com") || destinationUrl.isBlank()) continue
-
-            // Snippet text
-            val snippet = div.selectFirst("a.result__snippet")?.text()?.trim()
-                ?: div.selectFirst(".result__snippet")?.text()?.trim()
-                ?: ""
-
-            results += SearchResult(
-                title = title,
-                url = destinationUrl,
-                snippet = snippet,
-            )
+            parseResult(div)?.let { results += it }
         }
 
         log.debug("DuckDuckGo returned {} results for '{}'", results.size, query)
         return results
+    }
+
+    /** Builds a [SearchResult] from one organic result `div`, or returns null when it should be skipped. */
+    private fun parseResult(div: Element): SearchResult? {
+        // Title and raw (redirected) href
+        val titleEl = div.selectFirst("a.result__a") ?: return null
+        val rawHref = titleEl.attr("href")
+        val title = titleEl.text().trim()
+        if (title.isBlank()) return null
+
+        // Decode the actual destination URL from DDG's redirect wrapper; skip DDG-internal or empty links
+        val destinationUrl = extractRealUrl(rawHref)
+            ?.takeUnless { it.contains("duckduckgo.com") || it.isBlank() }
+            ?: return null
+
+        // Snippet text
+        val snippet = div.selectFirst("a.result__snippet")?.run { text().trim() }
+            ?: div.selectFirst(".result__snippet")?.run { text().trim() }.orEmpty()
+
+        return SearchResult(
+            title = title,
+            url = destinationUrl,
+            snippet = snippet,
+        )
     }
 
     /**

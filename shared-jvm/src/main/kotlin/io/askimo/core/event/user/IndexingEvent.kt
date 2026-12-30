@@ -5,6 +5,9 @@
 package io.askimo.core.event.user
 
 import io.askimo.core.event.Event
+import io.askimo.core.event.EventPresentation
+import io.askimo.core.event.EventScope
+import io.askimo.core.event.EventSeverity
 import io.askimo.core.event.EventSource
 import io.askimo.core.event.EventType
 import io.askimo.core.rag.container.IndexingContainerType
@@ -24,6 +27,8 @@ data class IndexingQueuedEvent(
     override val source: EventSource = EventSource.SYSTEM,
 ) : Event {
     override val type = EventType.INTERNAL
+    override val scope = EventScope.GLOBAL
+    override val presentation = EventPresentation.NOTIFICATION
     override fun getDetails(): String = "'$containerName' is queued for indexing, waiting for '$blockedByContainerName'"
 }
 
@@ -36,6 +41,8 @@ data class IndexingStartedEvent(
     override val source: EventSource = EventSource.SYSTEM,
 ) : Event {
     override val type = EventType.INTERNAL
+    override val scope = EventScope.GLOBAL
+    override val presentation = EventPresentation.NOTIFICATION
 
     override fun getDetails(): String = "Indexing '$containerName' ..."
 }
@@ -56,12 +63,13 @@ data class IndexingInProgressEvent(
     override val source: EventSource = EventSource.SYSTEM,
 ) : Event {
     override val type = EventType.INTERNAL
+    override val scope = EventScope.GLOBAL
 
     override fun getDetails(): String {
         val percentage = if (totalChunks > 0) {
-            (chunksIndexed * 100 / totalChunks)
+            chunksIndexed * 100 / totalChunks
         } else if (totalFiles > 0) {
-            (filesIndexed * 100 / totalFiles)
+            filesIndexed * 100 / totalFiles
         } else {
             0
         }
@@ -81,6 +89,10 @@ data class IndexingCompletedEvent(
     override val source: EventSource = EventSource.SYSTEM,
 ) : Event {
     override val type = EventType.INTERNAL
+    override val scope = EventScope.GLOBAL
+    override val presentation = EventPresentation.NOTIFICATION
+
+    override val severity = EventSeverity.SUCCESS
 
     override fun getDetails(): String {
         val skippedNote = if (skippedFileNames.isNotEmpty()) {
@@ -102,6 +114,9 @@ data class IndexingFailedEvent(
     override val source: EventSource = EventSource.SYSTEM,
 ) : Event {
     override val type = EventType.INTERNAL
+    override val scope = EventScope.GLOBAL
+    override val presentation = EventPresentation.NOTIFICATION
+    override val severity = EventSeverity.ERROR
 
     override fun getDetails(): String = "Failed to index '$containerName': $errorMessage"
 }
@@ -120,6 +135,7 @@ data class FileRemovedFromIndexEvent(
     override val source: EventSource = EventSource.SYSTEM,
 ) : Event {
     override val type = EventType.INTERNAL
+    override val presentation = EventPresentation.NOTIFICATION
 
     override fun getDetails(): String = "'$fileName' was detected as removed and has been removed from the index for '$containerName'"
 }

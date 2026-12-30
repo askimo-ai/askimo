@@ -4,10 +4,14 @@
  */
 package io.askimo.core.agent
 
+import io.askimo.core.agent.domain.AgentKind
 import io.askimo.core.agent.domain.SkillDefinition
+import io.askimo.core.agent.tooldisplay.ClaudeToolCallDisplays
 import io.askimo.core.config.AppConfig
+import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.logger
 import io.askimo.core.util.ProcessBuilderExt
+import kotlinx.serialization.json.JsonObject
 import java.io.BufferedWriter
 import java.io.File
 
@@ -16,20 +20,23 @@ import java.io.File
  *
  * Invocation:
  * ```
- * claude --print --dangerously-skip-permissions --append-system-prompt "<systemPrompt>"
+ * claude --print --verbose --output-format stream-json --input-format stream-json \
+ *   --permission-prompt-tool stdio <mode flags> [--append-system-prompt "<systemPrompt>"] [--resume <id>]
  * ```
- * - `--print`                        Non-interactive mode: print the response to stdout and exit.
- * - `--dangerously-skip-permissions` Auto-approve all tool actions (no interactive confirmation).
- * - `--append-system-prompt`         Appends text to Claude's built-in system prompt at the API level,
- *                                    without touching any files on disk.
+ * - `--input-format stream-json` + `--permission-prompt-tool stdio` keep stdin open so Claude asks
+ *   Askimo (`control_request` / `can_use_tool`) before an action that needs approval.
+ * - Mode flags: Ask and Agent use `--permission-mode default` (Ask also disallows edit and shell
+ *   tools), Plan uses `--permission-mode plan`, Autopilot uses `--dangerously-skip-permissions`.
+ * - `--append-system-prompt` appends text to Claude's built-in system prompt at the API level,
+ *   without touching any files on disk.
  *
- * Only `userInput` is written to stdin.
+ * The user input is written to stdin as a stream-json user message.
  */
 class ClaudeAgent : ExternalAgentTemplate() {
 
     override val log = logger<ClaudeAgent>()
 
-    override val id = "claude"
+    override val kind = AgentKind.CLAUDE
     override val name = "Claude Code"
     override val installUrl = "https://docs.anthropic.com/en/docs/claude-code"
 
@@ -63,7 +70,14 @@ class ClaudeAgent : ExternalAgentTemplate() {
 
     override val configurationHint = "Run 'claude login' in a terminal to authenticate with your Anthropic account, then return here."
 
-    override val supportsNativeSkillDiscovery = true
+    override val isNativeSkillDiscoverySupported = true
+
+    override val supportedModes: Set<AgentMode> = AgentMode.entries.toSet()
+
+    override val shouldKeepStdinOpen = true
+
+    @Volatile
+    private var controlProtocol: ClaudeControlProtocol? = null
 
     /**
      * Materializes [skill] into `<workDir>/.claude/skills/<folder-name>/` so Claude Code's
@@ -79,13 +93,39 @@ class ClaudeAgent : ExternalAgentTemplate() {
         userInput: String,
         effectiveWorkDir: File,
         resumeSessionId: String?,
+        options: AgentRunOptions,
     ): List<String> = buildList {
         add(agentPath)
         add("--print")
-        add("--dangerously-skip-permissions")
         add("--verbose")
         add("--output-format")
         add("stream-json")
+        add("--input-format")
+        add("stream-json")
+        add("--permission-prompt-tool")
+        add("stdio")
+        when (options.mode) {
+            AgentMode.ASK -> {
+                add("--permission-mode")
+                add("default")
+                add("--disallowedTools")
+                add(READ_ONLY_DISALLOWED_TOOLS)
+            }
+
+            AgentMode.PLAN -> {
+                add("--permission-mode")
+                add("plan")
+                add("--disallowedTools")
+                add(PLAN_DISALLOWED_TOOLS)
+            }
+
+            AgentMode.AGENT -> {
+                add("--permission-mode")
+                add("default")
+            }
+
+            AgentMode.AUTOPILOT -> add("--dangerously-skip-permissions")
+        }
         if (systemPrompt.isNotBlank()) {
             add("--append-system-prompt")
             add(systemPrompt.trim())
@@ -102,17 +142,43 @@ class ClaudeAgent : ExternalAgentTemplate() {
         writer: BufferedWriter,
         systemPrompt: String,
         userInput: String,
+        turn: AgentTurnChannel,
     ) {
-        if (userInput.isNotBlank()) writer.write(userInput.trim() + "\n")
+        if (userInput.isBlank()) {
+            turn.endInput()
+            return
+        }
+        writer.write(ClaudeControlProtocol.userMessage(userInput.trim()))
+        writer.newLine()
     }
 
     override fun parseStdoutLine(
         line: String,
         onToken: (String) -> Unit,
-        onToolCall: (toolName: String, detail: String?) -> Unit,
+        onToolCall: (AgentToolCall) -> Unit,
         onStatus: (String) -> Unit,
         onThinking: (String) -> Unit,
         output: StringBuilder,
+        turn: AgentTurnChannel,
+    ) {
+        val protocol = controlProtocol?.takeIf { it.isFor(turn) }
+            ?: ClaudeControlProtocol(turn, onPlan = { plan ->
+                val text = if (output.isEmpty()) plan else "\n\n$plan"
+                output.append(text)
+                onToken(text)
+            }).also { controlProtocol = it }
+        if (protocol.handle(line)) return
+        parseStreamEvent(line, onToken, onToolCall, onStatus, onThinking, output, turn)
+    }
+
+    private fun parseStreamEvent(
+        line: String,
+        onToken: (String) -> Unit,
+        onToolCall: (AgentToolCall) -> Unit,
+        onStatus: (String) -> Unit,
+        onThinking: (String) -> Unit,
+        output: StringBuilder,
+        turn: AgentTurnChannel,
     ) {
         val event = ClaudeStreamJsonEventParser.parse(line)
         if (event == null) {
@@ -130,9 +196,15 @@ class ClaudeAgent : ExternalAgentTemplate() {
                     val sessionId = event.fields["session_id"] as? String
                     if (!sessionId.isNullOrBlank()) updateExecutionMetadata(sessionId = sessionId)
 
+                    // An organization policy can disable bypass mode; Claude then keeps asking.
+                    val activePermissionMode = event.fields["permissionMode"] as? String
+                    if (turn.mode == AgentMode.AUTOPILOT && activePermissionMode != null && activePermissionMode != "bypassPermissions") {
+                        turn.changeMode(AgentMode.AGENT, LocalizationManager.getString("agents.mode.autopilot.blocked", name))
+                    }
+
                     val model = event.fields["model"] as? String
 
-                    if (AppConfig.developer.enabled && AppConfig.developer.active) {
+                    if (AppConfig.developer.isEnabled && AppConfig.developer.isActive) {
                         // Dev mode: surface model, permission mode, tool/MCP counts, cwd —
                         // useful for debugging how the CLI is actually running.
                         val toolCount = (event.fields["tools"] as? String)
@@ -161,7 +233,7 @@ class ClaudeAgent : ExternalAgentTemplate() {
 
             "assistant" -> {
                 val blocks = ClaudeStreamJsonEventParser.extractContentBlocks(event.fields)
-                for ((type, fields) in blocks) {
+                for ((type, fields, raw) in blocks) {
                     when (type) {
                         "text" -> {
                             val text = fields["text"] as? String ?: continue
@@ -170,10 +242,14 @@ class ClaudeAgent : ExternalAgentTemplate() {
 
                         "tool_use" -> {
                             val toolName = fields["name"] as? String ?: "tool"
-
-                            @Suppress("UNCHECKED_CAST")
-                            val input = fields["input"] as? Map<String, Any>
-                            onToolCall(toolName, buildToolCallDetail(input))
+                            val input = raw["input"] as? JsonObject
+                            onToolCall(
+                                AgentToolCall(
+                                    name = toolName,
+                                    rawInput = input?.toString(),
+                                    display = ClaudeToolCallDisplays.from(toolName, input),
+                                ),
+                            )
                         }
 
                         "thinking" -> {
@@ -206,8 +282,10 @@ class ClaudeAgent : ExternalAgentTemplate() {
             }
 
             "result" -> {
+                // One user message per turn: closing stdin lets Claude exit once it is done.
+                turn.endInput()
                 val subtype = event.fields["subtype"] as? String
-                val isError = event.fields["is_error"] as? Boolean ?: false
+                val isError = event.fields["is_error"] as? Boolean == true
                 val result = event.fields["result"] as? String
 
                 if (isError) {
@@ -235,25 +313,10 @@ class ClaudeAgent : ExternalAgentTemplate() {
         }
     }
 
-    /**
-     * Builds the display detail for a `tool_use` event's `input`. Prefers a `file_path`/
-     * `command` "target" plus, when present, the tool's actual generated content (`content`
-     * for `Write`, `new_string` for `Edit`) — without this, a `Write`/`Edit` call's real
-     * content would never surface, since `file_path` always won the old fallback chain
-     * before `content` was even looked at.
-     *
-     * Deliberately returns the **full, untruncated** detail: the live timeline shows the
-     * entire content; only the persisted copy gets capped, right before being written to
-     * `content_json` (see [io.askimo.core.chat.dto.truncatedForStorage]).
-     */
-    private fun buildToolCallDetail(input: Map<String, Any>?): String? {
-        if (input == null) return null
-        val target = input["file_path"] ?: input["command"]
-        val content = ((input["content"] ?: input["new_string"]) as? String)?.takeIf { it.isNotBlank() }
-        return when {
-            target != null && content != null -> "$target: $content"
-            target != null -> target.toString()
-            else -> input.values.firstOrNull()?.toString()
-        }
+    private companion object {
+        const val READ_ONLY_DISALLOWED_TOOLS = "Edit,Write,MultiEdit,NotebookEdit,Bash"
+
+        /** Plan mode already blocks edits; Write stays available for Claude's own plan file. */
+        const val PLAN_DISALLOWED_TOOLS = "NotebookEdit,Bash"
     }
 }

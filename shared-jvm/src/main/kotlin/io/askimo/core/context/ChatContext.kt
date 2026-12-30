@@ -16,10 +16,16 @@ object ChatContext {
     private val projectIdThreadLocal = ThreadLocal<String?>()
     private val enabledServersThreadLocal = ThreadLocal<Set<String>>()
 
-    fun setProjectId(projectId: String?) = projectIdThreadLocal.set(projectId)
+    fun setProjectId(projectId: String?) {
+        projectIdThreadLocal.set(projectId)
+    }
+
     fun getProjectId(): String? = projectIdThreadLocal.get()
 
-    fun setEnabledServers(enabledServerIds: Set<String>) = enabledServersThreadLocal.set(enabledServerIds)
+    fun setEnabledServers(enabledServerIds: Set<String>) {
+        enabledServersThreadLocal.set(enabledServerIds)
+    }
+
     fun getEnabledServers(): Set<String> = enabledServersThreadLocal.get() ?: emptySet()
 
     /**

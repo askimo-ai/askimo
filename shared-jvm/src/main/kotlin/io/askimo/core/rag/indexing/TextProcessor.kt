@@ -10,6 +10,10 @@ import io.askimo.core.config.AppConfig
 import io.askimo.core.context.AppContext
 import io.askimo.core.logging.logger
 import io.askimo.core.providers.EmbeddingTokenLimits
+import io.askimo.core.rag.indexing.splitter.ChunkSourceType
+import io.askimo.core.rag.indexing.splitter.ChunkSourceTypeResolver
+import io.askimo.core.rag.indexing.splitter.CodeAwareSplitter
+import io.askimo.core.rag.indexing.splitter.MarkdownAwareSplitter
 
 /**
  * Handles generic text processing operations: chunking and segment creation.
@@ -53,8 +57,11 @@ class TextProcessor(
      */
     private fun calculateSafeMaxChars(): Int {
         val modelName = appContext.getActiveInstance()
-            ?.settings?.embeddingModel
-            ?.takeIf { it.isNotBlank() }
+            ?.run {
+                settings
+                    .embeddingModel
+                    .takeIf { it.isNotBlank() }
+            }
             ?: run {
                 log.debug("No embedding model configured — using AppConfig default chunk size")
                 return AppConfig.embedding.maxCharsPerChunk
@@ -109,7 +116,7 @@ class TextProcessor(
                 chunks.add(chunk)
             }
 
-            start += (maxChars - overlap)
+            start += maxChars - overlap
 
             if (maxChars <= overlap) {
                 log.warn("Invalid chunk configuration: maxChars=$maxChars, overlap=$overlap")
@@ -122,21 +129,56 @@ class TextProcessor(
 
     /**
      * Data class to hold chunk text with line number metadata.
+     *
+     * @property text The chunk's text content.
+     * @property startLine 1-based line number where the chunk starts in the source text.
+     * @property endLine 1-based line number (inclusive) where the chunk ends in the source text.
+     * @property sectionPath Markdown heading breadcrumb (e.g. `"Installation > Prerequisites"`) or
+     *   code declaration name (e.g. `"OrderService.processPayment"`) this chunk was extracted
+     *   from. `null` for the [ChunkSourceType.PLAIN] path, where no such structure exists.
      */
     data class ChunkWithLineNumbers(
         val text: String,
         val startLine: Int,
         val endLine: Int,
+        val sectionPath: String? = null,
     )
 
     /**
-     * Chunk text with line number tracking for text files.
-     * This method reads the text line-by-line to track line numbers.
+     * Chunk text with line number tracking for text files, dispatching to a structure-aware
+     * splitter based on [sourceType] so a chunk never slices a Markdown section or code
+     * declaration in half. [ChunkSourceType.PLAIN] preserves the original sliding-window
+     * behavior byte-for-byte (zero behavior change for unrecognized file types).
      *
-     * @param text The text to chunk
-     * @return List of chunks with line number information
+     * @param text The text to chunk; blank text yields no chunks.
+     * @param sourceType Structure of [text], selecting the Markdown-, code- or plain-text splitter.
+     * @param fileExtension Lowercase file extension (no dot), used only by the
+     *   [ChunkSourceType.CODE] path to pick brace-matching vs. indentation-based declaration
+     *   detection (see [ChunkSourceTypeResolver.INDENTATION_BASED_EXT]).
      */
-    fun chunkTextWithLineNumbers(text: String): List<ChunkWithLineNumbers> {
+    fun chunkTextWithLineNumbers(
+        text: String,
+        sourceType: ChunkSourceType = ChunkSourceType.PLAIN,
+        fileExtension: String = "",
+    ): List<ChunkWithLineNumbers> {
+        if (text.isBlank()) return emptyList()
+
+        return when (sourceType) {
+            ChunkSourceType.MARKDOWN -> MarkdownAwareSplitter(maxCharsPerChunk, chunkOverlap).split(text)
+
+            ChunkSourceType.CODE -> CodeAwareSplitter(maxCharsPerChunk, chunkOverlap)
+                .split(text, isIndentationBased = fileExtension in ChunkSourceTypeResolver.INDENTATION_BASED_EXT)
+
+            ChunkSourceType.PLAIN -> chunkTextWithLineNumbersLegacy(text)
+        }
+    }
+
+    /**
+     * The original pure character-count sliding-window chunker (5%-of-chunk-size overlap, no
+     * structural awareness). Kept as the [ChunkSourceType.PLAIN] fallback so unrecognized file
+     * types behave exactly as before structure-aware chunking was introduced.
+     */
+    private fun chunkTextWithLineNumbersLegacy(text: String): List<ChunkWithLineNumbers> {
         if (text.isBlank()) {
             return emptyList()
         }
@@ -262,4 +304,38 @@ class TextProcessor(
         chunk,
         Metadata(metadata),
     )
+
+    /**
+     * Heuristic, zero-cost contextual prefix prepended only to the text
+     * that gets embedded — never to the stored/cited chunk — so a vector for a short, generic
+     * snippet still carries its file/section identity. E.g. `"File: UserService.kt — Function:
+     * createUser"` for CODE, `"Doc: setup.md — Section: Installation > Requirements"` for
+     * MARKDOWN, `"File: notes.txt"` for PLAIN.
+     */
+    fun buildEmbeddingPrefix(
+        fileName: String,
+        sourceType: ChunkSourceType,
+        sectionPath: String?,
+    ): String {
+        val fileLabel = if (sourceType == ChunkSourceType.MARKDOWN) "Doc" else "File"
+        val sectionLabel = when (sourceType) {
+            ChunkSourceType.MARKDOWN -> "Section"
+            ChunkSourceType.CODE -> "Function/Class"
+            ChunkSourceType.PLAIN -> null
+        }
+        return buildString {
+            append("$fileLabel: $fileName")
+            if (sectionLabel != null && !sectionPath.isNullOrBlank()) {
+                append(" — $sectionLabel: $sectionPath")
+            }
+        }
+    }
+
+    /**
+     * Prepends [prefix] (from [buildEmbeddingPrefix], and optionally an LLM document summary —
+     * see [io.askimo.core.rag.indexing.DocumentSummarizer]) to [chunkText] for embedding
+     * purposes only. Kept separate from [createTextSegment]/[chunk] so callers never
+     * accidentally persist the prefixed text.
+     */
+    fun buildEmbedInputText(chunkText: String, prefix: String): String = "$prefix\n\n$chunkText"
 }

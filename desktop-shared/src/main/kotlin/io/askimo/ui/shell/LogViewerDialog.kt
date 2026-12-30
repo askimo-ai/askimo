@@ -4,10 +4,7 @@
  */
 package io.askimo.ui.shell
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,16 +36,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.askimo.core.logging.LoggingService
 import io.askimo.core.logging.currentFileLogger
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
-import io.askimo.ui.common.theme.AppColors
+import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import kotlinx.coroutines.Dispatchers
@@ -95,217 +90,157 @@ fun logViewerDialog(
         }
     }
 
-    BoxWithConstraints(
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        val dialogWidth = maxWidth * 0.95f
-        val dialogHeight = maxHeight * 0.90f
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val dialogWidth = minOf(maxWidth * 0.95f, 1400.dp)
+        val logPanelHeight = maxHeight * 0.55f
 
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center,
-        ) {
-            // Semi-transparent background overlay
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(AppColors.scrimColor(alpha = 0.32f))
-                    .pointerInput(Unit) {
-                        detectTapGestures { onDismiss() }
-                    },
-            )
-
-            // Dialog content - responsive to window size
-            Card(
-                modifier = Modifier
-                    .size(width = dialogWidth, height = dialogHeight)
-                    .pointerInput(Unit) {
-                        // Prevent clicks from passing through to background
-                        detectTapGestures { /* consume */ }
-                    },
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(Spacing.extraLarge),
-                ) {
-                    // Header
+        AppComponents.scaffoldDialog(
+            onDismissRequest = onDismiss,
+            width = dialogWidth,
+            maxHeightFraction = 0.9f,
+            title = {
+                Text(
+                    text = stringResource("settings.log.viewer.dialog.title"),
+                )
+            },
+            stickyHeader = {
+                LoggingService.getLogFilePath()?.let { logPath ->
                     Text(
-                        text = stringResource("settings.log.viewer.dialog.title"),
-                        style = AppTextStyles.pageTitle,
+                        text = logPath.toString(),
+                        style = AppTextStyles.codeStyle(AppTextStyles.caption),
                     )
+                }
 
-                    Spacer(modifier = Modifier.height(Spacing.small))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                ) {
+                    secondaryButton(
+                        onClick = {
+                            isLoading = true
+                            errorMessage = null
+                            scope.launch {
+                                loadLogContent(
+                                    onSuccess = { content ->
+                                        logContent = content
+                                        isLoading = false
+                                    },
+                                    onError = { error ->
+                                        errorMessage = error
+                                        isLoading = false
+                                    },
+                                )
+                            }
+                        },
+                        enabled = !isLoading,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(Spacing.small))
+                        Text(stringResource("settings.log.viewer.refresh"))
+                    }
 
-                    // Log file path
-                    LoggingService.getLogFilePath()?.let { logPath ->
+                    secondaryButton(
+                        onClick = {
+                            copyToClipboard(logContent)
+                            isCopied = true
+                            scope.launch {
+                                delay(2000)
+                                isCopied = false
+                            }
+                        },
+                        enabled = logContent.isNotEmpty() && !isLoading,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(Spacing.small))
                         Text(
-                            text = logPath.toString(),
-                            style = AppTextStyles.caption,
-                            fontFamily = FontFamily.Monospace,
+                            if (isCopied) {
+                                stringResource("settings.log.viewer.copied")
+                            } else {
+                                stringResource("settings.log.viewer.copy")
+                            },
                         )
                     }
-
-                    Spacer(modifier = Modifier.height(Spacing.large))
-
-                    // Action buttons
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                    ) {
-                        // Refresh button
-                        secondaryButton(
-                            onClick = {
-                                isLoading = true
-                                errorMessage = null
-                                scope.launch {
-                                    loadLogContent(
-                                        onSuccess = { content ->
-                                            logContent = content
-                                            isLoading = false
-                                        },
-                                        onError = { error ->
-                                            errorMessage = error
-                                            isLoading = false
-                                        },
-                                    )
-                                }
-                            },
-                            enabled = !isLoading,
+                }
+            },
+            actions = {
+                primaryButton(onClick = onDismiss) {
+                    Text(stringResource("action.close"))
+                }
+            },
+        ) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = logPanelHeight),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                ),
+            ) {
+                when {
+                    isLoading -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(Spacing.extraLarge),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(Spacing.small))
-                            Text(stringResource("settings.log.viewer.refresh"))
-                        }
-
-                        // Copy to clipboard button
-                        secondaryButton(
-                            onClick = {
-                                copyToClipboard(logContent)
-                                isCopied = true
-                                // Reset copied state after 2 seconds
-                                scope.launch {
-                                    delay(2000)
-                                    isCopied = false
-                                }
-                            },
-                            enabled = logContent.isNotEmpty() && !isLoading,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(Spacing.small))
                             Text(
-                                if (isCopied) {
-                                    stringResource("settings.log.viewer.copied")
-                                } else {
-                                    stringResource("settings.log.viewer.copy")
-                                },
+                                text = stringResource("settings.log.viewer.loading"),
+                                style = AppTextStyles.bodySecondary,
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(Spacing.large))
-
-                    // Log content display
-                    Card(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        ),
-                    ) {
-                        when {
-                            isLoading -> {
-                                // Loading state
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(Spacing.extraLarge),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center,
-                                ) {
-                                    Text(
-                                        text = stringResource("settings.log.viewer.loading"),
-                                        style = AppTextStyles.bodySecondary,
-                                    )
-                                }
-                            }
-
-                            errorMessage != null -> {
-                                // Error state
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(Spacing.extraLarge),
-                                ) {
-                                    Text(
-                                        text = stringResource("settings.log.viewer.error"),
-                                        style = AppTextStyles.sectionTitle,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                    Spacer(modifier = Modifier.height(Spacing.small))
-                                    Text(
-                                        text = errorMessage ?: "",
-                                        style = AppTextStyles.caption,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
-                                }
-                            }
-
-                            logContent.isEmpty() -> {
-                                // Empty state
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(Spacing.extraLarge),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Text(
-                                        text = stringResource("settings.log.viewer.empty"),
-                                        style = AppTextStyles.bodySecondary,
-                                    )
-                                }
-                            }
-
-                            else -> {
-                                // Content display
-                                SelectionContainer {
-                                    Text(
-                                        text = logContent,
-                                        modifier = Modifier
-                                            .padding(Spacing.medium)
-                                            .verticalScroll(scrollState),
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        style = AppTextStyles.caption,
-                                        lineHeight = 16.sp,
-                                    )
-                                }
-                            }
+                    errorMessage != null -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(Spacing.extraLarge),
+                        ) {
+                            Text(
+                                text = stringResource("settings.log.viewer.error"),
+                                style = AppTextStyles.sectionTitle,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            Spacer(modifier = Modifier.height(Spacing.small))
+                            Text(
+                                text = errorMessage.orEmpty(),
+                                style = AppTextStyles.codeStyle(AppTextStyles.caption),
+                            )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(Spacing.large))
-
-                    // Close button
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        primaryButton(
-                            onClick = onDismiss,
+                    logContent.isEmpty() -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(Spacing.extraLarge),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text(stringResource("action.close"))
+                            Text(
+                                text = stringResource("settings.log.viewer.empty"),
+                                style = AppTextStyles.bodySecondary,
+                            )
+                        }
+                    }
+
+                    else -> {
+                        SelectionContainer {
+                            Text(
+                                text = logContent,
+                                modifier = Modifier
+                                    .padding(Spacing.medium)
+                                    .verticalScroll(scrollState),
+                                style = AppTextStyles.codeStyle(AppTextStyles.caption),
+                            )
                         }
                     }
                 }
@@ -324,28 +259,26 @@ private suspend fun loadLogContent(
     withContext(Dispatchers.IO) {
         try {
             val logFile = LoggingService.getLogFilePath()?.toFile()
-            if (logFile == null) {
-                onError("Log file not found")
-                return@withContext
-            }
+            when {
+                logFile == null -> onError("Log file not found")
 
-            if (!logFile.exists()) {
-                onError("Log file does not exist: ${logFile.absolutePath}")
-                return@withContext
-            }
+                !logFile.exists() -> onError("Log file does not exist: ${logFile.absolutePath}")
 
-            // Read last 10000 lines (approximately 1MB of text)
-            val lines = logFile.readLines()
-            val content = if (lines.size > 10000) {
-                "... (showing last 10,000 lines)\n\n" +
-                    lines.takeLast(10000).joinToString("\n")
-            } else {
-                lines.joinToString("\n")
-            }
+                else -> {
+                    // Read last 10000 lines (approximately 1MB of text)
+                    val lines = logFile.readLines()
+                    val content = if (lines.size > 10000) {
+                        "... (showing last 10,000 lines)\n\n" +
+                            lines.takeLast(10000).joinToString("\n")
+                    } else {
+                        lines.joinToString("\n")
+                    }
 
-            onSuccess(content)
+                    onSuccess(content)
+                }
+            }
         } catch (e: Exception) {
-            onError("Failed to read log file: ${e.message}")
+            onError("Failed to read log file: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 }

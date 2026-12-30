@@ -16,11 +16,26 @@ class AskimoRuleSetProvider : RuleSetProvider {
     override fun instance(): RuleSet = RuleSet(
         id = ruleSetId,
         rules = mapOf(
+            RuleName("DesignDocReference") to { config: Config ->
+                DesignDocReference(config)
+            },
+            RuleName("HardcodedTypography") to { config: Config ->
+                HardcodedTypography(config)
+            },
             RuleName("NestedScrollInScrollingWrapper") to { config: Config ->
                 NestedScrollInScrollingWrapper(config)
             },
+            RuleName("NullKeyTriggeredEffect") to { config: Config ->
+                NullKeyTriggeredEffect(config)
+            },
+            RuleName("RawDialogButton") to { config: Config ->
+                RawDialogButton(config)
+            },
             RuleName("RememberCoroutineScopeInConditionalComposable") to { config: Config ->
                 RememberCoroutineScopeInConditionalComposable(config)
+            },
+            RuleName("UnsafeLaunchInStreamingCallback") to { config: Config ->
+                UnsafeLaunchInStreamingCallback(config)
             },
         ),
     )

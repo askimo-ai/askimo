@@ -5,6 +5,17 @@
 package io.askimo.core.plan.domain
 
 /**
+ * Discriminates who owns and can mutate a plan.
+ *
+ * - [PERSONAL] — owned by an individual user; synced across their own devices only.
+ * - [TEAM]     — created by a tenant admin; distributed read-only to all tenant members
+ *                via the pull delta. Clients must never push TEAM plans back, and must
+ *                treat them as read-only (though a user may duplicate one into an
+ *                editable PERSONAL copy). Mirrors [io.askimo.core.chat.domain.DirectiveScope].
+ */
+enum class PlanScope { PERSONAL, TEAM }
+
+/**
  * Complete definition of an AI plan loaded from a YAML file.
  *
  * A [PlanDef] is immutable and provider-agnostic — it is pure declaration with no
@@ -71,16 +82,20 @@ package io.askimo.core.plan.domain
  *       stepId: summary
  * ```
  *
- * @param id          Unique identifier — used as the file name base and database key.
- * @param name        Human-readable display name shown in the Plans sidebar.
- * @param icon        Emoji or icon identifier for the sidebar and gallery.
- * @param description Short description shown in the plan gallery.
- * @param inputs      Ordered list of user-facing input variables.
- * @param tools       Plan-level tool identifiers from the ToolRegistry.
+ * @property id       Unique identifier — used as the file name base and database key.
+ * @property name     Human-readable display name shown in the Plans sidebar.
+ * @property icon     Emoji or icon identifier for the sidebar and gallery.
+ * @property description Short description shown in the plan gallery.
+ * @property inputs   Ordered list of user-facing input variables.
+ * @property tools    Plan-level tool identifiers from the ToolRegistry.
  *                    Individual steps may declare additional tools via [PlanStep.tools].
- * @param steps       Map of step id → [PlanStep]. Referenced by [WorkflowNode.Step.stepId].
- * @param workflow    Root [WorkflowNode] defining execution topology.
- * @param builtIn     True for plans bundled with Askimo (read-only, not deletable).
+ * @property steps    Map of step id → [PlanStep]. Referenced by [WorkflowNode.Step.stepId].
+ * @property workflow Root [WorkflowNode] defining execution topology.
+ * @property isBuiltIn  True for plans bundled with Askimo (read-only, not deletable).
+ * @property scope    Ownership scope — [PlanScope.PERSONAL] (default) or [PlanScope.TEAM].
+ *                    Assigned by [io.askimo.core.plan.repository.PlanDefRepository] based on
+ *                    which source directory the plan was loaded from; not stored in the YAML
+ *                    body itself (mirrors how [isBuiltIn] is assigned, not YAML-declared).
  */
 data class PlanDef(
     val id: String,
@@ -91,5 +106,6 @@ data class PlanDef(
     val tools: List<String> = emptyList(),
     val steps: Map<String, PlanStep>,
     val workflow: WorkflowNode,
-    val builtIn: Boolean = false,
+    val isBuiltIn: Boolean = false,
+    val scope: PlanScope = PlanScope.PERSONAL,
 )

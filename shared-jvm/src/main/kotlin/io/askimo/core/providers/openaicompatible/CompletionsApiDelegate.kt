@@ -4,14 +4,16 @@
  */
 package io.askimo.core.providers.openaicompatible
 
-import dev.langchain4j.http.client.jdk.JdkHttpClientBuilder
+import dev.langchain4j.http.client.HttpClientBuilder
 import dev.langchain4j.model.chat.ChatModel
 import dev.langchain4j.model.chat.StreamingChatModel
 import dev.langchain4j.model.openai.OpenAiChatModel
 import dev.langchain4j.model.openai.OpenAiStreamingChatModel
+import io.askimo.core.config.AppConfig
 import io.askimo.core.logging.Logger
 import io.askimo.core.providers.ModelProvider
 import io.askimo.core.telemetry.TelemetryChatModelListener
+import java.time.Duration
 
 /**
  * Builds models using the standard `/v1/chat/completions` endpoint.
@@ -26,7 +28,7 @@ class CompletionsApiDelegate : OpenAiApiDelegate {
         baseUrl: String,
         apiKey: String,
         modelName: String,
-        httpClientBuilder: JdkHttpClientBuilder,
+        httpClientBuilder: HttpClientBuilder,
         listener: TelemetryChatModelListener,
         provider: ModelProvider,
     ): StreamingChatModel = OpenAiStreamingChatModel.builder()
@@ -34,6 +36,7 @@ class CompletionsApiDelegate : OpenAiApiDelegate {
         .baseUrl(baseUrl)
         .apiKey(apiKey)
         .modelName(modelName)
+        .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds))
         .listeners(listOf(listener))
         .build()
 
@@ -41,13 +44,14 @@ class CompletionsApiDelegate : OpenAiApiDelegate {
         baseUrl: String,
         apiKey: String,
         modelName: String,
-        httpClientBuilder: JdkHttpClientBuilder,
+        httpClientBuilder: HttpClientBuilder,
         listener: TelemetryChatModelListener,
     ): ChatModel = OpenAiChatModel.builder()
         .httpClientBuilder(httpClientBuilder)
         .baseUrl(baseUrl)
         .apiKey(apiKey)
         .modelName(modelName)
+        .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds))
         .listeners(listOf(listener))
         .build()
 
@@ -55,7 +59,7 @@ class CompletionsApiDelegate : OpenAiApiDelegate {
         baseUrl: String,
         apiKey: String,
         modelName: String,
-        httpClientBuilder: JdkHttpClientBuilder,
+        httpClientBuilder: HttpClientBuilder,
         listener: TelemetryChatModelListener,
         provider: ModelProvider,
     ): ChatModel = OpenAiChatModel.builder()
@@ -63,6 +67,8 @@ class CompletionsApiDelegate : OpenAiApiDelegate {
         .baseUrl(baseUrl)
         .apiKey(apiKey)
         .modelName(modelName)
+        // See createStreamingModel's comment for why this must be explicit.
+        .timeout(Duration.ofSeconds(AppConfig.models.requestTimeoutInSeconds))
         .listeners(listOf(listener))
         .build()
 
@@ -71,7 +77,7 @@ class CompletionsApiDelegate : OpenAiApiDelegate {
         baseUrl: String,
         apiKey: String,
         modelName: String,
-        httpClientBuilder: JdkHttpClientBuilder,
+        httpClientBuilder: HttpClientBuilder,
         log: Logger,
     ): Boolean = false
 }

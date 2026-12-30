@@ -9,10 +9,12 @@ import io.askimo.core.chat.util.AttachmentStorageException
 import io.askimo.core.chat.util.FileSizeExceededException
 import org.junit.jupiter.api.Test
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.CompletionException
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import dev.langchain4j.exception.AuthenticationException as LcAuthenticationException
 
 /**
  * Confirms that real-world provider error payloads are classified into the correct
@@ -124,6 +126,17 @@ class ExceptionMapperTest {
         assertEquals(original, mapped)
     }
 
+    // ── langchain4j's own typed exceptions ──────────────────────────────────────
+
+    @Test
+    fun `langchain4j's own AuthenticationException is classified as auth_error, not generic system_error`() {
+        // Blank message by design (seen in local logs); previously fell through
+        // matchByMessage into the generic SystemException fallback.
+        val e = LcAuthenticationException("")
+        val mapped = ExceptionMapper.map(e)
+        assertIs<AuthenticationException>(mapped)
+    }
+
     // ── Attachment storage failures ─────────────────────────────────────────────
 
     @Test
@@ -184,9 +197,50 @@ class ExceptionMapperTest {
     }
 
     @Test
-    fun `rootCauseMessage falls back to unknown when no message exists anywhere in the chain`() {
-        val e = RuntimeException(null as String?, RuntimeException(null as String?))
-        assertEquals("unknown", ExceptionMapper.rootCauseMessage(e))
+    fun `rootCauseMessage joins the whole chain's toString when no message exists anywhere in the chain`() {
+        val inner = RuntimeException(null as String?)
+        val e = RuntimeException(null as String?, inner)
+        assertEquals("$e -> $inner", ExceptionMapper.rootCauseMessage(e))
+    }
+
+    @Test
+    fun `rootCauseMessage skips a blank root-cause message and falls back to its toString`() {
+        val blankTimeout = SocketTimeoutException("")
+        assertEquals(blankTimeout.toString(), ExceptionMapper.rootCauseMessage(blankTimeout))
+    }
+
+    @Test
+    fun `rootCauseMessage skips a blank deepest cause and returns the nearest non-blank message up the chain`() {
+        val blankRootCause = IOException("")
+        val wrapped = RuntimeException("connection reset while streaming", blankRootCause)
+
+        assertEquals("connection reset while streaming", ExceptionMapper.rootCauseMessage(wrapped))
+    }
+
+    @Test
+    fun `rootCauseMessage returned value is never blank for a blank InternalServerException, so analytics error_excerpt is never empty`() {
+        val e = InternalServerException("   ")
+        val result = ExceptionMapper.rootCauseMessage(e)
+        assertTrue(result.isNotBlank(), "rootCauseMessage must never return a blank string")
+        assertEquals(e.toString(), result)
+    }
+
+    @Test
+    fun `rootCauseMessage is never blank for an anonymous subclass with a blank message`() {
+        // Some SDK exceptions (e.g. langchain4j's AuthenticationException/HttpException) are
+        // blank by design and may be anonymous/proxied. toString() handles any shape safely.
+        val anonymous = object : RuntimeException("") {}
+        val result = ExceptionMapper.rootCauseMessage(anonymous)
+        assertTrue(result.isNotBlank(), "rootCauseMessage must never return a blank string for anonymous classes")
+    }
+
+    @Test
+    fun `rootCauseMessage is never blank for langchain4j's own blank-message AuthenticationException, matching a real production occurrence`() {
+        // Real shape from local logs: AuthenticationException is blank by design.
+        val e = LcAuthenticationException("")
+        val result = ExceptionMapper.rootCauseMessage(e)
+        assertTrue(result.isNotBlank(), "rootCauseMessage must never return a blank string")
+        assertTrue(result.contains("AuthenticationException"))
     }
 
     // ── renderMessage — exactly what the user sees, without re-logging ─────────

@@ -37,13 +37,15 @@ class AudioPlayer {
     // from a natural-completion one. (Not framePosition >= frameLength: real OS-synthesized WAVs
     // can report frameLength as AudioSystem.NOT_SPECIFIED (-1), making that comparison true on
     // the very first STOP event — often just Clip startup/buffering — and cutting clips short.)
-    @Volatile private var explicitlyStoppedOrPaused = false
+    @Volatile private var wasExplicitlyStoppedOrPaused = false
 
     /** True while a clip is actively playing (not paused, not stopped). */
     val isPlaying: Boolean get() = clip?.isRunning == true
 
     /**
      * Decodes [audio] (format described by [format]) and starts playback.
+     * @param audio The encoded audio bytes to play.
+     * @param format The format of [audio].
      * @param onComplete Invoked on natural playback completion (not on [stop]).
      * @throws AudioPlaybackException if the audio cannot be decoded or no output device is available.
      *
@@ -80,7 +82,7 @@ class AudioPlayer {
                             // explicit pause()/stop(), so a stale/self-triggered event can't fire
                             // a completion callback that no longer applies.
                             synchronized(this@AudioPlayer) {
-                                if (clip === newClip && !explicitlyStoppedOrPaused) {
+                                if (clip === newClip && !wasExplicitlyStoppedOrPaused) {
                                     // Clear state and release the line before invoking the
                                     // callback, so a reentrant play() call isn't clobbered.
                                     val callback = onFinished
@@ -90,7 +92,7 @@ class AudioPlayer {
                             }
                         }
                     }
-                    explicitlyStoppedOrPaused = false
+                    wasExplicitlyStoppedOrPaused = false
                     onFinished = onComplete
                     clip = newClip
                     newClip.start()
@@ -106,35 +108,35 @@ class AudioPlayer {
             throw AudioPlaybackException("No audio output device available for playback.", e)
         } catch (e: Exception) {
             log.warn("Audio playback failed", e)
-            throw AudioPlaybackException("Could not play audio: ${e.message}", e)
+            throw AudioPlaybackException("Could not play audio: ${e.message ?: e.javaClass.simpleName}", e)
         }
     }
 
     /** Pauses playback in place; [resume] continues from the same position. No-op if not playing. */
     @Synchronized
     fun pause() {
-        clip?.takeIf { it.isRunning }?.let {
-            explicitlyStoppedOrPaused = true
-            it.stop()
+        clip?.takeIf { it.isRunning }?.let { playingClip ->
+            wasExplicitlyStoppedOrPaused = true
+            playingClip.stop()
         }
     }
 
     /** Resumes playback from where it was paused. No-op if not paused or already playing. */
     @Synchronized
     fun resume() {
-        clip?.takeIf { it.isOpen && !it.isRunning }?.let {
-            explicitlyStoppedOrPaused = false
-            it.start()
+        clip?.takeIf { it.isOpen && !it.isRunning }?.let { pausedClip ->
+            wasExplicitlyStoppedOrPaused = false
+            pausedClip.start()
         }
     }
 
     /** Stops playback and releases the underlying audio line. Safe to call when not playing. */
     @Synchronized
     fun stop() {
-        explicitlyStoppedOrPaused = true
-        clip?.let {
-            if (it.isRunning) it.stop()
-            it.close()
+        wasExplicitlyStoppedOrPaused = true
+        clip?.let { openClip ->
+            if (openClip.isRunning) openClip.stop()
+            openClip.close()
         }
         clip = null
         onFinished = null

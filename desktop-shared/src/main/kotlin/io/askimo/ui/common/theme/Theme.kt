@@ -6,34 +6,26 @@ package io.askimo.ui.common.theme
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
-import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
+import java.util.Locale
 import kotlin.math.roundToInt
 
-enum class ThemePaletteStyle(val materialStyle: PaletteStyle) {
-    BALANCED(PaletteStyle.TonalSpot),
-    VIBRANT(PaletteStyle.Vibrant),
-    LITERAL(PaletteStyle.Fidelity),
-    SOFT(PaletteStyle.Neutral),
-    ;
-
-    companion object {
-        fun fromPreference(value: String?): ThemePaletteStyle = entries.firstOrNull { it.name == value } ?: DefaultThemePaletteStyle
-    }
-}
-
-val DefaultThemeSeed = Color(0xFF707070) // Modern Gray
-val DefaultThemePaletteStyle = ThemePaletteStyle.SOFT
+val DefaultThemeSeed = Color(0xFFFFFFFF) // Pure white
+val DefaultThemePaletteStyle = ThemePaletteStyle.LITERAL
 
 fun generateAppColorScheme(
     seedColor: Color = DefaultThemeSeed,
     isDark: Boolean,
     paletteStyle: ThemePaletteStyle = DefaultThemePaletteStyle,
-): ColorScheme = dynamicColorScheme(
-    seedColor = seedColor,
-    isDark = isDark,
-    style = paletteStyle.materialStyle,
-)
+): ColorScheme {
+    val generated = dynamicColorScheme(
+        seedColor = seedColor,
+        isDark = isDark,
+        style = paletteStyle.materialStyle,
+    )
+    val withPresetBackground = AppColors.Background.applyTo(generated, seedColor, isDark)
+    return AppColors.Selection.applyTo(withPresetBackground, isDark)
+}
 
 fun parseAccentColor(value: String?): Color? {
     if (value.isNullOrBlank()) return null
@@ -46,7 +38,7 @@ fun toAccentHex(color: Color): String {
     val r = (color.red * 255f).roundToInt().coerceIn(0, 255)
     val g = (color.green * 255f).roundToInt().coerceIn(0, 255)
     val b = (color.blue * 255f).roundToInt().coerceIn(0, 255)
-    return String.format("#%02X%02X%02X", r, g, b)
+    return String.format(Locale.ROOT, "#%02X%02X%02X", r, g, b)
 }
 
 fun applyAccentToColorScheme(

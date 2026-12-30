@@ -21,15 +21,15 @@ data class ModelClassification(
     val modelName: String,
 
     // Modality capabilities
-    val supportsText: Boolean = true,
-    val supportsImage: Boolean = false,
-    val supportsAudio: Boolean = false,
-    val supportsVideo: Boolean = false,
+    val isTextSupported: Boolean = true,
+    val isImageSupported: Boolean = false,
+    val isAudioSupported: Boolean = false,
+    val isVideoSupported: Boolean = false,
 
     // Feature capabilities
-    val supportsTools: Boolean = false,
-    val supportsSampling: Boolean = true,
-    val supportsStreaming: Boolean = true,
+    val areToolsSupported: Boolean = false,
+    val isSamplingSupported: Boolean = true,
+    val isStreamingSupported: Boolean = true,
 
     // Metadata
     val description: String? = null,

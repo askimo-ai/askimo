@@ -13,7 +13,7 @@ import io.askimo.core.logging.logger
 import io.askimo.core.util.TimeUtil
 import org.jline.reader.ParsedLine
 
-class ListSessionsCommandHandler(private val appContext: AppContext) : CommandHandler {
+class ListSessionsCommandHandler(appContext: AppContext) : CommandHandler {
     private val log = logger<ListSessionsCommandHandler>()
     override val keyword = ":sessions"
     override val description = "List all chat sessions with pagination (:sessions [page])"

@@ -4,6 +4,7 @@
  */
 package io.askimo.core.util
 
+import io.askimo.core.logging.currentFileLogger
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.ConnectException
@@ -16,6 +17,8 @@ import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.util.zip.GZIPInputStream
+
+private val log = currentFileLogger()
 
 /**
  * Percent-encodes each `/`-separated segment of a URL path (e.g. a server-provided file path
@@ -30,6 +33,41 @@ import java.util.zip.GZIPInputStream
  */
 fun encodeUrlPathSegments(path: String): String = path.split("/").joinToString("/") { segment ->
     URLEncoder.encode(segment, StandardCharsets.UTF_8).replace("+", "%20")
+}
+
+/**
+ * Resolves the actual byte size of a (typically redirecting) download URL via a `HEAD` request,
+ * following redirects — used for Hugging Face `resolve/main/...` URLs, which redirect to a CDN
+ * that reports the real `Content-Length` (the initial Hugging Face response doesn't; see
+ * [io.askimo.core.providers.llama.HuggingFaceGgufBrowser]'s `approxSizeBytes = 0L` comment).
+ * Returns `null` on any failure, including a non-2xx final status — e.g. a gated repo (requires
+ * HF login + license acceptance) responds `401` with a small JSON error body whose
+ * `Content-Length` would otherwise look like a (wildly wrong) file size — rather than throwing,
+ * since callers use this only to *prefer* same-size candidates, not as a hard requirement.
+ */
+fun httpHeadContentLength(
+    url: String,
+    connectTimeoutMs: Long = 5_000,
+    readTimeoutMs: Long = 8_000,
+): Long? = try {
+    val client = ProxyUtil.configureProxy(HttpClient.newBuilder(), url)
+        .connectTimeout(Duration.ofMillis(connectTimeoutMs))
+        .followRedirects(HttpClient.Redirect.NORMAL)
+        .build()
+    val request = HttpRequest.newBuilder()
+        .uri(URI(url))
+        .timeout(Duration.ofMillis(readTimeoutMs))
+        .method("HEAD", HttpRequest.BodyPublishers.noBody())
+        .build()
+    val response = client.send(request, HttpResponse.BodyHandlers.discarding())
+    if (response.statusCode() !in 200..299) {
+        null
+    } else {
+        response.headers().firstValueAsLong("Content-Length").orElse(-1L).takeIf { it > 0 }
+    }
+} catch (e: Exception) {
+    log.debug("HEAD request for Content-Length of $url failed", e)
+    null
 }
 
 /**
@@ -128,15 +166,21 @@ private fun HttpClient.sendWithErrorHandling(
 ): HttpResponse<ByteArray> = try {
     send(request, HttpResponse.BodyHandlers.ofByteArray())
 } catch (e: ConnectException) {
-    throw RuntimeException("Connection failed to $url: ${e.message}", e)
+    throw HttpRequestException("Connection failed to $url: ${e.message ?: e.javaClass.simpleName}", e)
 } catch (e: HttpConnectTimeoutException) {
-    throw RuntimeException("Connect timeout to $url", e)
+    throw HttpRequestException("Connect timeout to $url", e)
 } catch (e: IOException) {
-    throw RuntimeException("IO error for $url: ${e.message}", e)
+    throw HttpRequestException("IO error for $url: ${e.message ?: e.javaClass.simpleName}", e)
 } catch (e: InterruptedException) {
     Thread.currentThread().interrupt()
-    throw RuntimeException("Request interrupted for $url", e)
+    throw HttpRequestException("Request interrupted for $url", e)
 }
+
+/**
+ * Thrown when an HTTP request cannot be sent or its response cannot be read.
+ * Extends [RuntimeException] so existing callers that catch it keep working.
+ */
+class HttpRequestException(message: String, cause: Throwable) : RuntimeException(message, cause)
 
 /**
  * Decompresses gzip-encoded response body if the Content-Encoding header indicates gzip.
@@ -152,7 +196,7 @@ private fun decompressGzipIfNeeded(body: ByteArray, response: HttpResponse<ByteA
 private fun decompressGzipBytesIfNeeded(body: ByteArray, response: HttpResponse<ByteArray>): ByteArray {
     val encoding = response.headers()
         .allValues("Content-Encoding")
-        .firstOrNull { it.contains("gzip", ignoreCase = true) } ?: ""
+        .firstOrNull { it.contains("gzip", ignoreCase = true) }.orEmpty()
     return if (encoding.isNotEmpty()) {
         GZIPInputStream(ByteArrayInputStream(body)).use { it.readBytes() }
     } else {

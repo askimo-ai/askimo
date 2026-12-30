@@ -39,17 +39,10 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import io.askimo.core.chat.dto.ChatMessageDTO
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.message.messageBubble
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
-
-/**
- * Sealed class to represent different types of message groups
- */
-sealed class MessageGroup {
-    data class ActiveMessage(val message: ChatMessageDTO) : MessageGroup()
-    data class OutdatedBranch(val messages: List<ChatMessageDTO>) : MessageGroup()
-}
 
 /**
  * Group messages into active and outdated branches for display
@@ -78,6 +71,14 @@ fun groupMessagesWithOutdatedBranches(messages: List<ChatMessageDTO>): List<Mess
     }
 
     return groups
+}
+
+/**
+ * Sealed interface to represent different types of message groups
+ */
+sealed interface MessageGroup {
+    data class ActiveMessage(val message: ChatMessageDTO) : MessageGroup
+    data class OutdatedBranch(val messages: List<ChatMessageDTO>) : MessageGroup
 }
 
 /**

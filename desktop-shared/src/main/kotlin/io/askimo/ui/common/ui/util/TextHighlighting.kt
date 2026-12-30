@@ -5,7 +5,6 @@
 package io.askimo.ui.common.ui.util
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -20,14 +19,11 @@ import org.commonmark.node.Text
 import org.commonmark.parser.Parser
 
 /**
- * Highlights all occurrences of a search query in text.
+ * Converts [markdown] to plain text: keeps text and code literals, turns soft line breaks into
+ * spaces and hard line breaks into newlines, and trims the result.
  *
- * @param text The text to highlight
- * @param query The search query to highlight (case-insensitive)
- * @param highlightColor The color to use for highlighting
- * @param isActiveResult Whether this message is the currently active search result
- * @param activeHighlightColor The color to use for the active result (only used if isActiveResult is true)
- * @return AnnotatedString with highlighted matches
+ * @param markdown The markdown source to convert
+ * @return The plain text content
  */
 fun markdownToPlainText(markdown: String): String {
     val parser = Parser.builder().build()
@@ -64,6 +60,16 @@ fun markdownToPlainText(markdown: String): String {
     return sb.toString().trim()
 }
 
+/**
+ * Highlights all occurrences of a search query in text.
+ *
+ * @param text The text to highlight
+ * @param query The search query to highlight (case-insensitive)
+ * @param highlightColor The color to use for highlighting
+ * @param isActiveResult Whether this message is the currently active search result
+ * @param activeHighlightColor The color to use for the active result (only used if isActiveResult is true)
+ * @return AnnotatedString with highlighted matches
+ */
 fun highlightSearchText(
     text: String,
     query: String,
@@ -83,9 +89,6 @@ fun highlightSearchText(
         // Use active color if this is the active result, otherwise use normal color
         val bgColor = if (isActiveResult) activeHighlightColor else highlightColor
 
-        // Choose foreground: black on light backgrounds, white on dark ones
-        val fgColor = if (bgColor.luminance() > 0.3f) Color.Black else Color.White
-
         while (currentIndex < text.length) {
             val matchIndex = lowerText.indexOf(lowerQuery, currentIndex)
 
@@ -101,12 +104,8 @@ fun highlightSearchText(
             }
 
             // Append the highlighted match
-            withStyle(
-                style = SpanStyle(
-                    background = bgColor,
-                    color = fgColor,
-                ),
-            ) {
+            // Text color is left as-is: the theme's highlight colors are translucent, so it stays readable.
+            withStyle(style = SpanStyle(background = bgColor)) {
                 append(text.substring(matchIndex, matchIndex + query.length))
             }
 

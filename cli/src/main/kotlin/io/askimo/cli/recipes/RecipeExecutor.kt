@@ -29,7 +29,6 @@ object MiniTpl {
 
 class RecipeExecutor(
     private val appContext: AppContext,
-    private val registry: RecipeRegistry,
     private val tools: ToolRegistry,
 ) {
     private val log = logger<RecipeExecutor>()
@@ -76,7 +75,7 @@ class RecipeExecutor(
                 appendLine(userRendered.trim())
             }.trim()
 
-        detectTemplateVar(prompt)?.let {
+        if (detectTemplateVar(prompt) != null) {
             prompt = neutralizeForLc4j(prompt)
         }
 
@@ -110,7 +109,7 @@ class RecipeExecutor(
         // 5) post-actions (generic). We expose {{output}} to templates.
         val actionVars = vars.toMutableMap().apply { put("output", formatted) }
         def.postActions.forEach { action ->
-            if (evalBool(MiniTpl.render(action.when_ ?: "true", actionVars))) {
+            if (evalBool(MiniTpl.render(action.condition ?: "true", actionVars))) {
                 val resolvedArgs = resolveArgs(action.call.args, actionVars)
                 tools.invoke(action.call.tool, resolvedArgs)
             }

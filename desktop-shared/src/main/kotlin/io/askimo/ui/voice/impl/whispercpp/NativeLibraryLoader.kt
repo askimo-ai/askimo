@@ -7,6 +7,11 @@ package io.askimo.ui.voice.impl.whispercpp
 import io.askimo.core.logging.logger
 import io.askimo.core.util.AskimoHome
 import java.io.File
+import java.lang.foreign.Arena
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.Linker
+import java.lang.foreign.SymbolLookup
+import java.lang.foreign.ValueLayout
 import java.net.URL
 import java.nio.file.Files
 import java.nio.file.Path
@@ -26,8 +31,11 @@ import java.util.Locale
  * path — hence the fallback-only lookup and the mandatory preload.)
  *
  * All sibling files in the platform folder are extracted together. CPU dispatch variants
- * (`libggml-cpu-*`) need no special handling — ggml's backend registry finds them at runtime
- * next to `ggml-base`. The *direct* dependencies ([PlatformTarget.preloadOrder]) do need
+ * (`libggml-cpu-*`) are dynamic ggml backend *plugins*, not auto-discovered — [ensureLoaded]
+ * explicitly registers them via `ggml_backend_load_all_from_path` (see [loadGgmlBackendPlugins])
+ * after the main library loads; skipping this leaves ggml's backend registry empty (zero
+ * devices, zero backends) and crashes `whisper_init` with `GGML_ASSERT(device)` even for plain
+ * CPU inference. The *direct* dependencies ([PlatformTarget.preloadOrder]) do need
  * explicit, ordered [System.load] calls before the main library, so the OS loader resolves
  * `whisper`'s `ggml`/`ggml-base` imports against them by name instead of relying on default
  * search-path behavior (unreliable for our temp dir on Linux/Windows).
@@ -39,7 +47,7 @@ object NativeLibraryLoader {
     private val log = logger<NativeLibraryLoader>()
 
     @Volatile
-    private var loaded = false
+    private var isLoaded = false
     private val lock = Any()
 
     /**
@@ -63,17 +71,39 @@ object NativeLibraryLoader {
             osName.contains("mac") || osName.contains("darwin") ->
                 PlatformTarget("macos", "libwhisper.dylib")
 
+            // ggml-base.dll/ggml-cpu*.dll are built with MSVC, so they need pieces of the Visual
+            // C++ 2015-2022 redistributable — NOT guaranteed present on a user's machine (unlike
+            // the Universal CRT's api-ms-win-crt-*.dll forwarders, which ship with Windows
+            // itself). Bundled per-arch below and preloaded in dependency order so the OS loader
+            // resolves ggml-base.dll's imports without relying on a system-wide install.
             osName.contains("win") -> if (isArm64) {
                 PlatformTarget(
                     "windows-aarch64",
                     "whisper.dll",
-                    preloadOrder = listOf("libomp140.aarch64.dll", "ggml-base.dll", "ggml.dll"),
+                    // ARM64 needs no vcruntime140_1.dll (x64-only SEH funclet shim) and its OpenMP
+                    // comes from LLVM's libomp140.aarch64.dll, not MSVC's vcomp140.dll.
+                    preloadOrder = listOf(
+                        "vcruntime140.dll",
+                        "msvcp140.dll",
+                        "libomp140.aarch64.dll",
+                        "ggml-base.dll",
+                        "ggml.dll",
+                    ),
                 )
             } else {
                 PlatformTarget(
                     "windows-x86_64",
                     "whisper.dll",
-                    preloadOrder = listOf("ggml-base.dll", "ggml.dll"),
+                    // Order: vcruntime140 -> vcruntime140_1 -> msvcp140 (each depends on the
+                    // previous); vcomp140 (MSVC's OpenMP) is independent of the other three.
+                    preloadOrder = listOf(
+                        "vcruntime140.dll",
+                        "vcruntime140_1.dll",
+                        "msvcp140.dll",
+                        "vcomp140.dll",
+                        "ggml-base.dll",
+                        "ggml.dll",
+                    ),
                 )
             }
 
@@ -92,9 +122,9 @@ object NativeLibraryLoader {
     /** Idempotent — extraction + [System.load] only happen once per JVM process. */
     @Suppress("UnsafeDynamicallyLoadedCode")
     fun ensureLoaded() {
-        if (loaded) return
+        if (isLoaded) return
         synchronized(lock) {
-            if (loaded) return
+            if (isLoaded) return
             val target = detectPlatformTarget()
             val destDir = AskimoHome.base().resolve("natives").resolve("whisper").resolve(target.resourceDir)
             val resourceRoot = "natives/whisper/${target.resourceDir}/"
@@ -116,7 +146,28 @@ object NativeLibraryLoader {
 
             log.info("Loading whisper.cpp native library from {}", mainLibPath)
             System.load(mainLibPath.toAbsolutePath().toString())
-            loaded = true
+            loadGgmlBackendPlugins(destDir)
+            isLoaded = true
+        }
+    }
+
+    /**
+     * Registers ggml's dynamic backend plugins (the `ggml-cpu-*.dll`/`.so` dispatch variants,
+     * and any future GPU backend plugins) found in [dir]. Without this, whisper.cpp's backend
+     * registry stays empty — zero devices, zero backends — and `whisper_init` aborts with
+     * `GGML_ASSERT(device)` even for plain CPU inference, since this build uses dynamic backend
+     * plugins rather than statically linking them.
+     */
+    private fun loadGgmlBackendPlugins(dir: Path) {
+        val addr = SymbolLookup.loaderLookup().find("ggml_backend_load_all_from_path").orElse(null)
+        if (addr == null) {
+            log.warn("ggml_backend_load_all_from_path not found; backend auto-discovery may fail")
+            return
+        }
+        val handle = Linker.nativeLinker().downcallHandle(addr, FunctionDescriptor.ofVoid(ValueLayout.ADDRESS))
+        Arena.ofConfined().use { arena ->
+            val pathSegment = arena.allocateFrom(dir.toAbsolutePath().toString())
+            handle.invoke(pathSegment)
         }
     }
 
@@ -163,7 +214,7 @@ object NativeLibraryLoader {
         val resourceUrl = javaClass.classLoader.getResource(resourceRoot)
         if (resourceUrl != null && resourceUrl.protocol == "file") {
             // Exploded classpath (IDE run / test) — list the directory directly.
-            return File(resourceUrl.toURI()).listFiles()?.map { it.name } ?: emptyList()
+            return File(resourceUrl.toURI()).listFiles()?.map { it.name }.orEmpty()
         }
 
         // Packaged jar — read the manifest listing written alongside the natives at build time.

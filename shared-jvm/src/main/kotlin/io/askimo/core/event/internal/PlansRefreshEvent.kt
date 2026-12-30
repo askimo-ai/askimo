@@ -21,7 +21,9 @@ import kotlin.time.Instant
  * - Plans pulled from server (sync)
  * - Any other scenario requiring plan list refresh
  *
- * @param reason Optional description of why the refresh is needed (for debugging)
+ * @property reason Optional description of why the refresh is needed (for debugging)
+ * @property timestamp When the event occurred.
+ * @property source Event source/category for filtering.
  */
 data class PlansRefreshEvent(
     val reason: String? = null,
