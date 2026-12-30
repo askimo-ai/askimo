@@ -14,6 +14,8 @@ import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtValueArgument
 
+internal val materialButtonNames = setOf("TextButton", "Button", "OutlinedButton", "FilledTonalButton", "ElevatedButton")
+
 /**
  * Flags Material buttons placed in a dialog's `confirmButton` or `dismissButton` slot. Dialog actions use the
  * theme's buttons from `Buttons.kt`, so every dialog looks the same: `primaryButton` for the main action,
@@ -36,7 +38,6 @@ class RawDialogButton(config: Config = Config.empty) :
     ) {
 
     private companion object {
-        val MATERIAL_BUTTONS = setOf("TextButton", "Button", "OutlinedButton", "FilledTonalButton", "ElevatedButton")
         val DIALOG_SLOTS = setOf("confirmButton", "dismissButton")
     }
 
@@ -44,7 +45,7 @@ class RawDialogButton(config: Config = Config.empty) :
         super.visitCallExpression(expression)
 
         val button = expression.calleeExpression?.text ?: return
-        if (button !in MATERIAL_BUTTONS) return
+        if (button !in materialButtonNames) return
         val slot = dialogSlot(expression) ?: return
         report(
             Finding(

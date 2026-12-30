@@ -457,7 +457,6 @@ private fun gitCommitRowContent(
             }
             Text(
                 text = commit.subject,
-                style = AppTextStyles.bodyCompact,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -524,8 +523,7 @@ internal fun gitHistoryStatusRow(
         if (status == GitHistoryStatus.SEARCHING) AppComponents.loadingSpinner(size = 14.dp)
         Text(
             text = text,
-            style = AppTextStyles.caption,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = AppTextStyles.bodySecondary,
             modifier = Modifier.weight(1f),
         )
         action?.let { (label, onClick) ->

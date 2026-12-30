@@ -54,7 +54,6 @@ fun knowledgeSourceRow(
             )
             Text(
                 text = source.displayName,
-                style = AppTextStyles.bodyCompact,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

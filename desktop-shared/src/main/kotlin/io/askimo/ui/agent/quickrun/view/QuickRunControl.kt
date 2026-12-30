@@ -49,7 +49,6 @@ import io.askimo.ui.agent.quickrun.state.recentQuickRuns
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
-import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.themedTooltip
 import java.awt.Color as AwtColor
@@ -102,7 +101,7 @@ internal fun quickRunControl(
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(Spacing.extraSmall))
-                Text(stringResource("quickRun.action.add"), style = AppTextStyles.caption)
+                Text(stringResource("quickRun.action.add"))
             }
         } else {
             val runLabel = stringResource("quickRun.action.runNamed", runQuickRun.name)
@@ -120,7 +119,6 @@ internal fun quickRunControl(
                     Spacer(Modifier.width(Spacing.extraSmall))
                     Text(
                         text = runLabel,
-                        style = AppTextStyles.caption,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         onTextLayout = { isRunLabelTruncated = it.hasVisualOverflow },

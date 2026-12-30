@@ -6,6 +6,7 @@ package io.askimo.core.telemetry
 
 import io.askimo.core.db.AbstractRepository
 import io.askimo.core.db.DatabaseManager
+import io.askimo.core.db.toSqlFlag
 import io.askimo.core.logging.logger
 import io.askimo.core.telemetry.LlmInstanceStats
 import io.askimo.core.telemetry.LlmUsageRecord
@@ -34,7 +35,7 @@ class LlmUsageRepository internal constructor(
             outputTokens = record.outputTokens.toLong(),
             totalTokens = record.totalTokens.toLong(),
             durationMs = record.durationMs,
-            isError = if (record.isError) 1L else 0L,
+            isError = record.isError.toSqlFlag(),
         )
         log.debug(
             "Inserted LLM usage record: provider={}, model={}, tokens={}, error={}",

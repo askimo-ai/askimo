@@ -48,36 +48,35 @@ import androidx.compose.ui.unit.sp
  * ## Token hierarchy  (analogous to HTML headings)
  *
  * ```
- * token                ← typography     sp       modifiers              role
+ * token                ← typography     base sp  modifiers              role
  * pageTitle            ← headlineSmall  24       + Bold                 (H1 — top of a settings page or full-page view)
  * dialogTitle          ← titleLarge     22       + SemiBold             (dialog headline — applied by the shared dialogs)
  * viewTitle            ← titleMedium    16                              (chat / agent run header above the transcript)
  * sectionTitle         ← titleMedium    16       + SemiBold             (H2 — named group within a page)
- * sectionDescription   ← bodySmall      11       + ambient @ 70 %       (one-liner below a sectionTitle)
+ * sectionDescription   ← bodySmall      12       + ambient @ 70 %       (one-liner below a sectionTitle)
  * groupTitle           ← labelLarge     14                              (H3 — sub-group inside a section)
- * itemTitle            ← titleSmall     14       + SemiBold             (H3 — list / card item heading)
+ * itemTitle            ← titleSmall     14       + SemiBold             (H3 — card heading)
  * sidebarSectionHeader ← labelSmall     11       + SemiBold             (collapsible sidebar group label)
  * fieldLabel           ← labelMedium    12                              (H4 — label above a single control)
- * body                 ← bodyMedium     12                              (primary readable text)
- * bodyCompact          ← bodySmall      11                              (primary text of a list, tree or picker row)
- * input                ← bodyMedium     12       in [transcriptTheme]   (text typed into the chat / agent input)
- * menuItem             ← bodySmall      11       + fixed size           (dropdown and context menu labels)
- * bodySecondary        ← bodyMedium     12       + ambient @ 70 %       (supporting / description)
- * caption              ← bodySmall      11       + ambient @ 70 %       (helper text below a field)
+ * body                 ← bodyMedium     14                              (primary readable text and row names)
+ * input                ← bodyMedium     14       in [transcriptTheme]   (text typed into the chat / agent input)
+ * menuItem             ← bodySmall      custom   11sp at Medium         (dropdown and context menu labels)
+ * bodySecondary        ← bodyMedium     14       + ambient @ 70 %       (supporting / description)
+ * caption              ← bodySmall      12       + ambient @ 70 %       (helper text below a field)
  * hint                 ← labelSmall     11       + ambient @ 60 %       (empty-state, metadata, micro-text)
- * errorText            ← bodySmall      11       + error (fixed)        (validation error)
+ * errorText            ← bodySmall      12       + error (fixed)        (validation error)
  * emptyStateEmoji      ← displayMedium  45       + ambient @ 70 %       (large emoji in empty screens)
  * avatarLetter         ← displayLarge   57                              (initial letter inside avatar circles)
  * code                 ← labelSmall     11       + code font            (inline path / key snippet)
- * codeSecondary        ← bodySmall      11       + code, ambient @ 70 % (code blocks, stack traces)
- * editor               ← bodyMedium     12       + code font            (editable code / text-file body)
- * editorGutter         ← bodySmall      11       + code font            (line numbers, git blame)
+ * codeSecondary        ← bodySmall      12       + code, ambient @ 70 % (code blocks, stack traces)
+ * editor               ← bodyMedium     14       + code font            (editable code / text-file body)
+ * editorGutter         ← bodySmall      12       + code font            (line numbers, git blame)
  * heading(level)       ← headlineMedium 28 … 14  … titleSmall           (markdown h1–h6)
  * ```
  *
- * `sp` is the size at the default font size (scale 1.0); every size, `menuItem`'s included, multiplies by the user's
- * font scale. Material's body sizes are one notch down: `bodyMedium` is 12 (Material: 14) and `bodySmall` is 11
- * (Material: 12); see `createCustomTypography`. `input` is body shrunk by [TRANSCRIPT_TEXT_SCALE], which is 1.
+ * Base sizes are Material's at [FontSize.LARGE] (1.0). [FontSize.MEDIUM], the default, scales them by 12/14:
+ * `bodyMedium` and `labelLarge` both render at 12sp, `bodySmall` at about 10.3sp. [menuItem] scales relative
+ * to Medium via [LocalFontScale]. [input] follows the transcript body size.
  * `heading(level)` runs from 28 (h1) through 24, 22 and 16 to 14 (h5 and h6).
  *
  * ## Which token for which element
@@ -92,17 +91,17 @@ import androidx.compose.ui.unit.sp
  * Chat / agent header above the transcript         viewTitle              style =
  * Named group in a page, and its one-liner         sectionTitle           style =  (+ sectionDescription)
  * Sub-group inside a section                       groupTitle             style =
- * Heading of a card or list item                   itemTitle              style =
+ * Card heading                                     itemTitle              style =
  * Collapsible sidebar group label                  sidebarSectionHeader   style =
  * Label above a single control                     fieldLabel             style =
  * Sentence, field value, dialog text               body                   automatic: the ambient default
- * Name in a list, tree, table or picker row        bodyCompact            style =
+ * Name or title in a list, tree, table or picker   body                   automatic: the ambient default
  * Second line of a row, helper text under a field  caption                style =
  * Metadata, counter, path, empty-state text        hint                   style =
- * Label in a chip, or a small button               chipLabel              style =
+ * Label in a chip or compact toggle                chipLabel              style =
  * Digit or glyph in a tiny counter                 badge                  style =
  * Menu item (dropdown, context, popup menu)        menuItem               automatic in the menu components (below)
- * Button label                                     labelLarge             automatic in primaryButton and the others
+ * Button label                                     labelLarge             automatic in TextButton and the shared buttons
  * Validation error                                 errorText              style =
  * Text typed into the chat or agent input          input                  style =
  * Code, log, diff, editor                          code, codeSecondary, editor, editorGutter, or codeStyle(base)
@@ -112,8 +111,8 @@ import androidx.compose.ui.unit.sp
  * **Menus.** The menu text size comes from the container, never from the item. Use [AppComponents.dropdownMenu] for a
  * dropdown, [AppContextMenuItem]s for a context menu, [AppComponents.menuItem] for a row of your own, and
  * `anchoredPopup` for a popup of `DropdownMenuItem`s; `anchoredPopup` applies the menu size to the whole popup, so a
- * Material button or `groupTitle` in it renders at 11sp too. A `DropdownMenuItem` in a raw `DropdownMenu` or `Popup`
- * renders at Material's 14sp; the `UnthemedMenuItems` detekt rule flags it.
+ * Material button or `groupTitle` in it uses [menuItem] too. The `UnthemedMenuItems` detekt rule flags
+ * `DropdownMenuItem`s in raw `DropdownMenu` or `Popup` containers without a menu theme.
  *
  * **No token fits.** Do not write a `.sp` size or pick a `MaterialTheme.typography` slot at the call site (the
  * `HardcodedTypography` detekt rule fails the build on it). Add a token here, put it in the table above and pin its
@@ -121,9 +120,10 @@ import androidx.compose.ui.unit.sp
  *
  * ## Typography contract
  *
- * 1. **Row content.** Primary text in a list, tree, table or picker row (the name or title that
- *    identifies an item) is [bodyCompact]; its secondary line is [caption]. [body] is for
- *    sentences, field values and dialog text. [hint] is only for non-essential decoration
+ * 1. **Row content.** Use [body] for the primary name or title in every list, tree, table
+ *    and picker row. Let `Text` and `overflowTooltipText` inherit it. Set it explicitly
+ *    for controls that do not inherit it, such as `BasicTextField` for inline renames.
+ *    Use [caption] for supporting text. [hint] is only for non-essential decoration
  *    (badges, counters, paths), never for content the user reads to identify an item.
  * 2. **Input equals the messages it produces.** Chat and agent messages render inside
  *    [transcriptTheme], which scales every token by [TRANSCRIPT_TEXT_SCALE]. That is 1, so
@@ -131,17 +131,20 @@ import androidx.compose.ui.unit.sp
  *    ([input]) uses that same transcript body size, whatever the scale.
  *    Popups, dialogs and tooltips opened from a message return to the app size.
  * 3. **Ambient default is [body].** [askimoTheme], [transcriptTheme] and [appPopupTheme]
- *    provide it, and
- *    `createCustomTypography` sizes `bodyLarge` like `bodyMedium`, so an unstyled `Text`,
- *    a text field and its placeholder or label all match [body] instead of Material's 16sp.
+ *    provide it, and [createCustomTypography] sizes `bodyLarge` like `bodyMedium`. Plain text,
+ *    text fields, placeholders and standard button labels match in size without per-call overrides.
  * 4. **One font authority.** Only this package names a `FontFamily`, a `.sp` size or a
  *    `MaterialTheme.typography` slot. The code font comes from [LocalCodeFontFamily] via
  *    [codeStyle]. The `HardcodedTypography` detekt rule enforces this.
- * 5. **Dialogs own their title style.** [AppComponents.alertDialog],
- *    [AppComponents.scaffoldDialog] and [AppComponents.scaffoldDialogLazyColumn] give their
- *    `title` slot [dialogTitle], so a title is a plain `Text(title)` with no `style` or
- *    `color`. Only a subtitle inside the slot passes its own style ([caption],
- *    [bodySecondary]).
+ * 5. **Dialogs own their title style.** [AppComponents.alertDialog], [AppComponents.scaffoldDialog],
+ *    [AppComponents.scaffoldDialogLazyColumn] and [AppComponents.scaffoldDialogFixedBody] provide
+ *    [dialogTitle]. Pass plain `Text(title)` without `style`, `fontSize` or `color`. A subtitle
+ *    following the headline can use [caption], [hint] or [bodySecondary]. `DialogTitleTypography`
+ *    checks for size and style overrides.
+ * 6. **Buttons own their label style.** Use `Text(label)` in Material buttons and `primaryButton`,
+ *    `secondaryButton` and `dangerButton`. `ButtonLabelTypography` rejects `style` and `fontSize`.
+ *    Inline `linkButton` text can match the surrounding text. For a deliberately compact control
+ *    such as a chip toggle, suppress the rule only on that label or control and explain why.
  *
  * ## Color tokens
  *
@@ -174,9 +177,8 @@ import androidx.compose.ui.unit.sp
  * Only bake in a fixed color when the color itself is the semantic meaning (like
  * [errorText]) — everything else should stay ambient.
  */
-private val MENU_ITEM_FONT_SIZE = 11.sp
-
 object AppTextStyles {
+    private val MENU_ITEM_FONT_SIZE = 11.sp
 
     // ── Semantic color tokens — relative to the ambient content color ─────────
 
@@ -231,9 +233,8 @@ object AppTextStyles {
         )
 
     /**
-     * Dialog title — the headline of a dialog. [AppComponents.alertDialog],
-     * [AppComponents.scaffoldDialog] and [AppComponents.scaffoldDialogLazyColumn] apply it to
-     * their `title` slot, so pass it explicitly only in a dialog those components can't host.
+     * Dialog title — the headline of a dialog. The shared dialogs apply it to their `title`
+     * slot, so pass it explicitly only in a dialog those components can't host.
      *
      * Typography: `titleLarge` · Weight: `SemiBold`
      *
@@ -275,10 +276,9 @@ object AppTextStyles {
         @Composable get() = MaterialTheme.typography.labelLarge
 
     /**
-     * Item title — the primary label of a list or card item acting as a navigation link or
-     * clickable heading (e.g. a session card title).
+     * Item title — a card heading (e.g. a session card title). Use [body] for row names.
      *
-     * **H3 list-item analog.** Typography: `titleSmall` · Weight: `SemiBold`
+     * **H3 analog.** Typography: `titleSmall` · Weight: `SemiBold`
      *
      * Override `color` at the call site for navigation links (e.g. `MaterialTheme.colorScheme.primary`).
      */
@@ -312,23 +312,13 @@ object AppTextStyles {
         @Composable get() = MaterialTheme.typography.labelMedium
 
     /**
-     * Body text — primary. Use for selected values and descriptive sentences that are the main
-     * readable content in a view. The names in a list, tree or picker use [bodyCompact].
+     * Body text — primary. Use for row names and titles, selected values, descriptive
+     * sentences and dialog text.
      *
      * Typography: `bodyMedium`
      */
     val body: TextStyle
         @Composable get() = MaterialTheme.typography.bodyMedium
-
-    /**
-     * Body text — compact, one size below [body]. The name or title that identifies an item in a list, tree, table or
-     * picker: branches, commits, sessions, files, workspaces. Same size as [caption] but at full color, so a row's name
-     * stands out from the [caption] or [hint] line under or beside it.
-     *
-     * Typography: `bodySmall`
-     */
-    val bodyCompact: TextStyle
-        @Composable get() = MaterialTheme.typography.bodySmall
 
     /**
      * Text typed into the chat and agent input boxes. Same size as [body] inside
@@ -340,10 +330,9 @@ object AppTextStyles {
 
     /**
      * Label of a dropdown or context menu row. Compact like a desktop IDE's menus, so a menu opened over the editor or
-     * the file tree doesn't outsize the text around it. [AppComponents.menuItem] provides it; a shortcut beside it
-     * uses [hint], the same size.
+     * the file tree doesn't outsize the text around it. [AppComponents.menuItem] provides it; a shortcut uses [hint].
      *
-     * Typography: `bodySmall` at 11sp, scaled with the user's font size
+     * Typography: `bodySmall` with a custom size (11sp on Medium) that scales with the user's font size.
      */
     val menuItem: TextStyle
         @Composable get() = MaterialTheme.typography.bodySmall.copy(fontSize = MENU_ITEM_FONT_SIZE * LocalFontScale.current)
@@ -382,7 +371,7 @@ object AppTextStyles {
         )
 
     /**
-     * Label inside compact chips and small buttons. Unlike [hint] it keeps the ambient color,
+     * Label inside chips and compact toggles. Unlike [hint] it keeps the ambient color,
      * so it stays readable on filled backgrounds.
      *
      * Typography: `labelSmall`

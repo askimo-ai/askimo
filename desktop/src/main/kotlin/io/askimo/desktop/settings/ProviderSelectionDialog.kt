@@ -432,7 +432,6 @@ private fun providerPickerEntryRow(
         entryBadge(entry = entry)
         Text(
             text = displayName,
-            style = AppTextStyles.caption,
             color = textColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

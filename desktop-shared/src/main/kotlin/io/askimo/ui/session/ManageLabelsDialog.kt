@@ -264,7 +264,6 @@ private fun labelChip(
             )
             Text(
                 text = label.name,
-                style = AppTextStyles.itemTitle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),

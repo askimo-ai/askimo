@@ -22,7 +22,6 @@ import io.askimo.core.event.user.agentSetupRunEvent
 import io.askimo.ui.agent.run.model.setupCommand
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
-import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.common.window.LocalAskimoWindowId
 
@@ -41,7 +40,7 @@ internal fun agentSetupButton(agent: ExternalAgent, modifier: Modifier = Modifie
             onClick = { runAgentSetup(agent, command, windowId) },
             modifier = modifier.pointerHoverIcon(PointerIcon.Hand),
         ) {
-            Text(stringResource("agents.setup.action", agent.name), style = AppTextStyles.caption)
+            Text(stringResource("agents.setup.action", agent.name))
         }
     }
 }

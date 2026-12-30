@@ -48,7 +48,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.askimo.core.chat.domain.KnowledgeSourceConfig
 import io.askimo.core.chat.domain.LocalFilesKnowledgeSourceConfig
@@ -393,15 +392,12 @@ private fun chatSelectionBar(selectedCount: Int, onClear: () -> Unit, onAdd: () 
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onClear, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                Text(text = stringResource("rag.tree.chat.clear"), style = AppTextStyles.hint, color = barContentColor)
+                Text(text = stringResource("rag.tree.chat.clear"), color = barContentColor)
             }
             primaryButton(onClick = onAdd) {
                 Icon(imageVector = Icons.Default.AttachFile, contentDescription = null, tint = LocalContentColor.current, modifier = Modifier.size(14.dp))
                 Text(
                     text = stringResource("rag.tree.chat.add"),
-                    style = AppTextStyles.hint,
-                    color = LocalContentColor.current,
-                    fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(start = Spacing.extraSmall),
                 )
             }

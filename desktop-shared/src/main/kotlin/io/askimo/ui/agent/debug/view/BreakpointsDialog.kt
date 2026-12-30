@@ -191,7 +191,6 @@ private fun breakpointFileRow(path: String, entries: List<BreakpointEntry>, onSe
         TriStateCheckbox(state = state, onClick = null)
         overflowTooltipText(
             text = path,
-            style = AppTextStyles.itemTitle,
             overflow = TextOverflow.MiddleEllipsis,
             modifier = Modifier.weight(1f),
         )

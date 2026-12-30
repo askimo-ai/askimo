@@ -171,7 +171,7 @@ private fun agentRunPanelHeader(
         ) {
             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(Spacing.extraSmall))
-            Text(text = stringResource("chat.new"), style = AppTextStyles.fieldLabel, maxLines = 1)
+            Text(text = stringResource("chat.new"), maxLines = 1)
         }
         themedTooltip(text = stringResource("agents.view.panel.collapse"), placement = TooltipPlacement.LEFT) {
             IconButton(

@@ -202,11 +202,7 @@ fun projectView(
                             colors = ButtonDefaults.textButtonColors(contentColor = breadcrumbColor),
                             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                         ) {
-                            Text(
-                                text = stringResource("projects.title"),
-                                style = AppTextStyles.caption,
-                                color = breadcrumbColor,
-                            )
+                            Text(text = stringResource("projects.title"))
                         }
                     }
 
@@ -530,7 +526,6 @@ private fun sessionCard(
                 sessionTooltip(session = session) {
                     Text(
                         text = session.title,
-                        style = AppTextStyles.bodyCompact,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

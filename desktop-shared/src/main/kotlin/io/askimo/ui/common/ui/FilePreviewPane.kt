@@ -374,7 +374,6 @@ private fun filePreviewPlaceholder(
                 Spacer(Modifier.size(6.dp))
                 Text(
                     text = actionLabel,
-                    style = AppTextStyles.caption,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }

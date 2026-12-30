@@ -187,7 +187,7 @@ private fun recentWorkspaceRow(
     ) {
         Icon(Icons.Default.Folder, contentDescription = null, tint = AppColors.secondaryIconColor(), modifier = Modifier.size(20.dp))
         Column(modifier = Modifier.weight(1f)) {
-            overflowTooltipText(workspace.name, style = AppTextStyles.itemTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            overflowTooltipText(workspace.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
             overflowTooltipText(workspace.path, style = AppTextStyles.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         // Fixed size so the row doesn't reflow when the remove button appears.

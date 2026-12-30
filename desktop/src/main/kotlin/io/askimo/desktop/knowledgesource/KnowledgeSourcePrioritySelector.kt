@@ -52,6 +52,7 @@ fun knowledgeSourcePrioritySelector(
                 contentPadding = PaddingValues(horizontal = Spacing.small),
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
             ) {
+                @Suppress("ButtonLabelTypography") // This inline picker matches the compact knowledge source row.
                 Text(
                     text = stringResource(priority.labelKey()),
                     style = AppTextStyles.caption,

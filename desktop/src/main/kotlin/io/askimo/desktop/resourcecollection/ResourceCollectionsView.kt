@@ -506,7 +506,6 @@ private fun collectionRow(
             themedTooltip(text = collection.name) {
                 Text(
                     text = collection.name,
-                    style = AppTextStyles.bodyCompact,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,

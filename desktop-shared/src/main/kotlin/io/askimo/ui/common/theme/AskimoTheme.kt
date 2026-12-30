@@ -13,8 +13,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.unit.isSpecified
 
 /**
  * Size of conversation text relative to the rest of the UI. 1 keeps it the same as the UI (12sp body at the default
@@ -49,9 +47,10 @@ fun askimoTheme(
     val typography = remember(fontSettings) { createCustomTypography(fontSettings) }
     val transcriptTypography = remember(typography) { typography.scaled(TRANSCRIPT_TEXT_SCALE) }
     val codeFontFamily = remember(fontSettings.codeFontFamily) { loadCodeFontFamily(fontSettings.codeFontFamily) }
+    val layoutScale = fontSettings.effectiveScale / FontSize.MEDIUM.scale
 
     CompositionLocalProvider(
-        LocalFontScale provides fontSettings.effectiveScale,
+        LocalFontScale provides layoutScale,
         LocalCodeFontFamily provides codeFontFamily,
         LocalAppTypography provides typography,
         LocalTranscriptTypography provides transcriptTypography,
@@ -108,9 +107,8 @@ fun appPopupTheme(content: @Composable () -> Unit) {
 }
 
 /**
- * Nested theme for the items of a dropdown menu. Material's `DropdownMenuItem` styles its label with `labelLarge`
- * (14sp), so this makes it [AppTextStyles.menuItem], the size of [AppComponents.menuItem] and the context menus. The
- * ambient text style stays as it was, which a bare nested `MaterialTheme` would reset to 16sp.
+ * Material's `DropdownMenuItem` uses `labelLarge`, so menus replace it with [AppTextStyles.menuItem]
+ * to match [AppComponents.menuItem] and the context menus without changing the ambient text style.
  * [AppComponents.dropdownMenu] and [AppComponents.anchoredPopup] apply it already.
  */
 @Composable
@@ -121,27 +119,3 @@ fun appMenuTheme(content: @Composable () -> Unit) {
         ProvideTextStyle(textStyle, content)
     }
 }
-
-private fun Typography.scaled(factor: Float): Typography = copy(
-    displayLarge = displayLarge.scaled(factor),
-    displayMedium = displayMedium.scaled(factor),
-    displaySmall = displaySmall.scaled(factor),
-    headlineLarge = headlineLarge.scaled(factor),
-    headlineMedium = headlineMedium.scaled(factor),
-    headlineSmall = headlineSmall.scaled(factor),
-    titleLarge = titleLarge.scaled(factor),
-    titleMedium = titleMedium.scaled(factor),
-    titleSmall = titleSmall.scaled(factor),
-    bodyLarge = bodyLarge.scaled(factor),
-    bodyMedium = bodyMedium.scaled(factor),
-    bodySmall = bodySmall.scaled(factor),
-    labelLarge = labelLarge.scaled(factor),
-    labelMedium = labelMedium.scaled(factor),
-    labelSmall = labelSmall.scaled(factor),
-)
-
-private fun TextStyle.scaled(factor: Float): TextStyle = copy(
-    fontSize = if (fontSize.isSpecified) fontSize * factor else fontSize,
-    lineHeight = if (lineHeight.isSpecified) lineHeight * factor else lineHeight,
-    letterSpacing = if (letterSpacing.isSpecified) letterSpacing * factor else letterSpacing,
-)

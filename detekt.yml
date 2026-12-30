@@ -595,11 +595,19 @@ style:
 # are not active-by-default the way built-in rule sets are.
 askimo:
   active: true
+  ButtonLabelTypography:
+    active: true
+    excludes:
+      - '**/src/test/**'
   DesignDocReference:
     active: true
     # The rule's own source and tests quote the references it flags.
     excludes:
       - '**/io/askimo/detekt/**'
+  DialogTitleTypography:
+    active: true
+    excludes:
+      - '**/src/test/**'
   HardcodedTypography:
     active: true
     # The theme package is the only place allowed to name fonts and text sizes.

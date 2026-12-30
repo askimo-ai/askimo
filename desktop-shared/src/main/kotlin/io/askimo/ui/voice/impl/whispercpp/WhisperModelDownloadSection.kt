@@ -233,7 +233,7 @@ internal fun whisperDownloadingRow(progress: WhisperDownloadProgress, onCancel: 
             onClick = onCancel,
             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
         ) {
-            Text(stringResource("action.cancel"), style = AppTextStyles.caption)
+            Text(stringResource("action.cancel"))
         }
     }
 }
