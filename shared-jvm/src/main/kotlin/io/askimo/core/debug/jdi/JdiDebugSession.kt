@@ -18,6 +18,7 @@ import com.sun.jdi.event.EventSet
 import com.sun.jdi.event.StepEvent
 import com.sun.jdi.event.VMDeathEvent
 import com.sun.jdi.event.VMDisconnectEvent
+import com.sun.jdi.event.VMStartEvent
 import com.sun.jdi.request.EventRequest
 import com.sun.jdi.request.InvalidRequestStateException
 import com.sun.jdi.request.StepRequest
@@ -250,8 +251,11 @@ internal class JdiDebugSession(
     private fun handle(machine: VirtualMachine, events: EventSet): Boolean {
         var hitBy: ThreadReference? = null
         var stepped: StepEvent? = null
+        var isStart = false
         for (event in events) {
             when (event) {
+                is VMStartEvent -> isStart = true
+
                 is ClassPrepareEvent -> prepared(event)
 
                 is BreakpointEvent -> hitBy = event.thread()
@@ -276,6 +280,10 @@ internal class JdiDebugSession(
             }
 
             step != null -> afterStep(machine, step)
+
+            // attached() already ended the start's hold. Resuming its set again would also release a thread that a
+            // later event holds, such as main while its class gets its breakpoints, and main would run past them.
+            isStart -> Unit
 
             else -> events.resume()
         }

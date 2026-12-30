@@ -11,9 +11,12 @@ import io.askimo.core.debug.DebugSession
 import io.askimo.core.debug.DebugState
 import io.askimo.core.debug.DebugVariable
 import io.askimo.core.debug.jdi.JdiTestWorkspace.Companion.lineOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
@@ -297,6 +300,28 @@ class JdiDebugSessionTest {
     }
 
     @Test
+    fun `stops on the first line of main even when the debugger reads the program's first events late`() {
+        val first = workspace.source("com/acme/First.java", FIRST)
+        workspace.compile()
+        breakpoints.value = listOf(Breakpoint(first, lineOf(first, "first")))
+        val port = DebugPort.free()
+        val session = attach(port)
+        // Collected on Dispatchers.Unconfined, this runs on the thread that publishes Running and then reads the
+        // program's events, and holds it back while the program loads its main class, as a busy machine can.
+        CoroutineScope(Dispatchers.Unconfined).launch {
+            session.state.first { it == DebugState.Running }
+            Thread.sleep(READER_STALL_MILLIS)
+        }
+        val debuggee = workspace.launch("com.acme.First", port)
+
+        assertEquals(lineOf(first, "first"), awaitStop(session).frames.first().line)
+        session.resume()
+        assertNull(awaitEnd(session).reason)
+        assertEquals(0, debuggee.awaitExit())
+        assertTrue("answer=42" in debuggee.output, debuggee.output)
+    }
+
+    @Test
     fun `closing the session lets a stopped program run to its end`() {
         breakAt("call")
         val (debuggee, session) = launchMain()
@@ -421,6 +446,19 @@ class JdiDebugSessionTest {
     }
 
     private companion object {
+        const val READER_STALL_MILLIS = 1_000L
+
+        val FIRST = """
+            package com.acme;
+
+            public class First {
+                public static void main(String[] args) {
+                    int base = 20; // @first
+                    System.out.println("answer=" + (base + 22));
+                }
+            }
+        """.trimIndent()
+
         val MAIN = """
             package com.acme;
 
