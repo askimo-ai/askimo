@@ -74,16 +74,16 @@ class CopilotSkillDiscoveryParserTest {
         assertEquals(3, entries.size)
         val codeReviewEntry = entries.first { it.name == "Code-Reviewer" }
         assertEquals(AgentSlashSource.AGENT_PROJECT, codeReviewEntry.source)
-        assertTrue(codeReviewEntry.invocable)
+        assertTrue(codeReviewEntry.isInvocable)
 
         val projectEntry = entries.first { it.name == "workspace-review" }
         assertEquals(AgentSlashSource.AGENT_PROJECT, projectEntry.source)
         assertEquals("/repo/.github/skills/workspace-review/SKILL.md", projectEntry.location)
-        assertTrue(projectEntry.invocable)
+        assertTrue(projectEntry.isInvocable)
 
         val builtinEntry = entries.first { it.name == "auto-compact" }
         assertEquals(AgentSlashSource.AGENT_BUILTIN, builtinEntry.source)
-        assertFalse(builtinEntry.invocable)
+        assertFalse(builtinEntry.isInvocable)
     }
 
     @Test

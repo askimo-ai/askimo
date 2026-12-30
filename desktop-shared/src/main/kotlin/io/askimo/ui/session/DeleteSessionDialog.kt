@@ -50,7 +50,6 @@ fun deleteSessionDialog(
                 )
                 Text(
                     text = stringResource("session.delete.confirm.title"),
-                    style = AppTextStyles.pageTitle,
                 )
             }
         },
@@ -101,7 +100,6 @@ fun bulkDeleteSessionsDialog(
                 )
                 Text(
                     text = stringResource("sidebar.sessions.bulkDelete.confirm.title"),
-                    style = AppTextStyles.pageTitle,
                 )
             }
         },

@@ -64,9 +64,11 @@ private fun parseJsonValue(value: kotlinx.serialization.json.JsonElement): Any? 
     }
 }
 
+private const val NO_PARAMS_RESULT = "no-params-called"
+
 class TestTools {
     @Tool("No parameters")
-    fun noParams(): String = "no-params-called"
+    fun noParams(): String = NO_PARAMS_RESULT
 
     @Tool("Single string parameter")
     fun singleString(text: String): String = "received: $text"

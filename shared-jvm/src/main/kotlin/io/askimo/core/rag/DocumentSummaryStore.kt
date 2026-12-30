@@ -76,6 +76,7 @@ class DocumentSummaryStore(
         val normalizedPath = filePath.toAbsolutePath().toString().replace('\\', '/')
         val existing = repository.getSummary(containerId, normalizedPath) ?: return
         runCatching { embeddingStore.removeAll(listOf(existing.summaryEmbeddingId)) }
+            .onFailure { log.warn("Failed to remove summary embedding for $normalizedPath", it) }
         repository.removeSummary(containerId, normalizedPath)
     }
 
@@ -86,6 +87,7 @@ class DocumentSummaryStore(
         val summaries = repository.getSummariesUnderPrefix(containerId, normalizedPrefix)
         if (summaries.isEmpty()) return
         runCatching { embeddingStore.removeAll(summaries.map { it.summaryEmbeddingId }) }
+            .onFailure { log.warn("Failed to remove summary embeddings under $normalizedPrefix", it) }
         repository.removeByPrefix(containerId, normalizedPrefix)
     }
 
@@ -93,7 +95,7 @@ class DocumentSummaryStore(
         /** Stable content hash used to detect unchanged documents (same algorithm as file-hash change detection). */
         fun hashOf(text: String): String = MessageDigest.getInstance("SHA-256")
             .digest(text.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+            .toHexString()
     }
 }
 

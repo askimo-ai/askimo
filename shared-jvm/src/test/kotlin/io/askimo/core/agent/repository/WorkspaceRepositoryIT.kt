@@ -4,6 +4,7 @@
  */
 package io.askimo.core.agent.repository
 
+import io.askimo.core.agent.domain.AgentRunRecord
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.util.AskimoHome
@@ -34,6 +35,8 @@ class WorkspaceRepositoryIT {
         private lateinit var testBaseScope: AskimoHome.TestBaseScope
         private lateinit var databaseManager: DatabaseManager
         private lateinit var repository: WorkspaceRepository
+        private lateinit var historyRepository: AgentRunHistoryRepository
+        private lateinit var stateRepository: AgentWorkspaceStateRepository
 
         @JvmStatic
         @BeforeAll
@@ -43,6 +46,8 @@ class WorkspaceRepositoryIT {
             databaseManager = DatabaseManager.getInMemoryTestInstance(this)
 
             repository = databaseManager.getWorkspaceRepository()
+            historyRepository = databaseManager.getAgentRunHistoryRepository()
+            stateRepository = databaseManager.getAgentWorkspaceStateRepository()
         }
 
         @JvmStatic
@@ -71,7 +76,7 @@ class WorkspaceRepositoryIT {
         assertNotNull(workspace.id)
         assertEquals("project-a", workspace.name)
         assertEquals(folder.absoluteFile.normalize().path, workspace.path)
-        assertFalse(workspace.pinned)
+        assertFalse(workspace.isPinned)
     }
 
     @Test
@@ -220,10 +225,10 @@ class WorkspaceRepositoryIT {
         val workspace = track(repository.upsertByPath(dir.resolve("pin-me").toFile().apply { mkdirs() }))
 
         repository.setPinned(workspace.id, true)
-        assertTrue(repository.findById(workspace.id)!!.pinned)
+        assertTrue(repository.findById(workspace.id)!!.isPinned)
 
         repository.setPinned(workspace.id, false)
-        assertFalse(repository.findById(workspace.id)!!.pinned)
+        assertFalse(repository.findById(workspace.id)!!.isPinned)
     }
 
     @Test
@@ -235,6 +240,58 @@ class WorkspaceRepositoryIT {
 
         assertNull(repository.findById(workspace.id))
         assertTrue(folder.exists())
+    }
+
+    @Test
+    fun `should atomically remove workspace and its run history`(@TempDir dir: Path) {
+        val workspace = track(repository.upsertByPath(dir.resolve("workspace-with-history").toFile().apply { mkdirs() }))
+        historyRepository.save(
+            AgentRunRecord(
+                workspaceId = workspace.id,
+                conversationId = "conversation-${workspace.id}",
+                title = "Test conversation",
+                userInput = "hello",
+                response = "hi",
+                error = null,
+                activityLog = emptyList(),
+            ),
+        )
+
+        repository.deleteWithHistory(workspace.id)
+        createdIds.remove(workspace.id)
+
+        assertNull(repository.findById(workspace.id))
+        assertTrue(historyRepository.findByWorkspaceId(workspace.id).isEmpty())
+    }
+
+    @Test
+    fun `should store workspace state sections independently`(@TempDir dir: Path) {
+        val workspace = track(repository.upsertByPath(dir.resolve("workspace-sections").toFile().apply { mkdirs() }))
+
+        stateRepository.save(workspace.id, "editor.tabs", 1, """{"paths":[]}""")
+        stateRepository.save(workspace.id, "terminal", 2, """{"tabs":[]}""")
+        stateRepository.save(workspace.id, "terminal", 3, """{"tabs":["a"]}""")
+
+        assertEquals(StoredWorkspaceSection(1, """{"paths":[]}"""), stateRepository.find(workspace.id, "editor.tabs"))
+        assertEquals(StoredWorkspaceSection(3, """{"tabs":["a"]}"""), stateRepository.find(workspace.id, "terminal"))
+
+        stateRepository.delete(workspace.id, "terminal")
+
+        assertNull(stateRepository.find(workspace.id, "terminal"))
+        assertNotNull(stateRepository.find(workspace.id, "editor.tabs"))
+    }
+
+    @Test
+    fun `should cascade delete workspace state`(@TempDir dir: Path) {
+        val workspace = track(repository.upsertByPath(dir.resolve("workspace-with-tabs").toFile().apply { mkdirs() }))
+        stateRepository.save(workspace.id, "editor.tabs", 1, """{"paths":[]}""")
+        stateRepository.save(workspace.id, "terminal", 1, """{"tabs":[]}""")
+
+        repository.deleteWithHistory(workspace.id)
+        createdIds.remove(workspace.id)
+
+        assertNull(stateRepository.find(workspace.id, "editor.tabs"))
+        assertNull(stateRepository.find(workspace.id, "terminal"))
     }
 
     @Test

@@ -87,7 +87,7 @@ class DetectUserIntentCommandVectorIndexTest {
     private fun buildIndex(
         tools: List<ToolConfig>,
         minScore: Double = 0.75,
-    ): ToolVectorIndex = ToolVectorIndex(embeddingModel, minScore = minScore).also { it.index(tools) }
+    ): ToolVectorIndex = ToolVectorIndex(embeddingModel, minScore = minScore).apply { index(tools) }
 
     // ─────────────────────────────────────────────────────────────────────────
 

@@ -268,7 +268,7 @@ class LocalFsToolsTest {
         assertEquals(true, result1["success"])
         val files1 = result1["files"] as List<*>
         assertTrue(files1.any { it.toString().contains("UserService.kt") })
-        assertTrue((result1["smartMatch"] as Boolean))
+        assertTrue(result1["smartMatch"] as Boolean)
 
         // Test case-insensitive partial match
         val result2 = parseToolResponse(LocalFsTools.searchFilesByGlob(tmp.toString(), "user"))
@@ -328,7 +328,7 @@ class LocalFsToolsTest {
         val pwdCommand = if (isWindows) "echo %CD%" else "pwd"
         val result2 = parseToolResponse(LocalFsTools.runCommand(pwdCommand, cwd = subDir.toString()))
         assertEquals(true, result2["success"])
-        val output2 = (result2["output"] as? String) ?: ""
+        val output2 = (result2["output"] as? String).orEmpty()
         assertTrue(output2.contains(subDir.toString()) || output2.isNotEmpty())
         assertEquals(subDir.toString(), result2["cwd"])
 

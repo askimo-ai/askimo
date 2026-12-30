@@ -169,7 +169,7 @@ class HybridContentRetrieverTest {
             maxResults = 10,
             k = 60,
             documentSummaryRetriever = fixed(summary),
-            injectDocumentSummaries = false,
+            shouldInjectDocumentSummaries = false,
         ).retrieve(Query.from("q"))
         assertEquals(listOf("a"), withoutInjection.map { it.textSegment().text() })
 
@@ -179,7 +179,7 @@ class HybridContentRetrieverTest {
             maxResults = 10,
             k = 60,
             documentSummaryRetriever = fixed(summary),
-            injectDocumentSummaries = true,
+            shouldInjectDocumentSummaries = true,
         ).retrieve(Query.from("q"))
         assertEquals(listOf("a", "summary of a"), withInjection.map { it.textSegment().text() })
         assertEquals("document_summary", withInjection.last().textSegment().metadata().getString("source_type"))

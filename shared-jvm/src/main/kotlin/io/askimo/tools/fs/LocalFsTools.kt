@@ -43,6 +43,7 @@ object LocalFsTools {
 
     /**
      * Resolve "~" and relative paths (relative to CWD), normalize, and ensure under allowedRoot.
+     * @param raw The user-supplied path; may start with `~` or be relative to the current working directory
      * @param requireExists if true, validates that the path exists and is readable (for read operations)
      */
     private fun resolveAndGuard(raw: String, requireExists: Boolean = true): Path {
@@ -102,82 +103,51 @@ object LocalFsTools {
         path: String,
         recursive: Boolean? = false,
         includeHidden: Boolean? = false,
-    ): String {
-        return try {
-            val dir = safeDir(path)
-            val rec = recursive == true
-            val include = includeHidden == true
+    ): String = try {
+        val dir = safeDir(path)
+        val isRecursive = recursive == true
+        val shouldIncludeHidden = includeHidden == true
 
-            var files = 0L
-            var dirs = 0L
-            var bytes = 0L
+        val counts = EntryCounts()
 
-            if (rec) {
-                // For recursive, we need to manually walk to avoid entering hidden directories
-                fun walkDir(current: Path) {
-                    try {
-                        Files.list(current).use { stream ->
-                            stream.forEach { p ->
-                                if (!include && isHidden(p)) return@forEach
-                                when {
-                                    p.isDirectory() -> {
-                                        dirs++
-                                        walkDir(p) // Recurse into non-hidden directories
-                                    }
-
-                                    p.isRegularFile() -> {
-                                        files++
-                                        bytes += runCatching { Files.size(p) }.getOrDefault(0L)
-                                    }
-                                }
-                            }
-                        }
-                    } catch (_: Exception) {
-                        // Skip directories we can't read
-                    }
-                }
-                walkDir(dir)
-            } else {
-                // Non-recursive: just list immediate children
-                Files.list(dir).use { stream ->
-                    stream.forEach { p ->
-                        if (!include && isHidden(p)) return@forEach
-                        when {
-                            p.isDirectory() -> dirs++
-
-                            p.isRegularFile() -> {
-                                files++
-                                bytes += runCatching { Files.size(p) }.getOrDefault(0L)
-                            }
-                        }
+        if (isRecursive) {
+            // For recursive, we need to manually walk to avoid entering hidden directories
+            countEntriesRecursively(dir, shouldIncludeHidden, counts)
+        } else {
+            // Non-recursive: just list immediate children
+            Files.list(dir).use { stream ->
+                stream.filter { p -> shouldIncludeHidden || !isHidden(p) }.forEach { p ->
+                    when {
+                        p.isDirectory() -> counts.dirs++
+                        p.isRegularFile() -> counts.addFile(p)
                     }
                 }
             }
-
-            val human = humanReadable(bytes)
-            ToolResponseBuilder.successWithData(
-                output = "Found $files files and $dirs directories ($human)",
-                data =
-                mapOf(
-                    "path" to dir.toString(),
-                    "files" to files,
-                    "dirs" to dirs,
-                    "bytes" to bytes,
-                    "human" to human,
-                    "recursive" to rec,
-                    "includeHidden" to include,
-                ),
-            )
-        } catch (e: Exception) {
-            ToolResponseBuilder.failure(
-                error = "Failed to count entries: ${e.message}",
-                metadata =
-                ToolResponseBuilder.metadata(
-                    "path" to path,
-                    "exception" to (e::class.simpleName ?: "Exception"),
-                ),
-            )
         }
+
+        val human = humanReadable(counts.bytes)
+        ToolResponseBuilder.successWithData(
+            output = "Found ${counts.files} files and ${counts.dirs} directories ($human)",
+            data =
+            mapOf(
+                "path" to dir.toString(),
+                "files" to counts.files,
+                "dirs" to counts.dirs,
+                "bytes" to counts.bytes,
+                "human" to human,
+                "recursive" to isRecursive,
+                "includeHidden" to shouldIncludeHidden,
+            ),
+        )
+    } catch (e: Exception) {
+        ToolResponseBuilder.failure(
+            error = "Failed to count entries: ${e.message ?: e.javaClass.simpleName}",
+            metadata =
+            ToolResponseBuilder.metadata(
+                "path" to path,
+                "exception" to (e::class.simpleName ?: "Exception"),
+            ),
+        )
     }
 
     /**
@@ -252,18 +222,18 @@ object LocalFsTools {
                 "directory" to dir.toString(),
                 "count" to allMatches.size,
                 "files" to page,
-                "nextCursor" to (next ?: ""),
+                "nextCursor" to next.orEmpty(),
                 "hasMore" to (next != null),
             ),
         )
     } catch (e: Exception) {
         ToolResponseBuilder.failure(
-            error = "Failed to list files: ${e.message}",
+            error = "Failed to list files: ${e.message ?: e.javaClass.simpleName}",
             metadata =
             ToolResponseBuilder.metadata(
                 "path" to path,
-                "category" to (category ?: ""),
-                "extensions" to (extensions ?: ""),
+                "category" to category.orEmpty(),
+                "extensions" to extensions.orEmpty(),
                 "exception" to (e::class.simpleName ?: "Exception"),
             ),
         )
@@ -343,12 +313,12 @@ object LocalFsTools {
         )
     } catch (e: Exception) {
         ToolResponseBuilder.failure(
-            error = "Failed to calculate size: ${e.message}",
+            error = "Failed to calculate size: ${e.message ?: e.javaClass.simpleName}",
             metadata =
             ToolResponseBuilder.metadata(
                 "path" to path,
-                "extensions" to (extensions ?: ""),
-                "category" to (category ?: ""),
+                "extensions" to extensions.orEmpty(),
+                "category" to category.orEmpty(),
                 "exception" to (e::class.simpleName ?: "Exception"),
             ),
         )
@@ -387,47 +357,46 @@ object LocalFsTools {
         recursive: Boolean? = true,
         includeHidden: Boolean? = false,
         smartMatch: Boolean? = true,
-    ): String {
-        return try {
-            val dir = safeDir(path)
-            val rec = recursive != false
-            val include = includeHidden == true
-            val smart = smartMatch != false
+    ): String = try {
+        val dir = safeDir(path)
+        val isRecursive = recursive != false
+        val shouldIncludeHidden = includeHidden == true
+        val isSmartMatch = smartMatch != false
 
-            val patterns = if (smart) {
-                generateIntelligentPatterns(glob)
-            } else {
-                listOf(glob)
+        val patterns = if (isSmartMatch) {
+            generateIntelligentPatterns(glob)
+        } else {
+            listOf(glob)
+        }
+
+        val allFiles = mutableMapOf<String, Double>() // file -> relevance score
+
+        patterns.forEachIndexed { index, pattern ->
+            val matcher = try {
+                dir.fileSystem.getPathMatcher("glob:$pattern")
+            } catch (_: Exception) {
+                // If pattern is invalid as glob, treat as literal filename
+                try {
+                    dir.fileSystem.getPathMatcher("glob:*$pattern*")
+                } catch (_: Exception) {
+                    // Skip this pattern if it can't be processed
+                    null
+                }
             }
 
-            val allFiles = mutableMapOf<String, Double>() // file -> relevance score
-
-            patterns.forEachIndexed { index, pattern ->
-                val matcher = try {
-                    dir.fileSystem.getPathMatcher("glob:$pattern")
-                } catch (_: Exception) {
-                    // If pattern is invalid as glob, treat as literal filename
-                    try {
-                        dir.fileSystem.getPathMatcher("glob:*$pattern*")
-                    } catch (_: Exception) {
-                        // Skip this pattern if it can't be processed
-                        return@forEachIndexed
-                    }
-                }
-
-                val stream = if (rec) Files.walk(dir) else Files.list(dir)
+            if (matcher != null) {
+                val stream = if (isRecursive) Files.walk(dir) else Files.list(dir)
                 stream.use { s ->
                     s
                         .filter { it != null && Files.isRegularFile(it) }
                         .forEach { file ->
                             try {
                                 val rel = dir.relativize(file)
-                                val fileName = file.fileName?.toString() ?: ""
+                                val fileName = file.fileName?.toString().orEmpty()
 
-                                if (fileName.isEmpty()) return@forEach
-                                if (!include && isHidden(file)) return@forEach
+                                val isCandidate = fileName.isNotEmpty() && (shouldIncludeHidden || !isHidden(file))
 
-                                val matches = when {
+                                val isMatch = isCandidate && when {
                                     // Exact pattern match
                                     matcher.matches(rel) || matcher.matches(file.fileName) -> true
 
@@ -440,7 +409,7 @@ object LocalFsTools {
                                     else -> false
                                 }
 
-                                if (matches) {
+                                if (isMatch) {
                                     val relevanceScore = calculateRelevance(fileName, rel.toString(), glob, index)
                                     val existing = allFiles[rel.toString()]
                                     if (existing == null || relevanceScore > existing) {
@@ -453,36 +422,36 @@ object LocalFsTools {
                         }
                 }
             }
-
-            // Sort by relevance score (higher is better)
-            val sortedFiles = allFiles.entries
-                .sortedByDescending { it.value }
-                .map { it.key }
-
-            ToolResponseBuilder.successWithData(
-                output = "Found ${sortedFiles.size} files matching '$glob'",
-                data =
-                mapOf(
-                    "path" to dir.toString(),
-                    "searchPath" to dir.toString(),
-                    "glob" to glob,
-                    "patterns" to patterns,
-                    "files" to sortedFiles,
-                    "count" to sortedFiles.size,
-                    "smartMatch" to smart,
-                ),
-            )
-        } catch (e: Exception) {
-            ToolResponseBuilder.failure(
-                error = "Search failed: ${e::class.simpleName}: ${e.message}",
-                metadata =
-                ToolResponseBuilder.metadata(
-                    "path" to path,
-                    "glob" to glob,
-                    "exception" to (e::class.simpleName ?: "Exception"),
-                ),
-            )
         }
+
+        // Sort by relevance score (higher is better)
+        val sortedFiles = allFiles.entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+
+        ToolResponseBuilder.successWithData(
+            output = "Found ${sortedFiles.size} files matching '$glob'",
+            data =
+            mapOf(
+                "path" to dir.toString(),
+                "searchPath" to dir.toString(),
+                "glob" to glob,
+                "patterns" to patterns,
+                "files" to sortedFiles,
+                "count" to sortedFiles.size,
+                "smartMatch" to isSmartMatch,
+            ),
+        )
+    } catch (e: Exception) {
+        ToolResponseBuilder.failure(
+            error = "Search failed: ${e.javaClass.simpleName}: ${e.message.orEmpty()}",
+            metadata =
+            ToolResponseBuilder.metadata(
+                "path" to path,
+                "glob" to glob,
+                "exception" to (e::class.simpleName ?: "Exception"),
+            ),
+        )
     }
 
     /**
@@ -586,8 +555,8 @@ object LocalFsTools {
                 process.outputStream.close()
             } catch (_: Exception) { /* ignore */ }
 
-            val success = exitCode == 0
-            if (success) {
+            val isSuccess = exitCode == 0
+            if (isSuccess) {
                 ToolResponseBuilder.successWithData(
                     output = "Command executed successfully" + if (output.isNotBlank()) ": $output" else "",
                     data =
@@ -614,11 +583,11 @@ object LocalFsTools {
             }
         } catch (e: Exception) {
             ToolResponseBuilder.failure(
-                error = "Failed to run command: ${e::class.simpleName}: ${e.message}",
+                error = "Failed to run command: ${e.javaClass.simpleName}: ${e.message.orEmpty()}",
                 metadata =
                 ToolResponseBuilder.metadata(
                     "command" to command,
-                    "cwd" to (cwd ?: ""),
+                    "cwd" to cwd.orEmpty(),
                     "exception" to (e::class.simpleName ?: "Exception"),
                 ),
             )
@@ -708,7 +677,7 @@ object LocalFsTools {
             }
         } catch (e: Exception) {
             ToolResponseBuilder.failure(
-                error = "Failed to get output: ${e::class.simpleName}: ${e.message}",
+                error = "Failed to get output: ${e.javaClass.simpleName}: ${e.message.orEmpty()}",
                 metadata = ToolResponseBuilder.metadata("pid" to pid, "exception" to (e::class.simpleName ?: "Exception")),
             )
         }
@@ -761,7 +730,7 @@ object LocalFsTools {
         )
     } catch (e: Exception) {
         ToolResponseBuilder.failure(
-            error = "Failed to list processes: ${e::class.simpleName}: ${e.message}",
+            error = "Failed to list processes: ${e.javaClass.simpleName}: ${e.message.orEmpty()}",
             metadata = ToolResponseBuilder.metadata("exception" to (e::class.simpleName ?: "Exception")),
         )
     }
@@ -809,89 +778,96 @@ object LocalFsTools {
         caseSensitive: Boolean? = false,
         maxResults: Int? = 100,
         includeLineNumbers: Boolean? = true,
-    ): String {
-        return try {
-            val dir = safeDir(path)
-            val rec = recursive != false
-            val sensitive = caseSensitive == true
-            val maxRes = maxResults?.coerceIn(1, 1000) ?: 100
-            val includeLines = includeLineNumbers != false
+    ): String = try {
+        val dir = safeDir(path)
+        val isRecursive = recursive != false
+        val isCaseSensitive = caseSensitive == true
+        val maxRes = maxResults?.coerceIn(1, 1000) ?: 100
+        val shouldIncludeLines = includeLineNumbers != false
 
-            val searchRegex =
-                if (sensitive) {
-                    Regex.fromLiteral(query)
-                } else {
-                    Regex(Pattern.quote(query), RegexOption.IGNORE_CASE)
-                }
-
-            val fileGlobMatcher =
-                filePattern?.let {
-                    dir.fileSystem.getPathMatcher("glob:$it")
-                }
-
-            val matches = mutableListOf<Map<String, Any?>>()
-            val stream = if (rec) Files.walk(dir) else Files.list(dir)
-
-            stream.use { s ->
-                s
-                    .filter { it.isRegularFile() }
-                    .filter { fileGlobMatcher?.matches(it.fileName) != false }
-                    .forEach fileLoop@{ file ->
-                        if (matches.size >= maxRes) return@fileLoop
-
-                        try {
-                            // Skip binary files
-                            val bytes = Files.readAllBytes(file)
-                            if (looksBinary(bytes)) return@fileLoop
-
-                            val content = bytes.toString(Charsets.UTF_8)
-                            val lines = content.split('\n')
-
-                            lines.forEachIndexed { index, line ->
-                                if (matches.size >= maxRes) return@fileLoop
-
-                                if (searchRegex.containsMatchIn(line)) {
-                                    val matchInfo =
-                                        mutableMapOf<String, Any?>(
-                                            "file" to dir.relativize(file).toString(),
-                                            "content" to line.trim(),
-                                        )
-
-                                    if (includeLines) {
-                                        matchInfo["lineNumber"] = index + 1
-                                    }
-
-                                    matches += matchInfo
-                                }
-                            }
-                        } catch (_: Exception) {
-                            // Skip files that can't be read (permissions, etc.)
-                            return@fileLoop
-                        }
-                    }
+        val searchRegex =
+            if (isCaseSensitive) {
+                Regex.fromLiteral(query)
+            } else {
+                Regex(Pattern.quote(query), RegexOption.IGNORE_CASE)
             }
 
-            ToolResponseBuilder.successWithData(
-                output = "Found ${matches.size} matches for '$query'",
-                data =
-                mapOf(
-                    "matches" to matches,
-                    "count" to matches.size,
-                    "searchPath" to dir.toString(),
-                    "query" to query,
-                    "caseSensitive" to sensitive,
-                ),
-            )
-        } catch (e: Exception) {
-            ToolResponseBuilder.failure(
-                error = "Search failed: ${e::class.simpleName}: ${e.message}",
-                metadata =
-                ToolResponseBuilder.metadata(
-                    "path" to path,
-                    "query" to query,
-                    "exception" to (e::class.simpleName ?: "Exception"),
-                ),
-            )
+        val fileGlobMatcher =
+            filePattern?.let {
+                dir.fileSystem.getPathMatcher("glob:$it")
+            }
+
+        val matches = mutableListOf<Map<String, Any?>>()
+        val stream = if (isRecursive) Files.walk(dir) else Files.list(dir)
+
+        stream.use { s ->
+            s
+                .filter { it.isRegularFile() }
+                .filter { fileGlobMatcher?.matches(it.fileName) != false }
+                .forEach { file -> collectContentMatches(file, dir, searchRegex, shouldIncludeLines, maxRes, matches) }
+        }
+
+        ToolResponseBuilder.successWithData(
+            output = "Found ${matches.size} matches for '$query'",
+            data =
+            mapOf(
+                "matches" to matches,
+                "count" to matches.size,
+                "searchPath" to dir.toString(),
+                "query" to query,
+                "caseSensitive" to isCaseSensitive,
+            ),
+        )
+    } catch (e: Exception) {
+        ToolResponseBuilder.failure(
+            error = "Search failed: ${e.javaClass.simpleName}: ${e.message.orEmpty()}",
+            metadata =
+            ToolResponseBuilder.metadata(
+                "path" to path,
+                "query" to query,
+                "exception" to (e::class.simpleName ?: "Exception"),
+            ),
+        )
+    }
+
+    /** Adds [file]'s lines matching [searchRegex] to [matches] until it holds [maxResults] entries. */
+    private fun collectContentMatches(
+        file: Path,
+        dir: Path,
+        searchRegex: Regex,
+        shouldIncludeLines: Boolean,
+        maxResults: Int,
+        matches: MutableList<Map<String, Any?>>,
+    ) {
+        if (matches.size >= maxResults) return
+
+        try {
+            // Skip binary files
+            val bytes = Files.readAllBytes(file)
+            if (looksBinary(bytes)) return
+
+            val content = bytes.toString(Charsets.UTF_8)
+            val lines = content.split('\n')
+
+            for ((index, line) in lines.withIndex()) {
+                if (matches.size >= maxResults) return
+
+                if (searchRegex.containsMatchIn(line)) {
+                    val matchInfo =
+                        mutableMapOf<String, Any?>(
+                            "file" to dir.relativize(file).toString(),
+                            "content" to line.trim(),
+                        )
+
+                    if (shouldIncludeLines) {
+                        matchInfo["lineNumber"] = index + 1
+                    }
+
+                    matches += matchInfo
+                }
+            }
+        } catch (_: Exception) {
+            // Skip files that can't be read (permissions, etc.)
         }
     }
 
@@ -904,7 +880,7 @@ object LocalFsTools {
         )
     } catch (e: Exception) {
         ToolResponseBuilder.failure(
-            error = "Failed to print: ${e.message}",
+            error = "Failed to print: ${e.message ?: e.javaClass.simpleName}",
             metadata = mapOf("exception" to (e::class.simpleName ?: "Exception")),
         )
     }
@@ -928,7 +904,7 @@ object LocalFsTools {
         )
     } catch (e: Exception) {
         ToolResponseBuilder.failure(
-            error = "Failed to write file: ${e::class.simpleName}: ${e.message}",
+            error = "Failed to write file: ${e.javaClass.simpleName}: ${e.message.orEmpty()}",
             metadata =
             ToolResponseBuilder.metadata(
                 "path" to path,
@@ -966,7 +942,7 @@ object LocalFsTools {
             )
         } catch (e: Exception) {
             ToolResponseBuilder.failure(
-                error = "${e::class.simpleName}: ${e.message}",
+                error = "${e.javaClass.simpleName}: ${e.message.orEmpty()}",
                 metadata = mapOf("path" to path, "exception" to (e::class.simpleName ?: "Exception")),
             )
         }
@@ -992,8 +968,8 @@ object LocalFsTools {
                     // First try graceful termination
                     process.destroy()
                     // Wait longer for graceful shutdown (increased timeout for Windows)
-                    val terminated = process.waitFor(3, TimeUnit.SECONDS)
-                    if (!terminated) {
+                    val wasTerminated = process.waitFor(3, TimeUnit.SECONDS)
+                    if (!wasTerminated) {
                         // Force kill if it doesn't terminate gracefully
                         process.destroyForcibly()
                         // Wait for force kill to complete
@@ -1048,10 +1024,42 @@ object LocalFsTools {
         return "/bin/sh"
     }
 
+    /** Running totals collected by [countEntries]. */
+    private class EntryCounts {
+        var files = 0L
+        var dirs = 0L
+        var bytes = 0L
+
+        fun addFile(file: Path) {
+            files++
+            bytes += runCatching { Files.size(file) }.getOrDefault(0L)
+        }
+    }
+
+    /** Adds every entry below [current] to [counts], descending only into directories that pass the hidden filter. */
+    private fun countEntriesRecursively(current: Path, shouldIncludeHidden: Boolean, counts: EntryCounts) {
+        try {
+            Files.list(current).use { stream ->
+                stream.filter { p -> shouldIncludeHidden || !isHidden(p) }.forEach { p ->
+                    when {
+                        p.isDirectory() -> {
+                            counts.dirs++
+                            countEntriesRecursively(p, shouldIncludeHidden, counts)
+                        }
+
+                        p.isRegularFile() -> counts.addFile(p)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Skip directories we can't read
+        }
+    }
+
     private fun parseCursor(cursor: String?): Int = cursor?.toIntOrNull()?.coerceAtLeast(0) ?: 0
 
     private fun isHidden(p: Path): Boolean = try {
-        Files.isHidden(p) || p.fileName?.toString()?.startsWith(".") == true
+        Files.isHidden(p) || p.fileName?.run { toString().startsWith(".") } == true
     } catch (_: Exception) {
         false
     }
@@ -1065,7 +1073,7 @@ object LocalFsTools {
         for (i in 0 until n) {
             val b = bytes[i].toInt() and 0xFF
             if (b == 0x00) return true
-            if (b < 0x09 || (b in 0x0E..0x1F)) control++
+            if (b < 0x09 || b in 0x0E..0x1F) control++
         }
         return control > n / 10
     }

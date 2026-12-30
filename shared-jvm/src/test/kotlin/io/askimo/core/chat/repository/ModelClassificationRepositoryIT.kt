@@ -66,8 +66,8 @@ class ModelClassificationRepositoryIT {
             id = "",
             provider = "ollama",
             modelName = "llama2",
-            supportsImage = true,
-            supportsTools = true,
+            isImageSupported = true,
+            areToolsSupported = true,
         )
 
         val saved = repository.save(classification)
@@ -77,13 +77,13 @@ class ModelClassificationRepositoryIT {
         val retrieved = repository.getByProviderAndModel("ollama", "llama2")
         assertNotNull(retrieved)
         assertEquals(saved.id, retrieved.id)
-        assertTrue(retrieved.supportsImage)
-        assertTrue(retrieved.supportsTools)
-        assertTrue(retrieved.supportsText)
-        assertTrue(retrieved.supportsSampling)
-        assertTrue(retrieved.supportsStreaming)
-        assertFalse(retrieved.supportsAudio)
-        assertFalse(retrieved.supportsVideo)
+        assertTrue(retrieved.isImageSupported)
+        assertTrue(retrieved.areToolsSupported)
+        assertTrue(retrieved.isTextSupported)
+        assertTrue(retrieved.isSamplingSupported)
+        assertTrue(retrieved.isStreamingSupported)
+        assertFalse(retrieved.isAudioSupported)
+        assertFalse(retrieved.isVideoSupported)
     }
 
     @Test
@@ -97,13 +97,13 @@ class ModelClassificationRepositoryIT {
     fun `should update existing classification on save with same id`() {
         val saved = repository.save(ModelClassification(id = "", provider = "openai", modelName = "gpt-4"))
 
-        val updated = saved.copy(description = "Updated description", supportsImage = true)
+        val updated = saved.copy(description = "Updated description", isImageSupported = true)
         repository.save(updated)
 
         val retrieved = repository.getByProviderAndModel("openai", "gpt-4")
         assertNotNull(retrieved)
         assertEquals("Updated description", retrieved.description)
-        assertTrue(retrieved.supportsImage)
+        assertTrue(retrieved.isImageSupported)
     }
 
     @Test
@@ -121,9 +121,9 @@ class ModelClassificationRepositoryIT {
 
     @Test
     fun `should list image-capable models ordered by provider then model name`() {
-        repository.save(ModelClassification(id = "", provider = "openai", modelName = "gpt-4-vision", supportsImage = true))
-        repository.save(ModelClassification(id = "", provider = "anthropic", modelName = "claude-vision", supportsImage = true))
-        repository.save(ModelClassification(id = "", provider = "openai", modelName = "gpt-text-only", supportsImage = false))
+        repository.save(ModelClassification(id = "", provider = "openai", modelName = "gpt-4-vision", isImageSupported = true))
+        repository.save(ModelClassification(id = "", provider = "anthropic", modelName = "claude-vision", isImageSupported = true))
+        repository.save(ModelClassification(id = "", provider = "openai", modelName = "gpt-text-only", isImageSupported = false))
 
         val models = repository.listImageModels()
 
@@ -134,8 +134,8 @@ class ModelClassificationRepositoryIT {
 
     @Test
     fun `should list tool-capable models ordered by provider then model name`() {
-        repository.save(ModelClassification(id = "", provider = "openai", modelName = "gpt-4", supportsTools = true))
-        repository.save(ModelClassification(id = "", provider = "openai", modelName = "gpt-3.5", supportsTools = false))
+        repository.save(ModelClassification(id = "", provider = "openai", modelName = "gpt-4", areToolsSupported = true))
+        repository.save(ModelClassification(id = "", provider = "openai", modelName = "gpt-3.5", areToolsSupported = false))
 
         val models = repository.listToolCapableModels()
 
@@ -157,14 +157,14 @@ class ModelClassificationRepositoryIT {
 
     @Test
     fun `should update capabilities of existing classification`() {
-        repository.save(ModelClassification(id = "", provider = "ollama", modelName = "llava", supportsImage = false))
+        repository.save(ModelClassification(id = "", provider = "ollama", modelName = "llava", isImageSupported = false))
 
-        val result = repository.updateCapabilities("ollama", "llava") { it.copy(supportsImage = true) }
+        val result = repository.updateCapabilities("ollama", "llava") { it.copy(isImageSupported = true) }
 
         assertTrue(result)
         val retrieved = repository.getByProviderAndModel("ollama", "llava")
         assertNotNull(retrieved)
-        assertTrue(retrieved.supportsImage)
+        assertTrue(retrieved.isImageSupported)
     }
 
     @Test
@@ -198,9 +198,9 @@ class ModelClassificationRepositoryIT {
                 id = "",
                 provider = "ollama",
                 modelName = "flags-model",
-                supportsImage = true,
-                supportsTools = false,
-                supportsSampling = false,
+                isImageSupported = true,
+                areToolsSupported = false,
+                isSamplingSupported = false,
             ),
         )
 

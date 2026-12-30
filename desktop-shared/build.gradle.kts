@@ -36,6 +36,9 @@ dependencies {
     implementation(libs.commonmark.ext.autolink)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+    implementation(libs.coil.svg)
+    implementation(libs.jsoup)
+    implementation(libs.jsvg)
     implementation(libs.material.kolor)
     // MP3 decoding for OpenAI TTS playback (javax.sound.sampled SPI) — see AudioPlayer.kt
     implementation(libs.mp3spi) {
@@ -53,8 +56,11 @@ dependencies {
     // FileKit — consistent native file/folder picker on all platforms
     implementation(libs.filekit.compose)
     testImplementation(kotlin("test"))
+    testImplementation(libs.compose.ui.test)
     testImplementation(testFixtures(project(":shared-jvm")))
     testImplementation(libs.lincheck)
+    testImplementation(libs.konsist)
+    testImplementation(libs.mockito.kotlin)
 }
 
 kotlin {

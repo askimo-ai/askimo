@@ -13,7 +13,7 @@ import io.askimo.core.logging.logger
  * [SuggestionService] backed by AI-derived "typing habit" phrases persisted via
  * [UserPhraseSuggestionRepository] — see [PhraseHabitRefreshService] for how they're produced.
  *
- * Gated on [io.askimo.core.config.SuggestionsConfig.aiExtractionEnabled]: when the user hasn't
+ * Gated on [io.askimo.core.config.SuggestionsConfig.isAiExtractionEnabled]: when the user hasn't
  * opted in to AI-based habit extraction, [suggest] returns null immediately — even if rows
  * remain from a previous opt-in, they won't be surfaced until re-enabled.
  *
@@ -66,7 +66,7 @@ class PersistedPhraseSuggestionService(
     }
 
     override fun suggest(input: String, sessionId: String?): String? {
-        if (!AppConfig.suggestions.aiExtractionEnabled) return null
+        if (!AppConfig.suggestions.isAiExtractionEnabled) return null
 
         val profileId = profileIdProvider() ?: return null
         if (cachedProfileId != profileId) {

@@ -14,7 +14,7 @@ class MarkdownStreamingSink(
 
     // scanning state
     private var renderedUpTo = 0 // absolute index in buf rendered so far
-    private var fenceOpen = false
+    private var isFenceOpen = false
     private var fenceStart = -1 // absolute index of opening fence start
     private var fenceStartLineEnd = -1 // absolute index of opening fence newline
     private var fenceTicks = "" // "```" or "~~~"
@@ -37,11 +37,11 @@ class MarkdownStreamingSink(
             val lineStart = lineStartIndex(nl)
             val line = buf.substring(lineStart, nl + 1)
 
-            if (!fenceOpen) {
+            if (!isFenceOpen) {
                 val m = fenceOpenRegex.find(line)
                 if (m != null) {
                     // opening fence found
-                    fenceOpen = true
+                    isFenceOpen = true
                     fenceStart = lineStart
                     fenceStartLineEnd = nl + 1
                     fenceTicks = m.groupValues[2] // ``` or ~~~ (len >= 3)
@@ -61,20 +61,14 @@ class MarkdownStreamingSink(
                 val m = fenceCloseRegex.find(line)
                 if (m != null && m.groupValues[2][0] == fenceTicks[0]) {
                     // we have a complete fenced block: [fenceStart .. nl+1]
-                    val normalized =
-                        normalizeFenceBlock(
-                            full = buf.substring(fenceStart, nl + 1),
-                            openLine = buf.substring(fenceStart, fenceStartLineEnd),
-                            inner = buf.substring(fenceStartLineEnd, lineStart),
-                            closeLine = line,
-                        )
+                    val normalized = normalizeFenceBlock(inner = buf.substring(fenceStartLineEnd, lineStart))
                     // render normalized block
                     terminal.writer().print(renderer.markdownToAnsi(normalized))
                     terminal.writer().flush()
 
                     // advance
                     renderedUpTo = nl + 1
-                    fenceOpen = false
+                    isFenceOpen = false
                     fenceStart = -1
                     fenceStartLineEnd = -1
                     fenceTicks = ""
@@ -95,12 +89,7 @@ class MarkdownStreamingSink(
         }
     }
 
-    private fun normalizeFenceBlock(
-        full: String,
-        openLine: String,
-        inner: String,
-        closeLine: String,
-    ): String {
+    private fun normalizeFenceBlock(inner: String): String {
         // 1) compute minimal leading spaces across inner lines (ignore empty)
         val lines = inner.split('\n')
         val nonEmpty = lines.filter { it.isNotEmpty() }

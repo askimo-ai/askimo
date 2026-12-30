@@ -76,7 +76,7 @@ Always cite the source URLs in your response.
         require(query.isNotBlank()) { "Query cannot be blank" }
 
         val config = AppConfig.webSearch
-        if (!config.enabled) {
+        if (!config.isEnabled) {
             return ToolResponseBuilder.failure(
                 error = "Web search is disabled. Enable it in Settings → Web Search.",
             )
@@ -114,7 +114,7 @@ Always cite the source URLs in your response.
     } catch (e: Exception) {
         log.error("searchWeb failed for query '{}': {}", query, e.message)
         ToolResponseBuilder.failure(
-            error = "Web search failed: ${e.message}",
+            error = "Web search failed: ${e.message ?: e.javaClass.simpleName}",
             metadata = mapOf(
                 "query" to query,
                 "exception" to (e::class.simpleName ?: "Exception"),
@@ -124,9 +124,9 @@ Always cite the source URLs in your response.
 
     /**
      * Fetch and extract the readable text content of a web page.
+     * The extracted text is truncated to 100,000 characters.
      *
      * @param url The URL of the web page to read
-     * @param maxChars Maximum number of characters to return (default 8000)
      * @return JSON with the page title, url, and extracted text content
      */
     @Tool(
@@ -191,12 +191,12 @@ Keep your summary focused on what the user actually asked about.
         )
     } catch (e: HttpStatusException) {
         ToolResponseBuilder.failure(
-            error = "Failed to fetch page (HTTP ${e.statusCode}): ${e.message}",
+            error = "Failed to fetch page (HTTP ${e.statusCode}): ${e.message ?: e.javaClass.simpleName}",
             metadata = mapOf("url" to url, "statusCode" to e.statusCode),
         )
     } catch (e: Exception) {
         ToolResponseBuilder.failure(
-            error = "Failed to read web page: ${e.message}",
+            error = "Failed to read web page: ${e.message ?: e.javaClass.simpleName}",
             metadata = mapOf(
                 "url" to url,
                 "exception" to (e::class.simpleName ?: "Exception"),

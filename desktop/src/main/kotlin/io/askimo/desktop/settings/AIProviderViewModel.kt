@@ -12,7 +12,6 @@ import io.askimo.core.context.getConfigInfo
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.ModelChangedEvent
 import io.askimo.core.event.internal.ProviderInstanceSavedEvent
-import io.askimo.core.logging.logger
 import io.askimo.core.providers.ModelProvider
 import io.askimo.core.providers.ProviderInstance
 import io.askimo.core.providers.ProviderInstanceService
@@ -30,7 +29,7 @@ import kotlinx.coroutines.withContext
  * Responsibilities:
  * - Active-configuration display ([provider], [model], [instanceDisplayName], [activeInstanceState])
  * - Per-instance model overrides ([updateInstanceModelOverride])
- * - Settings-config dialog ([showSettingsDialog], [settingsFields], [updateSettingsField])
+ * - Settings-config dialog ([isSettingsDialogVisible], [settingsFields], [updateSettingsField])
  * - Wizard lifecycle: creates a fresh [ProviderWizardViewModel] on open, tears it down on close
  *
  * Listens for [ModelChangedEvent] and [ProviderInstanceSavedEvent] on [EventBus] to keep
@@ -41,8 +40,6 @@ class AIProviderViewModel(
     private val appContext: AppContext,
     private val providerInstanceService: ProviderInstanceService,
 ) {
-    private val log = logger<AIProviderViewModel>()
-
     // ── Active-configuration display ─────────────────────────────────────────────────────────
 
     var provider by mutableStateOf<ModelProvider?>(null)
@@ -72,7 +69,7 @@ class AIProviderViewModel(
 
     // ── Feedback ─────────────────────────────────────────────────────────────────────────────
 
-    var showSuccessMessage by mutableStateOf(false)
+    var isSuccessMessageVisible by mutableStateOf(false)
         private set
 
     var successMessage by mutableStateOf("")
@@ -80,7 +77,7 @@ class AIProviderViewModel(
 
     // ── Settings-config dialog ────────────────────────────────────────────────────────────────
 
-    var showSettingsDialog by mutableStateOf(false)
+    var isSettingsDialogVisible by mutableStateOf(false)
         private set
 
     var settingsFields by mutableStateOf<List<SettingField>>(emptyList())
@@ -114,7 +111,7 @@ class AIProviderViewModel(
                 } else {
                     "Provider settings updated"
                 }
-                showSuccessMessage = true
+                isSuccessMessageVisible = true
             }
         }
     }
@@ -181,28 +178,26 @@ class AIProviderViewModel(
     fun openAddProviderWizard() {
         wizardViewModel = ProviderWizardViewModel(
             scope = scope,
-            appContext = appContext,
             providerInstanceService = providerInstanceService,
             onClose = { wizardViewModel = null },
-        ).also { it.initAddMode() }
+        ).apply { initAddMode() }
     }
 
     /** Opens a fresh [ProviderWizardViewModel] in edit mode (starts at CONFIG step, pre-populated). */
     fun openEditProviderWizard(instance: ProviderInstance) {
         wizardViewModel = ProviderWizardViewModel(
             scope = scope,
-            appContext = appContext,
             providerInstanceService = providerInstanceService,
             onClose = { wizardViewModel = null },
-        ).also { it.initEditMode(instance) }
+        ).apply { initEditMode(instance) }
     }
 
     // ── Settings-config dialog ────────────────────────────────────────────────────────────────
 
     fun onChangeSettings() {
-        provider?.let {
+        if (provider != null) {
             settingsFields = appContext.getCurrentProviderSettings().getFields()
-            showSettingsDialog = true
+            isSettingsDialogVisible = true
         }
     }
 
@@ -222,8 +217,8 @@ class AIProviderViewModel(
     }
 
     fun closeSettingsDialog() {
-        showSettingsDialog = false
+        isSettingsDialogVisible = false
         successMessage = "Settings updated successfully"
-        showSuccessMessage = true
+        isSuccessMessageVisible = true
     }
 }

@@ -247,7 +247,7 @@ class McpInstanceServiceTest {
         val updated = updateResult.getOrNull()!!
 
         assertEquals("Updated Name", updated.name, "Name should be updated")
-        assertFalse(updated.enabled, "Should be disabled")
+        assertFalse(updated.isEnabled, "Should be disabled")
 
         // Cleanup
         service.deleteInstance(instance.id)

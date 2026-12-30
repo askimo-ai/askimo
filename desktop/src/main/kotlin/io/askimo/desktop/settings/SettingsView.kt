@@ -59,6 +59,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import io.askimo.ui.agent.view.agentWorkspaceSettingsSection
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
@@ -68,27 +69,10 @@ import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.settings.agentsSettingsSection
 import io.askimo.ui.settings.appearanceSettingsSection
-import io.askimo.ui.settings.editorSettingsSection
 import io.askimo.ui.settings.networkSettingsSection
 import io.askimo.ui.settings.shortcutsSettingsSection
 import org.jetbrains.skia.Image
 import java.awt.Cursor
-
-enum class SettingsSection {
-    APPEARANCE,
-    EDITOR,
-    AI_PROVIDER,
-    NETWORK,
-    WEB_SEARCH,
-    VOICE,
-    LOCAL_LLM,
-    NOTIFICATIONS,
-    SHORTCUTS,
-    MCP_SERVERS,
-    AGENTS,
-    ADVANCED,
-    ABOUT,
-}
 
 @Composable
 fun settingsViewWithSidebar(
@@ -99,13 +83,13 @@ fun settingsViewWithSidebar(
 ) {
     // Sidebar width as a fraction of screen width (0.0 to 1.0) - load from preferences
     var sidebarWidthFraction by remember { mutableStateOf(ThemePreferences.getSettingsSidebarWidthFraction()) }
-    val backgroundActive = LocalBackgroundActive.current
+    val isBackgroundActive = LocalBackgroundActive.current
 
     // Settings view - full screen replacement with top header bar
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (backgroundActive) Transparent else MaterialTheme.colorScheme.background),
+            .background(if (isBackgroundActive) Transparent else MaterialTheme.colorScheme.background),
     ) {
         // Top Header Bar (full width)
         Row(
@@ -184,7 +168,7 @@ fun settingsViewWithSidebar(
                     modifier = Modifier
                         .width(calculatedWidth)
                         .fillMaxHeight()
-                        .background(if (backgroundActive) Transparent else MaterialTheme.colorScheme.background),
+                        .background(if (isBackgroundActive) Transparent else MaterialTheme.colorScheme.background),
                 ) {
                     Column(
                         modifier = Modifier
@@ -248,14 +232,14 @@ fun settingsViewWithSidebar(
                         settingsSidebarItem(
                             title = stringResource("settings.agents"),
                             icon = Icons.Outlined.Extension,
-                            isSelected = selectedSection == SettingsSection.AGENTS,
-                            onClick = { onSectionChange(SettingsSection.AGENTS) },
+                            isSelected = selectedSection == SettingsSection.SKILLS,
+                            onClick = { onSectionChange(SettingsSection.SKILLS) },
                         )
                         settingsSidebarItem(
                             title = stringResource("settings.editor"),
                             icon = Icons.Outlined.Description,
-                            isSelected = selectedSection == SettingsSection.EDITOR,
-                            onClick = { onSectionChange(SettingsSection.EDITOR) },
+                            isSelected = selectedSection == SettingsSection.AGENT_WORKSPACE,
+                            onClick = { onSectionChange(SettingsSection.AGENT_WORKSPACE) },
                         )
                         settingsSidebarItem(
                             title = stringResource("settings.advanced"),
@@ -330,7 +314,7 @@ fun settingsViewWithSidebar(
                     when (selectedSection) {
                         SettingsSection.AI_PROVIDER -> aiProviderSettingsSection(settingsViewModel)
                         SettingsSection.APPEARANCE -> appearanceSettingsSection()
-                        SettingsSection.EDITOR -> editorSettingsSection()
+                        SettingsSection.AGENT_WORKSPACE -> agentWorkspaceSettingsSection()
                         SettingsSection.NETWORK -> networkSettingsSection()
                         SettingsSection.WEB_SEARCH -> webSearchSettingsSection()
                         SettingsSection.VOICE -> voiceSettingsSection()
@@ -338,7 +322,7 @@ fun settingsViewWithSidebar(
                         SettingsSection.NOTIFICATIONS -> notificationsSettingsSection()
                         SettingsSection.SHORTCUTS -> shortcutsSettingsSection()
                         SettingsSection.MCP_SERVERS -> mcpServerTemplatesSection()
-                        SettingsSection.AGENTS -> agentsSettingsSection()
+                        SettingsSection.SKILLS -> agentsSettingsSection()
                         SettingsSection.ADVANCED -> advancedSettingsSection()
                         SettingsSection.ABOUT -> aboutSettingsSection()
                     }
@@ -354,13 +338,29 @@ fun settingsViewWithSidebar(
         providerWizardDialog(viewModel = wizard)
     }
 
-    if (settingsViewModel.showSettingsDialog) {
+    if (settingsViewModel.isSettingsDialogVisible) {
         settingsConfigDialog(
             viewModel = settingsViewModel,
             onDismiss = { settingsViewModel.closeSettingsDialog() },
         )
     }
 } // End settingsViewWithSidebar function
+
+enum class SettingsSection {
+    APPEARANCE,
+    AGENT_WORKSPACE,
+    AI_PROVIDER,
+    NETWORK,
+    WEB_SEARCH,
+    VOICE,
+    LOCAL_LLM,
+    NOTIFICATIONS,
+    SHORTCUTS,
+    MCP_SERVERS,
+    SKILLS,
+    ADVANCED,
+    ABOUT,
+}
 
 @Composable
 private fun settingsSidebarItem(

@@ -85,9 +85,9 @@ fun notificationsSettingsSection() {
 
 @Composable
 private fun notificationsConfigCard() {
-    var enabled by remember { mutableStateOf(AppConfig.notifications.enabled) }
-    var onlyWhenUnfocused by remember { mutableStateOf(AppConfig.notifications.onlyWhenUnfocused) }
-    var showDetails by remember { mutableStateOf(AppConfig.notifications.showDetails) }
+    var isEnabled by remember { mutableStateOf(AppConfig.notifications.isEnabled) }
+    var shouldNotifyOnlyWhenUnfocused by remember { mutableStateOf(AppConfig.notifications.shouldNotifyOnlyWhenUnfocused) }
+    var isDetailsVisible by remember { mutableStateOf(AppConfig.notifications.isDetailsVisible) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -119,9 +119,9 @@ private fun notificationsConfigCard() {
                         style = AppTextStyles.caption,
                     )
                     Switch(
-                        checked = enabled,
+                        checked = isEnabled,
                         onCheckedChange = { newValue ->
-                            enabled = newValue
+                            isEnabled = newValue
                             AppConfig.updateField("notifications.enabled", newValue)
                         },
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -149,10 +149,10 @@ private fun notificationsConfigCard() {
                     )
                 }
                 Switch(
-                    checked = onlyWhenUnfocused,
-                    enabled = enabled,
+                    checked = shouldNotifyOnlyWhenUnfocused,
+                    enabled = isEnabled,
                     onCheckedChange = { newValue ->
-                        onlyWhenUnfocused = newValue
+                        shouldNotifyOnlyWhenUnfocused = newValue
                         AppConfig.updateField("notifications.onlyWhenUnfocused", newValue)
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -177,10 +177,10 @@ private fun notificationsConfigCard() {
                     )
                 }
                 Switch(
-                    checked = showDetails,
-                    enabled = enabled,
+                    checked = isDetailsVisible,
+                    enabled = isEnabled,
                     onCheckedChange = { newValue ->
-                        showDetails = newValue
+                        isDetailsVisible = newValue
                         AppConfig.updateField("notifications.showDetails", newValue)
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),

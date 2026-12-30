@@ -14,23 +14,23 @@ import kotlinx.serialization.encoding.Encoder
 import kotlin.math.abs
 
 /**
- * Base sealed class for all knowledge source configurations.
+ * Base sealed interface for all knowledge source configurations.
  * Uses polymorphic serialization to handle different source types.
  *
  * Each subclass represents a specific knowledge source type with its own
  * resource identifier format and configuration options.
  */
 @Serializable
-sealed class KnowledgeSourceConfig {
-    abstract val resourceIdentifier: String
-    abstract val config: Map<String, String>
+sealed interface KnowledgeSourceConfig {
+    val resourceIdentifier: String
+    val config: Map<String, String>
 
     /**
      * How strongly retrieved content from this source is favoured (see
      * `HybridContentRetriever`). Defaults to [KnowledgeSourcePriority.NORMAL], which
      * leaves ranking unchanged, so JSON stored before this field existed decodes as-is.
      */
-    abstract val priority: KnowledgeSourcePriority
+    val priority: KnowledgeSourcePriority
 
     /**
      * Per-source override for the vector-search relevance cutoff (see
@@ -39,7 +39,7 @@ sealed class KnowledgeSourceConfig {
      * field existed decodes as-is. Only applies to the vector-search leg; keyword/BM25 and web
      * results have no comparable 0-1 score and are unaffected.
      */
-    abstract val minScoreOverride: Double?
+    val minScoreOverride: Double?
 }
 
 /**
@@ -49,7 +49,9 @@ sealed class KnowledgeSourceConfig {
 object KnowledgeSourcePrioritySerializer : KSerializer<KnowledgeSourcePriority> {
     override val descriptor = PrimitiveSerialDescriptor("KnowledgeSourcePriority", PrimitiveKind.DOUBLE)
 
-    override fun serialize(encoder: Encoder, value: KnowledgeSourcePriority) = encoder.encodeDouble(value.weight)
+    override fun serialize(encoder: Encoder, value: KnowledgeSourcePriority) {
+        encoder.encodeDouble(value.weight)
+    }
 
     override fun deserialize(decoder: Decoder) = KnowledgeSourcePriority.fromWeight(decoder.decodeDouble())
 }
@@ -88,26 +90,27 @@ fun KnowledgeSourceConfig.withMinScoreOverride(minScoreOverride: Double?): Knowl
 
 /**
  * Configuration for local folder knowledge sources.
- * Folders are watched for changes, unless [watchForChanges] is disabled.
+ * Folders are watched for changes, unless [shouldWatchForChanges] is disabled.
  *
  * @property resourceIdentifier Folder path (e.g., "/path/to/folder")
- * @property watchForChanges Whether Askimo should watch this folder for file changes
+ * @property shouldWatchForChanges Whether Askimo should watch this folder for file changes
  *   and re-index automatically. Disable for very large trees to avoid exhausting the
  *   OS file-watch limit (e.g. inotify on Linux) — use manual rescan instead.
  * @property config Configuration options:
  *   - fileExtensions: ".kt,.java,.md" (comma-separated)
  *   - excludePatterns: "node_modules,build,.git" (comma-separated)
- * @property createdAt Timestamp when this source was added
+ * @property priority How strongly retrieved content from this source is favoured during retrieval
+ * @property minScoreOverride Per-source vector-search relevance cutoff; `null` uses the global default
  */
 @Serializable
 @SerialName("local_folders")
 data class LocalFoldersKnowledgeSourceConfig(
     override val resourceIdentifier: String,
-    val watchForChanges: Boolean = true,
+    @SerialName("watchForChanges") val shouldWatchForChanges: Boolean = true,
     override val config: Map<String, String> = emptyMap(),
     override val priority: KnowledgeSourcePriority = KnowledgeSourcePriority.NORMAL,
     override val minScoreOverride: Double? = null,
-) : KnowledgeSourceConfig()
+) : KnowledgeSourceConfig
 
 /**
  * Configuration for individual files as knowledge sources.
@@ -115,7 +118,8 @@ data class LocalFoldersKnowledgeSourceConfig(
  *
  * @property resourceIdentifier File path (e.g., "/path/to/document.pdf")
  * @property config Configuration options (currently unused)
- * @property createdAt Timestamp when this source was added
+ * @property priority How strongly retrieved content from this source is favoured during retrieval
+ * @property minScoreOverride Per-source vector-search relevance cutoff; `null` uses the global default
  */
 @Serializable
 @SerialName("local_files")
@@ -124,7 +128,7 @@ data class LocalFilesKnowledgeSourceConfig(
     override val config: Map<String, String> = emptyMap(),
     override val priority: KnowledgeSourcePriority = KnowledgeSourcePriority.NORMAL,
     override val minScoreOverride: Double? = null,
-) : KnowledgeSourceConfig()
+) : KnowledgeSourceConfig
 
 /**
  * Configuration for URL-based knowledge sources.
@@ -135,7 +139,8 @@ data class LocalFilesKnowledgeSourceConfig(
  *   - crawlDepth: "1" (how many levels deep to crawl, default: 0 = single page only)
  *   - maxPages: "100" (maximum number of pages to index)
  *   - respectRobotsTxt: "true" or "false" (default: true)
- * @property createdAt Timestamp when this source was added
+ * @property priority How strongly retrieved content from this source is favoured during retrieval
+ * @property minScoreOverride Per-source vector-search relevance cutoff; `null` uses the global default
  */
 @Serializable
 @SerialName("urls")
@@ -144,7 +149,7 @@ data class UrlKnowledgeSourceConfig(
     override val config: Map<String, String> = emptyMap(),
     override val priority: KnowledgeSourcePriority = KnowledgeSourcePriority.NORMAL,
     override val minScoreOverride: Double? = null,
-) : KnowledgeSourceConfig()
+) : KnowledgeSourceConfig
 
 /**
  * Wrapper for the new indexed_paths JSON format.

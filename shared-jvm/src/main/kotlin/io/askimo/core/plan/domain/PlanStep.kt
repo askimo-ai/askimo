@@ -14,17 +14,17 @@ package io.askimo.core.plan.domain
  * Both [system] and [message] may contain `{{variable}}` placeholders that are
  * resolved at execution time from user inputs and prior step outputs.
  *
- * @param id        Unique identifier within the plan. Also used as the output key
+ * @property id     Unique identifier within the plan. Also used as the output key
  *                  in `AgenticScope`, so other steps can reference this step's
  *                  result via `{{id}}`.
- * @param system    Optional system prompt injected before the user message.
+ * @property system Optional system prompt injected before the user message.
  *                  Use this to give the step a persona or domain-specific instructions.
- * @param message   The user message sent to the AI. Must not be blank when this is a
+ * @property message The user message sent to the AI. Must not be blank when this is a
  *                  regular AI step. Must be blank (or omitted) for interactive `ask` steps.
- * @param ask       Interactive question presented to the user at runtime.
+ * @property ask    Interactive question presented to the user at runtime.
  *                  When non-null this step pauses execution and waits for input — no AI call
  *                  is made. The answer is injected into scope under the step's [id].
- * @param tools     Tool identifiers from the ToolRegistry that this step may invoke.
+ * @property tools  Tool identifiers from the ToolRegistry that this step may invoke.
  *                  Overrides the plan-level tool list when non-empty.
  */
 data class PlanStep(

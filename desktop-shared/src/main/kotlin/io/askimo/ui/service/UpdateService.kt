@@ -14,8 +14,6 @@ import io.askimo.core.service.UpdateInfo
 /**
  * Desktop-specific service to check for application updates.
  * Wraps the core UpdateChecker and emits EventBus events for the desktop UI.
- *
- * @param githubRepo The GitHub repository to check for releases
  */
 class UpdateService {
     private val log = logger<UpdateService>()

@@ -53,8 +53,8 @@ fun addReferenceMaterialDialog(
     onAdd: (List<KnowledgeSourceItem>) -> Unit,
 ) {
     var knowledgeSources by remember { mutableStateOf<List<KnowledgeSourceItem>>(emptyList()) }
-    var showAddSourceMenu by remember { mutableStateOf(false) }
-    var showUrlInputDialog by remember { mutableStateOf(false) }
+    var isAddSourceMenuVisible by remember { mutableStateOf(false) }
+    var isUrlInputDialogVisible by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val browseFolderTitle = stringResource("project.new.dialog.folder.browse")
@@ -72,7 +72,7 @@ fun addReferenceMaterialDialog(
     fun handleAddSource(typeInfo: KnowledgeSourceItem.TypeInfo) {
         scope.launch {
             val newSources = sourceBrowser.handleAddSource(typeInfo) {
-                showUrlInputDialog = true
+                isUrlInputDialogVisible = true
             }
             knowledgeSources = knowledgeSources + newSources
         }
@@ -85,7 +85,6 @@ fun addReferenceMaterialDialog(
         title = {
             Text(
                 text = stringResource("projects.sources.add.dialog.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         content = {
@@ -96,7 +95,7 @@ fun addReferenceMaterialDialog(
 
             Box {
                 OutlinedButton(
-                    onClick = { showAddSourceMenu = true },
+                    onClick = { isAddSourceMenuVisible = true },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -106,15 +105,15 @@ fun addReferenceMaterialDialog(
                 }
 
                 AppComponents.dropdownMenu(
-                    expanded = showAddSourceMenu,
-                    onDismissRequest = { showAddSourceMenu = false },
+                    expanded = isAddSourceMenuVisible,
+                    onDismissRequest = { isAddSourceMenuVisible = false },
                 ) {
                     KnowledgeSourceItem.availableTypes.forEachIndexed { index, typeInfo ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    showAddSourceMenu = false
+                                    isAddSourceMenuVisible = false
                                     handleAddSource(typeInfo)
                                 }
                                 .pointerHoverIcon(PointerIcon.Hand)
@@ -180,9 +179,9 @@ fun addReferenceMaterialDialog(
     )
 
     // Show URL input dialog when requested
-    if (showUrlInputDialog) {
+    if (isUrlInputDialogVisible) {
         urlInputDialog(
-            onDismiss = { showUrlInputDialog = false },
+            onDismiss = { isUrlInputDialogVisible = false },
             onUrlAdded = { url ->
                 knowledgeSources = knowledgeSources + KnowledgeSourceItem.Url(
                     id = UUID.randomUUID().toString(),

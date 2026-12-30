@@ -79,6 +79,7 @@ object LlamaServerDownloader {
     private fun writeVersionMarker(platform: LlamaServerPlatform) {
         val marker = platformDir(platform).resolve(VERSION_MARKER_FILE_NAME)
         runCatching { marker.writeText(LlamaServerCatalog.releaseTag()) }
+            .onFailure { log.warn("Failed to write llama-server version marker $marker", it) }
     }
 
     /** Directory the current platform's `llama-server` + shared libs are extracted to. */
@@ -109,7 +110,7 @@ object LlamaServerDownloader {
         if (!isDownloaded(platform)) return
         when (platform.id) {
             LlamaPlatformId.WINDOWS_X86_64, LlamaPlatformId.WINDOWS_AARCH64 -> return
-            else -> writeVersionMarker(platform)
+            LlamaPlatformId.MACOS, LlamaPlatformId.LINUX_X86_64, LlamaPlatformId.LINUX_AARCH64 -> writeVersionMarker(platform)
         }
     }
 
@@ -136,9 +137,16 @@ object LlamaServerDownloader {
         // wrongly assumed current). Only skip the download when the recorded version matches.
         if (isDownloaded(platform) && installedVersion(platform) == LlamaServerCatalog.releaseTag()) {
             _binaryEnabled.value = true
-            return@withContext executablePath(platform)
+            executablePath(platform)
+        } else {
+            downloadAndInstall(platform, onProgress)
         }
+    }
 
+    private suspend fun downloadAndInstall(
+        platform: LlamaServerPlatform,
+        onProgress: (bytesDownloaded: Long, totalBytes: Long) -> Unit,
+    ): Path {
         val assetUrl = LlamaServerCatalog.downloadUrl(platform)
         val destDir = platformDir(platform)
         Files.createDirectories(destDir)
@@ -171,17 +179,7 @@ object LlamaServerDownloader {
         // mirror/CDN/compromised host serving substitute bytes of the exact expected length.
         // Verify against the pinned per-platform checksum before touching the archive contents,
         // and fail closed (delete + throw) on any mismatch rather than extracting first.
-        val expectedSha256 = LlamaServerCatalog.sha256(platform)
-        val actualSha256 = sha256Hex(archivePath)
-        if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
-            Files.deleteIfExists(archivePath)
-            throw DownloadException(
-                "Checksum verification failed for llama-server archive downloaded from $assetUrl " +
-                    "(expected sha256 $expectedSha256, got $actualSha256). Refusing to extract a " +
-                    "potentially corrupted or tampered archive. If the llama.cpp release asset was " +
-                    "legitimately updated, the pinned checksum in LocalLlmConfig must be updated too.",
-            )
-        }
+        verifyArchiveChecksum(platform, archivePath, assetUrl)
 
         // destDir isn't keyed by release tag, and on Windows executableName has no
         // version-specific subpath at all — extracting over an old install would leave files
@@ -199,7 +197,7 @@ object LlamaServerDownloader {
             // Partial extraction can leave a non-empty executable, which isDownloaded would
             // then mistake for a complete install. Clean up so a retry starts fresh.
             deletePartialInstall(destDir)
-            throw DownloadException("Failed to extract llama-server archive: ${e.message}", e)
+            throw DownloadException("Failed to extract llama-server archive: ${e.message ?: e.javaClass.simpleName}", e)
         } finally {
             Files.deleteIfExists(archivePath)
         }
@@ -216,13 +214,29 @@ object LlamaServerDownloader {
         // Make every extracted shared library/executable in the directory executable too —
         // llama-server dlopen's sibling ggml backend libraries at runtime.
         Files.walk(destDir).use { paths ->
-            paths.filter { Files.isRegularFile(it) }.forEach { runCatching { makeExecutable(it) } }
+            paths.filter { Files.isRegularFile(it) }.forEach { path ->
+                runCatching { makeExecutable(path) }.onFailure { log.warn("Failed to make $path executable", it) }
+            }
         }
 
         log.info("Downloaded and extracted llama-server ({} bytes) to {}", downloadedBytes, destDir)
         writeVersionMarker(platform)
         _binaryEnabled.value = true
-        exe
+        return exe
+    }
+
+    private fun verifyArchiveChecksum(platform: LlamaServerPlatform, archivePath: Path, assetUrl: String) {
+        val expectedSha256 = LlamaServerCatalog.sha256(platform)
+        val actualSha256 = sha256Hex(archivePath)
+        if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
+            Files.deleteIfExists(archivePath)
+            throw DownloadException(
+                "Checksum verification failed for llama-server archive downloaded from $assetUrl " +
+                    "(expected sha256 $expectedSha256, got $actualSha256). Refusing to extract a " +
+                    "potentially corrupted or tampered archive. If the llama.cpp release asset was " +
+                    "legitimately updated, the pinned checksum in LocalLlmConfig must be updated too.",
+            )
+        }
     }
 
     /** Computes the lowercase hex SHA-256 digest of the file at [path], streaming it in chunks. */
@@ -236,7 +250,7 @@ object LlamaServerDownloader {
                 digest.update(buffer, 0, read)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().toHexString()
     }
 
     private fun makeExecutable(path: Path) {
@@ -269,7 +283,7 @@ object LlamaServerDownloader {
     /** Recursively removes a partially-extracted install directory after an extraction failure. */
     private fun deletePartialInstall(dir: Path) {
         if (!Files.exists(dir)) return
-        runCatching {
+        val _ = runCatching {
             Files.walk(dir).use { paths ->
                 paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
             }
@@ -387,7 +401,7 @@ object LlamaServerDownloader {
                 pendingLongName = null
                 pendingLongLinkName = null
 
-                val paddedSize = ((size + 511) / 512) * 512
+                val paddedSize = (size + 511) / 512 * 512
                 when (typeFlag) {
                     'L' -> {
                         // GNU long-name entry: the data block holds the real name of the *next* entry.

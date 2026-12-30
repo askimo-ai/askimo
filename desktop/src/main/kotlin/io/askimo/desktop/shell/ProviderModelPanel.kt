@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -65,7 +64,6 @@ import androidx.compose.ui.unit.dp
 import io.askimo.core.providers.HasApiKey
 import io.askimo.core.providers.HasBaseUrl
 import io.askimo.core.providers.ModelDTO
-import io.askimo.core.providers.ModelProvider
 import io.askimo.core.providers.ProviderConfigField
 import io.askimo.core.providers.ProviderInstance
 import io.askimo.core.providers.ProviderRegistry
@@ -91,26 +89,6 @@ internal val MODEL_PANEL_WIDTH = 800.dp
 // it measures shorter. Pin both headers to this shared height instead of relying on content.
 private val PANEL_HEADER_HEIGHT = 36.dp
 
-// ── Provider badge ─────────────────────────────────────────────────────────────────────────
-
-@Composable
-private fun providerBadge(provider: ModelProvider, size: Int = 26) {
-    Box(
-        modifier = Modifier
-            .size(size.dp)
-            .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = provider.initials,
-            style = AppTextStyles.hint,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-            maxLines = 1,
-        )
-    }
-}
-
 // ── Two-column provider + model panel ─────────────────────────────────────────────────────
 
 @Composable
@@ -131,23 +109,23 @@ internal fun providerModelPanel(
     val pendingModels = state.pendingModels
     val suggestedModels = remember(pendingModels) { filterChatModels(pendingModels) }
     val isChatFiltered = suggestedModels.size < pendingModels.size
-    var showAllModels by remember(state.pendingInstanceId) { mutableStateOf(false) }
-    val displayModels = if (showAllModels || !isChatFiltered) pendingModels else suggestedModels
+    var isShowingAllModels by remember(state.pendingInstanceId) { mutableStateOf(false) }
+    val displayModels = if (isShowingAllModels || !isChatFiltered) pendingModels else suggestedModels
 
     val filteredModels = remember(displayModels, searchQuery) {
         if (searchQuery.isBlank()) {
             displayModels
         } else {
-            displayModels.filter {
-                it.displayName.contains(searchQuery, ignoreCase = true) ||
-                    it.modelId.contains(searchQuery, ignoreCase = true)
+            displayModels.filter { model ->
+                model.displayName.contains(searchQuery, ignoreCase = true) ||
+                    model.modelId.contains(searchQuery, ignoreCase = true)
             }
         }
     }
 
     val pendingDefaultModel = remember(state.pendingInstanceId, state.availableInstances) {
         state.availableInstances.firstOrNull { it.id == state.pendingInstanceId }
-            ?.settings?.defaultModel ?: ""
+            ?.run { settings.defaultModel }.orEmpty()
     }
 
     dropdownMenu(
@@ -305,7 +283,7 @@ internal fun providerModelPanel(
                                     horizontalArrangement = Arrangement.spacedBy(Spacing.small),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    providerBadge(pendingInstance.providerType, size = 22)
+                                    providerIdentityBadge(providerBadgeIdentity(pendingInstance), size = 22)
                                     Text(
                                         text = pendingInstance.displayName,
                                         style = AppTextStyles.body,
@@ -335,8 +313,8 @@ internal fun providerModelPanel(
                                     currentModel = currentModel,
                                     totalModelCount = pendingModels.size,
                                     isChatFiltered = isChatFiltered,
-                                    showAllModels = showAllModels,
-                                    onShowAll = { showAllModels = true },
+                                    showAllModels = isShowingAllModels,
+                                    onShowAll = { isShowingAllModels = true },
                                     onSearchChange = { searchQuery = it },
                                     onModelSelected = { onDismiss() },
                                 )
@@ -462,21 +440,21 @@ private fun modelListColumn(
                     if (pinnedModel != null) {
                         modelListState.scrollToItem(0)
                     } else if (isActiveInstance && currentModel.isNotBlank() && filteredModels.isNotEmpty()) {
-                        val showHeaders = groupedModels.size > 1
+                        val isHeadersVisible = groupedModels.size > 1
                         var flatIndex = 0
-                        var found = false
+                        var wasFound = false
                         for ((_, providerModels) in groupedModels) {
-                            if (showHeaders) flatIndex++
+                            if (isHeadersVisible) flatIndex++
                             for (dto in providerModels) {
                                 if (dto.modelId == currentModel) {
-                                    found = true
+                                    wasFound = true
                                     break
                                 }
                                 flatIndex++
                             }
-                            if (found) break
+                            if (wasFound) break
                         }
-                        if (found) modelListState.scrollToItem(flatIndex)
+                        if (wasFound) modelListState.scrollToItem(flatIndex)
                     }
                 }
 
@@ -492,7 +470,7 @@ private fun modelListColumn(
                         }
                     } else {
                         LazyColumn(state = modelListState, modifier = Modifier.fillMaxWidth()) {
-                            val showHeaders = groupedModels.size > 1
+                            val isHeadersVisible = groupedModels.size > 1
 
                             // ── Pinned default model ──────────────────────────────────────
                             if (pinnedModel != null) {
@@ -505,7 +483,7 @@ private fun modelListColumn(
                                                 horizontalArrangement = Arrangement.spacedBy(Spacing.small),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                Text(pinnedModel.displayName, style = AppTextStyles.body, modifier = Modifier.weight(1f, fill = false))
+                                                Text(pinnedModel.displayName, modifier = Modifier.weight(1f, fill = false))
                                                 Box(
                                                     modifier = Modifier
                                                         .background(
@@ -533,7 +511,7 @@ private fun modelListColumn(
 
                             // ── Grouped remaining models ──────────────────────────────────
                             groupedModels.forEach { (provider, providerModels) ->
-                                if (showHeaders && providerModels.isNotEmpty()) {
+                                if (isHeadersVisible && providerModels.isNotEmpty()) {
                                     item(key = "mhdr_${provider.name}") {
                                         Box(
                                             modifier = Modifier
@@ -554,7 +532,7 @@ private fun modelListColumn(
                                     val isCurrent = dto.modelId == currentModel &&
                                         state.pendingInstanceId == currentInstanceId
                                     AppComponents.themedDropdownMenuItem(
-                                        text = { Text(dto.displayName, style = AppTextStyles.body) },
+                                        text = { Text(dto.displayName) },
                                         onClick = {
                                             state.commitSelection(state.pendingInstanceId, dto.modelId)
                                             onModelSelected()
@@ -687,10 +665,10 @@ private fun instanceEditForm(
                         AppComponents.formField(
                             label = field.label,
                             description = field.description,
-                            required = field.required,
+                            required = field.isRequired,
                         ) {
                             AppComponents.appSecretTextField(
-                                value = state.editFieldValues[field.name] ?: "",
+                                value = state.editFieldValues[field.name].orEmpty(),
                                 onValueChange = { state.updateEditField(field.name, it) },
                                 modifier = Modifier.fillMaxWidth(),
                                 placeholder = {
@@ -707,10 +685,10 @@ private fun instanceEditForm(
                         AppComponents.formField(
                             label = field.label,
                             description = field.description,
-                            required = field.required,
+                            required = field.isRequired,
                         ) {
                             OutlinedTextField(
-                                value = state.editFieldValues[field.name] ?: "",
+                                value = state.editFieldValues[field.name].orEmpty(),
                                 onValueChange = { state.updateEditField(field.name, it) },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
@@ -738,7 +716,7 @@ private fun instanceEditForm(
                         AppComponents.formField(
                             label = field.label,
                             description = field.description,
-                            required = field.required,
+                            required = field.isRequired,
                             hint = selectHint,
                         ) {
                             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
@@ -779,7 +757,7 @@ private fun instanceEditForm(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = state.editConnectionError ?: "",
+                            text = state.editConnectionError.orEmpty(),
                             style = AppTextStyles.caption,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )
@@ -846,7 +824,7 @@ internal fun instanceRow(
     val model = instance.settings.defaultModel.ifBlank { "—" }
     val baseUrl = (instance.settings as? HasBaseUrl)?.baseUrl
     val apiKey = (instance.settings as? HasApiKey)?.apiKey
-    val apiKeyConfigured = apiKey != null &&
+    val isApiKeyConfigured = apiKey != null &&
         (apiKey == "***keychain***" || apiKey.startsWith("encrypted:") || apiKey.isNotBlank())
 
     // Plain multi-line string — themedTooltip is width-constrained and flicker-free inside
@@ -856,7 +834,7 @@ internal fun instanceRow(
         append("\nType: $providerDisplayName")
         append("\nModel: $model")
         if (baseUrl != null) append("\nBase URL: $baseUrl")
-        if (apiKey != null) append("\nAPI Key: ${if (apiKeyConfigured) "✓ Configured" else "Not set"}")
+        if (apiKey != null) append("\nAPI Key: ${if (isApiKeyConfigured) "✓ Configured" else "Not set"}")
     }
 
     themedTooltip(
@@ -874,7 +852,7 @@ internal fun instanceRow(
             horizontalArrangement = Arrangement.spacedBy(Spacing.small),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            providerBadge(instance.providerType)
+            providerIdentityBadge(providerBadgeIdentity(instance))
 
             Text(
                 text = instance.displayName,

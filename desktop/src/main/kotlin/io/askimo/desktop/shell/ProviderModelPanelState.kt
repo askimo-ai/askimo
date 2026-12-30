@@ -21,18 +21,19 @@ import io.askimo.core.providers.ProviderInstance
 import io.askimo.core.providers.ProviderInstanceService
 import io.askimo.core.providers.ProviderSettings
 import io.askimo.core.providers.ProviderTestResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Controls what the right column of the provider panel displays. */
-sealed class RightColumnMode {
+sealed interface RightColumnMode {
     /** Shows the model list for the pending instance. */
-    object Models : RightColumnMode()
+    object Models : RightColumnMode
 
     /** Shows the config edit form for [instanceId]. */
-    data class EditInstance(val instanceId: String) : RightColumnMode()
+    data class EditInstance(val instanceId: String) : RightColumnMode
 }
 
 /**
@@ -52,6 +53,7 @@ sealed class RightColumnMode {
  *
  * @param scope  Composable-bound scope; coroutines are cancelled automatically on leave.
  * @param appContext  Application context used for reads/writes.
+ * @param providerInstanceService  Reads, updates, deletes and sets the model of provider instances.
  */
 class ProviderModelPanelState(
     private val scope: CoroutineScope,
@@ -76,11 +78,11 @@ class ProviderModelPanelState(
         private set
 
     private val modelCache = mutableStateMapOf<String, List<ModelDTO>>()
-    private var loadingInstances by mutableStateOf(setOf<String>())
+    private var loadingInstances by mutableStateOf(emptySet<String>())
 
     /** Models fetched for [pendingInstanceId]; empty until the fetch completes. */
     val pendingModels: List<ModelDTO>
-        get() = modelCache[pendingInstanceId] ?: emptyList()
+        get() = modelCache[pendingInstanceId].orEmpty()
 
     /** True while models for [pendingInstanceId] are being fetched. */
     val isLoadingPending: Boolean
@@ -221,8 +223,7 @@ class ProviderModelPanelState(
 
                     @Suppress("UNCHECKED_CAST")
                     val models = (factory as? ChatModelFactory<ProviderSettings>)
-                        ?.availableModels(updatedSettings)
-                        ?: emptyList()
+                        ?.availableModels(updatedSettings).orEmpty()
                     if (models.isNotEmpty()) {
                         ProviderTestResult.Success
                     } else {
@@ -252,6 +253,8 @@ class ProviderModelPanelState(
                         modelCache.remove(instanceId)
                         fetchModels(instanceId)
                         rightColumnMode = RightColumnMode.Models
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         log.error("Failed to save edit for instance $instanceId", e)
                         editConnectionError = e.message ?: "Failed to save changes"
@@ -271,6 +274,8 @@ class ProviderModelPanelState(
                 withContext(Dispatchers.IO) {
                     providerInstanceService.setModel(instanceId, modelId).getOrThrow()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to commit selection (instance=$instanceId, model=$modelId)", e)
             }
@@ -295,9 +300,11 @@ class ProviderModelPanelState(
 
                 if (pendingInstanceId == instanceId) {
                     val next = availableInstances.firstOrNull()
-                    pendingInstanceId = next?.id ?: ""
+                    pendingInstanceId = next?.id.orEmpty()
                     if (next != null) fetchModels(next.id)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to delete instance $instanceId", e)
             }
@@ -317,10 +324,11 @@ class ProviderModelPanelState(
                     val factory = appContext.getModelFactory(instance.providerType)
                     @Suppress("UNCHECKED_CAST")
                     (factory as? ChatModelFactory<ProviderSettings>)
-                        ?.availableModels(settings)
-                        ?: emptyList()
+                        ?.availableModels(settings).orEmpty()
                 }
                 modelCache[instanceId] = models
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to load models for instance $instanceId (${instance.providerType})", e)
                 modelCache[instanceId] = emptyList()

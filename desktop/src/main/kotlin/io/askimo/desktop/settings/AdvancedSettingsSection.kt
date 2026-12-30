@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
@@ -63,7 +64,7 @@ import io.askimo.ui.shell.logViewerDialog
  */
 @Composable
 fun advancedSettingsSection() {
-    var showLogViewerDialog by remember { mutableStateOf(false) }
+    var isLogViewerDialogVisible by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -95,7 +96,7 @@ fun advancedSettingsSection() {
 
                 // Log Viewer Section
                 logViewerCard(
-                    onViewLogs = { showLogViewerDialog = true },
+                    onViewLogs = { isLogViewerDialogVisible = true },
                 )
 
                 // RAG Configuration Section
@@ -128,9 +129,9 @@ fun advancedSettingsSection() {
     }
 
     // Log Viewer Dialog
-    if (showLogViewerDialog) {
+    if (isLogViewerDialogVisible) {
         logViewerDialog(
-            onDismiss = { showLogViewerDialog = false },
+            onDismiss = { isLogViewerDialogVisible = false },
         )
     }
 }
@@ -138,7 +139,7 @@ fun advancedSettingsSection() {
 @Composable
 private fun ragConfigurationSection() {
     var citationStyle by remember { mutableStateOf(AppConfig.rag.citationStyle) }
-    var citationStyleDropdownExpanded by remember { mutableStateOf(false) }
+    var isCitationStyleDropdownExpanded by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -239,7 +240,7 @@ private fun ragConfigurationSection() {
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickableCard { citationStyleDropdownExpanded = true },
+                                .clickableCard { isCitationStyleDropdownExpanded = true },
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surface,
                             ),
@@ -253,7 +254,7 @@ private fun ragConfigurationSection() {
                             ) {
                                 Text(
                                     text = stringResource("settings.rag.citation.style.${citationStyle.name.lowercase()}"),
-                                    style = AppTextStyles.body,
+                                    style = AppTextStyles.menuItem,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f).padding(end = Spacing.small),
@@ -262,14 +263,15 @@ private fun ragConfigurationSection() {
                                     Icons.Default.Edit,
                                     contentDescription = "Change citation style",
                                     tint = AppTextStyles.primaryContent,
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                         }
                     }
 
                     AppComponents.dropdownMenu(
-                        expanded = citationStyleDropdownExpanded,
-                        onDismissRequest = { citationStyleDropdownExpanded = false },
+                        expanded = isCitationStyleDropdownExpanded,
+                        onDismissRequest = { isCitationStyleDropdownExpanded = false },
                     ) {
                         val styles = MetadataAwareContentInjector.CitationStyle.entries
                         styles.forEachIndexed { index, style ->
@@ -278,18 +280,17 @@ private fun ragConfigurationSection() {
                                     Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
                                         Text(
                                             text = stringResource("settings.rag.citation.style.${style.name.lowercase()}"),
-                                            style = AppTextStyles.body,
                                         )
                                         Text(
                                             text = stringResource("settings.rag.citation.style.${style.name.lowercase()}.description"),
-                                            style = AppTextStyles.caption,
+                                            style = AppTextStyles.hint,
                                         )
                                     }
                                 },
                                 onClick = {
                                     citationStyle = style
                                     AppConfig.updateField("rag.citationStyle", style)
-                                    citationStyleDropdownExpanded = false
+                                    isCitationStyleDropdownExpanded = false
                                 },
                                 isSelected = style == citationStyle,
                                 showDivider = index < styles.lastIndex,

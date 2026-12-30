@@ -55,11 +55,13 @@ import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.common.terminal.freezeTerminalWhileShown
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
+import io.askimo.ui.common.theme.appPopupTheme
 import io.askimo.ui.common.ui.clickableCard
 import java.util.Locale
 
@@ -83,6 +85,7 @@ private enum class OnboardingStep { LANGUAGE, PROFILE, ANALYTICS }
  * @param showProfileStep    Whether to show the name/occupation step. Set to false when the
  *                           user's identity already comes from a linked account (e.g. Team
  *                           edition), so onboarding doesn't ask for information already known.
+ * @param onPersonaSelected  Called once with the sidebar visibility of plans, skills and projects (all shown by default).
  * @param onComplete         Called with (locale, analyticsAccepted, name, occupation) when the wizard finishes.
  */
 @Composable
@@ -103,7 +106,7 @@ fun onboardingWizardDialog(
     val totalSteps = steps.size
     var currentStep by remember { mutableStateOf(0) }
     var selectedLocale by remember { mutableStateOf(Locale.ENGLISH) }
-    var analyticsAccepted by remember { mutableStateOf(true) }
+    var isAnalyticsAccepted by remember { mutableStateOf(true) }
     var name by remember { mutableStateOf(initialName) }
     var occupation by remember { mutableStateOf(initialOccupation) }
 
@@ -121,11 +124,12 @@ fun onboardingWizardDialog(
 
     // Analytics step (final step) uses the shared nav bar like all other steps
 
+    freezeTerminalWhileShown()
     Dialog(
         onDismissRequest = { /* prevent accidental dismissal */ },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        MaterialTheme(colorScheme = AppColors.popupColorScheme()) {
+        appPopupTheme {
             val dialogShape = MaterialTheme.shapes.large
             val border = AppColors.popupBorderStroke()
             Surface(
@@ -150,7 +154,7 @@ fun onboardingWizardDialog(
                     ) {
                         Text(
                             text = stringResource("onboarding.title"),
-                            style = AppTextStyles.pageTitle,
+                            style = AppTextStyles.dialogTitle,
                             textAlign = TextAlign.Center,
                         )
                         Spacer(modifier = Modifier.height(Spacing.extraSmall))
@@ -187,8 +191,8 @@ fun onboardingWizardDialog(
                                 )
 
                                 OnboardingStep.ANALYTICS -> onboardingStepAnalytics(
-                                    analyticsAccepted = analyticsAccepted,
-                                    onAnalyticsAcceptedChange = { analyticsAccepted = it },
+                                    analyticsAccepted = isAnalyticsAccepted,
+                                    onAnalyticsAcceptedChange = { isAnalyticsAccepted = it },
                                 )
                             }
                         }
@@ -250,7 +254,7 @@ fun onboardingWizardDialog(
                                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
                             }
                         } else {
-                            primaryButton(onClick = { onComplete(selectedLocale, analyticsAccepted, name, occupation) }) {
+                            primaryButton(onClick = { onComplete(selectedLocale, isAnalyticsAccepted, name, occupation) }) {
                                 Text(stringResource("onboarding.finish"))
                             }
                         }
@@ -271,7 +275,7 @@ private fun onboardingStepLanguage(
     onLocaleChange: (Locale) -> Unit,
 ) {
     val availableLanguages = remember { LocalizationManager.availableLocales }
-    var dropdownExpanded by remember { mutableStateOf(false) }
+    var isDropdownExpanded by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.medium)) {
         Text(
@@ -304,7 +308,7 @@ private fun onboardingStepLanguage(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickableCard { dropdownExpanded = true },
+                            .clickableCard { isDropdownExpanded = true },
                         colors = AppColors.cardColors(AppColors.Elevation.EMPHASIS),
                     ) {
                         Row(
@@ -316,32 +320,32 @@ private fun onboardingStepLanguage(
                         ) {
                             Text(
                                 text = availableLanguages[selectedLocale] ?: selectedLocale.displayName,
-                                style = AppTextStyles.body,
+                                style = AppTextStyles.menuItem,
                             )
                             Icon(
                                 Icons.Default.Edit,
                                 contentDescription = null,
                                 tint = AppColors.secondaryIconColor(),
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
 
                     AppComponents.dropdownMenu(
-                        expanded = dropdownExpanded,
-                        onDismissRequest = { dropdownExpanded = false },
+                        expanded = isDropdownExpanded,
+                        onDismissRequest = { isDropdownExpanded = false },
                     ) {
                         availableLanguages.forEach { (locale, displayName) ->
                             AppComponents.themedDropdownMenuItem(
                                 text = {
                                     Text(
                                         text = displayName,
-                                        style = AppTextStyles.body,
                                     )
                                 },
                                 onClick = {
                                     onLocaleChange(locale)
                                     ThemePreferences.setLocale(locale)
-                                    dropdownExpanded = false
+                                    isDropdownExpanded = false
                                 },
                                 isSelected = locale == selectedLocale,
                             )

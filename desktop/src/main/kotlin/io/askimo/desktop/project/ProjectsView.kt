@@ -38,7 +38,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
@@ -66,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import io.askimo.core.AppConstants.DOMAIN
 import io.askimo.core.chat.domain.Project
 import io.askimo.core.util.TimeUtil
+import io.askimo.ui.common.components.contentTypeIcon
 import io.askimo.ui.common.components.embeddingModelNotConfiguredBanner
 import io.askimo.ui.common.components.linkButton
 import io.askimo.ui.common.components.tablePageSizeSelector
@@ -119,12 +119,7 @@ fun projectsView(
                         horizontalArrangement = Arrangement.spacedBy(Spacing.small),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            Icons.Default.Workspaces,
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                            tint = MaterialTheme.colorScheme.onBackground,
-                        )
+                        contentTypeIcon(AppColors.ContentType.PROJECT)
                         Text(
                             text = stringResource("projects.title"),
                             style = AppTextStyles.pageTitle,
@@ -155,10 +150,10 @@ fun projectsView(
                     )
                 }
 
-                if (!viewModel.embeddingModelConfigured && onNavigateToAiProviderSettings != null) {
+                if (!viewModel.isEmbeddingModelConfigured && onNavigateToAiProviderSettings != null) {
                     Spacer(modifier = Modifier.height(Spacing.medium))
                     embeddingModelNotConfiguredBanner(
-                        providerSupportsEmbedding = viewModel.embeddingSupportedByProvider,
+                        providerSupportsEmbedding = viewModel.isEmbeddingSupportedByProvider,
                         onConfigureClick = onNavigateToAiProviderSettings,
                     )
                 }
@@ -203,6 +198,8 @@ fun projectsView(
 
                 Spacer(modifier = Modifier.height(Spacing.large))
 
+                val pagedProjects = viewModel.pagedProjects
+
                 // ── Loading / error / empty ────────────────────────────────────
                 when {
                     viewModel.isLoading -> {
@@ -215,7 +212,7 @@ fun projectsView(
                         Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
                                 Text(
-                                    stringResource("projects.error", viewModel.errorMessage ?: ""),
+                                    stringResource("projects.error", viewModel.errorMessage.orEmpty()),
                                     style = AppTextStyles.body,
 
                                     color = MaterialTheme.colorScheme.error,
@@ -230,7 +227,7 @@ fun projectsView(
                         }
                     }
 
-                    viewModel.pagedProjects?.isEmpty == true -> {
+                    pagedProjects?.isEmpty == true -> {
                         Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
                                 if (viewModel.searchQuery.isNotBlank()) {
@@ -247,19 +244,19 @@ fun projectsView(
                         }
                     }
 
-                    else -> {
+                    pagedProjects != null -> {
                         projectTable(
-                            projects = viewModel.pagedProjects!!.items,
+                            projects = pagedProjects.items,
                             onSelectProject = onSelectProject,
                             onEditProject = onEditProject,
                             onDeleteProject = { viewModel.deleteProject(it) },
                             onStarProject = { id, starred -> viewModel.starProject(id, starred) },
-                            onReindexProject = {
-                                if (viewModel.embeddingModelConfigured) {
-                                    viewModel.reindexProject(it)
+                            onReindexProject = { projectId ->
+                                if (viewModel.isEmbeddingModelConfigured) {
+                                    viewModel.reindexProject(projectId)
                                 }
                             },
-                            embeddingModelConfigured = viewModel.embeddingModelConfigured,
+                            embeddingModelConfigured = viewModel.isEmbeddingModelConfigured,
                             sortColumn = sortColumn,
                             sortDirection = sortDirection,
                             onSortChange = { col ->
@@ -275,7 +272,6 @@ fun projectsView(
                 }
 
                 // ── Pagination ─────────────────────────────────────────────────
-                val pagedProjects = viewModel.pagedProjects
                 if (pagedProjects != null && pagedProjects.totalPages > 1) {
                     Spacer(modifier = Modifier.height(Spacing.small))
                     tablePagination(
@@ -459,19 +455,19 @@ private fun projectRow(
     onReindexProject: (String) -> Unit,
     embeddingModelConfigured: Boolean,
 ) {
-    var showMenu by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
+    var isDeleteDialogVisible by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
-    if (showDeleteDialog) {
+    if (isDeleteDialogVisible) {
         deleteProjectDialog(
             projectName = project.name,
             onConfirm = {
-                showDeleteDialog = false
+                isDeleteDialogVisible = false
                 onDeleteProject(project.id)
             },
-            onDismiss = { showDeleteDialog = false },
+            onDismiss = { isDeleteDialogVisible = false },
         )
     }
 
@@ -553,16 +549,16 @@ private fun projectRow(
         // Actions
         Box {
             IconButton(
-                onClick = { showMenu = true },
+                onClick = { isMenuVisible = true },
                 modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand),
             ) {
                 Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
             }
-            AppComponents.dropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            AppComponents.dropdownMenu(expanded = isMenuVisible, onDismissRequest = { isMenuVisible = false }) {
                 DropdownMenuItem(
                     text = { Text(if (project.isStarred) stringResource("action.unpin") else stringResource("action.pin")) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onStarProject(project.id, !project.isStarred)
                     },
                     leadingIcon = {
@@ -577,7 +573,7 @@ private fun projectRow(
                 DropdownMenuItem(
                     text = { Text(stringResource("action.edit")) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onEditProject(project.id)
                     },
                     leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
@@ -586,7 +582,7 @@ private fun projectRow(
                 DropdownMenuItem(
                     text = { Text(stringResource("project.reindex")) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onReindexProject(project.id)
                     },
                     enabled = embeddingModelConfigured,
@@ -606,8 +602,8 @@ private fun projectRow(
                 DropdownMenuItem(
                     text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
                     onClick = {
-                        showMenu = false
-                        showDeleteDialog = true
+                        isMenuVisible = false
+                        isDeleteDialogVisible = true
                     },
                     leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),

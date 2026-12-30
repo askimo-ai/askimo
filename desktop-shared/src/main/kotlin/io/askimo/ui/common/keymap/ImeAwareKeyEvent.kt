@@ -35,6 +35,5 @@ fun Modifier.onImeAwarePreviewKeyEvent(
     composition: TextRange?,
     onKeyEvent: (KeyEvent) -> Boolean,
 ): Modifier = onPreviewKeyEvent { keyEvent ->
-    if (composition != null) return@onPreviewKeyEvent false
-    onKeyEvent(keyEvent)
+    composition == null && onKeyEvent(keyEvent)
 }

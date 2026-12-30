@@ -19,6 +19,8 @@ import kotlinx.serialization.Serializable
  * @property modelId     The identifier sent as the `model` field in API requests.
  * @property displayName Human-readable label shown in the dropdown / dialog.
  *                       Defaults to [modelId] when not explicitly set.
+ * @property category    Functional [ModelCategory] of the model, or `null` when unknown.
+ * @property isRagDefault True when this EMBEDDING model is the designated RAG anchor.
  * @property apiMode     Which OpenAI-compatible wire format the upstream expects — relevant
  *                       for model factories that support dispatching to either a
  *                       `/v1/responses` or `/v1/chat/completions` endpoint/delegate based on
@@ -33,7 +35,6 @@ data class ModelDTO(
     val modelId: String,
     val displayName: String = modelId,
     val category: ModelCategory? = null,
-    /** True when this EMBEDDING model is the designated RAG anchor. */
     val isRagDefault: Boolean = false,
     val apiMode: OpenAiApiMode = OpenAiApiMode.RESPONSES,
     val httpVersion: HttpVersion = HttpVersion.HTTP_1_1,

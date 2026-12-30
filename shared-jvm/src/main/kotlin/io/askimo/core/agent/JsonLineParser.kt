@@ -14,7 +14,7 @@ import kotlinx.serialization.json.booleanOrNull
 
 /**
  * Parses a single `stream-json` event line into the flat `Map<String, Any>` shape expected by
- * the various agent event parsers ([AntigravityStreamJsonEventParser], [ClaudeStreamJsonEventParser],
+ * the various agent event parsers ([ClaudeStreamJsonEventParser],
  * [CursorStreamJsonEventParser]).
  *
  * Backed by `kotlinx.serialization.json` (already a `shared` dependency) instead of a hand-rolled
@@ -43,7 +43,17 @@ internal object JsonLineParser {
         if (!s.startsWith("{") || !s.endsWith("}")) return null
         val element = runCatching { json.parseToJsonElement(s) }.getOrNull() ?: return null
         val obj = element as? JsonObject ?: return null
-        return obj.entries.associate { (key, value) -> key to convert(value) }
+        return toMap(obj)
+    }
+
+    /** Converts an already parsed object to the map shape described above. */
+    fun toMap(obj: JsonObject): Map<String, Any> = obj.entries.associate { (key, value) -> key to convert(value) }
+
+    /** Parses a JSON array string `[...]`, keeping the elements as JSON. `null` on failure. */
+    fun parseJsonArray(source: String): JsonArray? {
+        val s = source.trim()
+        if (!s.startsWith("[") || !s.endsWith("]")) return null
+        return runCatching { json.parseToJsonElement(s) }.getOrNull() as? JsonArray
     }
 
     /**

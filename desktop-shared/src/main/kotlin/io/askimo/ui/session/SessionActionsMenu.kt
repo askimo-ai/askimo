@@ -36,7 +36,6 @@ import io.askimo.core.event.internal.SessionsRefreshEvent
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppComponents.dropdownMenu
 import io.askimo.ui.common.theme.AppComponents.menuItem
-import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.shell.DeveloperModePreferences
 
 /**
@@ -63,9 +62,9 @@ fun sessionActionsMenu(
     onMoveSessionToNewProject: (sessionId: String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
-    var showManageLabelsDialog by remember { mutableStateOf(false) }
+    var isExpanded by remember { mutableStateOf(false) }
+    var isDeleteDialogVisible by remember { mutableStateOf(false) }
+    var isManageLabelsDialogVisible by remember { mutableStateOf(false) }
 
     val sessionRepository = remember { DatabaseManager.getInstance().getChatSessionRepository() }
     val projectRepository = remember { DatabaseManager.getInstance().getProjectRepository() }
@@ -96,7 +95,7 @@ fun sessionActionsMenu(
     // Load current session to check if it belongs to a project
     val currentSession = remember(sessionId) { sessionRepository.getSession(sessionId) }
     val currentProjectId = currentSession?.projectId
-    var isStarred by remember(sessionId) { mutableStateOf(currentSession?.isStarred ?: false) }
+    var isStarred by remember(sessionId) { mutableStateOf(currentSession?.isStarred == true) }
     val currentProject = remember(currentProjectId) {
         currentProjectId?.let { projectRepository.getProject(it) }
     }
@@ -115,7 +114,7 @@ fun sessionActionsMenu(
 
     Box {
         IconButton(
-            onClick = { expanded = true },
+            onClick = { isExpanded = true },
             modifier = modifier.pointerHoverIcon(PointerIcon.Hand),
         ) {
             Icon(
@@ -126,19 +125,18 @@ fun sessionActionsMenu(
         }
 
         dropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
+            expanded = isExpanded,
+            onDismissRequest = { isExpanded = false },
         ) {
             menuItem(
                 text = {
                     Text(
                         text = stringResource("session.export"),
-                        style = AppTextStyles.body,
                     )
                 },
                 onClick = {
                     onExportSession(sessionId)
-                    expanded = false
+                    isExpanded = false
                 },
                 leadingIcon = {
                     Icon(
@@ -152,12 +150,11 @@ fun sessionActionsMenu(
                 text = {
                     Text(
                         text = stringResource("action.rename"),
-                        style = AppTextStyles.body,
                     )
                 },
                 onClick = {
                     onRenameSession(sessionId)
-                    expanded = false
+                    isExpanded = false
                 },
                 leadingIcon = {
                     Icon(
@@ -172,14 +169,13 @@ fun sessionActionsMenu(
                 text = {
                     Text(
                         text = if (isStarred) stringResource("session.unstar") else stringResource("session.star"),
-                        style = AppTextStyles.body,
                     )
                 },
                 onClick = {
-                    val newStarred = !isStarred
-                    isStarred = newStarred
-                    onStarSession(sessionId, newStarred)
-                    expanded = false
+                    val isNowStarred = !isStarred
+                    isStarred = isNowStarred
+                    onStarSession(sessionId, isNowStarred)
+                    isExpanded = false
                 },
                 leadingIcon = {
                     Icon(
@@ -194,7 +190,7 @@ fun sessionActionsMenu(
             moveToProjectMenuItem(
                 projects = availableProjects,
                 onNewProject = {
-                    expanded = false
+                    isExpanded = false
                     onMoveSessionToNewProject(sessionId)
                 },
                 onSelectProject = { selectedProject ->
@@ -212,7 +208,7 @@ fun sessionActionsMenu(
                         ),
                     )
                 },
-                onDismiss = { expanded = false },
+                onDismiss = { isExpanded = false },
             )
 
             // Remove from Project - separate menu item at same level (only if session belongs to a project)
@@ -234,7 +230,7 @@ fun sessionActionsMenu(
                             ),
                         )
                     },
-                    onDismiss = { expanded = false },
+                    onDismiss = { isExpanded = false },
                 )
             }
 
@@ -244,10 +240,10 @@ fun sessionActionsMenu(
                 assignedLabelIds = assignedLabels.map { it.id }.toSet(),
                 onToggleLabel = ::toggleSessionLabel,
                 onManageLabels = {
-                    expanded = false
-                    showManageLabelsDialog = true
+                    isExpanded = false
+                    isManageLabelsDialogVisible = true
                 },
-                onDismiss = { expanded = false },
+                onDismiss = { isExpanded = false },
             )
 
             // Show Session Summary - only visible in developer mode
@@ -258,12 +254,11 @@ fun sessionActionsMenu(
                     text = {
                         Text(
                             text = stringResource("developer.menu.show.session.summary"),
-                            style = AppTextStyles.body,
                         )
                     },
                     onClick = {
                         onShowSessionSummary(sessionId)
-                        expanded = false
+                        isExpanded = false
                     },
                     leadingIcon = {
                         Icon(
@@ -279,12 +274,11 @@ fun sessionActionsMenu(
                 text = {
                     Text(
                         text = stringResource("action.delete"),
-                        style = AppTextStyles.body,
                     )
                 },
                 onClick = {
-                    expanded = false
-                    showDeleteDialog = true
+                    isExpanded = false
+                    isDeleteDialogVisible = true
                 },
                 leadingIcon = {
                     Icon(
@@ -297,18 +291,18 @@ fun sessionActionsMenu(
         }
     }
 
-    if (showDeleteDialog) {
+    if (isDeleteDialogVisible) {
         deleteSessionDialog(
             sessionTitle = currentSession?.title ?: sessionId,
             onConfirm = {
-                showDeleteDialog = false
+                isDeleteDialogVisible = false
                 onDeleteSession(sessionId)
             },
-            onDismiss = { showDeleteDialog = false },
+            onDismiss = { isDeleteDialogVisible = false },
         )
     }
 
-    if (showManageLabelsDialog) {
+    if (isManageLabelsDialogVisible) {
         manageLabelsDialog(
             labels = allLabels,
             usageCounts = labelUsageCounts,
@@ -327,7 +321,7 @@ fun sessionActionsMenu(
                 labelsRefreshKey++
                 EventBus.post(SessionsRefreshEvent(reason = "Label deleted"))
             },
-            onDismiss = { showManageLabelsDialog = false },
+            onDismiss = { isManageLabelsDialogVisible = false },
         )
     }
 }

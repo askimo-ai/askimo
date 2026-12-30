@@ -56,7 +56,7 @@ class GeminiModelFactory : ChatModelFactory<GeminiSettings> {
     override fun availableModels(settings: GeminiSettings): List<ModelDTO> {
         val apiKey = settings.apiKey.takeIf { it.isNotBlank() } ?: return emptyList()
         val url = "${settings.baseUrl.trimEnd('/')}/models"
-        return fetchModels(apiKey = apiKey, url = url, providerName = GEMINI)
+        return fetchModels(apiKey = apiKey, url = url)
             .map { ModelDTO.of(GEMINI, it.removePrefix("models/")) }
     }
 
@@ -72,8 +72,8 @@ class GeminiModelFactory : ChatModelFactory<GeminiSettings> {
     ): ChatClient {
         // Probe thinking support once — result is persisted in ModelCapabilitiesCache
         if (!ModelCapabilitiesCache.hasTestedThinkingSupport(GEMINI, settings.defaultModel)) {
-            val supportsThinking = probeThinkingSupport(settings)
-            ModelCapabilitiesCache.setThinkingSupport(GEMINI, settings.defaultModel, supportsThinking)
+            val isThinkingSupported = probeThinkingSupport(settings)
+            ModelCapabilitiesCache.setThinkingSupport(GEMINI, settings.defaultModel, isThinkingSupported)
         }
 
         // Create streaming model once — reused for both the tool probe and the real client
@@ -90,8 +90,8 @@ class GeminiModelFactory : ChatModelFactory<GeminiSettings> {
             val modelName = settings.defaultModel
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
                 runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
-                    val supportsTools = probeToolSupport(modelName, streamingModel, executionMode)
-                    ModelCapabilitiesCache.setToolSupport(GEMINI, modelName, supportsTools)
+                    val areToolsSupported = probeToolSupport(modelName, streamingModel, executionMode)
+                    ModelCapabilitiesCache.setToolSupport(GEMINI, modelName, areToolsSupported)
                 }
             }
         }
@@ -105,8 +105,8 @@ class GeminiModelFactory : ChatModelFactory<GeminiSettings> {
             val modelName = settings.defaultModel
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
                 runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
-                    val supportsImage = probeImageCapability(GEMINI, modelName, streamingModel)
-                    ModelCapabilitiesCache.setImageSupport(GEMINI, modelName, supportsImage)
+                    val isImageSupported = probeImageCapability(GEMINI, modelName, streamingModel)
+                    ModelCapabilitiesCache.setImageSupport(GEMINI, modelName, isImageSupported)
                 }
             }
         }
@@ -185,7 +185,7 @@ class GeminiModelFactory : ChatModelFactory<GeminiSettings> {
         log.info("Model '${settings.defaultModel}' supports thinking — thinking enabled")
         true
     } catch (e: Exception) {
-        log.info("Model '${settings.defaultModel}' does not support thinking: ${e.message} — thinking disabled")
+        log.info("Model '${settings.defaultModel}' does not support thinking: ${e.message ?: e.javaClass.simpleName} — thinking disabled")
         false
     }
 
@@ -200,7 +200,7 @@ class GeminiModelFactory : ChatModelFactory<GeminiSettings> {
         val executor = Executors.newVirtualThreadPerTaskExecutor()
         val telemetry = AppContext.getInstance().telemetry
 
-        val supportsThinking = ModelCapabilitiesCache.supportsThinking(GEMINI, settings.defaultModel)
+        val isThinkingSupported = ModelCapabilitiesCache.supportsThinking(GEMINI, settings.defaultModel)
         val reasoningLevel = ModelCapabilitiesCache.getReasoningLevel(GEMINI, settings.defaultModel)
 
         return GoogleGenAiStreamingChatModel.builder()
@@ -210,11 +210,11 @@ class GeminiModelFactory : ChatModelFactory<GeminiSettings> {
             .executor(executor)
             .listeners(listOf(TelemetryChatModelListener(telemetry, GEMINI.name.lowercase())))
             .apply {
-                if (supportsThinking && reasoningLevel.isEnabled) {
+                if (isThinkingSupported && reasoningLevel.isEnabled) {
                     val geminiLevel = when (reasoningLevel) {
                         ReasoningEffort.LOW -> "LOW"
                         ReasoningEffort.HIGH -> "HIGH"
-                        else -> "MEDIUM"
+                        ReasoningEffort.OFF, ReasoningEffort.MEDIUM -> "MEDIUM"
                     }
                     thinkingLevel(geminiLevel)
                         .includeThoughts(true)

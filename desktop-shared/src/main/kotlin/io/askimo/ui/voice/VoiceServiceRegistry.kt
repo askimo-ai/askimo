@@ -79,17 +79,17 @@ object VoiceServiceRegistry {
             ?: throw VoiceServiceException("No speech-to-text implementation registered for provider ${config.sttProvider}")
 
         closeCachedServiceLocked()
-        factory.create(config).also {
+        factory.create(config).also { service ->
             cachedConfig = config
-            cachedService = it
+            cachedService = service
         }
     }
 
     /** Must be called while holding the monitor on `this` (see [speechToText]). */
     private fun closeCachedServiceLocked() {
-        (cachedService as? AutoCloseable)?.let {
+        (cachedService as? AutoCloseable)?.let { closeable ->
             try {
-                it.close()
+                closeable.close()
             } catch (e: Exception) {
                 log.warn("Failed to close previous speech-to-text service", e)
             }

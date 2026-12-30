@@ -29,6 +29,7 @@ class ResourceSegmentRepository internal constructor(
      * @param containerId ID of the owning container — either a Project id or a Resource Collection id.
      * @param resourceId String identifier for the resource (file path, URL, etc.).
      *                   Backslashes are normalized to forward slashes for cross-platform consistency.
+     * @param segmentIds Pairs of embedding segment ID and chunk index to map to the resource.
      */
     fun saveSegmentMappings(
         containerId: String,
@@ -68,6 +69,7 @@ class ResourceSegmentRepository internal constructor(
 
     /**
      * Get all segment IDs for a specific resource.
+     * @param containerId ID of the owning container — either a Project id or a Resource Collection id.
      * @param resourceId String identifier for the resource; backslashes are normalized.
      */
     fun getSegmentIdsForResource(
@@ -89,6 +91,7 @@ class ResourceSegmentRepository internal constructor(
 
     /**
      * Remove all segment mappings for a specific resource.
+     * @param containerId ID of the owning container — either a Project id or a Resource Collection id.
      * @param resourceId String identifier for the resource; backslashes are normalized.
      */
     fun removeSegmentMappingsForResource(

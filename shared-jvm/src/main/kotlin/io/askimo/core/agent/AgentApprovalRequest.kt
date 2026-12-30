@@ -9,6 +9,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Semantic role of an action offered for an agent permission request. */
 enum class AgentApprovalEffect {
     ALLOW,
+
+    /** Allow, and allow matching requests for the rest of the conversation. */
+    ALLOW_SESSION,
     DENY,
     OTHER,
 }

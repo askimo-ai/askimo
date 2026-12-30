@@ -43,7 +43,7 @@ import kotlin.time.Instant
  *
  * ### Gating (re-checked from the DB each attempt, so it survives restarts without drift)
  * A refresh calls the AI only when:
- *  - [io.askimo.core.config.SuggestionsConfig.aiExtractionEnabled] is true (opt-in — off by
+ *  - [io.askimo.core.config.SuggestionsConfig.isAiExtractionEnabled] is true (opt-in — off by
  *    default, since this is the only path that sends chat content to the active AI provider),
  *    **and**
  *  - at least [cooldown] has elapsed since the previous attempt, **and**
@@ -104,7 +104,7 @@ class PhraseHabitRefreshService(
     /** Set once the user clears [MIN_TOTAL_MESSAGES_FOR_COLD_START] — skips the COUNT(*) query
      *  on every later attempt. */
     @Volatile
-    private var coldStartPassed = false
+    private var hasColdStartPassed = false
 
     @Serializable
     private data class HabitEntry(val key: String, val phrase: String)
@@ -170,14 +170,14 @@ class PhraseHabitRefreshService(
         // queuing up to re-run the same gate checks would be wasted work.
         if (!refreshMutex.tryLock()) return
         try {
-            if (!AppConfig.suggestions.aiExtractionEnabled) return
+            if (!AppConfig.suggestions.isAiExtractionEnabled) return
             lastAttemptAt = now
 
-            if (!coldStartPassed) {
+            if (!hasColdStartPassed) {
                 if (messageRepository.countByRole(MessageRole.USER) < MIN_TOTAL_MESSAGES_FOR_COLD_START) {
                     return
                 }
-                coldStartPassed = true
+                hasColdStartPassed = true
             }
 
             val lastRefresh = runCatching { phraseRepository.lastRefreshedAt(profileId) }.getOrNull()
@@ -188,9 +188,9 @@ class PhraseHabitRefreshService(
                     messageRepository.countUserMessagesSince(lastRefresh)
                 }.getOrDefault(0)
 
-                val countGatePassed = newUserMessages >= minMessagesBetweenRefresh
-                val timeGatePassed = elapsed >= minRefreshInterval
-                if (!countGatePassed && !timeGatePassed) return
+                val isCountGatePassed = newUserMessages >= minMessagesBetweenRefresh
+                val isTimeGatePassed = elapsed >= minRefreshInterval
+                if (!isCountGatePassed && !isTimeGatePassed) return
             }
 
             val messages = runCatching {

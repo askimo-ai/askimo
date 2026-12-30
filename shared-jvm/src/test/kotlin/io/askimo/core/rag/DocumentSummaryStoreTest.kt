@@ -62,7 +62,7 @@ class DocumentSummaryStoreTest {
         DatabaseManager.reset()
     }
 
-    private fun file(name: String): Path = tempDir.resolve(name).also { it.writeText("content") }
+    private fun file(name: String): Path = tempDir.resolve(name).apply { writeText("content") }
 
     @Test
     fun `upsert embeds and stores a new summary`() {
@@ -122,9 +122,9 @@ class DocumentSummaryStoreTest {
 
     @Test
     fun `removeDirectory removes every tracked summary under the prefix`() {
-        val sub = tempDir.resolve("src").also { it.createDirectories() }
-        val f1 = sub.resolve("A.kt").also { it.writeText("a") }
-        val f2 = sub.resolve("B.kt").also { it.writeText("b") }
+        val sub = tempDir.resolve("src").apply { createDirectories() }
+        val f1 = sub.resolve("A.kt").apply { writeText("a") }
+        val f2 = sub.resolve("B.kt").apply { writeText("b") }
         val outside = file("Root.kt")
 
         var counter = 0

@@ -45,6 +45,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
 import io.askimo.core.AppConstants.DOMAIN
+import io.askimo.core.logging.currentFileLogger
 import io.askimo.core.mcp.McpInstance
 import io.askimo.core.mcp.McpInstanceService
 import io.askimo.core.mcp.McpServerDefinition
@@ -70,12 +71,14 @@ import org.koin.java.KoinJavaComponent.get
 import java.awt.Desktop
 import java.net.URI
 
+private val log = currentFileLogger()
+
 @Composable
 fun mcpServerTemplatesSection() {
     val mcpService = remember { get<McpInstanceService>(McpInstanceService::class.java) }
     var mcpInstances by remember { mutableStateOf(mcpService.getInstances()) }
-    var showCatalogDialog by remember { mutableStateOf(false) }
-    var showAddMcpDialog by remember { mutableStateOf(false) }
+    var isCatalogDialogVisible by remember { mutableStateOf(false) }
+    var isAddMcpDialogVisible by remember { mutableStateOf(false) }
     var selectedTemplate by remember { mutableStateOf<McpServerDefinition?>(null) }
     var editingMcpInstance by remember { mutableStateOf<McpInstance?>(null) }
     var deletingMcpInstance by remember { mutableStateOf<McpInstance?>(null) }
@@ -135,7 +138,7 @@ fun mcpServerTemplatesSection() {
                     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
                         themedTooltip(text = stringResource("mcp.instance.add.tooltip")) {
                             primaryButton(
-                                onClick = { showCatalogDialog = true },
+                                onClick = { isCatalogDialogVisible = true },
                                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                             ) {
                                 Icon(Icons.Default.Add, contentDescription = null)
@@ -172,8 +175,8 @@ fun mcpServerTemplatesSection() {
                                                 scope.launch {
                                                     mcpService.updateInstance(
                                                         instanceId = instance.id,
-                                                        enabled = !instance.enabled,
-                                                    )
+                                                        enabled = !instance.isEnabled,
+                                                    ).onFailure { log.warn("Failed to toggle MCP server '${instance.name}'", it) }
                                                     mcpInstances = mcpService.getInstances()
                                                 }
                                             },
@@ -202,29 +205,29 @@ fun mcpServerTemplatesSection() {
     }
 
     // Step 1 — Catalog picker (shown when user clicks "Add")
-    if (showCatalogDialog) {
+    if (isCatalogDialogVisible) {
         mcpServerCatalogDialog(
             sections = builtInTemplateSections(),
             onSelectTemplate = { template ->
                 selectedTemplate = template
-                showCatalogDialog = false
-                showAddMcpDialog = true
+                isCatalogDialogVisible = false
+                isAddMcpDialogVisible = true
             },
             onManualSetup = {
                 selectedTemplate = null
-                showCatalogDialog = false
-                showAddMcpDialog = true
+                isCatalogDialogVisible = false
+                isAddMcpDialogVisible = true
             },
-            onDismiss = { showCatalogDialog = false },
+            onDismiss = { isCatalogDialogVisible = false },
         )
     }
 
     // Step 2 — Add MCP Instance Dialog (pre-filled from template, or blank for manual)
-    if (showAddMcpDialog) {
+    if (isAddMcpDialogVisible) {
         addMcpInstanceDialog(
             templateDefinition = selectedTemplate,
             onDismiss = {
-                showAddMcpDialog = false
+                isAddMcpDialogVisible = false
                 selectedTemplate = null
             },
             onSave = { serverId, name, parameters ->
@@ -233,10 +236,10 @@ fun mcpServerTemplatesSection() {
                         serverId = serverId,
                         name = name,
                         parameterValues = parameters,
-                    )
+                    ).onFailure { log.warn("Failed to add MCP server '$name'", it) }
                     mcpInstances = mcpService.getInstances()
                 }
-                showAddMcpDialog = false
+                isAddMcpDialogVisible = false
                 selectedTemplate = null
             },
         )
@@ -253,7 +256,7 @@ fun mcpServerTemplatesSection() {
                         instanceId = instance.id,
                         name = name,
                         parameterValues = parameters,
-                    )
+                    ).onFailure { log.warn("Failed to update MCP server '${instance.name}'", it) }
                     mcpInstances = mcpService.getInstances()
                 }
                 editingMcpInstance = null
@@ -272,6 +275,7 @@ fun mcpServerTemplatesSection() {
                     onClick = {
                         scope.launch {
                             mcpService.deleteInstance(instance.id)
+                                .onFailure { log.warn("Failed to delete MCP server '${instance.name}'", it) }
                             mcpInstances = mcpService.getInstances()
                         }
                         deletingMcpInstance = null
@@ -297,7 +301,7 @@ private fun mcpInstanceCard(
     onDelete: () -> Unit,
 ) {
     val serverDef = remember(instance.serverId) { McpServersConfig.get(instance.serverId) }
-    var showToolsDialog by remember { mutableStateOf(false) }
+    var isToolsDialogVisible by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -341,11 +345,11 @@ private fun mcpInstanceCard(
             ) {
                 themedTooltip(
                     text = stringResource(
-                        if (instance.enabled) "mcp.instance.disable.tooltip" else "mcp.instance.enable.tooltip",
+                        if (instance.isEnabled) "mcp.instance.disable.tooltip" else "mcp.instance.enable.tooltip",
                     ),
                 ) {
                     Switch(
-                        checked = instance.enabled,
+                        checked = instance.isEnabled,
                         onCheckedChange = { onToggleEnabled() },
                         modifier = Modifier
                             .pointerHoverIcon(PointerIcon.Hand)
@@ -355,7 +359,7 @@ private fun mcpInstanceCard(
 
                 themedTooltip(text = stringResource("mcp.instance.view.tools.tooltip")) {
                     IconButton(
-                        onClick = { showToolsDialog = true },
+                        onClick = { isToolsDialogVisible = true },
                         modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand),
                     ) {
                         Icon(
@@ -398,10 +402,10 @@ private fun mcpInstanceCard(
         }
     }
 
-    if (showToolsDialog) {
+    if (isToolsDialogVisible) {
         mcpToolsDialog(
             instance = instance,
-            onDismiss = { showToolsDialog = false },
+            onDismiss = { isToolsDialogVisible = false },
         )
     }
 }

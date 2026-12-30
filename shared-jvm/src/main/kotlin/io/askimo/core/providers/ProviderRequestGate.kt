@@ -88,8 +88,11 @@ suspend fun awaitFirstChatResponseOrTimeout(sessionId: String, timeout: Duration
  * Applies to every provider — background work should never race or delay the user-visible
  * chat response, regardless of how fast or slow that provider's API is.
  *
+ * @param sessionId Session whose first chat response to wait for, or `null` to run [block] immediately.
  * @param gateKey Identifies the endpoint to serialize against — typically the provider's base
  * URL, falling back to a provider/model key when no base URL is available.
+ * @param timeout Maximum time to wait for the session's first chat response.
+ * @param block The background work to run.
  */
 suspend fun runAsBackgroundProbe(sessionId: String?, gateKey: String, timeout: Duration, block: suspend () -> Unit) {
     if (sessionId == null) {

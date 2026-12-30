@@ -27,7 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -67,6 +66,7 @@ import io.askimo.core.chat.repository.CollectionSortColumn
 import io.askimo.core.chat.repository.CollectionSortDirection
 import io.askimo.core.rag.state.IndexStatus
 import io.askimo.core.util.TimeUtil
+import io.askimo.ui.common.components.contentTypeIcon
 import io.askimo.ui.common.components.embeddingModelNotConfiguredBanner
 import io.askimo.ui.common.components.indexStatusIcon
 import io.askimo.ui.common.components.indexStatusLabel
@@ -96,7 +96,7 @@ fun resourceCollectionsView(
     val scrollState = rememberScrollState()
     val uriHandler = LocalUriHandler.current
     var pageSize by remember { mutableStateOf(10) }
-    var showNewCollectionDialog by remember { mutableStateOf(false) }
+    var isNewCollectionDialogVisible by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -121,12 +121,7 @@ fun resourceCollectionsView(
                         horizontalArrangement = Arrangement.spacedBy(Spacing.small),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.LibraryBooks,
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                            tint = MaterialTheme.colorScheme.onBackground,
-                        )
+                        contentTypeIcon(AppColors.ContentType.RESOURCE_COLLECTION)
                         Text(
                             text = stringResource("resourcecollections.title"),
                             style = AppTextStyles.pageTitle,
@@ -134,7 +129,7 @@ fun resourceCollectionsView(
                         )
                     }
                     Button(
-                        onClick = { showNewCollectionDialog = true },
+                        onClick = { isNewCollectionDialogVisible = true },
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -157,10 +152,10 @@ fun resourceCollectionsView(
                     )
                 }
 
-                if (!viewModel.embeddingModelConfigured && onNavigateToAiProviderSettings != null) {
+                if (!viewModel.isEmbeddingModelConfigured && onNavigateToAiProviderSettings != null) {
                     Spacer(modifier = Modifier.height(Spacing.medium))
                     embeddingModelNotConfiguredBanner(
-                        providerSupportsEmbedding = viewModel.embeddingSupportedByProvider,
+                        providerSupportsEmbedding = viewModel.isEmbeddingSupportedByProvider,
                         onConfigureClick = onNavigateToAiProviderSettings,
                         notConfiguredMessageKey = "resourcecollections.rag.embedding.not.configured",
                         unsupportedProviderMessageKey = "resourcecollections.rag.embedding.unsupported.provider",
@@ -222,7 +217,7 @@ fun resourceCollectionsView(
                         Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
                                 Text(
-                                    stringResource("resourcecollections.error", viewModel.errorMessage ?: ""),
+                                    stringResource("resourcecollections.error", viewModel.errorMessage.orEmpty()),
                                     style = AppTextStyles.body,
                                     color = MaterialTheme.colorScheme.error,
                                 )
@@ -260,12 +255,12 @@ fun resourceCollectionsView(
                             onUpdateCollection = { id, name, description, knowledgeSources ->
                                 viewModel.updateCollection(id, name, description, knowledgeSources)
                             },
-                            onReindexCollection = {
-                                if (viewModel.embeddingModelConfigured) {
-                                    viewModel.reindexCollection(it)
+                            onReindexCollection = { collectionId ->
+                                if (viewModel.isEmbeddingModelConfigured) {
+                                    viewModel.reindexCollection(collectionId)
                                 }
                             },
-                            embeddingModelConfigured = viewModel.embeddingModelConfigured,
+                            embeddingModelConfigured = viewModel.isEmbeddingModelConfigured,
                             sortColumn = viewModel.sortColumn,
                             sortDirection = viewModel.sortDirection,
                             onSortChange = { col -> viewModel.setSort(col) },
@@ -312,12 +307,12 @@ fun resourceCollectionsView(
     }
 
     // New collection dialog
-    if (showNewCollectionDialog) {
+    if (isNewCollectionDialogVisible) {
         newResourceCollectionDialog(
-            onDismiss = { showNewCollectionDialog = false },
+            onDismiss = { isNewCollectionDialogVisible = false },
             onCreateCollection = { _, _ ->
                 viewModel.refresh()
-                showNewCollectionDialog = false
+                isNewCollectionDialogVisible = false
             },
         )
     }
@@ -461,31 +456,31 @@ private fun collectionRow(
     onReindexCollection: (String) -> Unit,
     embeddingModelConfigured: Boolean,
 ) {
-    var showMenu by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
-    var showEditDialog by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
+    var isDeleteDialogVisible by remember { mutableStateOf(false) }
+    var isEditDialogVisible by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
-    if (showDeleteDialog) {
+    if (isDeleteDialogVisible) {
         deleteResourceCollectionDialog(
             collectionName = collection.name,
             onConfirm = {
-                showDeleteDialog = false
+                isDeleteDialogVisible = false
                 onDeleteCollection(collection.id)
             },
-            onDismiss = { showDeleteDialog = false },
+            onDismiss = { isDeleteDialogVisible = false },
         )
     }
 
-    if (showEditDialog) {
+    if (isEditDialogVisible) {
         editResourceCollectionDialog(
             collection = collection,
-            onDismiss = { showEditDialog = false },
+            onDismiss = { isEditDialogVisible = false },
             onSave = { id, name, description, knowledgeSources ->
-                val saved = onUpdateCollection(id, name, description, knowledgeSources)
-                if (saved) showEditDialog = false
-                saved
+                val wasSaved = onUpdateCollection(id, name, description, knowledgeSources)
+                if (wasSaved) isEditDialogVisible = false
+                wasSaved
             },
         )
     }
@@ -592,17 +587,17 @@ private fun collectionRow(
         // Actions
         Box {
             IconButton(
-                onClick = { showMenu = true },
+                onClick = { isMenuVisible = true },
                 modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand),
             ) {
                 Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
             }
-            AppComponents.dropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            AppComponents.dropdownMenu(expanded = isMenuVisible, onDismissRequest = { isMenuVisible = false }) {
                 DropdownMenuItem(
                     text = { Text(stringResource("action.edit")) },
                     onClick = {
-                        showMenu = false
-                        showEditDialog = true
+                        isMenuVisible = false
+                        isEditDialogVisible = true
                     },
                     leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
@@ -610,7 +605,7 @@ private fun collectionRow(
                 DropdownMenuItem(
                     text = { Text(stringResource("resourcecollection.reindex")) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         onReindexCollection(collection.id)
                     },
                     enabled = embeddingModelConfigured,
@@ -620,8 +615,8 @@ private fun collectionRow(
                 DropdownMenuItem(
                     text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
                     onClick = {
-                        showMenu = false
-                        showDeleteDialog = true
+                        isMenuVisible = false
+                        isDeleteDialogVisible = true
                     },
                     leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),

@@ -164,7 +164,7 @@ class SkillRepository {
         }
         if (entryFile != null) {
             // This folder IS a skill — load it and stop recursing
-            return loadSkillFolder(dir, entryFile, root)?.let { listOf(it) } ?: emptyList()
+            return loadSkillFolder(dir, entryFile, root)?.let { listOf(it) }.orEmpty()
         }
         // Plain category folder — recurse into non-hidden subdirectories
         return entries
@@ -321,7 +321,7 @@ class SkillRepository {
             Files.isRegularFile(it) && it.fileName.toString().equals(SKILL_ENTRY, ignoreCase = true)
         }
         val skill = entryFile?.let { loadSkillFolder(dir, it, root) }
-        val folderName = skill?.name?.takeIf { it.isNotBlank() } ?: dir.fileName.toString()
+        val folderName = skill?.run { name.takeIf { it.isNotBlank() } } ?: dir.fileName.toString()
         val path = dir.relativeTo(root).toString().replace("\\", "/")
         return SkillTreeNode.Category(
             name = folderName,
@@ -391,7 +391,7 @@ class SkillRepository {
      * "New Skill" flow (folder literally named `new-skill-<timestamp>`) would keep that
      * placeholder folder name forever even after the user renames it in the editor — and since
      * external-agent materialization derives its destination folder name from this same
-     * relativePath (see [SkillDefinition.slug]), agents like Claude Code/Codex would list the
+     * relativePath (see [SkillDefinition.slug]), agents like Claude Code/Copilot would list the
      * skill under the placeholder name instead of the human-chosen one.
      *
      * If another skill in the *same* category already occupies the target folder name (e.g.
@@ -431,7 +431,7 @@ class SkillRepository {
             } else {
                 null
             }
-            val targetFolderName = parsedName?.let(::sanitizeFolderName)?.takeIf { it.isNotBlank() }
+            val targetFolderName = parsedName?.let { sanitizeFolderName(it).takeIf(String::isNotBlank) }
             val currentFolder = absolute.parent
             val currentFolderName = currentFolder.fileName.toString()
 

@@ -106,11 +106,11 @@ data class MemoryMessage(
 
         MessageRole.ASSISTANT.value ->
             if (toolExecutionRequests.isNotEmpty()) {
-                val requests = toolExecutionRequests.map {
+                val requests = toolExecutionRequests.map { request ->
                     ToolExecutionRequest.builder()
-                        .id(it.id)
-                        .name(it.name)
-                        .arguments(it.arguments)
+                        .id(request.id)
+                        .name(request.name)
+                        .arguments(request.arguments)
                         .build()
                 }
                 if (this.content.isBlank()) {
@@ -214,7 +214,7 @@ fun ChatMessage.getTextContent(): String = when (this) {
         this.contents()
             .filterIsInstance<TextContent>()
             .joinToString("\n") { it.text() }
-            .takeIf { it.isNotBlank() } ?: ""
+            .takeIf { it.isNotBlank() }.orEmpty()
     }
 
     is AiMessage -> this.text() ?: ""

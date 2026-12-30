@@ -214,14 +214,16 @@ class PlanDefRepository {
         val loaded = mutableListOf<PlanDef>()
         val rawYamls = mutableMapOf<String, String>()
 
-        fun loadPlanFile(path: Path) = runCatching {
-            val yaml = path.readText()
-            val plan = PlanYamlParser.parse(yaml)
-            loaded += plan.copy(builtIn = true)
-            rawYamls[plan.id] = yaml
-            log.debug("Loaded built-in plan '{}' from {}", plan.id, path.fileName)
-        }.onFailure { e ->
-            log.warn("Skipped built-in plan '{}': {}", path.fileName, e.message)
+        fun loadPlanFile(path: Path) {
+            runCatching {
+                val yaml = path.readText()
+                val plan = PlanYamlParser.parse(yaml)
+                loaded += plan.copy(isBuiltIn = true)
+                rawYamls[plan.id] = yaml
+                log.debug("Loaded built-in plan '{}' from {}", plan.id, path.fileName)
+            }.onFailure { e ->
+                log.warn("Skipped built-in plan '{}': {}", path.fileName, e.message)
+            }
         }
 
         val plansUrl = PlanDefRepository::class.java.getResource("/plans/")

@@ -17,6 +17,7 @@ import dev.langchain4j.store.embedding.CosineSimilarity
  * Runs as the last step in [HybridContentRetriever], after reranking and before
  * the final result list is returned — it can only reorder/trim [candidates], never add to them.
  *
+ * @param embeddingModel Model used to re-embed the query and candidates on the mixed-file slow path.
  * @param lambda Relevance-vs-diversity tradeoff in `[0, 1]`: 1.0 is pure relevance ranking
  *   (no diversity penalty), 0.0 is pure diversity (ignores relevance to the query entirely).
  */
@@ -47,10 +48,10 @@ class MaximalMarginalRelevanceSelector(
         val selected = mutableListOf<Int>()
         val remaining = candidates.indices.toMutableList()
         while (selected.size < k && remaining.isNotEmpty()) {
-            val next = remaining.maxByOrNull { i ->
+            val next = remaining.maxBy { i ->
                 val maxSimToSelected = selected.maxOfOrNull { s -> CosineSimilarity.between(candidateVecs[i], candidateVecs[s]) } ?: 0.0
                 lambda * relevance[i] - (1 - lambda) * maxSimToSelected
-            }!!
+            }
             selected.add(next)
             remaining.remove(next)
         }

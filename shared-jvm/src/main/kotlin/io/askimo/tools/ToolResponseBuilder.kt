@@ -32,7 +32,7 @@ object ToolResponseBuilder {
     ): String {
         val jsonObject = buildJsonObject {
             put("success", true)
-            put("output", output?.toString() ?: "")
+            put("output", output?.toString().orEmpty())
             put("error", JsonNull)
             if (metadata != null) {
                 putJsonObject("metadata") {

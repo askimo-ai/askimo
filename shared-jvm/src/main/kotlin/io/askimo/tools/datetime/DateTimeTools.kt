@@ -31,6 +31,50 @@ object DateTimeTools {
 
     private val isoDateFormatter: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
 
+    private val TIMEZONE_ALIASES = mapOf(
+        "UTC" to "UTC",
+        "GMT" to "GMT",
+        "EST" to "America/New_York",
+        "EDT" to "America/New_York",
+        "CST" to "America/Chicago",
+        "CDT" to "America/Chicago",
+        "MST" to "America/Denver",
+        "MDT" to "America/Denver",
+        "PST" to "America/Los_Angeles",
+        "PDT" to "America/Los_Angeles",
+        "IST" to "Asia/Kolkata",
+        "JST" to "Asia/Tokyo",
+        "AEST" to "Australia/Sydney",
+        "AEDT" to "Australia/Sydney",
+        "CET" to "Europe/Paris",
+        "CEST" to "Europe/Paris",
+        "BST" to "Europe/London",
+        "WET" to "Europe/Lisbon",
+        "EET" to "Europe/Helsinki",
+        "MSK" to "Europe/Moscow",
+        "HKT" to "Asia/Hong_Kong",
+        "SGT" to "Asia/Singapore",
+        "ICT" to "Asia/Bangkok",
+        "WIB" to "Asia/Jakarta",
+        "PKT" to "Asia/Karachi",
+        "NPT" to "Asia/Kathmandu",
+        "BDT" to "Asia/Dhaka",
+        "NZST" to "Pacific/Auckland",
+        "NZDT" to "Pacific/Auckland",
+        "HST" to "Pacific/Honolulu",
+        "AKST" to "America/Anchorage",
+        "BRT" to "America/Sao_Paulo",
+        "ART" to "America/Argentina/Buenos_Aires",
+        "CLT" to "America/Santiago",
+        "COT" to "America/Bogota",
+        "PET" to "America/Lima",
+        "VET" to "America/Caracas",
+        "AST" to "America/Halifax",
+        "CAT" to "Africa/Harare",
+        "EAT" to "Africa/Nairobi",
+        "WAT" to "Africa/Lagos",
+    )
+
     @Tool(
         """Get the current date and time for a given timezone (or the system local timezone).
 
@@ -57,7 +101,7 @@ Present the date and time in a human-friendly format. Include:
         @P("IANA timezone ID (e.g. 'America/New_York', 'Asia/Tokyo', 'UTC'). Leave empty for system local time.")
         timezone: String? = "",
     ): String = try {
-        val zone = resolveZone(timezone ?: "")
+        val zone = resolveZone(timezone.orEmpty())
         val now = ZonedDateTime.now(zone)
         val dateStr = now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.ENGLISH))
         val timeStr = now.format(DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ENGLISH))
@@ -88,8 +132,8 @@ Present the date and time in a human-friendly format. Include:
         )
     } catch (e: Exception) {
         ToolResponseBuilder.failure(
-            error = "Could not get current date/time: ${e.message}",
-            metadata = mapOf("timezone" to (timezone ?: "")),
+            error = "Could not get current date/time: ${e.message ?: e.javaClass.simpleName}",
+            metadata = mapOf("timezone" to timezone.orEmpty()),
         )
     }
 
@@ -152,7 +196,7 @@ Show both the original and converted datetime clearly with their timezone names.
         )
     } catch (e: Exception) {
         ToolResponseBuilder.failure(
-            error = "Timezone conversion failed: ${e.message}",
+            error = "Timezone conversion failed: ${e.message ?: e.javaClass.simpleName}",
             metadata = mapOf("datetime" to datetime, "fromTimezone" to fromTimezone, "toTimezone" to toTimezone),
         )
     }
@@ -234,7 +278,7 @@ State the number of days clearly. For large numbers also show years and months.
         )
     } catch (e: Exception) {
         ToolResponseBuilder.failure(
-            error = "Date difference calculation failed: ${e.message}",
+            error = "Date difference calculation failed: ${e.message ?: e.javaClass.simpleName}",
             metadata = mapOf("fromDate" to fromDate, "toDate" to toDate),
         )
     }
@@ -293,7 +337,7 @@ Show the input date, the offset, and the resulting date clearly.
         )
     } catch (e: Exception) {
         ToolResponseBuilder.failure(
-            error = "Date calculation failed: ${e.message}",
+            error = "Date calculation failed: ${e.message ?: e.javaClass.simpleName}",
             metadata = mapOf("date" to date, "days" to days),
         )
     }
@@ -326,48 +370,4 @@ Show the input date, the offset, and the resulting date clearly.
         }
         return null
     }
-
-    private val TIMEZONE_ALIASES = mapOf(
-        "UTC" to "UTC",
-        "GMT" to "GMT",
-        "EST" to "America/New_York",
-        "EDT" to "America/New_York",
-        "CST" to "America/Chicago",
-        "CDT" to "America/Chicago",
-        "MST" to "America/Denver",
-        "MDT" to "America/Denver",
-        "PST" to "America/Los_Angeles",
-        "PDT" to "America/Los_Angeles",
-        "IST" to "Asia/Kolkata",
-        "JST" to "Asia/Tokyo",
-        "AEST" to "Australia/Sydney",
-        "AEDT" to "Australia/Sydney",
-        "CET" to "Europe/Paris",
-        "CEST" to "Europe/Paris",
-        "BST" to "Europe/London",
-        "WET" to "Europe/Lisbon",
-        "EET" to "Europe/Helsinki",
-        "MSK" to "Europe/Moscow",
-        "HKT" to "Asia/Hong_Kong",
-        "SGT" to "Asia/Singapore",
-        "ICT" to "Asia/Bangkok",
-        "WIB" to "Asia/Jakarta",
-        "PKT" to "Asia/Karachi",
-        "NPT" to "Asia/Kathmandu",
-        "BDT" to "Asia/Dhaka",
-        "NZST" to "Pacific/Auckland",
-        "NZDT" to "Pacific/Auckland",
-        "HST" to "Pacific/Honolulu",
-        "AKST" to "America/Anchorage",
-        "BRT" to "America/Sao_Paulo",
-        "ART" to "America/Argentina/Buenos_Aires",
-        "CLT" to "America/Santiago",
-        "COT" to "America/Bogota",
-        "PET" to "America/Lima",
-        "VET" to "America/Caracas",
-        "AST" to "America/Halifax",
-        "CAT" to "Africa/Harare",
-        "EAT" to "Africa/Nairobi",
-        "WAT" to "Africa/Lagos",
-    )
 }

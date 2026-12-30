@@ -198,7 +198,7 @@ object RagUtils {
     ): ContentRetriever {
         val ragConfig = AppConfig.rag
 
-        val webRetriever: ContentRetriever? = if (useWebSearch && AppConfig.webSearch.enabled) {
+        val webRetriever: ContentRetriever? = if (useWebSearch && AppConfig.webSearch.isEnabled) {
             val backend = WebSearchDispatcher.activeBackend(AppConfig.webSearch)
             log.debug("Web search enabled for RAG pipeline using backend: {}", backend.name)
             WebSearchContentRetriever(backend, maxResults = 3)
@@ -209,7 +209,7 @@ object RagUtils {
         // Tier 1 (document summary index) — optional, needs embeddingModel to build its own
         // small JVector store. Absent for server-managed collections / callers that don't pass
         // one; HybridContentRetriever treats a null retriever as "feature disabled".
-        val documentSummaryRetriever: ContentRetriever? = if (ragConfig.documentSummaryIndexEnabled && embeddingModel != null) {
+        val documentSummaryRetriever: ContentRetriever? = if (ragConfig.isDocumentSummaryIndexEnabled && embeddingModel != null) {
             try {
                 val store = getDocumentSummaryStore(projectId, embeddingModel)
                 EmbeddingStoreContentRetriever.builder()
@@ -246,7 +246,7 @@ object RagUtils {
                 priorityResolver = priorityResolver,
                 documentSummaryRetriever = documentSummaryRetriever,
                 documentSummaryBoostFactor = ragConfig.documentSummaryBoostFactor,
-                injectDocumentSummaries = ragConfig.injectDocumentSummaries,
+                shouldInjectDocumentSummaries = ragConfig.shouldInjectDocumentSummaries,
                 minScoreResolver = minScoreResolver,
                 globalMinScore = ragConfig.vectorSearchMinScore,
                 reranker = reranker,

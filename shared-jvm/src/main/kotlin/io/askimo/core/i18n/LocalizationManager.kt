@@ -126,7 +126,7 @@ object LocalizationManager {
                 "$nativeName - $nativeCountry ($englishName - $englishCountry)"
             }
 
-            nativeCountry != null && nativeName == englishName -> {
+            nativeCountry != null && englishCountry != null && nativeName == englishName -> {
                 // Same language name, show country: English - United States
                 "$nativeName - $englishCountry"
             }

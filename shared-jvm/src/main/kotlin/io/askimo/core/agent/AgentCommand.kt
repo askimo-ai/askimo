@@ -10,10 +10,10 @@ package io.askimo.core.agent
  * Commands are inserted into the user's input (e.g. `/tools desc`) and forwarded to the
  * agent through its native non-interactive prompt mechanism.
  *
- * @param name        Command name including the leading slash, e.g. `/tools`.
- * @param description Short description shown in the command picker.
- * @param usage       Optional usage hint, e.g. `/tools [desc|nodesc]`.
- * @param subCommands Nested sub-commands, if any.
+ * @property name        Command name including the leading slash, e.g. `/tools`.
+ * @property description Short description shown in the command picker.
+ * @property usage       Optional usage hint, e.g. `/tools [desc|nodesc]`.
+ * @property subCommands Nested sub-commands, if any.
  */
 data class AgentCommand(
     val name: String,

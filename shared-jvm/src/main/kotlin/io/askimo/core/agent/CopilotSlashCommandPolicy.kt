@@ -4,6 +4,8 @@
  */
 package io.askimo.core.agent
 
+import io.askimo.core.agent.domain.SkillDefinition
+
 internal object CopilotSlashCommandPolicy {
     private val skillsListCommand = Regex("(?is)^/skills(?:\\s+list)?\\s*$")
     private val skillInfoCommand = Regex("(?is)^/skills\\s+info\\s+[\\w.-]+\\s*$")
@@ -14,9 +16,9 @@ internal object CopilotSlashCommandPolicy {
         if (!trimmed.startsWith("/")) return true
         if (skillsListCommand.matches(trimmed) || skillInfoCommand.matches(trimmed)) return true
 
-        val commandName = slashName.find(trimmed)?.groupValues?.getOrNull(1) ?: return false
+        val commandName = slashName.find(trimmed)?.run { groupValues.getOrNull(1) } ?: return false
         return entries.any { entry ->
-            entry.invocable &&
+            entry.isInvocable &&
                 entry.source in setOf(
                     AgentSlashSource.ASKIMO,
                     AgentSlashSource.AGENT_PROJECT,
@@ -27,8 +29,43 @@ internal object CopilotSlashCommandPolicy {
         }
     }
 
+    fun withAskimoSkills(entries: List<AgentSlashEntry>, skills: List<SkillDefinition>): List<AgentSlashEntry> {
+        val skillsByName = skills.flatMap { skill ->
+            listOf(skill.name, skill.slug).map { normalizeAgentSlashName(it) to skill }
+        }.toMap()
+        val taggedEntries = entries.map { entry ->
+            val skill = skillsByName[normalizeAgentSlashName(entry.name)]
+            if (skill != null && entry.isInvocable) {
+                entry.copy(
+                    description = skill.description.ifBlank { entry.description },
+                    source = AgentSlashSource.ASKIMO,
+                    location = skill.absolutePath.parent?.toString(),
+                )
+            } else {
+                entry
+            }
+        }
+        val askimoNames = taggedEntries
+            .filter { it.source == AgentSlashSource.ASKIMO }
+            .mapTo(mutableSetOf()) { normalizeAgentSlashName(it.name) }
+        val missingSkills = skills
+            .filter { skill ->
+                listOf(skill.name, skill.slug).none { normalizeAgentSlashName(it) in askimoNames }
+            }
+            .map { skill ->
+                AgentSlashEntry(
+                    name = skill.slug,
+                    description = skill.description,
+                    source = AgentSlashSource.ASKIMO,
+                    isInvocable = true,
+                    location = skill.absolutePath.parent?.toString(),
+                )
+            }
+        return taggedEntries + missingSkills
+    }
+
     fun errorMessage(input: String): String {
-        val command = slashName.find(input.trim())?.groupValues?.getOrNull(1)
+        val command = slashName.find(input.trim())?.run { groupValues.getOrNull(1) }
         return if (command == null) {
             "Copilot slash command is not a discovered skill. Only discovered skills and read-only /skills commands are allowed."
         } else {

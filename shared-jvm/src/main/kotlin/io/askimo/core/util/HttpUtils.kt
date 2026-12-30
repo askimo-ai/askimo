@@ -4,6 +4,7 @@
  */
 package io.askimo.core.util
 
+import io.askimo.core.logging.currentFileLogger
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.ConnectException
@@ -16,6 +17,8 @@ import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.util.zip.GZIPInputStream
+
+private val log = currentFileLogger()
 
 /**
  * Percent-encodes each `/`-separated segment of a URL path (e.g. a server-provided file path
@@ -63,6 +66,7 @@ fun httpHeadContentLength(
         response.headers().firstValueAsLong("Content-Length").orElse(-1L).takeIf { it > 0 }
     }
 } catch (e: Exception) {
+    log.debug("HEAD request for Content-Length of $url failed", e)
     null
 }
 
@@ -162,15 +166,21 @@ private fun HttpClient.sendWithErrorHandling(
 ): HttpResponse<ByteArray> = try {
     send(request, HttpResponse.BodyHandlers.ofByteArray())
 } catch (e: ConnectException) {
-    throw RuntimeException("Connection failed to $url: ${e.message}", e)
+    throw HttpRequestException("Connection failed to $url: ${e.message ?: e.javaClass.simpleName}", e)
 } catch (e: HttpConnectTimeoutException) {
-    throw RuntimeException("Connect timeout to $url", e)
+    throw HttpRequestException("Connect timeout to $url", e)
 } catch (e: IOException) {
-    throw RuntimeException("IO error for $url: ${e.message}", e)
+    throw HttpRequestException("IO error for $url: ${e.message ?: e.javaClass.simpleName}", e)
 } catch (e: InterruptedException) {
     Thread.currentThread().interrupt()
-    throw RuntimeException("Request interrupted for $url", e)
+    throw HttpRequestException("Request interrupted for $url", e)
 }
+
+/**
+ * Thrown when an HTTP request cannot be sent or its response cannot be read.
+ * Extends [RuntimeException] so existing callers that catch it keep working.
+ */
+class HttpRequestException(message: String, cause: Throwable) : RuntimeException(message, cause)
 
 /**
  * Decompresses gzip-encoded response body if the Content-Encoding header indicates gzip.
@@ -186,7 +196,7 @@ private fun decompressGzipIfNeeded(body: ByteArray, response: HttpResponse<ByteA
 private fun decompressGzipBytesIfNeeded(body: ByteArray, response: HttpResponse<ByteArray>): ByteArray {
     val encoding = response.headers()
         .allValues("Content-Encoding")
-        .firstOrNull { it.contains("gzip", ignoreCase = true) } ?: ""
+        .firstOrNull { it.contains("gzip", ignoreCase = true) }.orEmpty()
     return if (encoding.isNotEmpty()) {
         GZIPInputStream(ByteArrayInputStream(body)).use { it.readBytes() }
     } else {

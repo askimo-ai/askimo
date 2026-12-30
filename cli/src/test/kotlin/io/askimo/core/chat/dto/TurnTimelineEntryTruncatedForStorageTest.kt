@@ -74,4 +74,18 @@ class TurnTimelineEntryTruncatedForStorageTest {
         assertEquals(true, tool.hasFailed)
         assertEquals(42L, tool.startedAtMillis)
     }
+
+    @Test
+    fun `display is kept with its text and paths capped`() {
+        val longCommand = "x".repeat(ToolCallDisplay.MAX_TEXT_LENGTH + 10)
+        val display = ToolCallDisplay(ToolCallKind.EXECUTE, paths = List(ToolCallDisplay.MAX_PATHS + 5) { "f$it.kt" }, subject = longCommand, exitCode = 1)
+        val timeline = listOf(TurnTimelineEntry.Tool(ToolCallInfo(toolName = "exec", status = ToolCallStatus.DONE, display = display)))
+
+        val stored = (timeline.truncatedForStorage().single() as TurnTimelineEntry.Tool).toolCall.display!!
+
+        assertEquals(ToolCallKind.EXECUTE, stored.kind)
+        assertEquals(1, stored.exitCode)
+        assertEquals(ToolCallDisplay.MAX_PATHS, stored.paths.size)
+        assertEquals(ToolCallDisplay.MAX_TEXT_LENGTH + 1, stored.subject?.length) // +1 for the "…" ellipsis
+    }
 }

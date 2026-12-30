@@ -159,8 +159,7 @@ class PlanExecutor(private val chatModel: ChatModel) {
 
         val lastStepId = lastLeafStepId(plan.workflow)
         val output = listener.stepOutputs.lastOrNull { it.stepName == lastStepId }?.output
-            ?: listener.stepOutputs.lastOrNull()?.output
-            ?: ""
+            ?: listener.stepOutputs.lastOrNull()?.output.orEmpty()
 
         logExecutionSummary(plan, output)
 
@@ -236,8 +235,8 @@ class PlanExecutor(private val chatModel: ChatModel) {
             is WorkflowNode.Conditional -> {
                 // Evaluate condition against the current scope map.
                 // We do a simple string-based check here since AgenticScope is not yet built.
-                val conditionMet = evaluateConditionOnMap(node.condition, scope)
-                if (conditionMet) {
+                val isConditionMet = evaluateConditionOnMap(node.condition, scope)
+                if (isConditionMet) {
                     collectInteractiveInputs(node.node, steps, plan, executionId, scope)
                 }
             }
@@ -258,22 +257,22 @@ class PlanExecutor(private val chatModel: ChatModel) {
 
         equalsRe.matchEntire(expression)?.let { m ->
             val (key, expected) = m.destructured
-            val actual = scope[key]?.toString() ?: ""
+            val actual = scope[key]?.toString().orEmpty()
             return actual.equals(expected.trim('"', '\''), ignoreCase = true)
         }
         notEqualRe.matchEntire(expression)?.let { m ->
             val (key, expected) = m.destructured
-            val actual = scope[key]?.toString() ?: ""
+            val actual = scope[key]?.toString().orEmpty()
             return !actual.equals(expected.trim('"', '\''), ignoreCase = true)
         }
         containsRe.matchEntire(expression)?.let { m ->
             val (key, substring) = m.destructured
-            val actual = scope[key]?.toString() ?: ""
+            val actual = scope[key]?.toString().orEmpty()
             return actual.contains(substring.trim('"', '\''), ignoreCase = true)
         }
         val bare = expression.trim()
         if (bare.matches(Regex("""\w+"""))) {
-            val value = scope[bare]?.toString() ?: ""
+            val value = scope[bare]?.toString().orEmpty()
             return value.isNotBlank() && value != "false"
         }
         return false
@@ -285,21 +284,20 @@ class PlanExecutor(private val chatModel: ChatModel) {
      * Non-file inputs are left untouched.
      */
     private fun resolveFileInputs(plan: PlanDef, scope: MutableMap<String, Any>) {
-        plan.inputs
-            .filter { it.type == "file" || it.type == "folder" || it.type == "url" }
-            .forEach { input ->
-                val value = scope[input.key]?.toString()
-                if (value.isNullOrBlank()) return@forEach
-                log.debug("[{}] Resolving {} input '{}' from: {}", plan.id, input.type, input.key, value.take(100))
-                val content = PlanFileContentReader.read(value, input)
-                scope[input.key] = content
-                log.debug("[{}] Injected {} chars for input '{}'", plan.id, content.length, input.key)
-            }
+        val pathInputs = plan.inputs.filter { it.type == "file" || it.type == "folder" || it.type == "url" }
+        for (input in pathInputs) {
+            val value = scope[input.key]?.toString()
+            if (value.isNullOrBlank()) continue
+            log.debug("[{}] Resolving {} input '{}' from: {}", plan.id, input.type, input.key, value.take(100))
+            val content = PlanFileContentReader.read(value, input)
+            scope[input.key] = content
+            log.debug("[{}] Injected {} chars for input '{}'", plan.id, content.length, input.key)
+        }
     }
 
     private fun validateInputs(plan: PlanDef, inputs: Map<String, String>) {
         val missing = plan.inputs
-            .filter { it.required && inputs[it.key].isNullOrBlank() }
+            .filter { it.isRequired && inputs[it.key].isNullOrBlank() }
             .map { it.key }
 
         require(missing.isEmpty()) {

@@ -26,6 +26,7 @@ import io.askimo.ui.common.export.ExportFormat
 import io.askimo.ui.common.preferences.ApplicationPreferences
 import io.askimo.ui.service.MarkdownExportService
 import io.askimo.ui.shell.PinnedSidebarState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -102,17 +103,17 @@ class SessionsViewModel(
         get() = sortedRecentSessions.filteredByQuery(sidebarSearchQuery)
 
     /** Whether the sidebar's bulk-selection mode is active. */
-    var selectionMode by mutableStateOf(false)
+    var isSelectionMode by mutableStateOf(false)
         private set
 
-    /** IDs of sessions currently selected while [selectionMode] is active. */
+    /** IDs of sessions currently selected while [isSelectionMode] is active. */
     var selectedSessionIds by mutableStateOf<Set<String>>(emptySet())
         private set
 
     /** Toggles bulk-selection mode. Turning it off always clears any current selection. */
     fun toggleSelectionMode() {
-        selectionMode = !selectionMode
-        if (!selectionMode) {
+        isSelectionMode = !isSelectionMode
+        if (!isSelectionMode) {
             selectedSessionIds = emptySet()
         }
     }
@@ -145,9 +146,11 @@ class SessionsViewModel(
                 withContext(Dispatchers.IO) {
                     sessionService.deleteSessions(ids.toList())
                 }
-                selectionMode = false
+                isSelectionMode = false
                 selectedSessionIds = emptySet()
                 refresh()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(
                     e,
@@ -171,14 +174,16 @@ class SessionsViewModel(
                     sessionService.updateSessionProjectForIds(ids.toList(), projectId)
                 }
                 EventBus.post(
-                    ProjectsRefreshEvent(reason = "${ids.size} session(s) moved to project $projectId"),
+                    ProjectsRefreshEvent(reason = "${ids.size} session(s) moved to project ${projectId ?: "none"}"),
                 )
                 EventBus.post(
-                    SessionsRefreshEvent(reason = "${ids.size} session(s) moved to project $projectId"),
+                    SessionsRefreshEvent(reason = "${ids.size} session(s) moved to project ${projectId ?: "none"}"),
                 )
-                selectionMode = false
+                isSelectionMode = false
                 selectedSessionIds = emptySet()
                 refresh()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(
                     e,
@@ -243,15 +248,15 @@ class SessionsViewModel(
     }
 
     /** Whether the "Manage labels" dialog is currently shown. */
-    var showManageLabelsDialog by mutableStateOf(false)
+    var isManageLabelsDialogVisible by mutableStateOf(false)
         private set
 
     fun openManageLabelsDialog() {
-        showManageLabelsDialog = true
+        isManageLabelsDialogVisible = true
     }
 
     fun closeManageLabelsDialog() {
-        showManageLabelsDialog = false
+        isManageLabelsDialogVisible = false
     }
 
     /**
@@ -282,8 +287,10 @@ class SessionsViewModel(
                 labelsBySessionId = reconciled + queried
 
                 labelUsageCounts = usageCounts
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                log.error("Failed to load labels: ${e.message}", e)
+                log.error("Failed to load labels: ${e.message ?: e.javaClass.simpleName}", e)
             }
         }
     }
@@ -294,6 +301,8 @@ class SessionsViewModel(
             try {
                 withContext(Dispatchers.IO) { sessionService.createLabel(name, color) }
                 loadLabels(recentSessions.map { it.id })
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(e, "creating label", LocalizationManager.getString("label.error.saving"))
             }
@@ -306,6 +315,8 @@ class SessionsViewModel(
             try {
                 withContext(Dispatchers.IO) { sessionService.updateLabel(label) }
                 loadLabels(recentSessions.map { it.id })
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(e, "updating label", LocalizationManager.getString("label.error.saving"))
             }
@@ -319,6 +330,8 @@ class SessionsViewModel(
                 withContext(Dispatchers.IO) { sessionService.deleteLabel(labelId) }
                 selectedLabelFilterIds = selectedLabelFilterIds - labelId
                 loadLabels(recentSessions.map { it.id })
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(e, "deleting label", LocalizationManager.getString("label.error.deleting"))
             }
@@ -353,6 +366,8 @@ class SessionsViewModel(
                 val delta = if (isAssigned) -1 else 1
                 labelUsageCounts = labelUsageCounts +
                     (labelId to ((labelUsageCounts[labelId] ?: 0) + delta).coerceAtLeast(0))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to toggle label {} on session {}: {}", labelId, sessionId, e.message)
                 loadLabels(recentSessions.map { it.id })
@@ -367,7 +382,7 @@ class SessionsViewModel(
     private var searchDebounceJob: Job? = null
 
     // Export dialog state
-    var showExportDialog by mutableStateOf(false)
+    var isExportDialogVisible by mutableStateOf(false)
         private set
 
     var exportSessionId by mutableStateOf<String?>(null)
@@ -386,14 +401,14 @@ class SessionsViewModel(
         private set
 
     // File overwrite confirmation state
-    var showOverwriteConfirmation by mutableStateOf(false)
+    var isOverwriteConfirmationVisible by mutableStateOf(false)
         private set
 
     var pendingExportPath by mutableStateOf<String?>(null)
         private set
 
     // Rename dialog state
-    var showRenameDialog by mutableStateOf(false)
+    var isRenameDialogVisible by mutableStateOf(false)
         private set
 
     var renameSessionId by mutableStateOf<String?>(null)
@@ -510,8 +525,10 @@ class SessionsViewModel(
                 loadLabels(sessions.map { it.id })
 
                 log.debug("Loaded ${sessions.size} sessions without projects (showing ${sessions.size} in sidebar, total: $total)")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                log.error("Failed to load recent sessions: ${e.message}", e)
+                log.error("Failed to load recent sessions: ${e.message ?: e.javaClass.simpleName}", e)
             }
         }
     }
@@ -528,8 +545,10 @@ class SessionsViewModel(
                 starredSessions = sessions
                 loadLabels(sessions.map { it.id })
                 log.debug("Loaded ${sessions.size} starred sessions for pinned section")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                log.error("Failed to load starred sessions: ${e.message}", e)
+                log.error("Failed to load starred sessions: ${e.message ?: e.javaClass.simpleName}", e)
             }
         }
     }
@@ -552,6 +571,8 @@ class SessionsViewModel(
                 }
                 pagedSessions = result
                 loadLabels(result.items.map { it.id })
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(
                     e,
@@ -598,9 +619,9 @@ class SessionsViewModel(
      * Go to the next page.
      */
     fun nextPage() {
-        pagedSessions?.let {
-            if (it.hasNextPage) {
-                loadSessions(it.currentPage + 1)
+        pagedSessions?.let { page ->
+            if (page.hasNextPage) {
+                loadSessions(page.currentPage + 1)
             }
         }
     }
@@ -609,9 +630,9 @@ class SessionsViewModel(
      * Go to the previous page.
      */
     fun previousPage() {
-        pagedSessions?.let {
-            if (it.hasPreviousPage) {
-                loadSessions(it.currentPage - 1)
+        pagedSessions?.let { page ->
+            if (page.hasPreviousPage) {
+                loadSessions(page.currentPage - 1)
             }
         }
     }
@@ -639,11 +660,11 @@ class SessionsViewModel(
                 sessionManager.closeSession(sessionId)
 
                 // 2. Delete from database
-                val deleted = withContext(Dispatchers.IO) {
+                val wasDeleted = withContext(Dispatchers.IO) {
                     sessionService.deleteSession(sessionId)
                 }
 
-                if (deleted) {
+                if (wasDeleted) {
                     // 3. If deleted active session, switch to another or create new
                     if (sessionManager.activeSessionId == null) {
                         // Refresh to get updated list first
@@ -666,6 +687,8 @@ class SessionsViewModel(
                 } else {
                     errorMessage = LocalizationManager.getString("sessions.error.not.found")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(
                     e,
@@ -683,14 +706,16 @@ class SessionsViewModel(
     fun deleteSession(sessionId: String) {
         scope.launch {
             try {
-                val deleted = withContext(Dispatchers.IO) {
+                val wasDeleted = withContext(Dispatchers.IO) {
                     sessionService.deleteSession(sessionId)
                 }
-                if (deleted) {
+                if (wasDeleted) {
                     refresh()
                 } else {
                     errorMessage = LocalizationManager.getString("sessions.error.not.found")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(
                     e,
@@ -707,14 +732,16 @@ class SessionsViewModel(
     fun updateSessionStarred(sessionId: String, isStarred: Boolean) {
         scope.launch {
             try {
-                val updated = withContext(Dispatchers.IO) {
+                val wasUpdated = withContext(Dispatchers.IO) {
                     sessionService.updateSessionStarred(sessionId, isStarred)
                 }
-                if (updated) {
+                if (wasUpdated) {
                     refresh()
                 } else {
                     errorMessage = LocalizationManager.getString("sessions.error.not.found")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(
                     e,
@@ -734,20 +761,22 @@ class SessionsViewModel(
                 // Find the session to get the current title
                 val session = withContext(Dispatchers.IO) {
                     sessionService.getSessionById(sessionId)
-                } ?: run {
-                    errorMessage = LocalizationManager.getString("sessions.error.not.found")
-                    return@launch
                 }
-
-                // Set state to show dialog
-                renameSessionId = sessionId
-                renameCurrentTitle = session.title
-                showRenameDialog = true
+                if (session == null) {
+                    errorMessage = LocalizationManager.getString("sessions.error.not.found")
+                } else {
+                    // Set state to show dialog
+                    renameSessionId = sessionId
+                    renameCurrentTitle = session.title
+                    isRenameDialogVisible = true
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(
                     e,
                     "preparing rename",
-                    "Failed to prepare rename: ${e.message}",
+                    "Failed to prepare rename: ${e.message ?: e.javaClass.simpleName}",
                 )
             }
         }
@@ -757,7 +786,7 @@ class SessionsViewModel(
      * Dismiss the rename dialog.
      */
     fun dismissRenameDialog() {
-        showRenameDialog = false
+        isRenameDialogVisible = false
         renameSessionId = null
         renameCurrentTitle = ""
     }
@@ -770,16 +799,18 @@ class SessionsViewModel(
 
         scope.launch {
             try {
-                val updated = withContext(Dispatchers.IO) {
+                val wasUpdated = withContext(Dispatchers.IO) {
                     sessionService.renameTitle(sessionId, newTitle)
                 }
-                if (updated) {
+                if (wasUpdated) {
                     refresh()
                     dismissRenameDialog()
                     onRenameComplete()
                 } else {
                     errorMessage = LocalizationManager.getString("sessions.error.rename.failed")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(
                     e,
@@ -800,29 +831,31 @@ class SessionsViewModel(
                 // Find the session to get the title for display in dialog
                 val session = withContext(Dispatchers.IO) {
                     sessionService.getSessionById(sessionId)
-                } ?: run {
-                    errorMessage = LocalizationManager.getString("sessions.error.not.found")
-                    return@launch
                 }
+                if (session == null) {
+                    errorMessage = LocalizationManager.getString("sessions.error.not.found")
+                } else {
+                    // Use simple default filename pattern instead of session title
+                    // to avoid long filenames that cause errors
+                    val timestamp = LocalDateTime.now().format(
+                        DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"),
+                    )
+                    val defaultFilename = "chat_export_$timestamp"
 
-                // Use simple default filename pattern instead of session title
-                // to avoid long filenames that cause errors
-                val timestamp = LocalDateTime.now().format(
-                    DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"),
-                )
-                val defaultFilename = "chat_export_$timestamp"
-
-                // Set state to show dialog (will update filename when format changes)
-                exportSessionId = sessionId
-                exportSessionTitle = session.title
-                exportFormat = ExportFormat.MARKDOWN // Default format
-                exportDefaultFilename = "$defaultFilename.${exportFormat.extension}"
-                showExportDialog = true
+                    // Set state to show dialog (will update filename when format changes)
+                    exportSessionId = sessionId
+                    exportSessionTitle = session.title
+                    exportFormat = ExportFormat.MARKDOWN // Default format
+                    exportDefaultFilename = "$defaultFilename.${exportFormat.extension}"
+                    isExportDialogVisible = true
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(
                     e,
                     "preparing export",
-                    "Failed to prepare export: ${e.message}",
+                    "Failed to prepare export: ${e.message ?: e.javaClass.simpleName}",
                 )
             }
         }
@@ -842,7 +875,7 @@ class SessionsViewModel(
      * Dismiss the export dialog.
      */
     fun dismissExportDialog() {
-        showExportDialog = false
+        isExportDialogVisible = false
         exportSessionId = null
         exportSessionTitle = ""
         exportDefaultFilename = ""
@@ -861,21 +894,20 @@ class SessionsViewModel(
 
                 if (filename.length > MAX_FILENAME_LENGTH) {
                     errorMessage = LocalizationManager.getString("file.name.too.long")
-                    return@launch
-                }
-
-                // Check if file exists
-                val fileExists = withContext(Dispatchers.IO) {
-                    file.exists()
-                }
-
-                if (fileExists) {
-                    // Show overwrite confirmation
-                    pendingExportPath = fullPath
-                    showOverwriteConfirmation = true
                 } else {
-                    // File doesn't exist, proceed with export
-                    performExport(fullPath)
+                    // Check if file exists
+                    val isFilePresent = withContext(Dispatchers.IO) {
+                        file.exists()
+                    }
+
+                    if (isFilePresent) {
+                        // Show overwrite confirmation
+                        pendingExportPath = fullPath
+                        isOverwriteConfirmationVisible = true
+                    } else {
+                        // File doesn't exist, proceed with export
+                        performExport(fullPath)
+                    }
                 }
             } catch (e: FileNotFoundException) {
                 // Handle filename too long error specifically
@@ -885,14 +917,16 @@ class SessionsViewModel(
                     errorMessage = ExceptionHandler.handle(
                         e,
                         "exporting session",
-                        "Failed to export session: ${e.message}",
+                        "Failed to export session: ${e.message ?: e.javaClass.simpleName}",
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorMessage = ExceptionHandler.handle(
                     e,
                     "exporting session",
-                    "Failed to export session: ${e.message}",
+                    "Failed to export session: ${e.message ?: e.javaClass.simpleName}",
                 )
             }
         }
@@ -903,7 +937,7 @@ class SessionsViewModel(
      */
     fun confirmOverwrite() {
         val path = pendingExportPath
-        showOverwriteConfirmation = false
+        isOverwriteConfirmationVisible = false
         pendingExportPath = null
 
         if (path != null) {
@@ -917,7 +951,7 @@ class SessionsViewModel(
      * Cancel overwrite confirmation.
      */
     fun cancelOverwrite() {
-        showOverwriteConfirmation = false
+        isOverwriteConfirmationVisible = false
         pendingExportPath = null
     }
 
@@ -926,7 +960,10 @@ class SessionsViewModel(
      */
     private suspend fun performExport(fullPath: String) {
         try {
-            val sessionId = exportSessionId!!
+            val sessionId = exportSessionId ?: run {
+                errorMessage = LocalizationManager.getString("sessions.error.not.found")
+                return
+            }
             val format = exportFormat
             val result = withContext(Dispatchers.IO) {
                 val exporterService = ChatSessionExporterService()
@@ -950,14 +987,16 @@ class SessionsViewModel(
                 errorMessage = ExceptionHandler.handle(
                     error,
                     "exporting session",
-                    "Failed to export session: ${error.message}",
+                    "Failed to export session: ${error.message ?: error.javaClass.simpleName}",
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             errorMessage = ExceptionHandler.handle(
                 e,
                 "exporting session",
-                "Failed to export session: ${e.message}",
+                "Failed to export session: ${e.message ?: e.javaClass.simpleName}",
             )
         }
     }

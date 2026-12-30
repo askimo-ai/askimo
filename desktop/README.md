@@ -42,7 +42,12 @@ To find unused localization keys in your properties files:
 
 This task will:
 - Scan all localization keys in `messages.properties`
-- Check usage across both desktop and shared modules
+- Check usage in the main (non-test) Kotlin sources of every module, and of `../askimo-app` when it is checked out
+  next to `askimo`
+- Count a key as used when a string literal equals it, wherever the literal is, or when a template such as
+  `"tool.call.verb.${kind}.${state}"` or `"$prefix.one"` can build it. The matching lives in
+  `buildSrc/src/main/kotlin/io/askimo/build/I18nKeyUsageScanner.kt`; run its tests with
+  `./gradlew -p buildSrc test`
 - Generate a detailed report at `build/reports/unused-localizations.txt`
 - Display a summary with any unused keys
 

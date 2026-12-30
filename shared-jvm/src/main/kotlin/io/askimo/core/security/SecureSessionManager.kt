@@ -96,7 +96,7 @@ open class SecureSessionManager {
 
         val result = SecureKeyManager.storeSecuredKey(instanceKey(instanceId), apiKey)
 
-        if (result.success) {
+        if (result.isSuccess) {
             updateApiKeyPlaceholder(settings, result.method)
             result.warningMessage?.let { message -> log.warn(message) }
         } else {

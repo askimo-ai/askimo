@@ -17,6 +17,7 @@ import io.askimo.ui.voice.VoiceServiceException
 import io.askimo.ui.voice.whispercpp.whisper_context_params
 import io.askimo.ui.voice.whispercpp.whisper_full_params
 import io.askimo.ui.voice.whispercpp.whisper_h
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,7 +48,7 @@ import javax.sound.sampled.AudioSystem
  *
  * The context is created lazily on first [transcribe] and kept alive for this instance's
  * lifetime (reloading a multi-GB model per call would be too costly). `whisper_full` isn't
- * reentrant on the same context, so calls are serialized via [mutex].
+ * reentrant on the same context, so calls are serialized via `mutex`.
  *
  * Implements [AutoCloseable] to free the off-heap native context explicitly (the JVM GC can't
  * reclaim it). [io.askimo.ui.voice.VoiceServiceRegistry] owns all instances — it caches one per
@@ -80,12 +81,12 @@ class WhisperCppFfmSpeechToTextService(private val config: VoiceConfig) :
      * caller racing a registry eviction can't resurrect a freed instance — [ensureContextLoaded]
      * alone can't tell "never initialized" from "closed".
      */
-    private var closed = false
+    private var isClosed = false
 
     override suspend fun transcribe(audio: ByteArray, format: VoiceAudioFormat): String = withContext(Dispatchers.IO) {
         mutex.withLock {
             try {
-                if (closed) {
+                if (isClosed) {
                     throw VoiceServiceException(
                         "This speech-to-text service instance has already been closed (likely because " +
                             "the voice provider/config changed). Retry — a fresh instance will be resolved.",
@@ -100,7 +101,7 @@ class WhisperCppFfmSpeechToTextService(private val config: VoiceConfig) :
                 // catch only handles Exception, so without this it'd escape the voice error path.
                 throw VoiceServiceException(
                     "Failed to load or call the bundled whisper.cpp native library " +
-                        "(${e.javaClass.simpleName}: ${e.message}). The library may be missing, " +
+                        "(${e.javaClass.simpleName}: ${e.message.orEmpty()}). The library may be missing, " +
                         "corrupted, or incompatible with your platform. Try reinstalling Askimo, " +
                         "or switch to a different voice provider in Settings > Voice.",
                     e,
@@ -117,13 +118,13 @@ class WhisperCppFfmSpeechToTextService(private val config: VoiceConfig) :
      * [transcribe] (e.g. [io.askimo.ui.voice.VoiceServiceRegistry] evicting it on config
      * change); otherwise that's a native use-after-free.
      *
-     * Also sets [closed] under the same lock, so any blocked or later [transcribe] call fails
-     * fast instead of leaking a new context. See [closed].
+     * Also sets [isClosed] under the same lock, so any blocked or later [transcribe] call fails
+     * fast instead of leaking a new context. See [isClosed].
      */
     override fun close() {
         runBlocking {
             mutex.withLock {
-                closed = true
+                isClosed = true
                 freeContextLocked()
             }
         }
@@ -141,6 +142,8 @@ class WhisperCppFfmSpeechToTextService(private val config: VoiceConfig) :
      * Shared by [transcribe] and [WhisperStreamSession.runInferencePass]. Must be called while
      * already holding [mutex] — not reentrant-safe against a concurrent `whisper_full`.
      *
+     * @param ctx The loaded whisper context to run inference on.
+     * @param samples Normalized mono 16kHz float PCM samples to transcribe.
      * @param maxThreads Thread cap for `whisper_full` (see [buildFullParams]). Streaming passes
      *   use fewer threads than the default batch [transcribe]/[SpeechToTextStream.finish] call,
      *   since they run far more often while recording is still in progress and shouldn't starve
@@ -179,7 +182,7 @@ class WhisperCppFfmSpeechToTextService(private val config: VoiceConfig) :
      * `whisper_full` over the **entire buffered-so-far** audio — simplest strategy (vs.
      * carrying whisper's token context across windows), and consistent since each pass sees
      * the whole utterance. Cost grows with recording length; accepted trade-off since recordings
-     * stay short via [io.askimo.core.config.VoiceConfig.autoStopOnSilence] or
+     * stay short via [io.askimo.core.config.VoiceConfig.shouldAutoStopOnSilence] or
      * [io.askimo.ui.voice.VoiceRecordingController]'s hard cap.
      *
      * All inference runs inside [consumerJob] (a single coroutine reading [incoming]), so
@@ -220,14 +223,16 @@ class WhisperCppFfmSpeechToTextService(private val config: VoiceConfig) :
         override suspend fun finish(): String = withContext(Dispatchers.IO) {
             incoming.close()
             consumerJob.join()
-            val finalTranscript = try {
+            try {
                 runInferencePass()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.warn("Final whisper.cpp streaming inference pass failed", e)
                 lastTranscript
+            } finally {
+                sessionScope.cancel()
             }
-            sessionScope.cancel()
-            finalTranscript
         }
 
         override fun cancel() {
@@ -240,20 +245,23 @@ class WhisperCppFfmSpeechToTextService(private val config: VoiceConfig) :
             if (totalSamples == 0) return lastTranscript
             return try {
                 mutex.withLock {
-                    if (closed) return@withLock lastTranscript
-                    val ctx = ensureContextLoaded()
-                    val samples = FloatArray(totalSamples)
-                    var offset = 0
-                    for (chunk in chunks) {
-                        chunk.copyInto(samples, offset)
-                        offset += chunk.size
+                    if (isClosed) {
+                        lastTranscript
+                    } else {
+                        val ctx = ensureContextLoaded()
+                        val samples = FloatArray(totalSamples)
+                        var offset = 0
+                        for (chunk in chunks) {
+                            chunk.copyInto(samples, offset)
+                            offset += chunk.size
+                        }
+                        // Capped at 2 threads (vs. the 4 used by a one-shot transcribe()/finish()
+                        // call) — see runWhisperFullLocked's maxThreads doc for why.
+                        val text = runWhisperFullLocked(ctx, samples, maxThreads = 2)
+                        lastTranscript = text
+                        onPartialUpdate(text)
+                        text
                     }
-                    // Capped at 2 threads (vs. the 4 used by a one-shot transcribe()/finish()
-                    // call) — see runWhisperFullLocked's maxThreads doc for why.
-                    val text = runWhisperFullLocked(ctx, samples, maxThreads = 2)
-                    lastTranscript = text
-                    onPartialUpdate(text)
-                    text
                 }
             } catch (e: LinkageError) {
                 log.warn("Failed to load or call the bundled whisper.cpp native library during streaming", e)
@@ -364,7 +372,7 @@ class WhisperCppFfmSpeechToTextService(private val config: VoiceConfig) :
             }
         } catch (e: Exception) {
             throw VoiceServiceException(
-                "Could not decode recorded audio for whisper.cpp (expected 16kHz mono WAV): ${e.message}",
+                "Could not decode recorded audio for whisper.cpp (expected 16kHz mono WAV): ${e.message ?: e.javaClass.simpleName}",
                 e,
             )
         }

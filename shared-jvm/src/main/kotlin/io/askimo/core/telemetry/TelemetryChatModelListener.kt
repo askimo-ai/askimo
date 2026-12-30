@@ -10,8 +10,10 @@ import dev.langchain4j.model.chat.listener.ChatModelRequestContext
 import dev.langchain4j.model.chat.listener.ChatModelResponseContext
 import io.askimo.core.analytics.Analytics
 import io.askimo.core.analytics.AnalyticsEvent
+import io.askimo.core.exception.AttachmentException
 import io.askimo.core.exception.AuthenticationException
 import io.askimo.core.exception.ContextLengthException
+import io.askimo.core.exception.EmbeddingModelNotConfiguredException
 import io.askimo.core.exception.ExceptionMapper
 import io.askimo.core.exception.InsufficientCreditsException
 import io.askimo.core.exception.InvalidRequestException
@@ -21,10 +23,12 @@ import io.askimo.core.exception.MaxToolCallingRoundTripsExceededException
 import io.askimo.core.exception.ModelNotFoundChatException
 import io.askimo.core.exception.MultimodalNotSupportedException
 import io.askimo.core.exception.NetworkException
+import io.askimo.core.exception.ProviderNotConfiguredException
 import io.askimo.core.exception.RateLimitException
 import io.askimo.core.exception.RemoteServerException
 import io.askimo.core.exception.SystemException
 import io.askimo.core.exception.TimeoutException
+import io.askimo.core.exception.ToolExecutionException
 import io.askimo.core.exception.UnsupportedSamplingException
 import io.askimo.core.logging.logger
 import io.askimo.core.util.MachineId
@@ -43,8 +47,8 @@ import java.util.concurrent.TimeUnit
 /**
  * Configuration for syncing token usage back to the Askimo Team server.
  *
- * @param syncUrl   Full URL of the sync endpoint, e.g. `https://team.example.com/api/ai/usage/sync`
- * @param tokenSupplier Returns the current JWT access token (nullable — sync is skipped when null)
+ * @property syncUrl   Full URL of the sync endpoint, e.g. `https://team.example.com/api/ai/usage/sync`
+ * @property tokenSupplier Returns the current JWT access token (nullable — sync is skipped when null)
  */
 data class UsageSyncConfig(
     val syncUrl: String,
@@ -187,21 +191,40 @@ class TelemetryChatModelListener(
         val mapped = ExceptionMapper.map(error)
         val errorType = when (mapped) {
             is TimeoutException -> "provider_timeout"
+
             is RateLimitException -> "rate_limit"
+
             is AuthenticationException -> "auth_error"
+
             is ContextLengthException -> "context_length"
+
             is NetworkException -> "connection_refused"
+
             is ModelNotFoundChatException -> "model_not_found"
+
             is RemoteServerException -> "server_error"
+
             is LocalServerException -> "local_server_error"
+
             is InsufficientCreditsException -> "insufficient_credits"
+
             is UnsupportedSamplingException -> "unsupported_sampling"
+
             is MalformedToolCallException -> "malformed_tool_call"
+
             is MaxToolCallingRoundTripsExceededException -> "max_tool_calling_round_trips"
+
             is MultimodalNotSupportedException -> "multimodal_not_supported"
+
             is InvalidRequestException -> "invalid_request"
+
             is SystemException -> "system_error"
-            else -> "provider_error"
+
+            is ToolExecutionException,
+            is AttachmentException,
+            is ProviderNotConfiguredException,
+            is EmbeddingModelNotConfiguredException,
+            -> "provider_error"
         }
 
         // message_key: fixed i18n key, zero leak risk. error_excerpt: redacted root-cause text
@@ -216,7 +239,7 @@ class TelemetryChatModelListener(
             ),
         )
 
-        log.warn("LLM error from $provider:$model: ${error.message}", error)
+        log.warn("LLM error from $provider:$model: ${error.message ?: error.javaClass.simpleName}", error)
     }
 
     private fun syncUsage(

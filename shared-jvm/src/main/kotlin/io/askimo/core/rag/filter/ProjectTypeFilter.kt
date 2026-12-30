@@ -48,8 +48,7 @@ class ProjectTypeFilter : IndexingFilter {
                 if (relativePath.contains("/$dirPattern/") ||
                     relativePath.startsWith("$dirPattern/") ||
                     relativePath == dirPattern ||
-                    relativePath.endsWith("/$dirPattern") ||
-                    (relativePath.contains("/") && relativePath.substringAfterLast("/") == dirPattern)
+                    relativePath.endsWith("/$dirPattern")
                 ) {
                     return true
                 }

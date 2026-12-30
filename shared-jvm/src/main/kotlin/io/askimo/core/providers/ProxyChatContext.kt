@@ -54,11 +54,15 @@ object ProxyChatContext {
     private val current: ThreadLocal<Context?> = ThreadLocal.withInitial { null }
 
     /** Set the proxy context for the current thread. Must be cleared in a `finally` block. */
-    fun set(context: Context) = current.set(context)
+    fun set(context: Context) {
+        current.set(context)
+    }
 
     /** Returns the current thread's proxy context, or `null` if not in a proxy call. */
     fun get(): Context? = current.get()
 
     /** Clears the proxy context for the current thread. */
-    fun clear() = current.remove()
+    fun clear() {
+        current.remove()
+    }
 }

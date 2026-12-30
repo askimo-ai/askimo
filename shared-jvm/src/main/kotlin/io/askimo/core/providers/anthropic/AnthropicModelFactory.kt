@@ -72,8 +72,8 @@ class AnthropicModelFactory : ChatModelFactory<AnthropicSettings> {
     ): ChatClient {
         // Probe thinking support once — result is persisted in ModelCapabilitiesCache
         if (!ModelCapabilitiesCache.hasTestedThinkingSupport(ANTHROPIC, settings.defaultModel)) {
-            val supportsThinking = probeThinkingSupport(settings)
-            ModelCapabilitiesCache.setThinkingSupport(ANTHROPIC, settings.defaultModel, supportsThinking)
+            val isThinkingSupported = probeThinkingSupport(settings)
+            ModelCapabilitiesCache.setThinkingSupport(ANTHROPIC, settings.defaultModel, isThinkingSupported)
         }
 
         // Create streaming model once — reused for both the tool probe and the real client
@@ -90,8 +90,8 @@ class AnthropicModelFactory : ChatModelFactory<AnthropicSettings> {
             val modelName = settings.defaultModel
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
                 runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
-                    val supportsTools = probeToolSupport(modelName, streamingModel, executionMode)
-                    ModelCapabilitiesCache.setToolSupport(ANTHROPIC, modelName, supportsTools)
+                    val areToolsSupported = probeToolSupport(modelName, streamingModel, executionMode)
+                    ModelCapabilitiesCache.setToolSupport(ANTHROPIC, modelName, areToolsSupported)
                 }
             }
         }
@@ -105,8 +105,8 @@ class AnthropicModelFactory : ChatModelFactory<AnthropicSettings> {
             val modelName = settings.defaultModel
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
                 runAsBackgroundProbe(sessionId, settings.baseUrl, AppConfig.models.requestTimeoutInSeconds.seconds) {
-                    val supportsImage = probeImageCapability(ANTHROPIC, modelName, streamingModel)
-                    ModelCapabilitiesCache.setImageSupport(ANTHROPIC, modelName, supportsImage)
+                    val isImageSupported = probeImageCapability(ANTHROPIC, modelName, streamingModel)
+                    ModelCapabilitiesCache.setImageSupport(ANTHROPIC, modelName, isImageSupported)
                 }
             }
         }
@@ -167,20 +167,18 @@ class AnthropicModelFactory : ChatModelFactory<AnthropicSettings> {
         log.info("Model '${settings.defaultModel}' supports thinking — thinking enabled")
         true
     } catch (e: Exception) {
-        log.info("Model '${settings.defaultModel}' does not support thinking: ${e.message} — thinking disabled", e)
+        log.info("Model '${settings.defaultModel}' does not support thinking: ${e.message ?: e.javaClass.simpleName} — thinking disabled", e)
         false
     }
 
     override fun createImageModel(
         settings: AnthropicSettings,
-    ): ImageModel {
-        TODO("Not yet implemented")
-    }
+    ): ImageModel = throw UnsupportedOperationException("Anthropic does not provide an image generation model")
 
     override fun createStreamingModel(settings: AnthropicSettings): StreamingChatModel {
         val telemetry = AppContext.getInstance().telemetry
 
-        val supportsThinking = ModelCapabilitiesCache.supportsThinking(ANTHROPIC, settings.defaultModel)
+        val isThinkingSupported = ModelCapabilitiesCache.supportsThinking(ANTHROPIC, settings.defaultModel)
         val reasoningLevel = ModelCapabilitiesCache.getReasoningLevel(ANTHROPIC, settings.defaultModel)
 
         return AnthropicStreamingChatModel.builder()
@@ -194,7 +192,7 @@ class AnthropicModelFactory : ChatModelFactory<AnthropicSettings> {
             .cacheTools(true)
             .listeners(listOf(TelemetryChatModelListener(telemetry, ANTHROPIC.name.lowercase())))
             .apply {
-                if (supportsThinking) {
+                if (isThinkingSupported) {
                     if (reasoningLevel.isEnabled) {
                         thinkingType("adaptive")
                         // Only set explicit budget if user configured one (0 = let Anthropic decide)
@@ -258,11 +256,11 @@ class AnthropicModelFactory : ChatModelFactory<AnthropicSettings> {
         val jsonElement = appJson.parseToJsonElement(body)
         val data = jsonElement.jsonObject["data"]?.jsonArray.orEmpty()
         data
-            .mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }
+            .mapNotNull { it.jsonObject["id"]?.run { jsonPrimitive.contentOrNull } }
             .distinct()
             .sorted()
     } catch (e: Exception) {
-        displayError("⚠️ Failed to fetch models from Anthropic: ${e.message}", e)
+        displayError("⚠️ Failed to fetch models from Anthropic: ${e.message ?: e.javaClass.simpleName}", e)
         emptyList()
     }
 }

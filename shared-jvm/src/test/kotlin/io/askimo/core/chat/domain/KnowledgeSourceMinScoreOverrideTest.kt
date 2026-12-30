@@ -18,7 +18,7 @@ class KnowledgeSourceMinScoreOverrideTest {
     fun `sources saved before minScoreOverride existed decode as null`() {
         val saved = KnowledgeSourceSerializer.serialize(
             listOf(
-                LocalFoldersKnowledgeSourceConfig("/repo/src", watchForChanges = false),
+                LocalFoldersKnowledgeSourceConfig("/repo/src", shouldWatchForChanges = false),
                 LocalFilesKnowledgeSourceConfig("/repo/spec.pdf"),
                 UrlKnowledgeSourceConfig("https://example.com/docs"),
             ),
@@ -52,7 +52,7 @@ class KnowledgeSourceMinScoreOverrideTest {
 
     @Test
     fun `withMinScoreOverride keeps the source type and its other fields`() {
-        val folder = LocalFoldersKnowledgeSourceConfig("/repo/src", watchForChanges = false, config = mapOf("excludePatterns" to "build"))
+        val folder = LocalFoldersKnowledgeSourceConfig("/repo/src", shouldWatchForChanges = false, config = mapOf("excludePatterns" to "build"))
 
         val updated = folder.withMinScoreOverride(0.75)
 

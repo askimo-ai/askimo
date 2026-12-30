@@ -62,7 +62,7 @@ internal object WordExporter {
         val color: String,
         val spacingBefore: Long,
         val spacingAfter: Long,
-        val italic: Boolean = false,
+        val isItalic: Boolean = false,
         val bottomBorder: String? = null,
     )
 
@@ -72,14 +72,14 @@ internal object WordExporter {
         HeadingSpec(12, "505050", 160, 40),
         HeadingSpec(11, "5A5A5A", 120, 40),
         HeadingSpec(10, "646464", 80, 20),
-        HeadingSpec(10, "6E6E6E", 80, 20, italic = true),
+        HeadingSpec(10, "6E6E6E", 80, 20, isItalic = true),
     )
 
     private data class RunStyle(
         val sizePt: Int? = BODY_SIZE,
-        val bold: Boolean = false,
-        val italic: Boolean = false,
-        val code: Boolean = false,
+        val isBold: Boolean = false,
+        val isItalic: Boolean = false,
+        val isCode: Boolean = false,
         val color: String? = null,
     )
 
@@ -179,7 +179,7 @@ internal object WordExporter {
                 appendSpans(
                     cell.paragraphs.first(),
                     MarkdownInlineParser.parse(cells.getOrElse(col) { "" }),
-                    RunStyle(sizePt = TABLE_SIZE, bold = header),
+                    RunStyle(sizePt = TABLE_SIZE, isBold = header),
                 )
             }
         }
@@ -258,9 +258,9 @@ internal object WordExporter {
         spans.forEach { span ->
             when (span) {
                 is InlineSpan.Text -> addRun(p, span.text, style)
-                is InlineSpan.Bold -> appendSpans(p, span.children, style.copy(bold = true))
-                is InlineSpan.Italic -> appendSpans(p, span.children, style.copy(italic = true))
-                is InlineSpan.Code -> addRun(p, span.text, style.copy(code = true))
+                is InlineSpan.Bold -> appendSpans(p, span.children, style.copy(isBold = true))
+                is InlineSpan.Italic -> appendSpans(p, span.children, style.copy(isItalic = true))
+                is InlineSpan.Code -> addRun(p, span.text, style.copy(isCode = true))
             }
         }
     }
@@ -268,12 +268,12 @@ internal object WordExporter {
     private fun addRun(p: XWPFParagraph, text: String, style: RunStyle) {
         val run = p.createRun()
         run.setText(text)
-        run.fontFamily = if (style.code) CODE_FONT else BODY_FONT
-        style.sizePt?.let { run.fontSize = if (style.code) min(it, CODE_SIZE + 1) else it }
-        if (style.bold) run.isBold = true
-        if (style.italic) run.isItalic = true
+        run.fontFamily = if (style.isCode) CODE_FONT else BODY_FONT
+        style.sizePt?.let { run.fontSize = if (style.isCode) min(it, CODE_SIZE + 1) else it }
+        if (style.isBold) run.isBold = true
+        if (style.isItalic) run.isItalic = true
         style.color?.let { run.color = it }
-        if (style.code) {
+        if (style.isCode) {
             val rpr = run.ctr.rPr ?: run.ctr.addNewRPr()
             rpr.addNewShd().apply {
                 `val` = STShd.CLEAR
@@ -310,7 +310,7 @@ internal object WordExporter {
             }
             ctStyle.addNewRPr().apply {
                 addNewRFonts().ascii = BODY_FONT
-                if (spec.italic) addNewI() else addNewB()
+                if (spec.isItalic) addNewI() else addNewB()
                 addNewSz().`val` = BigInteger.valueOf(spec.sizePt * 2L)
                 addNewColor().`val` = spec.color
             }
@@ -342,11 +342,11 @@ internal object WordExporter {
         p.alignment = ParagraphAlignment.CENTER
         setBorder(p, top = true, bottom = false, color = "C8C8C8")
 
-        fun footerRun(text: String) = p.createRun().also {
-            it.setText(text)
-            it.fontSize = 8
-            it.isItalic = true
-            it.color = "828282"
+        fun footerRun(text: String) = p.createRun().also { run ->
+            run.setText(text)
+            run.fontSize = 8
+            run.isItalic = true
+            run.color = "828282"
         }
         footerRun("$copyright  ·  Page ")
         val field = p.ctp.addNewFldSimple()

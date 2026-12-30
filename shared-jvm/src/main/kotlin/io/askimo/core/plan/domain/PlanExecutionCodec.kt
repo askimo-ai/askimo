@@ -4,6 +4,7 @@
  */
 package io.askimo.core.plan.domain
 
+import io.askimo.core.logging.logger
 import io.askimo.core.util.JsonUtils.json
 
 /**
@@ -15,6 +16,8 @@ import io.askimo.core.util.JsonUtils.json
  * drifting out of sync with each other.
  */
 object PlanExecutionCodec {
+    private val log = logger<PlanExecutionCodec>()
+
     /** Encodes [inputs] as a JSON object. */
     fun encodeInputs(inputs: Map<String, String>): String = json.encodeToString(inputs)
 
@@ -47,9 +50,20 @@ object PlanExecutionCodec {
         return json.encodeToString(steps)
     }
 
-    /** Decodes the JSON array produced by [encodeStepOutputs]. */
+    /**
+     * Decodes the JSON array produced by [encodeStepOutputs].
+     *
+     * Unreadable data (e.g. rows written before step outputs were stored as JSON) yields an empty
+     * list instead of throwing, so one bad row can't break every query that reads executions.
+     * The run's final result lives in [PlanExecution.output] and is unaffected.
+     */
     fun decodeStepOutputs(raw: String?): List<PlanStepOutput> {
         if (raw.isNullOrBlank()) return emptyList()
-        return json.decodeFromString(raw)
+        return try {
+            json.decodeFromString(raw)
+        } catch (e: IllegalArgumentException) {
+            log.warn("Ignoring unreadable plan step outputs: {}", e.message?.substringBefore('\n'))
+            emptyList()
+        }
     }
 }

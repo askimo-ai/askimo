@@ -26,17 +26,24 @@ interface AskimoHomeBase {
      * Respects the ASKIMO_HOME environment variable override.
      */
     fun rootBase(): Path {
-        val override = System.getenv("ASKIMO_HOME")?.trim()?.takeIf { it.isNotEmpty() }
+        val override = System.getenv("ASKIMO_HOME")?.run { trim().takeIf { it.isNotEmpty() } }
         val userHome = System.getProperty("user.home")
         val base = override?.let { Paths.get(it) } ?: Paths.get(userHome).resolve(".askimo")
         return base.toAbsolutePath().normalize()
     }
 
     /**
-     * Returns the profile home directory (e.g. ~/.askimo/personal).
-     * All app data paths resolve under this directory.
+     * Returns the edition profile directory (e.g. ~/.askimo/personal, ~/.askimo/pro).
+     * Unlike [base], it never depends on a signed-in account, so device-level settings
+     * needed before login (theme, window geometry) are stored here.
      */
-    fun base(): Path = rootBase().resolve(profileDirName).also { it.toFile().mkdirs() }
+    fun profileBase(): Path = rootBase().resolve(profileDirName).also { it.toFile().mkdirs() }
+
+    /**
+     * Returns the data home directory. All app data paths resolve under this directory.
+     * Defaults to [profileBase]; editions with per-account isolation resolve a subdirectory of it.
+     */
+    fun base(): Path = profileBase()
 
     fun userHome(): Path = Paths.get(System.getProperty("user.home")).toAbsolutePath().normalize()
 

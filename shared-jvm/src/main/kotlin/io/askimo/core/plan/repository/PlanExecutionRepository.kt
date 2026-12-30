@@ -162,6 +162,15 @@ class PlanExecutionRepository internal constructor(
      */
     fun findAll(): List<PlanExecution> = queries.selectAllOrderedDesc().executeAsList().map { it.toPlanExecution() }
 
+    /** Returns up to [limit] executions, most recently updated first. */
+    fun findRecent(limit: Int): List<PlanExecution> = queries.selectRecent(limit.toLong()).executeAsList().map { it.toPlanExecution() }
+
+    /** Returns the ids of up to [limit] distinct plans, most recently run first. */
+    fun findRecentPlanIds(limit: Int): List<String> = queries.selectRecentPlanIds(limit.toLong()).executeAsList()
+
+    /** Returns the number of executions of all plans. */
+    fun count(): Int = queries.countAll().executeAsOne().toInt()
+
     // ── Sync support ─────────────────────────────────────────────────────────
 
     /**

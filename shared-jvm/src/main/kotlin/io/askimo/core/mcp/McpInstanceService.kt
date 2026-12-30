@@ -4,6 +4,7 @@
  */
 package io.askimo.core.mcp
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.SerializationFeature
@@ -41,7 +42,7 @@ private data class ToolConfigData(
     val instanceId: String,
     val category: String,
     val strategy: Int,
-    val autoInferred: Boolean = true,
+    @param:JsonProperty("autoInferred") val isAutoInferred: Boolean = true,
     val updatedAt: LocalDateTime = LocalDateTime.now(),
     /**
      * Explicit user-set approval policy. Null means "use the category default"
@@ -52,12 +53,12 @@ private data class ToolConfigData(
      * Whether this tool is included in the tool context forwarded to the AI.
      * Defaults to true so existing behavior is preserved for tools without an explicit setting.
      */
-    val enabled: Boolean = true,
+    @param:JsonProperty("enabled") val isEnabled: Boolean = true,
     /**
      * Whether this tool is selected for AI execution from chat input tool selection UI.
      * Defaults to true so enabled tools are selected unless the user explicitly unselects them.
      */
-    val selected: Boolean = true,
+    @param:JsonProperty("selected") val isSelected: Boolean = true,
 )
 
 private data class GlobalToolsConfigWrapper(val tools: List<ToolConfigData>)
@@ -156,7 +157,7 @@ class McpInstanceService(
                 serverId = serverId,
                 name = name,
                 parameterValues = parameterValues,
-                enabled = true,
+                isEnabled = true,
                 createdAt = LocalDateTime.now(),
                 updatedAt = LocalDateTime.now(),
             )
@@ -169,7 +170,7 @@ class McpInstanceService(
             log.debug("Created global MCP instance '${instance.name}' (${instance.id})")
             Result.success(instance)
         } catch (e: Exception) {
-            log.warn("Failed to create global MCP instance: ${e.message}")
+            log.warn("Failed to create global MCP instance: ${e.message ?: e.javaClass.simpleName}")
             Result.failure(e)
         }
     }
@@ -187,7 +188,7 @@ class McpInstanceService(
             val updated = existing.copy(
                 name = name ?: existing.name,
                 parameterValues = parameterValues ?: existing.parameterValues,
-                enabled = enabled ?: existing.enabled,
+                isEnabled = enabled ?: existing.isEnabled,
                 updatedAt = LocalDateTime.now(),
             )
 
@@ -203,7 +204,7 @@ class McpInstanceService(
             log.debug("Updated global MCP instance '${updated.name}' (${updated.id})")
             Result.success(updated)
         } catch (e: Exception) {
-            log.warn("Failed to update global MCP instance: ${e.message}")
+            log.warn("Failed to update global MCP instance: ${e.message ?: e.javaClass.simpleName}")
             Result.failure(e)
         }
     }
@@ -227,7 +228,7 @@ class McpInstanceService(
             log.debug("Deleted global MCP instance '${instance.name}' (${instance.id})")
             Result.success(Unit)
         } catch (e: Exception) {
-            log.warn("Failed to delete global MCP instance: ${e.message}", e)
+            log.warn("Failed to delete global MCP instance: ${e.message ?: e.javaClass.simpleName}", e)
             Result.failure(e)
         }
     }
@@ -252,7 +253,7 @@ class McpInstanceService(
 
     // ── Tool resolution ──────────────────────────────────────────────────────
 
-    private fun getEnabledInstances(): List<McpInstance> = getInstances().filter { it.enabled }
+    private fun getEnabledInstances(): List<McpInstance> = getInstances().filter { it.isEnabled }
 
     private fun inferToolCategory(toolSpec: ToolSpecification): ToolCategory = mcpClientFactory.inferToolCategory(toolSpec)
 
@@ -282,7 +283,7 @@ class McpInstanceService(
             val compositeKey = "${instance.id}:$toolName"
             val userConfig = userConfigs[compositeKey]
 
-            if (userConfig != null && !userConfig.autoInferred) {
+            if (userConfig != null && !userConfig.isAutoInferred) {
                 log.trace("Using user-customized config for tool '{}': {}, {}", toolName, userConfig.category, userConfig.strategy)
                 val category = ToolCategory.valueOf(userConfig.category)
                 ToolConfig(
@@ -292,8 +293,8 @@ class McpInstanceService(
                     source = ToolSource.MCP_EXTERNAL,
                     serverId = instance.id,
                     approvalPolicy = userConfig.approvalPolicy ?: category.defaultApprovalPolicy(),
-                    enabled = userConfig.enabled,
-                    selected = userConfig.selected,
+                    isEnabled = userConfig.isEnabled,
+                    isSelected = userConfig.isSelected,
                 )
             } else {
                 val inferredCategory = inferToolCategory(toolSpec)
@@ -307,7 +308,7 @@ class McpInstanceService(
                             instanceId = instance.id,
                             category = inferredCategory.name,
                             strategy = inferredStrategy,
-                            autoInferred = true,
+                            isAutoInferred = true,
                         ),
                     )
                 }
@@ -319,19 +320,21 @@ class McpInstanceService(
                     source = ToolSource.MCP_EXTERNAL,
                     serverId = instance.id,
                     approvalPolicy = userConfig?.approvalPolicy ?: inferredCategory.defaultApprovalPolicy(),
-                    enabled = userConfig?.enabled ?: true,
-                    selected = userConfig?.selected ?: true,
+                    isEnabled = userConfig?.isEnabled != false,
+                    isSelected = userConfig?.isSelected != false,
                 )
             }
         }
 
-        return Result.success(if (filterDisabled) allTools.filter { it.enabled } else allTools)
+        return Result.success(if (filterDisabled) allTools.filter { it.isEnabled } else allTools)
     }
 
-    suspend fun getGlobalTools(): Result<List<ToolConfig>> = suspendRunCatching {
+    suspend fun getGlobalTools(): Result<List<ToolConfig>> = suspendRunCatching { loadGlobalTools() }
+
+    private suspend fun loadGlobalTools(): List<ToolConfig> {
         globalToolsCache?.let { cached ->
             log.debug("Returning cached global tools ({} tools)", cached.size)
-            return@suspendRunCatching cached
+            return cached
         }
 
         log.debug("Cache miss for global tools, fetching from MCP servers")
@@ -339,7 +342,7 @@ class McpInstanceService(
         val instances = getEnabledInstances()
         if (instances.isEmpty()) {
             log.debug("No active global MCP instances, returning empty list")
-            return@suspendRunCatching emptyList()
+            return emptyList()
         }
 
         val userConfigs = loadToolConfigs()
@@ -347,12 +350,9 @@ class McpInstanceService(
         val allTools = mutableListOf<ToolConfig>()
 
         instances.forEach { instance ->
-            val tools = fetchToolsFromInstance(instance, userConfigs, newlyInferredConfigs, filterDisabled = true)
-                .getOrElse { e ->
-                    log.warn("Skipping global instance '${instance.name}': ${e.message}")
-                    return@forEach
-                }
-            allTools.addAll(tools)
+            fetchToolsFromInstance(instance, userConfigs, newlyInferredConfigs, filterDisabled = true)
+                .onSuccess { tools -> allTools.addAll(tools) }
+                .onFailure { e -> log.warn("Skipping global instance '${instance.name}': ${e.message ?: e.javaClass.simpleName}") }
         }
 
         if (newlyInferredConfigs.isNotEmpty()) {
@@ -367,7 +367,7 @@ class McpInstanceService(
         globalToolsCache = allTools
         log.debug("Cached {} global tools", allTools.size)
 
-        allTools
+        return allTools
     }
 
     /**
@@ -376,10 +376,12 @@ class McpInstanceService(
      * chat sessions are instant; the cache is only rebuilt after [invalidateCache] runs (i.e.
      * when instances or tool configs actually change).
      */
-    suspend fun listActiveMcpServers(): Result<List<McpServerInfo>> = suspendRunCatching {
+    suspend fun listActiveMcpServers(): Result<List<McpServerInfo>> = suspendRunCatching { loadActiveMcpServers() }
+
+    private suspend fun loadActiveMcpServers(): List<McpServerInfo> {
         activeServersCache?.let { cached ->
             log.debug("Returning cached active MCP servers ({} servers)", cached.size)
-            return@suspendRunCatching cached
+            return cached
         }
 
         log.debug("Cache miss for active MCP servers, fetching from MCP servers")
@@ -407,7 +409,7 @@ class McpInstanceService(
         activeServersCache = servers
         log.debug("Cached {} active MCP servers", servers.size)
 
-        servers
+        return servers
     }
 
     suspend fun listTools(instanceId: String): Result<List<ToolConfig>> {
@@ -439,7 +441,7 @@ class McpInstanceService(
         upsertToolConfig(instanceId, toolName) {
             copy(
                 approvalPolicy = policy,
-                autoInferred = false,
+                isAutoInferred = false,
                 updatedAt = LocalDateTime.now(),
             )
         }
@@ -454,10 +456,10 @@ class McpInstanceService(
     fun setToolEnabled(instanceId: String, toolName: String, enabled: Boolean) {
         upsertToolConfig(instanceId, toolName) {
             copy(
-                enabled = enabled,
+                isEnabled = enabled,
                 // Enabling a tool also makes it selected by default in chat tool picker.
-                selected = if (enabled) true else selected,
-                autoInferred = false,
+                isSelected = if (enabled) true else isSelected,
+                isAutoInferred = false,
                 updatedAt = LocalDateTime.now(),
             )
         }
@@ -471,8 +473,8 @@ class McpInstanceService(
     fun setToolSelected(instanceId: String, toolName: String, selected: Boolean) {
         upsertToolConfig(instanceId, toolName) {
             copy(
-                selected = selected,
-                autoInferred = false,
+                isSelected = selected,
+                isAutoInferred = false,
                 updatedAt = LocalDateTime.now(),
             )
         }
@@ -497,7 +499,7 @@ class McpInstanceService(
             instanceId = instanceId,
             category = ToolCategory.OTHER.name,
             strategy = io.askimo.core.intent.ToolStrategy.INTENT_BASED,
-            autoInferred = true,
+            isAutoInferred = true,
         )
         configs[key] = existing.update()
         saveGlobalToolConfigs(configs)

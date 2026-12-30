@@ -8,6 +8,7 @@ import io.askimo.core.AppConstants.DOMAIN
 import io.askimo.core.logging.logger
 import io.askimo.core.util.httpGet
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -64,15 +65,16 @@ class SearxNGBackend(private val endpoint: String) : SearchBackend {
         val root = json.parseToJsonElement(body).jsonObject
         val results = root["results"]?.jsonArray ?: return emptyList()
 
-        results.take(maxResults).mapNotNull { element ->
-            val obj = element.jsonObject
-            val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim() ?: return@mapNotNull null
-            val url = obj["url"]?.jsonPrimitive?.contentOrNull?.trim() ?: return@mapNotNull null
-            val snippet = obj["content"]?.jsonPrimitive?.contentOrNull?.trim() ?: ""
-            SearchResult(title = title, url = url, snippet = snippet)
-        }
+        results.take(maxResults).mapNotNull { element -> parseResult(element.jsonObject) }
     } catch (e: Exception) {
         log.warn("Failed to parse SearxNG response: {}", e.message)
         emptyList()
+    }
+
+    private fun parseResult(obj: JsonObject): SearchResult? {
+        val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim() ?: return null
+        val url = obj["url"]?.jsonPrimitive?.contentOrNull?.trim() ?: return null
+        val snippet = obj["content"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        return SearchResult(title = title, url = url, snippet = snippet)
     }
 }

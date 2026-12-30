@@ -24,7 +24,7 @@ object Masking {
         disclosure: LengthDisclosure = LengthDisclosure.HIDE,
         emptyPlaceholder: String = "<empty>",
     ): String {
-        val s = value?.toString() ?: ""
+        val s = value?.toString().orEmpty()
         if (s.isEmpty()) return emptyPlaceholder
 
         val len = s.length
@@ -34,7 +34,7 @@ object Masking {
         val suffixLen = revealSuffix.coerceAtMost((len - prefixLen).coerceAtLeast(0))
 
         // If too short to safely reveal prefix/suffix, mask fully with a fixed block.
-        if (len <= (revealPrefix + revealSuffix)) {
+        if (len <= revealPrefix + revealSuffix) {
             val block = maskChar.toString().repeat(maskBlock)
             return when (disclosure) {
                 LengthDisclosure.HIDE -> block

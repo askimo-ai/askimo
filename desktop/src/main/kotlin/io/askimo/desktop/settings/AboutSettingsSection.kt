@@ -34,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.askimo.core.AppConstants.DOMAIN
 import io.askimo.core.VersionInfo
@@ -181,8 +180,7 @@ fun aboutSettingsSection() {
                         )
                         Text(
                             text = VersionInfo.license,
-                            style = AppTextStyles.body,
-                            fontFamily = FontFamily.Monospace,
+                            style = AppTextStyles.codeStyle(AppTextStyles.body),
                         )
                         Spacer(modifier = Modifier.height(Spacing.extraSmall))
                         Text(
@@ -313,8 +311,7 @@ private fun infoRow(
             )
             Text(
                 text = value,
-                style = AppTextStyles.body,
-                fontFamily = if (useMonospace) FontFamily.Monospace else FontFamily.Default,
+                style = if (useMonospace) AppTextStyles.codeStyle(AppTextStyles.body) else AppTextStyles.body,
             )
         }
     }

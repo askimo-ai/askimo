@@ -57,8 +57,11 @@ class TextProcessor(
      */
     private fun calculateSafeMaxChars(): Int {
         val modelName = appContext.getActiveInstance()
-            ?.settings?.embeddingModel
-            ?.takeIf { it.isNotBlank() }
+            ?.run {
+                settings
+                    .embeddingModel
+                    .takeIf { it.isNotBlank() }
+            }
             ?: run {
                 log.debug("No embedding model configured — using AppConfig default chunk size")
                 return AppConfig.embedding.maxCharsPerChunk
@@ -113,7 +116,7 @@ class TextProcessor(
                 chunks.add(chunk)
             }
 
-            start += (maxChars - overlap)
+            start += maxChars - overlap
 
             if (maxChars <= overlap) {
                 log.warn("Invalid chunk configuration: maxChars=$maxChars, overlap=$overlap")
@@ -127,7 +130,10 @@ class TextProcessor(
     /**
      * Data class to hold chunk text with line number metadata.
      *
-     * @param sectionPath Markdown heading breadcrumb (e.g. `"Installation > Prerequisites"`) or
+     * @property text The chunk's text content.
+     * @property startLine 1-based line number where the chunk starts in the source text.
+     * @property endLine 1-based line number (inclusive) where the chunk ends in the source text.
+     * @property sectionPath Markdown heading breadcrumb (e.g. `"Installation > Prerequisites"`) or
      *   code declaration name (e.g. `"OrderService.processPayment"`) this chunk was extracted
      *   from. `null` for the [ChunkSourceType.PLAIN] path, where no such structure exists.
      */
@@ -144,6 +150,8 @@ class TextProcessor(
      * declaration in half. [ChunkSourceType.PLAIN] preserves the original sliding-window
      * behavior byte-for-byte (zero behavior change for unrecognized file types).
      *
+     * @param text The text to chunk; blank text yields no chunks.
+     * @param sourceType Structure of [text], selecting the Markdown-, code- or plain-text splitter.
      * @param fileExtension Lowercase file extension (no dot), used only by the
      *   [ChunkSourceType.CODE] path to pick brace-matching vs. indentation-based declaration
      *   detection (see [ChunkSourceTypeResolver.INDENTATION_BASED_EXT]).

@@ -25,20 +25,20 @@ enum class IndexingContainerType {
  * Lets [io.askimo.core.rag.RagIndexer] treat both uniformly (same queue, coordinators,
  * progress tracking) while still reporting which concrete kind an event relates to.
  */
-sealed class IndexingContainer {
-    abstract val id: String
-    abstract val name: String
-    abstract val knowledgeSources: List<KnowledgeSourceConfig>
-    abstract val type: IndexingContainerType
+sealed interface IndexingContainer {
+    val id: String
+    val name: String
+    val knowledgeSources: List<KnowledgeSourceConfig>
+    val type: IndexingContainerType
 
-    data class ProjectContainer(val project: Project) : IndexingContainer() {
+    data class ProjectContainer(val project: Project) : IndexingContainer {
         override val id: String = project.id
         override val name: String = project.name
         override val knowledgeSources: List<KnowledgeSourceConfig> = project.knowledgeSources
         override val type: IndexingContainerType = IndexingContainerType.PROJECT
     }
 
-    data class ResourceCollectionContainer(val collection: ResourceCollection) : IndexingContainer() {
+    data class ResourceCollectionContainer(val collection: ResourceCollection) : IndexingContainer {
         override val id: String = collection.id
         override val name: String = collection.name
         override val knowledgeSources: List<KnowledgeSourceConfig> = collection.knowledgeSources
@@ -57,7 +57,7 @@ sealed class IndexingContainer {
      * receives indexing events for this container (no local "add knowledge
      * source" action exists for it), so no indexing-side special-casing is needed.
      */
-    data class ServerResourceCollectionContainer(val collection: ResourceCollection) : IndexingContainer() {
+    data class ServerResourceCollectionContainer(val collection: ResourceCollection) : IndexingContainer {
         override val id: String = collection.id
         override val name: String = collection.name
         override val knowledgeSources: List<KnowledgeSourceConfig> = collection.knowledgeSources

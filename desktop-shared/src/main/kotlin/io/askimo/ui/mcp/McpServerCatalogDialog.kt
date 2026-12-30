@@ -46,19 +46,6 @@ import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 
 /**
- * A single labeled group of templates to show as a filter chip/category in
- * [mcpServerCatalogDialog] — e.g. "Popular", "Dev Tools", or "Organization".
- *
- * The dialog itself has no knowledge of where templates come from (a built-in
- * registry, a server-curated catalog, etc.) — each caller composes whatever
- * [McpTemplateSection]s make sense for its edition.
- */
-data class McpTemplateSection(
-    val label: String,
-    val templates: List<McpServerDefinition>,
-)
-
-/**
  * Two-panel dialog for picking an MCP server from a caller-supplied catalog, or opting
  * for manual setup.
  *
@@ -110,16 +97,16 @@ fun mcpServerCatalogDialog(
         val byCategory = if (selectedCategory == "All") {
             allTemplates
         } else {
-            templatesByCategory[selectedCategory] ?: emptyList()
+            templatesByCategory[selectedCategory].orEmpty()
         }
         if (searchQuery.isBlank()) {
             byCategory
         } else {
             val q = searchQuery.trim().lowercase()
-            byCategory.filter {
-                it.name.lowercase().contains(q) ||
-                    it.description.lowercase().contains(q) ||
-                    it.tags.any { t -> t.contains(q) }
+            byCategory.filter { definition ->
+                definition.name.lowercase().contains(q) ||
+                    definition.description.lowercase().contains(q) ||
+                    definition.tags.any { t -> t.contains(q) }
             }
         }
     }
@@ -132,7 +119,6 @@ fun mcpServerCatalogDialog(
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
                 Text(
                     text = stringResource("mcp.catalog.dialog.title"),
-                    style = AppTextStyles.pageTitle,
                 )
                 Text(
                     text = stringResource("mcp.catalog.dialog.description"),
@@ -156,11 +142,14 @@ fun mcpServerCatalogDialog(
                 verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
                 modifier = Modifier.selectableGroup(),
             ) {
-                categories.forEach { cat ->
+                // "All" (index 0) stays neutral; sections take hues by position so every chip
+                // in the row is distinct, even when a client prepends its own section.
+                categories.forEachIndexed { index, cat ->
                     AppComponents.filterChip(
                         label = cat,
                         selected = cat == selectedCategory,
                         onClick = { selectedCategory = cat },
+                        hue = if (index == 0) null else AppColors.CategoricalHue.at(index - 1),
                     )
                 }
             }
@@ -225,6 +214,19 @@ fun mcpServerCatalogDialog(
     }
 }
 
+/**
+ * A single labeled group of templates to show as a filter chip/category in
+ * [mcpServerCatalogDialog] — e.g. "Popular", "Dev Tools", or "Organization".
+ *
+ * The dialog itself has no knowledge of where templates come from (a built-in
+ * registry, a server-curated catalog, etc.) — each caller composes whatever
+ * [McpTemplateSection]s make sense for its edition.
+ */
+data class McpTemplateSection(
+    val label: String,
+    val templates: List<McpServerDefinition>,
+)
+
 @Composable
 private fun mcpTemplateCatalogCard(
     template: McpServerDefinition,
@@ -281,7 +283,7 @@ private fun mcpTemplateCatalogCard(
             }
 
             val credentialLabel = if (template.parameters.isNotEmpty()) {
-                stringResource("mcp.catalog.card.credentials.required", template.parameters.count { it.required }.toString())
+                stringResource("mcp.catalog.card.credentials.required", template.parameters.count { it.isRequired }.toString())
             } else {
                 stringResource("mcp.catalog.card.no.credentials")
             }

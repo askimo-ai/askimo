@@ -36,6 +36,7 @@ import io.askimo.core.rag.RagIndexer
 import io.askimo.core.rag.container.IndexingContainerType
 import io.askimo.core.rag.state.IndexProgress
 import io.askimo.core.rag.state.IndexStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filter
@@ -82,17 +83,17 @@ class ProjectViewModel(
 
     /**
      * True when the active provider instance has an embedding model configured, meaning
-     * RAG indexing can run for this project. See [ProjectsViewModel.embeddingModelConfigured]
+     * RAG indexing can run for this project. See [ProjectsViewModel.isEmbeddingModelConfigured]
      * for the list-view equivalent.
      */
-    var embeddingModelConfigured by mutableStateOf(AppContext.getInstance().isEmbeddingModelConfigured())
+    var isEmbeddingModelConfigured by mutableStateOf(AppContext.getInstance().isEmbeddingModelConfigured())
         private set
 
     /**
      * True when the active provider instance's factory supports embedding models at all.
-     * See [ProjectsViewModel.embeddingSupportedByProvider] for the list-view equivalent.
+     * See [ProjectsViewModel.isEmbeddingSupportedByProvider] for the list-view equivalent.
      */
-    var embeddingSupportedByProvider by mutableStateOf(AppContext.getInstance().activeProviderSupportsEmbedding())
+    var isEmbeddingSupportedByProvider by mutableStateOf(AppContext.getInstance().activeProviderSupportsEmbedding())
         private set
 
     init {
@@ -117,7 +118,9 @@ class ProjectViewModel(
                     projectRepository.getProject(projectId)
                 }
                 currentProject = project
-                log.debug("Loaded project: ${project?.name} (${project?.id})")
+                log.debug("Loaded project: ${project?.name ?: "none"} (${project?.id ?: "none"})")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to load project", e)
                 errorMessage = ExceptionHandler.handle(
@@ -142,6 +145,8 @@ class ProjectViewModel(
                 }
                 projectSessions = sessions
                 log.debug("Loaded ${sessions.size} sessions for project $projectId")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to load project sessions", e)
                 errorMessage = ExceptionHandler.handle(
@@ -164,6 +169,8 @@ class ProjectViewModel(
                 }
                 allProjects = projects
                 log.debug("Loaded ${projects.size} projects for dropdown")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to load all projects", e)
                 errorMessage = ExceptionHandler.handle(
@@ -206,7 +213,7 @@ class ProjectViewModel(
                 // Trigger re-indexing if knowledge sources changed (only when an embedding
                 // model is configured — otherwise the sources are saved but left un-indexed
                 // until the user configures one; see the embedding-not-configured banner).
-                if (oldKnowledgeSources != knowledgeSources && embeddingModelConfigured) {
+                if (oldKnowledgeSources != knowledgeSources && isEmbeddingModelConfigured) {
                     EventBus.post(
                         ReIndexEvent(
                             containerId = projectId,
@@ -218,6 +225,8 @@ class ProjectViewModel(
 
                 successMessage = LocalizationManager.getString("project.update.success")
                 loadProject() // Refresh project data
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to update project", e)
                 errorMessage = ExceptionHandler.handle(
@@ -235,36 +244,40 @@ class ProjectViewModel(
     fun deleteKnowledgeSource(source: KnowledgeSourceConfig) {
         scope.launch {
             try {
-                val project = currentProject ?: return@launch
-                val updatedSources = project.knowledgeSources.filter { it != source }
+                val project = currentProject
+                if (project != null) {
+                    val updatedSources = project.knowledgeSources.filter { it != source }
 
-                withContext(Dispatchers.IO) {
-                    projectRepository.updateProject(
-                        projectId = projectId,
-                        name = project.name,
-                        description = project.description,
-                        knowledgeSources = updatedSources,
+                    withContext(Dispatchers.IO) {
+                        projectRepository.updateProject(
+                            projectId = projectId,
+                            name = project.name,
+                            description = project.description,
+                            knowledgeSources = updatedSources,
+                        )
+                    }
+
+                    EventBus.post(
+                        IndexRemovalEvent(
+                            containerId = project.id,
+                            containerType = IndexingContainerType.PROJECT,
+                            knowledgeSource = source,
+                            reason = "Knowledge source removed by user",
+                        ),
                     )
+
+                    EventBus.post(
+                        ProjectRefreshEvent(
+                            projectId = projectId,
+                            reason = "Knowledge source removed from project",
+                        ),
+                    )
+
+                    successMessage = LocalizationManager.getString("project.knowledge_source.delete.success")
+                    loadProject()
                 }
-
-                EventBus.post(
-                    IndexRemovalEvent(
-                        containerId = project.id,
-                        containerType = IndexingContainerType.PROJECT,
-                        knowledgeSource = source,
-                        reason = "Knowledge source removed by user",
-                    ),
-                )
-
-                EventBus.post(
-                    ProjectRefreshEvent(
-                        projectId = projectId,
-                        reason = "Knowledge source removed from project",
-                    ),
-                )
-
-                successMessage = LocalizationManager.getString("project.knowledge_source.delete.success")
-                loadProject()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to delete knowledge source", e)
                 errorMessage = ExceptionHandler.handle(
@@ -284,15 +297,16 @@ class ProjectViewModel(
     fun rescanKnowledgeSource(source: KnowledgeSourceConfig) {
         scope.launch {
             try {
-                val project = currentProject ?: return@launch
-
-                EventBus.post(
-                    KnowledgeSourceRescanRequestedEvent(
-                        containerId = project.id,
-                        containerType = IndexingContainerType.PROJECT,
-                        knowledgeSource = source,
-                    ),
-                )
+                val project = currentProject
+                if (project != null) {
+                    EventBus.post(
+                        KnowledgeSourceRescanRequestedEvent(
+                            containerId = project.id,
+                            containerType = IndexingContainerType.PROJECT,
+                            knowledgeSource = source,
+                        ),
+                    )
+                }
             } catch (e: Exception) {
                 log.error("Failed to request rescan for knowledge source", e)
                 errorMessage = ExceptionHandler.handle(
@@ -326,6 +340,8 @@ class ProjectViewModel(
                 }
 
                 loadProject()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to change knowledge source priority", e)
                 errorMessage = ExceptionHandler.handle(
@@ -345,38 +361,42 @@ class ProjectViewModel(
     fun toggleWatchForChanges(source: LocalFoldersKnowledgeSourceConfig, watch: Boolean) {
         scope.launch {
             try {
-                val project = currentProject ?: return@launch
-                val updatedSource = source.copy(watchForChanges = watch)
-                val updatedSources = project.knowledgeSources.map {
-                    if (it.resourceIdentifier == source.resourceIdentifier) updatedSource else it
-                }
+                val project = currentProject
+                if (project != null) {
+                    val updatedSource = source.copy(shouldWatchForChanges = watch)
+                    val updatedSources = project.knowledgeSources.map {
+                        if (it.resourceIdentifier == source.resourceIdentifier) updatedSource else it
+                    }
 
-                withContext(Dispatchers.IO) {
-                    projectRepository.updateProject(
-                        projectId = projectId,
-                        name = project.name,
-                        description = project.description,
-                        knowledgeSources = updatedSources,
+                    withContext(Dispatchers.IO) {
+                        projectRepository.updateProject(
+                            projectId = projectId,
+                            name = project.name,
+                            description = project.description,
+                            knowledgeSources = updatedSources,
+                        )
+                    }
+
+                    EventBus.post(
+                        KnowledgeSourceWatchToggledEvent(
+                            containerId = project.id,
+                            containerType = IndexingContainerType.PROJECT,
+                            knowledgeSource = updatedSource,
+                            shouldWatchForChanges = watch,
+                        ),
                     )
+
+                    EventBus.post(
+                        ProjectRefreshEvent(
+                            projectId = projectId,
+                            reason = "Knowledge source watch setting changed",
+                        ),
+                    )
+
+                    loadProject()
                 }
-
-                EventBus.post(
-                    KnowledgeSourceWatchToggledEvent(
-                        containerId = project.id,
-                        containerType = IndexingContainerType.PROJECT,
-                        knowledgeSource = updatedSource,
-                        watchForChanges = watch,
-                    ),
-                )
-
-                EventBus.post(
-                    ProjectRefreshEvent(
-                        projectId = projectId,
-                        reason = "Knowledge source watch setting changed",
-                    ),
-                )
-
-                loadProject()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to toggle watch for changes", e)
                 errorMessage = ExceptionHandler.handle(
@@ -414,6 +434,8 @@ class ProjectViewModel(
 
                 successMessage = LocalizationManager.getString("session.move.success")
                 loadSessions()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to move session", e)
                 errorMessage = ExceptionHandler.handle(
@@ -444,6 +466,8 @@ class ProjectViewModel(
 
                 successMessage = LocalizationManager.getString("session.remove.success")
                 loadSessions()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to remove session from project", e)
                 errorMessage = ExceptionHandler.handle(
@@ -534,13 +558,13 @@ class ProjectViewModel(
     }
 
     /**
-     * Re-checks [embeddingModelConfigured] and [embeddingSupportedByProvider] against the
+     * Re-checks [isEmbeddingModelConfigured] and [isEmbeddingSupportedByProvider] against the
      * current [AppContext] state. Called on init and whenever a relevant event fires (see
      * [observeEmbeddingModelEvents]).
      */
     fun refreshEmbeddingModelStatus() {
-        embeddingModelConfigured = AppContext.getInstance().isEmbeddingModelConfigured()
-        embeddingSupportedByProvider = AppContext.getInstance().activeProviderSupportsEmbedding()
+        isEmbeddingModelConfigured = AppContext.getInstance().isEmbeddingModelConfigured()
+        isEmbeddingSupportedByProvider = AppContext.getInstance().activeProviderSupportsEmbedding()
     }
 
     /**

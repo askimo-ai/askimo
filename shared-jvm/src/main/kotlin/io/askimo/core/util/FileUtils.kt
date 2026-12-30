@@ -4,6 +4,7 @@
  */
 package io.askimo.core.util
 
+import io.askimo.core.i18n.LocalizationManager
 import java.net.URL
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
@@ -24,7 +25,7 @@ import java.nio.file.StandardCopyOption
 fun formatFileSize(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"
     bytes < 1024 * 1024 -> "${bytes / 1024} KB"
-    else -> "${String.format("%.1f", bytes / (1024.0 * 1024))} MB"
+    else -> "${String.format(LocalizationManager.getCurrentLocale(), "%.1f", bytes / (1024.0 * 1024))} MB"
 }
 
 /** Sentinel used to resolve classpath resources from within top-level functions. */
@@ -144,9 +145,9 @@ fun parseFileUrl(rawUrl: String): ParsedFileUrl {
         .let { URLDecoder.decode(it, StandardCharsets.UTF_8) }
 
     // Handle non-standard but observed forms such as file://Users/... (missing 3rd slash)
-    val looksLikeUnixPathMissingLeadingSlash =
+    val isLikelyUnixPathMissingLeadingSlash =
         !filePath.startsWith("/") && !Regex("""^[A-Za-z]:[/\\].*""").matches(filePath)
-    if (looksLikeUnixPathMissingLeadingSlash) {
+    if (isLikelyUnixPathMissingLeadingSlash) {
         filePath = "/$filePath"
     }
 
@@ -155,16 +156,15 @@ fun parseFileUrl(rawUrl: String): ParsedFileUrl {
         filePath = filePath.removePrefix("/")
     }
 
+    val rangeMatch = Regex("""^L(\d+)-L(\d+)$""").matchEntire(fragment)
+    val singleLineMatch = Regex("""^L(\d+)$""").matchEntire(fragment)
     val lineRange = when {
         fragment.isBlank() -> null
 
-        Regex("""^L(\d+)-L(\d+)$""").matches(fragment) -> {
-            val m = Regex("""^L(\d+)-L(\d+)$""").find(fragment)!!
-            m.groupValues[1].toInt()..m.groupValues[2].toInt()
-        }
+        rangeMatch != null -> rangeMatch.groupValues[1].toInt()..rangeMatch.groupValues[2].toInt()
 
-        Regex("""^L(\d+)$""").matches(fragment) -> {
-            val line = Regex("""^L(\d+)$""").find(fragment)!!.groupValues[1].toInt()
+        singleLineMatch != null -> {
+            val line = singleLineMatch.groupValues[1].toInt()
             line..line
         }
 

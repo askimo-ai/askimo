@@ -11,6 +11,7 @@ import io.askimo.core.logging.logger
 import io.askimo.core.rag.DocumentSummaryStore
 import io.askimo.core.rag.RagUtils
 import io.askimo.core.rag.indexing.splitter.ChunkSourceTypeResolver
+import kotlinx.coroutines.CancellationException
 import java.nio.file.Path
 
 /**
@@ -50,12 +51,12 @@ class DocumentSummaryIndexer(
      * in [DOCUMENT_EXT] (see class doc), or summarization fails.
      */
     suspend fun indexIfEnabled(filePath: Path, fullText: String): String? {
-        if (shouldSkip(filePath.fileName.toString(), ragConfig.documentSummaryIndexEnabled, ragConfig.contextualChunkSummaries)) return null
+        if (shouldSkip(filePath.fileName.toString(), ragConfig.isDocumentSummaryIndexEnabled, ragConfig.useContextualChunkSummaries)) return null
 
         return try {
             val fileName = filePath.fileName.toString()
             val summary = summarizer.summarize(fileName, fullText)
-            if (ragConfig.documentSummaryIndexEnabled) {
+            if (ragConfig.isDocumentSummaryIndexEnabled) {
                 store.upsert(
                     embeddingModel = embeddingModel,
                     filePath = filePath,
@@ -65,6 +66,8 @@ class DocumentSummaryIndexer(
                 )
             }
             summary
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             log.warn("Document summary indexing failed for {}: {}", filePath.fileName, e.message)
             null
@@ -73,12 +76,12 @@ class DocumentSummaryIndexer(
 
     /** Removes the Tier-1 summary for a deleted/removed file. */
     fun removeFile(filePath: Path) {
-        if (ragConfig.documentSummaryIndexEnabled) store.remove(filePath)
+        if (ragConfig.isDocumentSummaryIndexEnabled) store.remove(filePath)
     }
 
     /** Removes every Tier-1 summary under [dirPrefix] (a knowledge source being cleared/removed). */
     fun removeDirectory(dirPrefix: Path) {
-        if (ragConfig.documentSummaryIndexEnabled) store.removeDirectory(dirPrefix)
+        if (ragConfig.isDocumentSummaryIndexEnabled) store.removeDirectory(dirPrefix)
     }
 
     companion object {

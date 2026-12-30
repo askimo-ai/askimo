@@ -76,7 +76,7 @@ object ProviderRegistry {
         ANTHROPIC -> LocalizationManager.getString("provider.picker.description.anthropic")
         GEMINI -> LocalizationManager.getString("provider.picker.description.gemini")
         XAI -> LocalizationManager.getString("provider.picker.description.xai")
-        else -> ""
+        OPENAI_COMPATIBLE, ModelProvider.ASKIMO_PRO, ModelProvider.UNKNOWN -> ""
     }
 
     /**
@@ -88,7 +88,7 @@ object ProviderRegistry {
         ANTHROPIC -> "https://console.anthropic.com/"
         GEMINI -> "https://aistudio.google.com/app/apikey"
         XAI -> "https://console.x.ai/"
-        else -> ""
+        OPENAI_COMPATIBLE, ModelProvider.ASKIMO_PRO, ModelProvider.UNKNOWN -> ""
     }
 
     /**

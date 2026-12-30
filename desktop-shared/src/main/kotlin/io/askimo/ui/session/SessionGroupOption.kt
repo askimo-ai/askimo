@@ -76,6 +76,8 @@ fun ChatSession.dateBucket(today: LocalDate = LocalDate.now()): SessionDateBucke
  *   labels appears in each of its labels' buckets. Sessions with no labels are grouped into a
  *   trailing [SessionGroupKey.Unlabeled] bucket.
  *
+ * @param option how to group the sessions.
+ * @param today the reference date for [SessionGroupOption.BY_DATE] buckets.
  * @param labelsBySessionId sessionId -> assigned labels, only consulted for [SessionGroupOption.BY_LABEL].
  */
 fun List<ChatSession>.groupedByOption(

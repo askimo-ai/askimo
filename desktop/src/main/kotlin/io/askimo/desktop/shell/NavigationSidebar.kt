@@ -10,20 +10,18 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -51,6 +50,7 @@ import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.LocalFontScale
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.ui.AboveAnchorPopupPositionProvider
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.session.SessionsViewModel
 import io.askimo.ui.shell.SidebarNavItem
@@ -62,8 +62,8 @@ import io.askimo.ui.shell.navigationSidebar as sharedNavigationSidebar
 fun navigationSidebar(
     isExpanded: Boolean,
     width: Dp,
+    widthAnimationKey: Any? = null,
     currentView: View,
-    isProjectsExpanded: Boolean,
     isSessionsExpanded: Boolean,
     projectsViewModel: ProjectsViewModel,
     sessionsViewModel: SessionsViewModel,
@@ -96,7 +96,6 @@ fun navigationSidebar(
     onNavigateToAbout: () -> Unit,
     onNavigateToPlans: () -> Unit = {},
     onNavigateToSkills: () -> Unit = {},
-    onNavigateToDiscover: () -> Unit = {},
     onNavigateToResourceCollections: () -> Unit = {},
 ) {
     val isProjectsSelected = currentView == View.PROJECTS
@@ -104,7 +103,7 @@ fun navigationSidebar(
         SidebarNavItem(
             id = "projects",
             labelRes = "project.title",
-            icon = Icons.Default.Workspaces,
+            type = AppColors.ContentType.PROJECT,
             isSelected = isProjectsSelected,
             isVisible = showProjectsInSidebar,
             onClick = onToggleProjects,
@@ -132,7 +131,7 @@ fun navigationSidebar(
         SidebarNavItem(
             id = "resourcecollections",
             labelRes = "resourcecollections.title",
-            icon = Icons.AutoMirrored.Filled.LibraryBooks,
+            type = AppColors.ContentType.RESOURCE_COLLECTION,
             isSelected = currentView == View.RESOURCE_COLLECTIONS,
             isVisible = showResourceCollectionsInSidebar,
             onClick = onNavigateToResourceCollections,
@@ -140,7 +139,7 @@ fun navigationSidebar(
         SidebarNavItem(
             id = "plans",
             labelRes = "plans.nav.title",
-            icon = Icons.Default.PlayCircle,
+            type = AppColors.ContentType.PLAN,
             isSelected = currentView == View.PLANS || currentView == View.PLAN_DETAIL,
             isVisible = showPlansInSidebar,
             onClick = onNavigateToPlans,
@@ -148,7 +147,7 @@ fun navigationSidebar(
         SidebarNavItem(
             id = "agents",
             labelRes = "agents.nav.title",
-            icon = Icons.Default.Extension,
+            type = AppColors.ContentType.AGENT,
             isSelected = currentView == View.AGENTS,
             isVisible = showSkillsInSidebar,
             onClick = onNavigateToSkills,
@@ -157,6 +156,7 @@ fun navigationSidebar(
     sharedNavigationSidebar(
         isExpanded = isExpanded,
         width = width,
+        widthAnimationKey = widthAnimationKey,
         navItems = navItems,
         isSessionsExpanded = isSessionsExpanded,
         isSessionsSelected = currentView == View.SESSIONS,
@@ -206,7 +206,7 @@ private fun communityUserProfileSection(
 ) {
     val fontScale = LocalFontScale.current
     val avatarImage = rememberAvatarImage(profile)
-    var showMenu by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
 
     if (isExpanded) {
         Box {
@@ -216,7 +216,7 @@ private fun communityUserProfileSection(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                    ) { showMenu = true }
+                    ) { isMenuVisible = true }
                     .pointerHoverIcon(PointerIcon.Hand)
                     .padding(Spacing.small),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
@@ -241,9 +241,9 @@ private fun communityUserProfileSection(
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                     )
-                    profile?.occupation?.let {
+                    profile?.occupation?.let { occupation ->
                         Text(
-                            text = it,
+                            text = occupation,
                             style = AppTextStyles.caption,
                             maxLines = 1,
                         )
@@ -258,8 +258,8 @@ private fun communityUserProfileSection(
             }
             Box(modifier = Modifier.align(Alignment.CenterEnd)) {
                 communityProfileMenu(
-                    showMenu = showMenu,
-                    onDismiss = { showMenu = false },
+                    showMenu = isMenuVisible,
+                    onDismiss = { isMenuVisible = false },
                     onEditUserProfile = onEditUserProfile,
                     onNavigateToSettings = onNavigateToSettings,
                     onNavigateToAbout = onNavigateToAbout,
@@ -287,7 +287,7 @@ private fun communityUserProfileSection(
                     },
                     label = null,
                     selected = false,
-                    onClick = { showMenu = true },
+                    onClick = { isMenuVisible = true },
                     modifier = Modifier
                         .padding(vertical = Spacing.small)
                         .pointerHoverIcon(PointerIcon.Hand),
@@ -295,8 +295,8 @@ private fun communityUserProfileSection(
                 )
             }
             communityProfileMenu(
-                showMenu = showMenu,
-                onDismiss = { showMenu = false },
+                showMenu = isMenuVisible,
+                onDismiss = { isMenuVisible = false },
                 onEditUserProfile = onEditUserProfile,
                 onNavigateToSettings = onNavigateToSettings,
                 onNavigateToAbout = onNavigateToAbout,
@@ -313,33 +313,41 @@ private fun communityProfileMenu(
     onNavigateToSettings: () -> Unit,
     onNavigateToAbout: () -> Unit,
 ) {
-    AppComponents.dropdownMenu(expanded = showMenu, onDismissRequest = onDismiss) {
-        DropdownMenuItem(
-            text = { Text(stringResource("user.menu.edit_profile")) },
-            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
-            onClick = {
-                onDismiss()
-                onEditUserProfile()
-            },
-            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-        )
-        DropdownMenuItem(
-            text = { Text(stringResource("user.menu.settings")) },
-            leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
-            onClick = {
-                onDismiss()
-                onNavigateToSettings()
-            },
-            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-        )
-        DropdownMenuItem(
-            text = { Text(stringResource("user.menu.about")) },
-            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
-            onClick = {
-                onDismiss()
-                onNavigateToAbout()
-            },
-            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-        )
+    if (showMenu) {
+        val gapPx = with(LocalDensity.current) { Spacing.extraSmall.roundToPx() }
+        AppComponents.anchoredPopup(
+            positionProvider = remember(gapPx) { AboveAnchorPopupPositionProvider(gapPx) },
+            onDismissRequest = onDismiss,
+        ) {
+            Column(modifier = Modifier.width(IntrinsicSize.Max)) {
+                DropdownMenuItem(
+                    text = { Text(stringResource("user.menu.edit_profile")) },
+                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                    onClick = {
+                        onDismiss()
+                        onEditUserProfile()
+                    },
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource("user.menu.settings")) },
+                    leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                    onClick = {
+                        onDismiss()
+                        onNavigateToSettings()
+                    },
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource("user.menu.about")) },
+                    leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                    onClick = {
+                        onDismiss()
+                        onNavigateToAbout()
+                    },
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                )
+            }
+        }
     }
 }

@@ -207,10 +207,10 @@ class ResourceCollectionRepository internal constructor(
         // re-index (e.g. no embedding model configured) leaves a stale READY/WATCHING
         // status that no longer matches the actual vectors.
         val previousConfig = queries.selectKnowledgeSourcesConfigById(collectionId).executeAsOneOrNull()
-        val sourcesChanged = previousConfig != null && previousConfig != newConfig
+        val hasSourcesChanged = previousConfig != null && previousConfig != newConfig
         val now = Clock.System.now()
 
-        val updated = if (sourcesChanged) {
+        val wasUpdated = if (hasSourcesChanged) {
             queries.updateCollectionResetIndex(
                 name = name,
                 description = description,
@@ -229,11 +229,11 @@ class ResourceCollectionRepository internal constructor(
             ).value > 0
         }
 
-        if (updated) {
+        if (wasUpdated) {
             log.debug("Updated resource collection $collectionId")
             EventBus.post(PushDataToServerEvent(reason = "resource collection updated"))
         }
-        return updated
+        return wasUpdated
     }
 
     /**
@@ -252,8 +252,14 @@ class ResourceCollectionRepository internal constructor(
         error: String? = null,
     ): Boolean = when (status) {
         IndexStatus.READY -> queries.updateIndexStatusReady(status.name, Clock.System.now(), collectionId)
+
         IndexStatus.FAILED -> queries.updateIndexStatusFailed(status.name, error, collectionId)
-        else -> queries.updateIndexStatusOther(status.name, collectionId)
+
+        IndexStatus.NOT_STARTED,
+        IndexStatus.QUEUED,
+        IndexStatus.INDEXING,
+        IndexStatus.WATCHING,
+        -> queries.updateIndexStatusOther(status.name, collectionId)
     }.value > 0
 
     /**
@@ -290,12 +296,12 @@ class ResourceCollectionRepository internal constructor(
      * @return true if deleted successfully
      */
     fun deleteCollection(collectionId: String): Boolean {
-        val deleted = queries.deleteCollection(collectionId).value > 0
-        if (deleted) {
+        val wasDeleted = queries.deleteCollection(collectionId).value > 0
+        if (wasDeleted) {
             log.debug("Deleted resource collection $collectionId")
             EventBus.post(PushDataToServerEvent(reason = "resource collection deleted"))
         }
-        return deleted
+        return wasDeleted
     }
 
     /**
@@ -400,27 +406,28 @@ class ResourceCollectionRepository internal constructor(
             val existingById = queries.selectExistingByIds(ids).executeAsList()
                 .associate { it.id to it.updated_at }
 
-            for ((id, name, description, _, createdAt, updatedAt, isSystemCollection, _, _, _, origin) in collections) {
+            for (collection in collections) {
+                val id = collection.id
                 val storedUpdatedAt = existingById[id]
                 if (storedUpdatedAt == null) {
                     queries.insertExternallyManaged(
                         id = id,
-                        name = name,
-                        description = description,
+                        name = collection.name,
+                        description = collection.description,
                         knowledgeSourcesConfig = emptySourcesConfig,
-                        createdAt = createdAt,
-                        updatedAt = updatedAt,
-                        isSystemCollection = if (isSystemCollection) 1L else 0L,
+                        createdAt = collection.createdAt,
+                        updatedAt = collection.updatedAt,
+                        isSystemCollection = if (collection.isSystemCollection) 1L else 0L,
                         syncedAt = now,
-                        origin = origin.name,
+                        origin = collection.origin.name,
                     )
-                    log.debug("upsertExternallyManagedCollections: inserted $id (origin=$origin)")
-                } else if (updatedAt > storedUpdatedAt) {
+                    log.debug("upsertExternallyManagedCollections: inserted $id (origin=${collection.origin})")
+                } else if (collection.updatedAt > storedUpdatedAt) {
                     queries.updateExternallyManaged(
-                        name = name,
-                        description = description,
+                        name = collection.name,
+                        description = collection.description,
                         knowledgeSourcesConfig = emptySourcesConfig,
-                        updatedAt = updatedAt,
+                        updatedAt = collection.updatedAt,
                         syncedAt = now,
                         id = id,
                     )

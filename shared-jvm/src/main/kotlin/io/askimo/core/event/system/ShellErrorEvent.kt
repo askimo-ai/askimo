@@ -5,6 +5,8 @@
 package io.askimo.core.event.system
 
 import io.askimo.core.event.Event
+import io.askimo.core.event.EventScope
+import io.askimo.core.event.EventSeverity
 import io.askimo.core.event.EventSource
 import io.askimo.core.event.EventType
 import kotlin.time.Clock
@@ -18,6 +20,7 @@ import kotlin.time.Instant
  * surfaced to the user (e.g. shown in the notification popup) rather than silently
  * swallowed. The original exception is preserved via [cause] for debugging.
  *
+ * @property timestamp When the event occurred.
  * @property cause The original exception that triggered this error event.
  * @property title Optional short unlocalized title shown as the card header in the
  *   notification popup (e.g. "MCP Tool Error"). Falls back to the generic i18n key
@@ -35,6 +38,8 @@ class ShellErrorEvent(
 ) : Event {
     override val source: EventSource = EventSource.SYSTEM
     override val type: EventType = EventType.USER
+    override val scope = EventScope.GLOBAL
+    override val severity: EventSeverity = EventSeverity.ERROR
 
     override fun getDetails(): String = errorMessage ?: cause.message ?: "Error"
 }

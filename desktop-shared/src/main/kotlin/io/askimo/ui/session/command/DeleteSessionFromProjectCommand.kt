@@ -8,6 +8,7 @@ import io.askimo.core.chat.repository.ChatSessionRepository
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.ProjectSessionsRefreshEvent
 import io.askimo.core.logging.logger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,6 +37,8 @@ class DeleteSessionFromProjectCommand(
                         reason = "Session $sessionId deleted from project",
                     ),
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to delete session from project", e)
                 // TODO: Post error event to EventBus for centralized error handling

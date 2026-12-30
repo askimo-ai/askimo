@@ -63,6 +63,15 @@ SELECT * FROM plan_executions WHERE plan_id = :planId ORDER BY created_at DESC;
 selectAllOrderedDesc:
 SELECT * FROM plan_executions ORDER BY created_at DESC;
 
+selectRecent:
+SELECT * FROM plan_executions ORDER BY updated_at DESC LIMIT :limit;
+
+selectRecentPlanIds:
+SELECT plan_id FROM plan_executions GROUP BY plan_id ORDER BY MAX(created_at) DESC LIMIT :limit;
+
+countAll:
+SELECT COUNT(*) FROM plan_executions;
+
 markSynced:
 UPDATE plan_executions SET synced_at = :syncedAt WHERE id = :id AND updated_at = :expectedUpdatedAt;
 

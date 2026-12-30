@@ -79,7 +79,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.OPENAI,
                 settings = OpenAiSettings(defaultModel = "gpt-4"),
             )
@@ -114,7 +113,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.OPENAI,
                 settings = OpenAiSettings(defaultModel = "gpt-3.5-turbo"),
             )
@@ -153,7 +151,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.OPENAI,
                 settings = OpenAiSettings(defaultModel = "gpt-3.5-turbo"),
             )
@@ -196,7 +193,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.ANTHROPIC,
                 settings = OpenAiSettings(defaultModel = "claude-3-opus"),
             )
@@ -230,7 +226,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.OPENAI,
                 settings = OpenAiSettings(defaultModel = "gpt-4"),
             )
@@ -257,7 +252,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.OPENAI,
                 settings = OpenAiSettings(defaultModel = "gpt-4"),
             )
@@ -286,7 +280,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.OPENAI,
                 settings = OpenAiSettings(defaultModel = "gpt-4"),
             )
@@ -318,7 +311,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.OPENAI,
                 settings = OpenAiSettings(defaultModel = "gpt-4"),
             )
@@ -346,7 +338,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.OPENAI,
                 settings = OpenAiSettings(defaultModel = "gpt-4"),
             )
@@ -375,7 +366,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.OPENAI,
                 settings = OpenAiSettings(defaultModel = "gpt-4"),
             )
@@ -399,7 +389,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.ANTHROPIC,
                 settings = OpenAiSettings(defaultModel = "claude-3-opus"),
             )
@@ -423,7 +412,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.GEMINI,
                 settings = OpenAiSettings(defaultModel = "gemini-pro"),
             )
@@ -447,7 +435,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.OPENAI_COMPATIBLE,
                 settings = OpenAiSettings(defaultModel = "llama3"),
             )
@@ -472,7 +459,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.OPENAI,
                 settings = OpenAiSettings(defaultModel = "gpt-4"),
             )
@@ -526,7 +512,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.ANTHROPIC,
                 settings = OpenAiSettings(defaultModel = "claude-3-opus"),
             )
@@ -567,7 +552,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.ANTHROPIC,
                 settings = OpenAiSettings(defaultModel = "claude-3-opus"),
             )
@@ -612,7 +596,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.ANTHROPIC,
                 settings = OpenAiSettings(defaultModel = "claude-3-opus"),
             )
@@ -659,7 +642,6 @@ class ChatRequestTransformersTest {
             val result = ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                 sessionId = null,
                 chatRequest = chatRequest,
-                memoryId = null,
                 provider = ModelProvider.OPENAI,
                 settings = OpenAiSettings(defaultModel = "gpt-3.5-turbo"),
             )

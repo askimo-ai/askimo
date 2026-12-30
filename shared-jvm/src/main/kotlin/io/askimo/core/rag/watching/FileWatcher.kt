@@ -12,6 +12,7 @@ import io.askimo.core.rag.filter.FilterChain
 import io.askimo.core.rag.filter.GitignoreFilter
 import io.askimo.core.rag.filter.IndexingFilter
 import io.askimo.core.rag.filter.ProjectTypeFilter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -43,11 +44,11 @@ class FileWatcher(
     // Registering directories can fail dozens/hundreds of times in a row once a resource
     // limit (e.g. Linux inotify) is hit — report it to the caller once, not once per directory.
     @Volatile
-    private var watchErrorReported = false
+    private var hasReportedWatchError = false
 
     private fun reportWatchError(path: Path, e: Exception) {
-        if (watchErrorReported) return
-        watchErrorReported = true
+        if (hasReportedWatchError) return
+        hasReportedWatchError = true
         onWatchError(path, e)
     }
 
@@ -135,11 +136,11 @@ class FileWatcher(
                     }
                 }
             } catch (e: Exception) {
-                log.warn("Failed to list directory ${dir.fileName}: ${e.message}")
+                log.warn("Failed to list directory ${dir.fileName}: ${e.message ?: e.javaClass.simpleName}")
                 reportWatchError(dir, e)
             }
         } catch (e: Exception) {
-            log.warn("Failed to register directory ${dir.fileName}: ${e.message}")
+            log.warn("Failed to register directory ${dir.fileName}: ${e.message ?: e.javaClass.simpleName}")
             reportWatchError(dir, e)
         }
     }
@@ -153,61 +154,80 @@ class FileWatcher(
         log.debug("File watcher active for project $containerId")
 
         try {
-            while (!isShuttingDown) {
-                val key = try {
-                    watchService.take()
-                } catch (e: InterruptedException) {
-                    log.debug("File watcher interrupted for project $containerId")
-                    break
-                } catch (_: ClosedWatchServiceException) {
-                    // WatchService was closed (project deleted or stopped watching)
-                    log.debug("File watcher closed for project $containerId")
-                    break
-                }
-
-                val dir = watchKeys[key] ?: continue
-
-                for (event in key.pollEvents()) {
-                    @Suppress("UNCHECKED_CAST")
-                    val ev = event as WatchEvent<Path>
-                    val kind = ev.kind()
-
-                    if (kind == StandardWatchEventKinds.OVERFLOW) {
-                        log.warn("Watch event overflow for project $containerId")
-                        continue
-                    }
-
-                    val filename = ev.context()
-                    val filePath = dir.resolve(filename)
-
-                    // Handle new directories
-                    if (kind == StandardWatchEventKinds.ENTRY_CREATE && filePath.isDirectory()) {
-                        registerDirectoryTree(filePath)
-                    }
-
-                    // Notify change handler
-                    try {
-                        onFileChange(filePath, kind)
-                    } catch (e: Exception) {
-                        log.error("Error handling file change for ${filePath.fileName}", e)
-                    }
-                }
-
-                if (!key.reset()) {
-                    watchKeys.remove(key)
-                    if (watchKeys.isEmpty()) {
-                        log.info("No more directories to watch for project $containerId")
-                        break
-                    }
+            var hasDirectoriesToWatch = true
+            while (hasDirectoriesToWatch && !isShuttingDown) {
+                val key = takeKey(watchService) ?: break
+                val dir = watchKeys[key]
+                if (dir != null) {
+                    dispatchEvents(key, dir)
+                    hasDirectoriesToWatch = resetKey(key)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: ClosedWatchServiceException) {
+            log.debug("File watcher closed for project $containerId")
         } catch (e: Exception) {
-            if (e !is ClosedWatchServiceException) {
-                log.error("File watcher error for project $containerId", e)
-            } else {
-                log.debug("File watcher closed for project $containerId")
+            log.error("File watcher error for project $containerId", e)
+        }
+    }
+
+    /**
+     * Blocks until the next watch key is signalled; returns null once the watcher is interrupted or closed.
+     */
+    private fun takeKey(watchService: WatchService): WatchKey? = try {
+        watchService.take()
+    } catch (e: InterruptedException) {
+        log.debug("File watcher interrupted for project $containerId")
+        null
+    } catch (_: ClosedWatchServiceException) {
+        // WatchService was closed (project deleted or stopped watching)
+        log.debug("File watcher closed for project $containerId")
+        null
+    }
+
+    private suspend fun dispatchEvents(key: WatchKey, dir: Path) {
+        for (event in key.pollEvents()) {
+            @Suppress("UNCHECKED_CAST")
+            val ev = event as WatchEvent<Path>
+            val kind = ev.kind()
+
+            if (kind == StandardWatchEventKinds.OVERFLOW) {
+                log.warn("Watch event overflow for project $containerId")
+                continue
+            }
+
+            val filename = ev.context()
+            val filePath = dir.resolve(filename)
+
+            // Handle new directories
+            if (kind == StandardWatchEventKinds.ENTRY_CREATE && filePath.isDirectory()) {
+                registerDirectoryTree(filePath)
+            }
+
+            // Notify change handler
+            try {
+                onFileChange(filePath, kind)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.error("Error handling file change for ${filePath.fileName}", e)
             }
         }
+    }
+
+    /**
+     * Re-arms [key] for further events; returns false once no watched directories remain.
+     */
+    private fun resetKey(key: WatchKey): Boolean {
+        if (!key.reset()) {
+            watchKeys.remove(key)
+            if (watchKeys.isEmpty()) {
+                log.info("No more directories to watch for project $containerId")
+                return false
+            }
+        }
+        return true
     }
 
     /**

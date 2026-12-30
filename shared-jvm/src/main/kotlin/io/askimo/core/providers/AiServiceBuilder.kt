@@ -13,7 +13,6 @@ import dev.langchain4j.rag.query.transformer.CompressingQueryTransformer
 import dev.langchain4j.service.AiServices
 import dev.langchain4j.service.tool.ToolProvider
 import io.askimo.core.config.AppConfig
-import io.askimo.core.logging.logger
 import io.askimo.core.rag.MetadataAwareContentInjector
 
 /**
@@ -22,8 +21,6 @@ import io.askimo.core.rag.MetadataAwareContentInjector
  * Capability probing (tools, thinking) is the responsibility of the calling factory.
  */
 object AiServiceBuilder {
-
-    private val log = logger<AiServiceBuilder>()
 
     /**
      * Builds a ChatClient with common configuration applied.
@@ -67,11 +64,10 @@ object AiServiceBuilder {
                 }
             }
             .hallucinatedToolNameStrategy(ProviderModelUtils::hallucinatedToolHandler)
-            .chatRequestTransformer { chatRequest, memoryId ->
+            .chatRequestTransformer { chatRequest, _ ->
                 ChatRequestTransformers.addCustomSystemMessagesAndRemoveDuplicates(
                     sessionId,
                     chatRequest,
-                    memoryId,
                     provider,
                     settings,
                 )

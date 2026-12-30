@@ -21,7 +21,7 @@ import java.nio.file.Paths
  */
 object SourcePathMatcher {
 
-    private val ignoreCaseDefault = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
+    private val shouldIgnoreCaseByDefault = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
 
     /**
      * Builds a per-query lookup from [sources] to a value of type [T], extracted from each
@@ -31,7 +31,7 @@ object SourcePathMatcher {
         sources: List<KnowledgeSourceConfig>,
         extract: (KnowledgeSourceConfig) -> T,
         default: T,
-        ignoreCase: Boolean = ignoreCaseDefault,
+        ignoreCase: Boolean = shouldIgnoreCaseByDefault,
     ): (Content) -> T {
         val urlValues = sources.filterIsInstance<UrlKnowledgeSourceConfig>()
             .associate { it.resourceIdentifier.trim() to extract(it) }

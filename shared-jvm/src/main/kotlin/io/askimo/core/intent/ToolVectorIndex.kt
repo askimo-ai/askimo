@@ -10,6 +10,7 @@ import dev.langchain4j.data.segment.TextSegment
 import dev.langchain4j.model.embedding.EmbeddingModel
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest
 import io.askimo.core.logging.logger
+import java.util.Locale
 
 /**
  * In-memory vector index for MCP tool descriptions.
@@ -138,7 +139,7 @@ class ToolVectorIndex(
                         userMessage.take(60),
                         results.size,
                         if (results.isNotEmpty()) {
-                            ": " + results.joinToString { (t, s) -> "${t.specification.name()}(${String.format("%.2f", s)})" }
+                            ": " + results.joinToString { (t, s) -> "${t.specification.name()}(${String.format(Locale.ROOT, "%.2f", s)})" }
                         } else {
                             ""
                         },

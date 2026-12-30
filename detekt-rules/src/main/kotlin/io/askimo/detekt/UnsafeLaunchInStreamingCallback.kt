@@ -76,7 +76,7 @@ class UnsafeLaunchInStreamingCallback(config: Config = Config.empty) :
 
         val enclosingLambda = expression.getParentOfType<KtLambdaExpression>(strict = true) ?: return
         val valueArgument = enclosingLambda.getParentOfType<KtValueArgument>(strict = false) ?: return
-        val argumentName = valueArgument.getArgumentName()?.asName?.asString() ?: return
+        val argumentName = valueArgument.getArgumentName()?.run { asName.asString() } ?: return
 
         if (CALLBACK_NAME_PATTERN.containsMatchIn(argumentName)) {
             report(

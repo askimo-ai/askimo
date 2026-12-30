@@ -90,9 +90,9 @@ class UserProfileRepository internal constructor(
         )
 
         db.transaction {
-            val exists = db.userProfilesQueries.selectById(DEFAULT_PROFILE_ID).executeAsOneOrNull() != null
+            val isPresent = db.userProfilesQueries.selectById(DEFAULT_PROFILE_ID).executeAsOneOrNull() != null
 
-            if (exists) {
+            if (isPresent) {
                 db.userProfilesQueries.updateProfile(
                     name = profileToSave.name,
                     email = profileToSave.email,
@@ -145,8 +145,10 @@ class UserProfileRepository internal constructor(
             timezone = updates["timezone"] as? String ?: currentProfile.timezone,
             bio = updates["bio"] as? String ?: currentProfile.bio,
             interests = (updates["interests"] as? List<*>)?.filterIsInstance<String>() ?: currentProfile.interests,
-            preferences = (updates["preferences"] as? Map<*, *>)?.entries?.associate {
-                it.key.toString() to it.value.toString()
+            preferences = (updates["preferences"] as? Map<*, *>)?.run {
+                entries.mapNotNull { (key, value) ->
+                    if (key != null && value != null) key.toString() to value.toString() else null
+                }.toMap()
             } ?: currentProfile.preferences,
         )
 
@@ -239,10 +241,10 @@ class UserProfileRepository internal constructor(
      */
     fun setPreference(key: String, value: String) {
         db.transaction {
-            val exists = db.userPreferencesQueries.selectValue(DEFAULT_PROFILE_ID, key).executeAsOneOrNull() != null
+            val isPresent = db.userPreferencesQueries.selectValue(DEFAULT_PROFILE_ID, key).executeAsOneOrNull() != null
             val now = Clock.System.now()
 
-            if (exists) {
+            if (isPresent) {
                 db.userPreferencesQueries.updatePreference(
                     value = value,
                     updatedAt = now,

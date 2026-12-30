@@ -23,7 +23,7 @@ import kotlin.io.path.extension
  * This class acts as a facade that maintains backward compatibility with existing code.
  */
 class ResourceContentProcessor(
-    private val appContext: AppContext,
+    appContext: AppContext,
 ) {
 
     /**
@@ -140,7 +140,7 @@ class ResourceContentProcessor(
 
         val fileName = filePath.fileName.toString()
         val sourceType = ChunkSourceTypeResolver.resolve(fileName)
-        val useSummaryPrefix = documentSummary != null && AppConfig.rag.contextualChunkSummaries
+        val useSummaryPrefix = documentSummary != null && AppConfig.rag.useContextualChunkSummaries
 
         fun embedInputFor(clean: TextSegment, sectionPath: String?): TextSegment {
             val heuristicPrefix = textProcessor.buildEmbeddingPrefix(fileName, sourceType, sectionPath)

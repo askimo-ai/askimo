@@ -92,7 +92,7 @@ class TelemetryCollector(
             ),
         )
         val key = "${instanceId ?: provider}:$model"
-        log.warn("LLM error for $key: ${error.message}")
+        log.warn("LLM error for $key: ${error.message ?: error.javaClass.simpleName}")
         _refreshSignal.value++
     }
 

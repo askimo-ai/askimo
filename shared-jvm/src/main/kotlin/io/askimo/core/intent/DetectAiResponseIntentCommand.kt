@@ -35,7 +35,7 @@ object DetectAiResponseIntentCommand {
     ): FollowUpSuggestion? {
         // Combine built-in and MCP tools, filter only those with FOLLOW_UP_BASED flag
         val allTools = (availableTools + mcpTools).filter {
-            (it.strategy and ToolStrategy.FOLLOW_UP_BASED) != 0
+            it.hasStrategy(ToolStrategy.FOLLOW_UP_BASED)
         }
 
         // Check if AI response contains data that could be visualized

@@ -18,7 +18,7 @@ class OpenAiCompatibleTemplateLlmtrTest {
         assertEquals("LLMTR", template.displayName)
         assertEquals("LT", template.initials)
         assertEquals("https://llmtr.com/v1", template.baseUrl)
-        assertTrue(template.apiKeyRequired)
+        assertTrue(template.isApiKeyRequired)
         assertEquals("https://llmtr.com/dashboard/keys", template.apiKeyUrl)
         assertEquals("provider.template.llmtr.tagline", template.taglineKey)
         assertEquals("provider.template.llmtr.help", template.helpTextKey)

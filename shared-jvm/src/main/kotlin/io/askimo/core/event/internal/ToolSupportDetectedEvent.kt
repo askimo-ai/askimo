@@ -18,11 +18,11 @@ import kotlin.time.Instant
 data class ToolSupportDetectedEvent(
     val provider: ModelProvider,
     val model: String,
-    val supportsTools: Boolean,
+    val areToolsSupported: Boolean,
     override val timestamp: Instant = Clock.System.now(),
     override val source: EventSource = EventSource.SYSTEM,
 ) : Event {
     override val type = EventType.INTERNAL
 
-    override fun getDetails() = "Tool support for $model ($provider): $supportsTools"
+    override fun getDetails() = "Tool support for $model ($provider): $areToolsSupported"
 }

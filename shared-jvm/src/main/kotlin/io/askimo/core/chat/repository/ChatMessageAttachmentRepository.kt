@@ -69,11 +69,11 @@ class ChatMessageAttachmentRepository internal constructor(
     internal fun deleteAttachmentsByMessageIdInternal(messageId: String): Int {
         // Get attachment references for this message
         val references = referenceQueries.selectReferencesByMessageId(messageId).executeAsList()
-            .map {
+            .map { row ->
                 AttachmentReference(
-                    attachmentId = it.attachment_id,
-                    messageId = it.message_id,
-                    sessionId = it.session_id,
+                    attachmentId = row.attachment_id,
+                    messageId = row.message_id,
+                    sessionId = row.session_id,
                 )
             }
 

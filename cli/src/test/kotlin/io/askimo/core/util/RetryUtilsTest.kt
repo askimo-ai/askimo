@@ -167,4 +167,18 @@ class RetryUtilsTest {
         assertEquals("success", result)
         assertEquals(2, callCount)
     }
+
+    @Test
+    fun `retry does not retry JVM errors`() {
+        var callCount = 0
+
+        assertThrows<StackOverflowError> {
+            RetryUtils.retry(RetryConfig(maxAttempts = 3, retryCondition = { true })) {
+                callCount++
+                throw StackOverflowError("boom")
+            }
+        }
+
+        assertEquals(1, callCount)
+    }
 }

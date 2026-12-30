@@ -61,7 +61,7 @@ class SecureKeyManagerWindowsIntegrationTest {
         // Store using SecureKeyManager (this is what the application uses)
         val storeResult = SecureKeyManager.storeSecuredKey(provider, LONG_API_KEY)
         println("Store result: $storeResult")
-        assertTrue(storeResult.success, "SecureKeyManager should successfully store the API key")
+        assertTrue(storeResult.isSuccess, "SecureKeyManager should successfully store the API key")
 
         // On Windows, it might use different storage methods depending on what's available
         println("Storage method used: ${storeResult.method}")
@@ -118,7 +118,7 @@ class SecureKeyManagerWindowsIntegrationTest {
 
         // Store the key
         val storeResult = SecureKeyManager.storeSecuredKey(provider, testKey)
-        assertTrue(storeResult.success, "Should store key successfully")
+        assertTrue(storeResult.isSuccess, "Should store key successfully")
 
         // Verify it's stored
         val retrievedKey = SecureKeyManager.retrieveSecretKey(provider)
@@ -138,7 +138,7 @@ class SecureKeyManagerWindowsIntegrationTest {
         val provider = generateTestProvider("storage-method")
 
         val storeResult = SecureKeyManager.storeSecuredKey(provider, LONG_API_KEY)
-        assertTrue(storeResult.success, "Should store successfully")
+        assertTrue(storeResult.isSuccess, "Should store successfully")
 
         // On Windows, the storage method depends on what's available
         println("Storage method used on Windows: ${storeResult.method}")

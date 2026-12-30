@@ -14,9 +14,10 @@ import kotlin.time.Instant
  *
  * All variants are [EventType.INTERNAL] so they flow through [io.askimo.core.event.EventBus.internalEvents].
  *
- * @param planId      The id of the [io.askimo.core.plan.domain.PlanDef] being executed.
- * @param stepName    The name / outputKey of the step agent (matches the YAML step id).
- * @param executionId The [io.askimo.core.plan.domain.PlanExecution] record id, for correlation.
+ * Every variant carries:
+ * - [planId]: the id of the [io.askimo.core.plan.domain.PlanDef] being executed.
+ * - [stepName]: the name / outputKey of the step agent (matches the YAML step id).
+ * - [executionId]: the [io.askimo.core.plan.domain.PlanExecution] record id, for correlation.
  */
 sealed class PlanStepEvent : Event {
     abstract val planId: String
@@ -28,7 +29,11 @@ sealed class PlanStepEvent : Event {
     /**
      * Fired immediately before an agent step is invoked.
      *
-     * @param inputs Subset of the scope state passed as inputs to this step.
+     * @property planId The id of the plan being executed.
+     * @property stepName The name / outputKey of the step agent.
+     * @property executionId The plan execution record id, for correlation.
+     * @property inputs Subset of the scope state passed as inputs to this step.
+     * @property timestamp When the event occurred.
      */
     data class Started(
         override val planId: String,
@@ -44,11 +49,15 @@ sealed class PlanStepEvent : Event {
     /**
      * Fired after a step agent returns successfully.
      *
-     * @param output The raw output object returned by the agent (usually a String).
-     * @param inputTokens Prompt/input token count for this step (nullable when unavailable).
-     * @param outputTokens Completion/output token count for this step (nullable when unavailable).
-     * @param totalTokens Total token count for this step (nullable when unavailable).
-     * @param durationMs Wall-clock time for this step in milliseconds.
+     * @property planId The id of the plan being executed.
+     * @property stepName The name / outputKey of the step agent.
+     * @property executionId The plan execution record id, for correlation.
+     * @property output The raw output object returned by the agent (usually a String).
+     * @property inputTokens Prompt/input token count for this step (nullable when unavailable).
+     * @property outputTokens Completion/output token count for this step (nullable when unavailable).
+     * @property totalTokens Total token count for this step (nullable when unavailable).
+     * @property durationMs Wall-clock time for this step in milliseconds.
+     * @property timestamp When the event occurred.
      */
     data class Completed(
         override val planId: String,
@@ -73,9 +82,13 @@ sealed class PlanStepEvent : Event {
      * the user's response. The answer is then injected into the AgenticScope under
      * [inputKey] as the output key so subsequent steps can reference it via `{{inputKey}}`.
      *
-     * @param question  The question text declared in the YAML `ask:` field.
-     * @param inputKey  The scope key under which the answer will be stored (= step id).
-     * @param channel   The blocking channel — call [PlanInputChannel.answer] to resume execution.
+     * @property planId    The id of the plan being executed.
+     * @property stepName  The name / outputKey of the step agent.
+     * @property executionId The plan execution record id, for correlation.
+     * @property question  The question text declared in the YAML `ask:` field.
+     * @property inputKey  The scope key under which the answer will be stored (= step id).
+     * @property channel   The blocking channel — call [PlanInputChannel.answer] to resume execution.
+     * @property timestamp When the event occurred.
      */
     data class WaitingForInput(
         override val planId: String,
@@ -93,8 +106,12 @@ sealed class PlanStepEvent : Event {
     /**
      * Fired when an agent step throws an exception.
      *
-     * @param error The exception that caused the step to fail.
-     * @param durationMs Wall-clock time until failure in milliseconds.
+     * @property planId The id of the plan being executed.
+     * @property stepName The name / outputKey of the step agent.
+     * @property executionId The plan execution record id, for correlation.
+     * @property error The exception that caused the step to fail.
+     * @property durationMs Wall-clock time until failure in milliseconds.
+     * @property timestamp When the event occurred.
      */
     data class Failed(
         override val planId: String,
@@ -105,6 +122,6 @@ sealed class PlanStepEvent : Event {
         override val timestamp: Instant = Clock.System.now(),
     ) : PlanStepEvent() {
         override val type = EventType.INTERNAL
-        override fun getDetails() = "[$planId] Step '$stepName' failed after ${durationMs}ms: ${error.message}"
+        override fun getDetails() = "[$planId] Step '$stepName' failed after ${durationMs}ms: ${error.message ?: error.javaClass.simpleName}"
     }
 }

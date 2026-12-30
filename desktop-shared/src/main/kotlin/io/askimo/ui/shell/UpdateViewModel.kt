@@ -12,6 +12,7 @@ import io.askimo.core.logging.logger
 import io.askimo.core.service.UpdateInfo
 import io.askimo.ui.common.preferences.AccountPreferences
 import io.askimo.ui.service.UpdateService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -37,7 +38,7 @@ class UpdateViewModel(
     var errorMessage by mutableStateOf<String?>(null)
         private set
 
-    var showUpdateDialog by mutableStateOf(false)
+    var isUpdateDialogVisible by mutableStateOf(false)
         private set
 
     /**
@@ -63,20 +64,22 @@ class UpdateViewModel(
                 if (info != null) {
                     if (!silent) {
                         // Manual check: always show the dialog regardless of version
-                        showUpdateDialog = true
+                        isUpdateDialogVisible = true
                     }
                     // Silent auto-check: UpdateAvailableEvent is emitted by UpdateService
                     // which causes notificationIcon to auto-open the notification popup.
                 } else {
                     if (!silent) {
                         errorMessage = "Failed to check for updates"
-                        showUpdateDialog = true
+                        isUpdateDialogVisible = true
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Error checking for updates", e)
                 if (!silent) {
-                    errorMessage = "Failed to check for updates: ${e.message}"
+                    errorMessage = "Failed to check for updates: ${e.message ?: e.javaClass.simpleName}"
                 }
             } finally {
                 isChecking = false
@@ -85,7 +88,7 @@ class UpdateViewModel(
     }
 
     fun dismissUpdateDialog() {
-        showUpdateDialog = false
+        isUpdateDialogVisible = false
     }
 
     /**
@@ -93,8 +96,8 @@ class UpdateViewModel(
      * auto-popup never appears again for this specific release.
      */
     fun skipThisVersion() {
-        releaseInfo?.latestVersion?.let { AccountPreferences.device().setDismissedUpdateVersion(it) }
-        showUpdateDialog = false
+        releaseInfo?.let { AccountPreferences.device().setDismissedUpdateVersion(it.latestVersion) }
+        isUpdateDialogVisible = false
     }
 
     /**
@@ -102,8 +105,8 @@ class UpdateViewModel(
      * Used when user clicks Details button in notification.
      */
     fun showUpdateDialogForExistingRelease() {
-        if (releaseInfo != null && releaseInfo!!.isNewVersion) {
-            showUpdateDialog = true
+        if (releaseInfo?.isNewVersion == true) {
+            isUpdateDialogVisible = true
         }
     }
 

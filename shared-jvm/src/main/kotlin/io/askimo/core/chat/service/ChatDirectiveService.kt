@@ -67,7 +67,7 @@ class ChatDirectiveService(
      * that aren't started within a project (or whose project has no default).
      */
     fun setGlobalDefaultDirectiveId(directiveId: String?) {
-        userProfileRepository.setPreference(PREF_DEFAULT_DIRECTIVE_ID, directiveId ?: "")
+        userProfileRepository.setPreference(PREF_DEFAULT_DIRECTIVE_ID, directiveId.orEmpty())
     }
 
     /**
@@ -148,11 +148,11 @@ class ChatDirectiveService(
     fun deleteDirective(id: String): Boolean {
         val existing = repository.get(id) ?: return false
         if (existing.scope == DirectiveScope.TEAM) return false // TEAM directives are read-only
-        val deleted = repository.delete(id)
-        if (deleted) {
+        val wasDeleted = repository.delete(id)
+        if (wasDeleted) {
             EventBus.post(DirectiveDeletedEvent(directiveId = id))
         }
-        return deleted
+        return wasDeleted
     }
 
     /**

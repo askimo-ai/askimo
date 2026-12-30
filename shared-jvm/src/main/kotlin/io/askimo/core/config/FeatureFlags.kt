@@ -10,12 +10,12 @@ package io.askimo.core.config
  * Initialize at app startup via [FeatureFlags.initialize].
  */
 data class FeatureFlagsConfig(
-    val plansEnabled: Boolean = true,
-    val agentsEnabled: Boolean = true,
-    val projectsEnabled: Boolean = true,
-    val discoverEnabled: Boolean = true,
-    val mcpIntegrationEnabled: Boolean = true,
-    val ragEnabled: Boolean = true,
+    val arePlansEnabled: Boolean = true,
+    val areAgentsEnabled: Boolean = true,
+    val areProjectsEnabled: Boolean = true,
+    val isDiscoverEnabled: Boolean = true,
+    val isMcpIntegrationEnabled: Boolean = true,
+    val isRagEnabled: Boolean = true,
 )
 
 /**
@@ -33,9 +33,9 @@ object FeatureFlags {
         this.config = config
     }
 
-    val plansEnabled: Boolean get() = config.plansEnabled
-    val agentsEnabled: Boolean get() = config.agentsEnabled
-    val projectsEnabled: Boolean get() = config.projectsEnabled
-    val mcpIntegrationEnabled: Boolean get() = config.mcpIntegrationEnabled
-    val ragEnabled: Boolean get() = config.ragEnabled
+    val arePlansEnabled: Boolean get() = config.arePlansEnabled
+    val areAgentsEnabled: Boolean get() = config.areAgentsEnabled
+    val areProjectsEnabled: Boolean get() = config.areProjectsEnabled
+    val isMcpIntegrationEnabled: Boolean get() = config.isMcpIntegrationEnabled
+    val isRagEnabled: Boolean get() = config.isRagEnabled
 }

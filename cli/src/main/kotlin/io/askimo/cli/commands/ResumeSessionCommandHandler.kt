@@ -30,7 +30,7 @@ class ResumeSessionCommandHandler(private val sessionService: ChatSessionService
         } else {
             CliInteractiveContext.setCurrentSession(session)
             val result = sessionService.resumeSession(sessionId)
-            if (result.success) {
+            if (result.isSuccess) {
                 log.display("✅ Resumed chat session: $sessionId")
                 if (result.messages.isNotEmpty()) {
                     log.display("\n📝 All conversation history:")
@@ -41,7 +41,7 @@ class ResumeSessionCommandHandler(private val sessionService: ChatSessionService
                     }
                 }
             } else {
-                log.display("❌ ${result.errorMessage}")
+                log.display("❌ ${result.errorMessage ?: "Failed to resume session: $sessionId"}")
             }
         }
     }

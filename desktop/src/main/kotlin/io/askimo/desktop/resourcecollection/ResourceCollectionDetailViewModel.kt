@@ -33,6 +33,7 @@ import io.askimo.core.rag.state.IndexProgress
 import io.askimo.core.rag.state.IndexStateManager
 import io.askimo.core.rag.state.IndexStatus
 import io.askimo.desktop.knowledgesource.mergeKnowledgeSourceConfigs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filter
@@ -66,13 +67,13 @@ class ResourceCollectionDetailViewModel(
     /**
      * True when the active provider instance has an embedding model configured.
      */
-    var embeddingModelConfigured by mutableStateOf(AppContext.getInstance().isEmbeddingModelConfigured())
+    var isEmbeddingModelConfigured by mutableStateOf(AppContext.getInstance().isEmbeddingModelConfigured())
         private set
 
     /**
      * True when the active provider instance's factory supports embedding models.
      */
-    var embeddingSupportedByProvider by mutableStateOf(AppContext.getInstance().activeProviderSupportsEmbedding())
+    var isEmbeddingSupportedByProvider by mutableStateOf(AppContext.getInstance().activeProviderSupportsEmbedding())
         private set
 
     /**
@@ -100,7 +101,9 @@ class ResourceCollectionDetailViewModel(
                     collectionRepository.getCollection(collectionId)
                 }
                 currentCollection = collection
-                log.debug("Loaded collection: ${collection?.name} (${collection?.id})")
+                log.debug("Loaded collection: ${collection?.name ?: "none"} (${collection?.id ?: collectionId})")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to load collection", e)
                 errorMessage = ExceptionHandler.handle(
@@ -130,7 +133,7 @@ class ResourceCollectionDetailViewModel(
         description: String?,
         knowledgeSources: List<KnowledgeSourceConfig>,
     ): Boolean = try {
-        val updated = withContext(Dispatchers.IO) {
+        val wasUpdated = withContext(Dispatchers.IO) {
             resourceCollectionService.updateCollection(
                 collectionId,
                 name,
@@ -138,10 +141,12 @@ class ResourceCollectionDetailViewModel(
                 knowledgeSources,
             )
         }
-        if (updated) {
+        if (wasUpdated) {
             loadCollection()
         }
-        updated
+        wasUpdated
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         log.error("Failed to update collection", e)
         errorMessage = ExceptionHandler.handle(
@@ -160,6 +165,8 @@ class ResourceCollectionDetailViewModel(
         withContext(Dispatchers.IO) {
             resourceCollectionService.deleteCollection(collectionId)
         }
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         log.error("Failed to delete collection", e)
         errorMessage = ExceptionHandler.handle(
@@ -189,13 +196,13 @@ class ResourceCollectionDetailViewModel(
 
                 // Only index if embeddings are configured; otherwise sources are saved
                 // but left un-indexed until the user sets up an embedding model.
-                if (embeddingModelConfigured) {
+                if (isEmbeddingModelConfigured) {
                     EventBus.post(
                         IndexingRequestedEvent(
                             containerId = collectionId,
                             containerType = IndexingContainerType.RESOURCE_COLLECTION,
                             knowledgeSources = newSources,
-                            watchForChanges = true,
+                            shouldWatchForChanges = true,
                         ),
                     )
                 }
@@ -270,6 +277,8 @@ class ResourceCollectionDetailViewModel(
                 }
 
                 loadCollection()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to change knowledge source priority", e)
                 errorMessage = ExceptionHandler.handle(
@@ -289,7 +298,7 @@ class ResourceCollectionDetailViewModel(
         val current = currentCollection ?: return
         scope.launch {
             try {
-                val updatedSource = source.copy(watchForChanges = watch)
+                val updatedSource = source.copy(shouldWatchForChanges = watch)
                 val updatedSources = current.knowledgeSources.map {
                     if (it.resourceIdentifier == source.resourceIdentifier) updatedSource else it
                 }
@@ -308,11 +317,13 @@ class ResourceCollectionDetailViewModel(
                         containerId = collectionId,
                         containerType = IndexingContainerType.RESOURCE_COLLECTION,
                         knowledgeSource = updatedSource,
-                        watchForChanges = watch,
+                        shouldWatchForChanges = watch,
                     ),
                 )
 
                 loadCollection()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("Failed to toggle watch for changes", e)
                 errorMessage = ExceptionHandler.handle(
@@ -335,10 +346,10 @@ class ResourceCollectionDetailViewModel(
         }
     }
 
-    /** Re-checks [embeddingModelConfigured] and [embeddingSupportedByProvider] against [AppContext]. */
+    /** Re-checks [isEmbeddingModelConfigured] and [isEmbeddingSupportedByProvider] against [AppContext]. */
     fun refreshEmbeddingModelStatus() {
-        embeddingModelConfigured = AppContext.getInstance().isEmbeddingModelConfigured()
-        embeddingSupportedByProvider = AppContext.getInstance().activeProviderSupportsEmbedding()
+        isEmbeddingModelConfigured = AppContext.getInstance().isEmbeddingModelConfigured()
+        isEmbeddingSupportedByProvider = AppContext.getInstance().activeProviderSupportsEmbedding()
     }
 
     /** Refreshes embedding-model status on provider/model changes, so it doesn't go stale while this view is open. */

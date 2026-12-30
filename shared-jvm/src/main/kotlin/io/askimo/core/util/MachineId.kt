@@ -7,6 +7,7 @@ package io.askimo.core.util
 import java.io.File
 import java.net.NetworkInterface
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -27,6 +28,27 @@ import java.util.UUID
  *
  */
 object MachineId {
+
+    /**
+     * Well-known OUI prefixes assigned to virtual/hypervisor adapters.
+     * Sources: IEEE OUI registry + vendor documentation.
+     */
+    private val VIRTUAL_OUIS = setOf(
+        // VMware
+        "00:0C:29", "00:50:56", "00:05:69",
+        // VirtualBox
+        "08:00:27",
+        // Microsoft Hyper-V / Virtual PC
+        "00:15:5D",
+        // QEMU / KVM
+        "52:54:00",
+        // Parallels
+        "00:1C:42",
+        // Docker (Linux bridge default)
+        "02:42:AC",
+        // Xen
+        "00:16:3E",
+    )
 
     /**
      * Hardware-bound device ID, resolved once on first access and cached for the JVM lifetime.
@@ -53,10 +75,12 @@ object MachineId {
         proc.inputStream.bufferedReader().useLines { lines ->
             lines
                 .firstOrNull { it.contains("IOPlatformUUID") }
-                ?.substringAfter("= ")
-                ?.trim()
-                ?.removeSurrounding("\"")
-                ?.takeIf { it.isNotBlank() }
+                ?.run {
+                    substringAfter("= ")
+                        .trim()
+                        .removeSurrounding("\"")
+                        .takeIf { it.isNotBlank() }
+                }
         }.also { proc.waitFor() }
     }.getOrNull()
 
@@ -80,10 +104,10 @@ object MachineId {
             lines
                 .map { it.trim() }
                 .firstOrNull { it.isNotBlank() && it != "UUID" }
-                ?.takeIf {
-                    it.isNotBlank() &&
-                        it.uppercase() != "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF" &&
-                        it.uppercase() != "00000000-0000-0000-0000-000000000000"
+                ?.takeIf { uuid ->
+                    uuid.isNotBlank() &&
+                        uuid.uppercase() != "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF" &&
+                        uuid.uppercase() != "00000000-0000-0000-0000-000000000000"
                 }
         }.also { proc.waitFor() }
     }.getOrNull()
@@ -123,19 +147,20 @@ object MachineId {
     private fun macAddress(): String? {
         val macs = NetworkInterface.getNetworkInterfaces()
             ?.asSequence()
-            ?.filter { nic ->
+            .orEmpty()
+            .filter { nic ->
                 !nic.isLoopback &&
                     !nic.isVirtual &&
                     nic.hardwareAddress != null &&
                     nic.hardwareAddress.isNotEmpty() &&
                     !isVirtualOui(nic.hardwareAddress)
             }
-            ?.mapNotNull { nic ->
-                nic.hardwareAddress.joinToString(":") { "%02X".format(it) }
+            .mapNotNull { nic ->
+                nic.hardwareAddress.joinToString(":") { "%02X".format(Locale.ROOT, it) }
             }
-            ?.sorted() // deterministic order regardless of enumeration
-            ?.joinToString("|")
-            ?.takeIf { it.isNotBlank() }
+            .sorted() // deterministic order regardless of enumeration
+            .joinToString("|")
+            .takeIf { it.isNotBlank() }
 
         // If filtering removed everything (all-virtual machine), fall back to
         // including ALL non-loopback MACs so we still get *something* unique.
@@ -143,11 +168,12 @@ object MachineId {
 
         return NetworkInterface.getNetworkInterfaces()
             ?.asSequence()
-            ?.filter { !it.isLoopback && it.hardwareAddress != null && it.hardwareAddress.isNotEmpty() }
-            ?.mapNotNull { nic -> nic.hardwareAddress.joinToString(":") { "%02X".format(it) } }
-            ?.sorted()
-            ?.joinToString("|")
-            ?.takeIf { it.isNotBlank() }
+            .orEmpty()
+            .filter { !it.isLoopback && it.hardwareAddress != null && it.hardwareAddress.isNotEmpty() }
+            .mapNotNull { nic -> nic.hardwareAddress.joinToString(":") { "%02X".format(Locale.ROOT, it) } }
+            .sorted()
+            .joinToString("|")
+            .takeIf { it.isNotBlank() }
     }
 
     /**
@@ -160,30 +186,9 @@ object MachineId {
      */
     private fun isVirtualOui(hw: ByteArray): Boolean {
         if (hw.size < 3) return false
-        val oui = "%02X:%02X:%02X".format(hw[0], hw[1], hw[2])
+        val oui = "%02X:%02X:%02X".format(Locale.ROOT, hw[0], hw[1], hw[2])
         return oui in VIRTUAL_OUIS
     }
-
-    /**
-     * Well-known OUI prefixes assigned to virtual/hypervisor adapters.
-     * Sources: IEEE OUI registry + vendor documentation.
-     */
-    private val VIRTUAL_OUIS = setOf(
-        // VMware
-        "00:0C:29", "00:50:56", "00:05:69",
-        // VirtualBox
-        "08:00:27",
-        // Microsoft Hyper-V / Virtual PC
-        "00:15:5D",
-        // QEMU / KVM
-        "52:54:00",
-        // Parallels
-        "00:1C:42",
-        // Docker (Linux bridge default)
-        "02:42:AC",
-        // Xen
-        "00:16:3E",
-    )
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 

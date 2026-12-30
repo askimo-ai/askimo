@@ -8,6 +8,7 @@ import dev.langchain4j.service.tool.DefaultToolExecutor
 import dev.langchain4j.service.tool.ToolProvider
 import dev.langchain4j.service.tool.ToolProviderRequest
 import dev.langchain4j.service.tool.ToolProviderResult
+import io.askimo.core.intent.ToolConfig
 import io.askimo.core.intent.ToolRegistry
 import io.askimo.core.intent.ToolSource
 import io.askimo.core.logging.logger
@@ -39,56 +40,63 @@ class PlanToolProvider(
         var added = 0
 
         for (name in allowedToolNames) {
-            val tool = ToolRegistry.findByName(name)
-            if (tool == null) {
-                log.warn("Plan references unknown tool '{}' — skipping", name)
-                continue
-            }
-
-            if (tool.source != ToolSource.ASKIMO_BUILTIN) {
-                // MCP tools require a live McpClient; skip them here for now.
-                log.debug("Skipping MCP tool '{}' — MCP tools are not yet supported in plan steps", name)
-                continue
-            }
-
-            val className = tool.specification.metadata()["className"] as? String
-            val methodName = tool.specification.metadata()["methodName"] as? String
-
-            if (className == null || methodName == null) {
-                log.warn(
-                    "Built-in tool '{}' is missing className/methodName metadata — skipping",
-                    name,
-                )
-                continue
-            }
-
-            try {
-                val clazz = Class.forName(className)
-                val objectInstance = clazz.kotlin.objectInstance
-                    ?: error("Class '$className' is not a Kotlin object")
-                val method = clazz.methods.find { it.name == methodName }
-                    ?: throw NoSuchMethodException("Method '$methodName' not found in '$className'")
-
-                builder.add(
-                    tool.specification,
-                    DefaultToolExecutor.builder()
-                        .`object`(objectInstance)
-                        .methodToInvoke(method)
-                        .originalMethod(method)
-                        .wrapToolArgumentsExceptions(true)
-                        .propagateToolExecutionExceptions(true)
-                        .build(),
-                )
-                added++
-            } catch (e: ClassNotFoundException) {
-                log.error("Class '{}' not found for tool '{}'", className, name, e)
-            } catch (e: NoSuchMethodException) {
-                log.error("Method '{}' not found in '{}' for tool '{}'", methodName, className, name, e)
-            } catch (e: Exception) {
-                log.error("Failed to register tool '{}'", name, e)
-            }
+            val tool = findBuiltinTool(name)
+            if (tool != null && registerTool(builder, name, tool)) added++
         }
 
         return if (added > 0) builder.build() else null
+    }
+
+    private fun findBuiltinTool(name: String): ToolConfig? {
+        val tool = ToolRegistry.findByName(name)
+        if (tool == null) {
+            log.warn("Plan references unknown tool '{}' — skipping", name)
+        } else if (tool.source != ToolSource.ASKIMO_BUILTIN) {
+            // MCP tools require a live McpClient; skip them here for now.
+            log.debug("Skipping MCP tool '{}' — MCP tools are not yet supported in plan steps", name)
+        }
+        return tool?.takeIf { it.source == ToolSource.ASKIMO_BUILTIN }
+    }
+
+    private fun registerTool(builder: ToolProviderResult.Builder, name: String, tool: ToolConfig): Boolean {
+        val className = tool.specification.metadata()["className"] as? String
+        val methodName = tool.specification.metadata()["methodName"] as? String
+
+        if (className == null || methodName == null) {
+            log.warn(
+                "Built-in tool '{}' is missing className/methodName metadata — skipping",
+                name,
+            )
+            return false
+        }
+
+        return try {
+            val clazz = Class.forName(className)
+            val objectInstance = clazz.kotlin.objectInstance
+                ?: error("Class '$className' is not a Kotlin object")
+            val method = clazz.methods.find { it.name == methodName }
+                ?: throw NoSuchMethodException("Method '$methodName' not found in '$className'")
+
+            builder.add(
+                tool.specification,
+                DefaultToolExecutor.builder()
+                    .`object`(objectInstance)
+                    .methodToInvoke(method)
+                    .originalMethod(method)
+                    .wrapToolArgumentsExceptions(true)
+                    .propagateToolExecutionExceptions(true)
+                    .build(),
+            )
+            true
+        } catch (e: ClassNotFoundException) {
+            log.error("Class '{}' not found for tool '{}'", className, name, e)
+            false
+        } catch (e: NoSuchMethodException) {
+            log.error("Method '{}' not found in '{}' for tool '{}'", methodName, className, name, e)
+            false
+        } catch (e: Exception) {
+            log.error("Failed to register tool '{}'", name, e)
+            false
+        }
     }
 }

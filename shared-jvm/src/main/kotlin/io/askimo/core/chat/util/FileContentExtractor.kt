@@ -38,10 +38,27 @@ object FileContentExtractor {
     private val tika = Tika()
     private val parser = AutoDetectParser()
 
+    // Application MIME types that contain text
+    private val SUPPORTED_APPLICATION_TYPES = setOf(
+        "application/json",
+        "application/xml",
+        "application/javascript",
+        "application/typescript",
+        "application/x-sh",
+        "application/x-shellscript",
+        "application/sql",
+        "application/x-yaml",
+        "application/x-httpd-php",
+        "application/rtf",
+        "application/x-tex",
+    )
+
     /**
      * Maximum file size for chat attachments (from AppConfig).
      */
     private val maxFileSizeBytes: Long = AppConfig.indexing.maxFileBytes
+
+    private val TEXT_OR_CODE_EXTENSIONS = FileTypeSupport.TEXT_EXTENSIONS + FileTypeSupport.CODE_EXTENSIONS
 
     /**
      * Validate that a file does not exceed the maximum allowed size.
@@ -72,7 +89,7 @@ object FileContentExtractor {
         val extension = FileTypeSupport.getExtension(file.name)
         if ((
                 FileTypeSupport.isTextExtractable(extension) &&
-                    extension in (FileTypeSupport.TEXT_EXTENSIONS + FileTypeSupport.CODE_EXTENSIONS)
+                    extension in TEXT_OR_CODE_EXTENSIONS
                 ) ||
             file.name.lowercase() in FileTypeSupport.CONFIG_EXTENSIONS
         ) {
@@ -161,7 +178,7 @@ object FileContentExtractor {
         // This handles cases like .md, .gradle.kts, .gitignore, etc.
         if (mimeType == "application/octet-stream" || mimeType.startsWith("application/x-")) {
             val extension = FileTypeSupport.getExtension(file.name)
-            return extension in (FileTypeSupport.TEXT_EXTENSIONS + FileTypeSupport.CODE_EXTENSIONS) ||
+            return extension in TEXT_OR_CODE_EXTENSIONS ||
                 file.name.lowercase() in FileTypeSupport.CONFIG_EXTENSIONS
         }
 
@@ -179,7 +196,7 @@ object FileContentExtractor {
      */
     fun isTextFile(fileName: String): Boolean {
         val ext = FileTypeSupport.getExtension(fileName).lowercase()
-        return ext in (FileTypeSupport.TEXT_EXTENSIONS + FileTypeSupport.CODE_EXTENSIONS) ||
+        return ext in TEXT_OR_CODE_EXTENSIONS ||
             fileName.lowercase() in FileTypeSupport.CONFIG_EXTENSIONS
     }
 
@@ -201,7 +218,7 @@ object FileContentExtractor {
         // Fallback to extension check for files Tika misdetects
         if (mimeType == "application/octet-stream" || mimeType.startsWith("application/x-")) {
             val extension = FileTypeSupport.getExtension(file.name)
-            return extension in (FileTypeSupport.TEXT_EXTENSIONS + FileTypeSupport.CODE_EXTENSIONS) ||
+            return extension in TEXT_OR_CODE_EXTENSIONS ||
                 file.name.lowercase() in FileTypeSupport.CONFIG_EXTENSIONS
         }
 
@@ -214,7 +231,7 @@ object FileContentExtractor {
     private fun detectMimeType(file: File): String = try {
         tika.detect(file)
     } catch (e: Exception) {
-        log.warn("Failed to detect MIME type for file: ${e.message}", e)
+        log.warn("Failed to detect MIME type for file: ${e.message ?: e.javaClass.simpleName}", e)
         "application/octet-stream"
     }
 
@@ -246,21 +263,6 @@ object FileContentExtractor {
             else -> "Unsupported file type: $mimeType"
         }
     }
-
-    // Application MIME types that contain text
-    private val SUPPORTED_APPLICATION_TYPES = setOf(
-        "application/json",
-        "application/xml",
-        "application/javascript",
-        "application/typescript",
-        "application/x-sh",
-        "application/x-shellscript",
-        "application/sql",
-        "application/x-yaml",
-        "application/x-httpd-php",
-        "application/rtf",
-        "application/x-tex",
-    )
 
     /**
      * Get all supported file extensions for text extraction (text + documents, but NOT images).

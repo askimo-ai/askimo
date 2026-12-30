@@ -22,9 +22,11 @@ import kotlin.time.Instant
  * `waitForHealthy`'s `recentOutputTail`), but the full exception helps diagnose rarer failures
  * where the message alone isn't enough.
  *
- * @param modelFileName The `.gguf` file name that was being loaded when the failure occurred.
- * @param isEmbedding True if the failure happened in the embedding slot, false for the chat slot.
- * @param cause The exception thrown while starting/health-checking the child process.
+ * @property modelFileName The `.gguf` file name that was being loaded when the failure occurred.
+ * @property isEmbedding True if the failure happened in the embedding slot, false for the chat slot.
+ * @property cause The exception thrown while starting/health-checking the child process.
+ * @property timestamp When the event occurred.
+ * @property source Event source/category for filtering.
  */
 data class LlamaServerStartFailedEvent(
     val modelFileName: String,

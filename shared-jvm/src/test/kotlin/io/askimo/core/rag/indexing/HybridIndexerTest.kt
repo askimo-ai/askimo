@@ -13,9 +13,17 @@ import dev.langchain4j.store.embedding.EmbeddingStore
 import io.askimo.core.chat.domain.Project
 import io.askimo.core.chat.repository.ResourceSegmentRepository
 import io.askimo.core.db.DatabaseManager
+import io.askimo.core.event.Event
+import io.askimo.core.event.EventBus
+import io.askimo.core.event.system.ShellErrorEvent
 import io.askimo.core.rag.LuceneIndexer
 import io.askimo.test.extensions.AskimoTestHome
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
@@ -30,6 +38,7 @@ import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 
@@ -98,9 +107,9 @@ class HybridIndexerTest {
         return TextSegment.from(text, meta)
     }
 
-    private fun file(name: String, content: String = "hello"): Path = tempDir.resolve(name).also { it.writeText(content) }
+    private fun file(name: String, content: String = "hello"): Path = tempDir.resolve(name).apply { writeText(content) }
 
-    private fun dir(name: String): Path = tempDir.resolve(name).also { it.createDirectories() }
+    private fun dir(name: String): Path = tempDir.resolve(name).apply { createDirectories() }
 
     @Nested
     inner class AddAndFlush {
@@ -243,8 +252,8 @@ class HybridIndexerTest {
         @Test
         fun `removes all files under directory from DB`() = runBlocking<Unit> {
             val sub = dir("src")
-            val f1 = sub.resolve("A.kt").also { it.writeText("class A") }
-            val f2 = sub.resolve("B.kt").also { it.writeText("class B") }
+            val f1 = sub.resolve("A.kt").apply { writeText("class A") }
+            val f2 = sub.resolve("B.kt").apply { writeText("class B") }
             val outside = file("Root.kt", "root")
 
             indexer.addSegmentToBatch(segment(f1), f1)
@@ -262,7 +271,7 @@ class HybridIndexerTest {
         @Test
         fun `calls embeddingStore removeAll for files inside directory`() = runBlocking<Unit> {
             val sub = dir("pkg")
-            val f = sub.resolve("X.kt").also { it.writeText("class X") }
+            val f = sub.resolve("X.kt").apply { writeText("class X") }
             indexer.addSegmentToBatch(segment(f), f)
             indexer.flushRemainingSegments()
 
@@ -282,9 +291,9 @@ class HybridIndexerTest {
 
         @Test
         fun `handles deeply nested directories`() = runBlocking {
-            val deep = tempDir.resolve("a/b/c").also { it.createDirectories() }
-            val deepFile = deep.resolve("deep.kt").also { it.writeText("deep") }
-            val shallowFile = tempDir.resolve("a").resolve("top.kt").also { it.writeText("top") }
+            val deep = tempDir.resolve("a/b/c").apply { createDirectories() }
+            val deepFile = deep.resolve("deep.kt").apply { writeText("deep") }
+            val shallowFile = tempDir.resolve("a").resolve("top.kt").apply { writeText("top") }
 
             indexer.addSegmentToBatch(segment(deepFile), deepFile)
             indexer.addSegmentToBatch(segment(shallowFile), shallowFile)
@@ -301,8 +310,8 @@ class HybridIndexerTest {
         fun `does not remove sibling directory with similar name prefix`() = runBlocking<Unit> {
             val moduleA = dir("moduleA")
             val moduleAExtra = dir("moduleAExtra")
-            val fA = moduleA.resolve("Foo.kt").also { it.writeText("foo") }
-            val fExtra = moduleAExtra.resolve("Bar.kt").also { it.writeText("bar") }
+            val fA = moduleA.resolve("Foo.kt").apply { writeText("foo") }
+            val fExtra = moduleAExtra.resolve("Bar.kt").apply { writeText("bar") }
 
             indexer.addSegmentToBatch(segment(fA), fA)
             indexer.addSegmentToBatch(segment(fExtra), fExtra)
@@ -353,6 +362,37 @@ class HybridIndexerTest {
 
             assertTrue(result, "addSegmentToBatch must still succeed — no FK blocks the insert anymore")
             assertEquals(50, segmentRepository.getSegmentIdsForFile(projectId, f).size)
+        }
+    }
+
+    @Nested
+    inner class CancelledDuringFlush {
+
+        @Test
+        fun `cancellation propagates instead of being reported as an indexing failure`() = runBlocking<Unit> {
+            val f = file("cancel.txt")
+            val userEvents = mutableListOf<Event>()
+            val collector = launch(start = CoroutineStart.UNDISPATCHED) { EventBus.userEvents.collect { userEvents += it } }
+
+            lateinit var indexingJob: Job
+            whenever(embeddingModel.embedAll(any())).thenAnswer { invocation ->
+                indexingJob.cancel() // e.g. re-index or container deletion preempting the active job
+                val segments = invocation.getArgument<List<TextSegment>>(0)
+                Response.from(segments.map { Embedding.from(floatArrayOf(0.1f, 0.2f, 0.3f)) })
+            }
+
+            var flushResult: Boolean? = null
+            indexingJob = launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
+                indexer.addSegmentToBatch(segment(f), f)
+                flushResult = indexer.flushRemainingSegments()
+            }
+            indexingJob.join()
+            yield()
+            collector.cancel()
+
+            assertTrue(indexingJob.isCancelled)
+            assertNull(flushResult, "flush must not return normally once the job is cancelled")
+            assertTrue(userEvents.none { it is ShellErrorEvent }, "cancellation must not surface an error: $userEvents")
         }
     }
 }

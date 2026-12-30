@@ -43,12 +43,12 @@ fun knowledgeSourcePrioritySelector(
     priority: KnowledgeSourcePriority,
     onPriorityChange: (KnowledgeSourcePriority) -> Unit,
 ) {
-    var showMenu by remember { mutableStateOf(false) }
+    var isMenuVisible by remember { mutableStateOf(false) }
 
     Box {
         themedTooltip(text = stringResource("projects.sources.priority.tooltip")) {
             TextButton(
-                onClick = { showMenu = true },
+                onClick = { isMenuVisible = true },
                 contentPadding = PaddingValues(horizontal = Spacing.small),
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
             ) {
@@ -64,12 +64,12 @@ fun knowledgeSourcePrioritySelector(
                 )
             }
         }
-        AppComponents.dropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+        AppComponents.dropdownMenu(expanded = isMenuVisible, onDismissRequest = { isMenuVisible = false }) {
             KnowledgeSourcePriority.entries.forEach { level ->
                 DropdownMenuItem(
                     text = { Text(stringResource(level.labelKey())) },
                     onClick = {
-                        showMenu = false
+                        isMenuVisible = false
                         if (level != priority) onPriorityChange(level)
                     },
                     leadingIcon = {

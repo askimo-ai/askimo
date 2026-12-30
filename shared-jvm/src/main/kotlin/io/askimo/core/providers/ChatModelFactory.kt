@@ -74,11 +74,13 @@ interface ChatModelFactory<T : ProviderSettings> {
     /**
      * Creates a chat service instance with the specified parameters.
      *
+     * @param sessionId Optional chat session id; background capability probes wait for this
+     * session's first chat response before running. Pass null to run them immediately.
      * @param settings Provider-specific settings to configure the model
+     * @param toolProvider Optional tool provider for providing tools to the model. If provided, the factory will integrate the tools into the model configuration. Pass null to disable tools.
      * @param retriever Optional content retriever for RAG (Retrieval-Augmented Generation).
      * If provided, the factory will create a RetrievalAugmentor internally with appropriate
      * configuration. Pass null to disable retrieval augmentation.
-     * @toolProvider Optional tool provider for providing tools to the model. If provided, the factory will integrate the tools into the model configuration. Pass null to disable tools.
      * @param executionMode The execution mode indicating how the user is running the application.
      * Tools are disabled for DESKTOP mode.
      * @param chatMemory Optional chat memory for conversation context. If provided, memory will be
@@ -203,9 +205,12 @@ interface ChatModelFactory<T : ProviderSettings> {
         val testClient = testClientBuilder.maxToolCallingRoundTrips(1).build()
         testClient.sendStreamingMessageWithCallback(null, listOf(TextContent("Capability tool probe — reply with 'ok'.")))
         true
+    } catch (e: InvalidRequestException) {
+        log.warn("Model '$modelName' does not support tool calling: ${e.message ?: e.javaClass.simpleName}. Tools will be disabled")
+        false
     } catch (e: Exception) {
-        val errorMessage = e.message?.lowercase() ?: ""
-        val causeMessage = e.cause?.message?.lowercase() ?: ""
+        val errorMessage = e.message?.lowercase().orEmpty()
+        val causeMessage = e.cause?.message?.lowercase().orEmpty()
 
         val isToolUnsupportedError =
             errorMessage.contains("does not support tool") ||
@@ -224,13 +229,12 @@ interface ChatModelFactory<T : ProviderSettings> {
                             causeMessage.contains("unsupported")
                         )
                     ) ||
-                e is InvalidRequestException ||
                 e.cause is InvalidRequestException
 
         if (isToolUnsupportedError) {
-            log.warn("Model '$modelName' does not support tool calling: ${e.message}. Tools will be disabled")
+            log.warn("Model '$modelName' does not support tool calling: ${e.message ?: e.javaClass.simpleName}. Tools will be disabled")
         } else {
-            log.warn("Error testing tool support for model '$modelName': ${e.message}. Assuming tools are NOT supported", e)
+            log.warn("Error testing tool support for model '$modelName': ${e.message ?: e.javaClass.simpleName}. Assuming tools are NOT supported", e)
         }
         false
     }
@@ -284,10 +288,10 @@ interface ChatModelFactory<T : ProviderSettings> {
                 ByteArray(0)
             }
 
-            fun startsWith(bytes: ByteArray, signature: IntArray): Boolean = bytes.size >= signature.size && signature.indices.all { i -> (bytes[i].toInt() and 0xFF) == signature[i] }
+            fun startsWith(bytes: ByteArray, signature: IntArray): Boolean = bytes.size >= signature.size && signature.indices.all { i -> bytes[i].toUByte().toInt() == signature[i] }
 
             // Verify real binary image signatures to avoid text-only hallucinations.
-            val matchesSignature = when {
+            val isSignatureMatch = when {
                 mimeSubtype.contains("png") -> startsWith(decoded, intArrayOf(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
 
                 mimeSubtype.contains("jpeg") || mimeSubtype.contains("jpg") -> startsWith(decoded, intArrayOf(0xFF, 0xD8, 0xFF))
@@ -297,15 +301,15 @@ interface ChatModelFactory<T : ProviderSettings> {
                 mimeSubtype.contains("webp") ->
                     startsWith(decoded, intArrayOf(0x52, 0x49, 0x46, 0x46)) &&
                         decoded.size >= 12 &&
-                        (decoded[8].toInt() and 0xFF) == 0x57 &&
-                        (decoded[9].toInt() and 0xFF) == 0x45 &&
-                        (decoded[10].toInt() and 0xFF) == 0x42 &&
-                        (decoded[11].toInt() and 0xFF) == 0x50
+                        decoded[8].toUByte().toInt() == 0x57 &&
+                        decoded[9].toUByte().toInt() == 0x45 &&
+                        decoded[10].toUByte().toInt() == 0x42 &&
+                        decoded[11].toUByte().toInt() == 0x50
 
                 else -> false
             }
 
-            if (matchesSignature) {
+            if (isSignatureMatch) {
                 log.info("Model '{}' on provider '{}' supports native in-chat image generation", modelName, provider.providerKey())
                 true
             } else {

@@ -88,7 +88,8 @@ object McpInstancesConfig {
                 wrapper.instances
                     .find { it.id == instanceId }
                     ?.secretParameterKeys
-                    ?.forEach { key ->
+                    .orEmpty()
+                    .forEach { key ->
                         SecureKeyManager.removeSecretKey(McpInstanceData.secretKeyId(instanceId, key))
                     }
             } catch (e: Exception) {

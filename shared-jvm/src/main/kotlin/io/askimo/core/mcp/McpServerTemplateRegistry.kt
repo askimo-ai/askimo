@@ -148,7 +148,7 @@ object McpServerTemplateRegistry {
                     key = "memoryFilePath",
                     label = "Memory File Path",
                     type = ParameterType.PATH,
-                    required = false,
+                    isRequired = false,
                     defaultValue = "${System.getProperty("user.home")}/.askimo/mcp-memory/memory.json",
                     description = "Pinned to an absolute path so the same memory file is reused across every " +
                         "chat session and process restart. Without this, the server may fall back to a path " +
@@ -194,7 +194,7 @@ object McpServerTemplateRegistry {
                     key = "browserChannel",
                     label = "Browser",
                     type = ParameterType.STRING,
-                    required = false,
+                    isRequired = false,
                     defaultValue = "chrome",
                     description = "Browser or Chrome channel to launch: chrome, msedge, firefox, or webkit.",
                     placeholder = "chrome",
@@ -204,7 +204,7 @@ object McpServerTemplateRegistry {
                     key = "userDataDir",
                     label = "Chrome User Data Directory",
                     type = ParameterType.PATH,
-                    required = false,
+                    isRequired = false,
                     description = "Point this at your real Chrome profile directory to reuse its cookies/SSO " +
                         "session (e.g. so protected Confluence pages are already logged in). Leave blank to " +
                         "use a fresh, isolated profile. On macOS Chrome's default profile lives under " +
@@ -216,7 +216,7 @@ object McpServerTemplateRegistry {
                     key = "headless",
                     label = "Headless",
                     type = ParameterType.BOOLEAN,
-                    required = false,
+                    isRequired = false,
                     defaultValue = "false",
                     description = "Run the browser without a visible window. Keep this off the first time so " +
                         "you can complete any interactive login prompts.",
@@ -297,7 +297,7 @@ object McpServerTemplateRegistry {
                     key = "uvPythonVersion",
                     label = "Python Version (for uv)",
                     type = ParameterType.STRING,
-                    required = false,
+                    isRequired = false,
                     defaultValue = "3.12",
                     description = "Pins the Python interpreter uv uses to run markitdown-mcp, independent of " +
                         "your system's default Python. markitdown's dependencies (onnxruntime/magika) may lag " +

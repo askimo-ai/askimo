@@ -29,17 +29,19 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -54,12 +56,11 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
@@ -74,6 +75,7 @@ import io.askimo.core.chat.dto.FileAttachmentDTO
 import io.askimo.core.chat.service.ChatSessionService
 import io.askimo.core.chat.service.PhraseHabitRefreshService
 import io.askimo.core.config.AppConfig
+import io.askimo.core.config.FeatureFlags
 import io.askimo.core.context.AppContext
 import io.askimo.core.context.ExecutionMode
 import io.askimo.core.context.MessageRole
@@ -83,6 +85,7 @@ import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.ChatCompletedEvent
 import io.askimo.core.event.internal.LanguageDirectiveChangedEvent
 import io.askimo.core.event.internal.NavigateToProviderSettingsEvent
+import io.askimo.core.event.internal.OpenFileInEditorEvent
 import io.askimo.core.event.internal.RunCodeEvent
 import io.askimo.core.event.system.InvalidateCacheEvent
 import io.askimo.core.i18n.LocalizationManager
@@ -118,19 +121,26 @@ import io.askimo.desktop.shell.footerBar
 import io.askimo.desktop.shell.navigationSidebar
 import io.askimo.desktop.shell.telemetryPanel
 import io.askimo.desktop.user.userProfileDialog
-import io.askimo.ui.agent.agentsView
+import io.askimo.ui.agent.debug.state.BreakpointStore
+import io.askimo.ui.agent.debug.state.DebugPanelState
+import io.askimo.ui.agent.model.AgentMenuState
+import io.askimo.ui.agent.model.AgentOpenRequest
+import io.askimo.ui.agent.model.AgentShellCommand
+import io.askimo.ui.agent.model.AgentShellCommandRequest
+import io.askimo.ui.agent.quickrun.state.QuickRunPanelState
+import io.askimo.ui.agent.view.agentCloneRepositoryDialog
+import io.askimo.ui.agent.view.agentsView
 import io.askimo.ui.bookmarks.BookmarksViewModel
 import io.askimo.ui.bookmarks.bookmarksView
 import io.askimo.ui.chat.ChatViewModel
 import io.askimo.ui.chat.chatView
+import io.askimo.ui.common.AppMode
 import io.askimo.ui.common.components.dangerButton
 import io.askimo.ui.common.components.linkButton
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.components.successIcon
 import io.askimo.ui.common.dialog.errorDialog
-import io.askimo.ui.common.dialog.updateCheckDialog
-import io.askimo.ui.common.i18n.provideLocalization
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.keymap.KeyMapManager.AppShortcut
@@ -143,23 +153,20 @@ import io.askimo.ui.common.theme.AppComponents.alertDialog
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.BackgroundImage
 import io.askimo.ui.common.theme.LocalBackgroundActive
-import io.askimo.ui.common.theme.LocalCodeFontFamily
-import io.askimo.ui.common.theme.LocalFontScale
-import io.askimo.ui.common.theme.LocalLayoutDensity
-import io.askimo.ui.common.theme.LocalSpacing
 import io.askimo.ui.common.theme.Spacing
-import io.askimo.ui.common.theme.SpacingValues
 import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.common.theme.appBackground
 import io.askimo.ui.common.theme.applyAccentToColorScheme
-import io.askimo.ui.common.theme.createCustomTypography
 import io.askimo.ui.common.theme.generateAppColorScheme
-import io.askimo.ui.common.theme.loadCodeFontFamily
 import io.askimo.ui.common.theme.parseAccentColor
 import io.askimo.ui.common.ui.clickableCard
 import io.askimo.ui.common.ui.focusRequesterAutoFocus
 import io.askimo.ui.common.ui.util.CustomUriHandler
 import io.askimo.ui.common.ui.util.FileDialogUtils
+import io.askimo.ui.common.window.AskimoWindowId
+import io.askimo.ui.common.window.LocalAgentWindowLauncher
+import io.askimo.ui.common.workspace.ActiveWorkspace
+import io.askimo.ui.common.workspace.WorkspaceStateStore
 import io.askimo.ui.discover.DiscoverViewModel
 import io.askimo.ui.discover.discoverView
 import io.askimo.ui.onboarding.onboardingWizardDialog
@@ -176,7 +183,6 @@ import io.askimo.ui.session.sessionMemoryDialog
 import io.askimo.ui.session.sessionsView
 import io.askimo.ui.shell.ChatViewState
 import io.askimo.ui.shell.ErrorDialogState
-import io.askimo.ui.shell.LocalFooterSlot
 import io.askimo.ui.shell.NativeMenuBar
 import io.askimo.ui.shell.UpdateViewModel
 import io.askimo.ui.shell.composeTopMenuBar
@@ -186,17 +192,31 @@ import io.askimo.ui.shell.globalSearchDialog
 import io.askimo.ui.shell.happinessGateDialog
 import io.askimo.ui.shell.isScreenshotMode
 import io.askimo.ui.shell.keyboardShortcutsDialog
+import io.askimo.ui.shell.menu.AgentMenuActions
+import io.askimo.ui.shell.menu.quickRunMenuActions
+import io.askimo.ui.shell.navigationSidebarFractionAfterDrag
+import io.askimo.ui.shell.navigationSidebarWidth
 import io.askimo.ui.shell.quickSwitcherDialog
-import io.askimo.ui.shell.rememberFooterSlot
+import io.askimo.ui.shell.rememberAppShellNavigationState
 import io.askimo.ui.shell.rememberPersistedWindowState
 import io.askimo.ui.shell.rememberThemeState
 import io.askimo.ui.shell.sharePromptDialog
 import io.askimo.ui.shell.splashScreen
 import io.askimo.ui.shell.starPromptDialog
+import io.askimo.ui.shell.state.AgentWindowController
+import io.askimo.ui.shell.state.LocalAgentWindowController
+import io.askimo.ui.shell.state.MainWindowCommand
+import io.askimo.ui.shell.state.rememberAgentHostState
 import io.askimo.ui.shell.systemResourcesDialog
-import io.askimo.ui.terminal.PendingTerminalCommand
-import io.askimo.ui.terminal.terminalPanel
+import io.askimo.ui.shell.toastHost
+import io.askimo.ui.shell.view.agentWindow
+import io.askimo.ui.shell.view.agentWindowDialogs
+import io.askimo.ui.shell.view.agentWindowDockMenu
+import io.askimo.ui.shell.view.askimoWindowContent
+import io.askimo.ui.shell.view.bottomPanel
+import io.askimo.ui.shell.view.updateCheckDialog
 import io.askimo.ui.util.Platform
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
@@ -213,6 +233,7 @@ import java.awt.GraphicsEnvironment
 import java.awt.Toolkit
 import java.awt.event.WindowEvent
 import java.awt.event.WindowFocusListener
+import java.io.File
 import java.net.URI
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -274,7 +295,7 @@ fun main(args: Array<String>) {
     // Force AWT to initialize NOW so it picks up the uiScale properties we just set.
     // On Wayland/XWayland, AWT initializes lazily — if Skiko starts first it reads scale
     // from the Wayland compositor and ignores our JVM properties.
-    runCatching { Toolkit.getDefaultToolkit() }
+    val _ = runCatching { Toolkit.getDefaultToolkit() }
 
     // Apply software rendering flags BEFORE any Compose/Skia initialisation.
     // These properties have no effect once the JVM has started, so they must be
@@ -300,7 +321,7 @@ fun main(args: Array<String>) {
         val koin = get()
         val profileId = koin.get<DatabaseManager>().getUserProfileRepository().getProfile().id
         koin.get<PhraseHabitRefreshService>().start(profileId)
-    }.onFailure { e -> log.warn("Failed to start PhraseHabitRefreshService: ${e.message}") }
+    }.onFailure { e -> log.warn("Failed to start PhraseHabitRefreshService: ${e.message ?: e.javaClass.simpleName}") }
 
     installDevThemeToggleShortcut()
 
@@ -337,22 +358,55 @@ fun main(args: Array<String>) {
             exitScope.launch(Dispatchers.IO) {
                 try {
                     LlamaServerProcessManager.stopProxy()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     log.warn("stopProxy() failed while quitting; exiting anyway", e)
                 } finally {
+                    WorkspaceStateStore.flushShared()
                     exitApplication()
                 }
             }
         }
 
+        val agentWindowController = remember { AgentWindowController(onQuit = performExit) }
+        // Asks first while agents are running in any window, then runs performExit.
+        val requestQuit: () -> Unit = if (FeatureFlags.areAgentsEnabled) agentWindowController::requestQuit else performExit
+
         Window(
             icon = icon,
-            onCloseRequest = performExit,
+            onCloseRequest = requestQuit,
             title = "Askimo",
             state = windowState,
             undecorated = isScreenshotMode,
         ) {
-            app(frameWindowScope = this@Window, windowState = windowState, onQuit = performExit)
+            CompositionLocalProvider(
+                LocalAgentWindowController provides agentWindowController.takeIf { FeatureFlags.areAgentsEnabled },
+                LocalAgentWindowLauncher provides agentWindowController.takeIf { FeatureFlags.areAgentsEnabled },
+            ) {
+                app(frameWindowScope = this@Window, windowState = windowState, onQuit = requestQuit)
+            }
+        }
+
+        if (FeatureFlags.areAgentsEnabled) {
+            agentWindowController.windows.forEachIndexed { index, entry ->
+                key(entry.id) {
+                    agentWindow(
+                        entry = entry,
+                        controller = agentWindowController,
+                        index = index,
+                        icon = icon,
+                        footer = {
+                            footerBar(
+                                mode = AppMode.AGENT,
+                                onShowUpdateDetails = { agentWindowController.runInMain(MainWindowCommand.SHOW_UPDATE_DETAILS) },
+                                onAddProvider = { agentWindowController.runInMain(MainWindowCommand.ADD_PROVIDER) },
+                            )
+                        },
+                    )
+                }
+            }
+            agentWindowDockMenu(agentWindowController)
         }
     }
 }
@@ -386,6 +440,20 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
         }
     }
 
+    val agentWindowController = LocalAgentWindowController.current
+    DisposableEffect(frameWindowScope, agentWindowController) {
+        val window = frameWindowScope?.window
+        if (window == null || agentWindowController == null) {
+            onDispose {}
+        } else {
+            agentWindowController.registerWindow(AskimoWindowId.Main, window)
+            onDispose { agentWindowController.unregisterWindow(AskimoWindowId.Main, window) }
+        }
+    }
+    LaunchedEffect(isWindowFocused) {
+        if (isWindowFocused) agentWindowController?.onWindowFocused(AskimoWindowId.Main)
+    }
+
     // Guarantees the app-level keyboard-shortcut handler (see the Row below wrapping both the
     // Settings and main views) always has a focused descendant to tunnel key events through.
     // Without this, since no view other than Chat ever requests Compose focus, launching into
@@ -396,77 +464,86 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
     // Tracks whether the root Row OR any descendant (e.g. ChatView's own focusable Row,
     // the chat input field, etc.) currently holds Compose focus. Used to gate the
     // isWindowFocused reclaim below — see its comment for why this matters.
-    var appHasFocus by remember { mutableStateOf(false) }
+    var hasAppFocus by remember { mutableStateOf(false) }
     // Initial focus is handled by .focusRequesterAutoFocus(rootFocusRequester) on the Row below
     // (fires once that Row is actually placed, regardless of the isReady gate above it) — this
     // effect only needs to handle re-claiming focus after the OS window regains focus.
     LaunchedEffect(isWindowFocused) {
         // Re-claim focus whenever the OS window regains focus (e.g. after alt-tabbing back),
         // but ONLY if nothing in the app currently holds focus.
-        if (isWindowFocused && !appHasFocus) {
-            runCatching { rootFocusRequester.requestFocus() }
+        if (isWindowFocused && !hasAppFocus) {
+            val _ = runCatching { rootFocusRequester.requestFocus() }
         }
     }
 
     var currentView by remember { mutableStateOf(View.DISCOVER) }
+    val appMode = if (currentView == View.AGENTS) AppMode.AGENT else AppMode.CHAT
     var previousView by remember { mutableStateOf(View.CHAT) }
-    var viewBeforeAgents by remember { mutableStateOf(View.CHAT) }
-    val navigateToAgents = {
-        if (currentView != View.AGENTS) viewBeforeAgents = currentView
-        currentView = View.AGENTS
-    }
+    val appShellNavigationState = rememberAppShellNavigationState()
+    val isEffectiveSidebarExpanded = appShellNavigationState.isSidebarExpanded(currentView == View.AGENTS)
     var settingsSection by remember { mutableStateOf(SettingsSection.APPEARANCE) }
-    var isSidebarExpanded by remember { mutableStateOf(true) }
-    var isProjectsExpanded by remember { mutableStateOf(true) }
     var isSessionsExpanded by remember { mutableStateOf(true) }
-    var showPlansInSidebar by remember { mutableStateOf(ApplicationPreferences.getShowPlansInSidebar()) }
-    var showSkillsInSidebar by remember { mutableStateOf(ApplicationPreferences.getShowSkillsInSidebar()) }
-    var showProjectsInSidebar by remember { mutableStateOf(ApplicationPreferences.getShowProjectsInSidebar()) }
-    var showResourceCollectionsInSidebar by remember { mutableStateOf(ApplicationPreferences.getShowResourceCollectionsInSidebar()) }
-    var showTokenUsageCard by remember { mutableStateOf(ApplicationPreferences.getShowTokenUsageCard()) }
+    var shouldShowPlansInSidebar by remember { mutableStateOf(ApplicationPreferences.getShowPlansInSidebar()) }
+    var shouldShowSkillsInSidebar by remember { mutableStateOf(ApplicationPreferences.getShowSkillsInSidebar()) }
+    var shouldShowProjectsInSidebar by remember { mutableStateOf(ApplicationPreferences.getShowProjectsInSidebar()) }
+    var shouldShowResourceCollectionsInSidebar by remember { mutableStateOf(ApplicationPreferences.getShowResourceCollectionsInSidebar()) }
+    var isTokenUsageCardVisible by remember { mutableStateOf(ApplicationPreferences.getShowTokenUsageCard()) }
     var selectedProjectId by remember { mutableStateOf<String?>(null) }
     var selectedCollectionId by remember { mutableStateOf<String?>(null) }
     var sidebarWidthFraction by remember { mutableStateOf(ThemePreferences.getMainSidebarWidthFraction()) }
     var isFullScreen by remember { mutableStateOf(windowState?.placement == WindowPlacement.Fullscreen) }
-    var showInvalidateCacheDialog by remember { mutableStateOf(false) }
-    var showCacheDeletedDialog by remember { mutableStateOf(false) }
-    var showClearPreferencesDialog by remember { mutableStateOf(false) }
-    var showPreferencesClearedDialog by remember { mutableStateOf(false) }
-    var showAboutDialog by remember { mutableStateOf(false) }
-    var showSystemDiagnosticsDialog by remember { mutableStateOf(false) }
-    var showTerminalPanel by remember { mutableStateOf(false) }
-    var terminalPanelSize by remember { mutableStateOf(300.dp) } // Default size
-    var pendingTerminalCommand by remember { mutableStateOf<PendingTerminalCommand?>(null) }
-    var showStarPromptDialog by remember { mutableStateOf(false) }
-    var starPromptOpenedFromMenu by remember { mutableStateOf(false) }
-    var showSharePromptDialog by remember { mutableStateOf(false) }
-    var showHappinessGateDialog by remember { mutableStateOf(false) }
-    var showFeedbackPromptDialog by remember { mutableStateOf(false) }
+    var isInvalidateCacheDialogVisible by remember { mutableStateOf(false) }
+    var isCacheDeletedDialogVisible by remember { mutableStateOf(false) }
+    var isClearPreferencesDialogVisible by remember { mutableStateOf(false) }
+    var isPreferencesClearedDialogVisible by remember { mutableStateOf(false) }
+    var isAboutDialogVisible by remember { mutableStateOf(false) }
+    var isSystemDiagnosticsDialogVisible by remember { mutableStateOf(false) }
+    // App-level so the terminal and Quick Runs keep running while the user is outside the Agent view.
+    val agentHost = rememberAgentHostState(
+        workspaceViewActive = currentView == View.AGENTS,
+        shell = appShellNavigationState.agent,
+    )
+    val terminalPanelState = agentHost.terminal
+    val quickRunPanelState = agentHost.quickRuns
+    LaunchedEffect(agentHost, agentWindowController) {
+        agentWindowController?.let { controller ->
+            agentHost.activeWorkspace.workspace.collect { controller.updateWorkspace(AskimoWindowId.Main, it) }
+        }
+    }
+
+    LaunchedEffect(currentView) {
+        if (currentView != View.AGENTS) agentHost.clearTerminalDirectoryRequest()
+    }
+    var isStarPromptDialogVisible by remember { mutableStateOf(false) }
+    var wasStarPromptOpenedFromMenu by remember { mutableStateOf(false) }
+    var isSharePromptDialogVisible by remember { mutableStateOf(false) }
+    var isHappinessGateDialogVisible by remember { mutableStateOf(false) }
+    var isFeedbackPromptDialogVisible by remember { mutableStateOf(false) }
     var feedbackSentiment by remember { mutableStateOf("neutral") }
-    var feedbackOpenedFromMenu by remember { mutableStateOf(false) }
-    var showNewProjectDialog by remember { mutableStateOf(false) }
-    var showEditProjectDialog by remember { mutableStateOf(false) }
-    var showGlobalSearchDialog by remember { mutableStateOf(false) }
-    var showQuickSwitcherDialog by remember { mutableStateOf(false) }
-    var showKeyboardShortcutsDialog by remember { mutableStateOf(false) }
+    var wasFeedbackOpenedFromMenu by remember { mutableStateOf(false) }
+    var isNewProjectDialogVisible by remember { mutableStateOf(false) }
+    var isEditProjectDialogVisible by remember { mutableStateOf(false) }
+    var isGlobalSearchDialogVisible by remember { mutableStateOf(false) }
+    var isQuickSwitcherDialogVisible by remember { mutableStateOf(false) }
+    var isKeyboardShortcutsDialogVisible by remember { mutableStateOf(false) }
     var editingProjectId by remember { mutableStateOf<String?>(null) }
     var errorDialogState by remember { mutableStateOf(ErrorDialogState()) }
-    var showFileViewerDialog by remember { mutableStateOf(false) }
+    var isFileViewerDialogVisible by remember { mutableStateOf(false) }
     var fileViewerPath by remember { mutableStateOf("") }
     var fileViewerContent by remember { mutableStateOf("") }
     var fileViewerTitle by remember { mutableStateOf("File Viewer") }
-    var showImportBackupConfirm by remember { mutableStateOf(false) }
+    var isImportBackupConfirmVisible by remember { mutableStateOf(false) }
     var pendingImportBackupPath by remember { mutableStateOf<Path?>(null) }
 
     // VRR / G-Sync hint (Windows only, shown once for users with high-refresh displays)
-    var showVrrHintDialog by remember { mutableStateOf(false) }
+    var isVrrHintDialogVisible by remember { mutableStateOf(false) }
 
     // User Profile
     var userProfile by remember { mutableStateOf<UserProfile?>(null) }
-    var showUserProfileDialog by remember { mutableStateOf(false) }
+    var isUserProfileDialogVisible by remember { mutableStateOf(false) }
 
     // Onboarding
-    var showOnboardingWizard by remember { mutableStateOf(false) }
+    var isOnboardingWizardVisible by remember { mutableStateOf(false) }
 
     // Store chat state per session for restoration when switching
     val sessionChatStates = remember { mutableStateMapOf<String, ChatViewState>() }
@@ -482,7 +559,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
             withContext(Dispatchers.IO) {
                 DatabaseManager.getInstance().getChatDirectiveRepository().seedDefaultDirectives()
             }
-            showOnboardingWizard = true
+            isOnboardingWizardVisible = true
         }
 
         // Set user profile directive in AppContext for AI personalization
@@ -494,12 +571,20 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
 
     LaunchedEffect(Unit) {
         EventBus.internalEvents.filterIsInstance<RunCodeEvent>().collect { event ->
-            if (!showTerminalPanel) Analytics.track(AnalyticsEvent.TERMINAL_OPENED, mapOf("source" to "run_code"))
-            showTerminalPanel = true
-            pendingTerminalCommand = PendingTerminalCommand(
-                code = event.code,
-                couldExecute = event.couldExecute,
-            )
+            val isForMain = agentWindowController?.presents(AskimoWindowId.Main, event) ?: AskimoWindowId.Main.owns(event.windowId)
+            if (isForMain) {
+                if (!terminalPanelState.isOpen) Analytics.track(AnalyticsEvent.TERMINAL_OPENED, mapOf("source" to "run_code"))
+                agentHost.runCode(code = event.code, canExecute = event.canExecute, terminalTitle = event.terminalTitle)
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        EventBus.internalEvents.filterIsInstance<OpenFileInEditorEvent>().collect { event ->
+            // Agent windows open their own file links; only the main window's links may go to the OS here.
+            if (AskimoWindowId.Main.owns(event.windowId) && currentView != View.AGENTS) {
+                Platform.openWithDefaultApp(File(event.filePath))
+            }
         }
     }
 
@@ -518,20 +603,24 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                     suggestedName = defaultFileName.substringBeforeLast('.'),
                     extension = "zip",
                     title = LocalizationManager.getString("backup.export.title"),
-                ) ?: return@launch
-
-                val savedFile = withContext(Dispatchers.IO) {
-                    BackupManager.exportBackup(Paths.get(backupFile.absolutePath))
-                }
-
-                errorDialogState = ErrorDialogState(
-                    show = true,
-                    title = LocalizationManager.getString("backup.export.success.title"),
-                    message = LocalizationManager.getString("backup.export.success.message", savedFile.toString()),
                 )
+
+                if (backupFile != null) {
+                    val savedFile = withContext(Dispatchers.IO) {
+                        BackupManager.exportBackup(Paths.get(backupFile.absolutePath))
+                    }
+
+                    errorDialogState = ErrorDialogState(
+                        isVisible = true,
+                        title = LocalizationManager.getString("backup.export.success.title"),
+                        message = LocalizationManager.getString("backup.export.success.message", savedFile.toString()),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorDialogState = ErrorDialogState(
-                    show = true,
+                    isVisible = true,
                     title = LocalizationManager.getString("backup.export.error.title"),
                     message = LocalizationManager.getString("backup.export.error.message", e.message ?: "Unknown error"),
                 )
@@ -546,13 +635,17 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                 val selectedPath = FileDialogUtils.pickFilePath(
                     title = LocalizationManager.getString("backup.import.title"),
                     extensions = listOf("zip"),
-                ) ?: return@launch
+                )
 
-                pendingImportBackupPath = Paths.get(selectedPath)
-                showImportBackupConfirm = true
+                if (selectedPath != null) {
+                    pendingImportBackupPath = Paths.get(selectedPath)
+                    isImportBackupConfirmVisible = true
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorDialogState = ErrorDialogState(
-                    show = true,
+                    isVisible = true,
                     title = LocalizationManager.getString("backup.import.error.title"),
                     message = LocalizationManager.getString("backup.import.error.message", e.message ?: "Unknown error"),
                 )
@@ -606,7 +699,10 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
     LaunchedEffect(Unit) {
         EventBus.internalEvents
             .filterIsInstance<NavigateToProviderSettingsEvent>()
-            .collect { settingsViewModel.onChangeProvider() }
+            .collect {
+                agentWindowController?.focusMain()
+                settingsViewModel.onChangeProvider()
+            }
     }
 
     // Fire an OS-level notification when a chat response finishes, so users who've switched
@@ -617,18 +713,18 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
             .filterIsInstance<ChatCompletedEvent>()
             .collect { event ->
                 val notifications = AppConfig.notifications
-                if (!notifications.enabled) return@collect
-
-                if (notifications.onlyWhenUnfocused && isWindowFocused) return@collect
-
-                val title = "Askimo"
-                val preview = event.preview
-                val message = when {
-                    event.failed -> "Response failed"
-                    notifications.showDetails && !preview.isNullOrBlank() -> preview
-                    else -> "Response ready"
+                val shouldNotify = notifications.isEnabled &&
+                    !(notifications.shouldNotifyOnlyWhenUnfocused && isWindowFocused)
+                if (shouldNotify) {
+                    val title = "Askimo"
+                    val preview = event.preview
+                    val message = when {
+                        event.hasFailed -> "Response failed"
+                        notifications.isDetailsVisible && !preview.isNullOrBlank() -> preview
+                        else -> "Response ready"
+                    }
+                    AppNotifier.notify(title, message)
                 }
-                AppNotifier.notify(title, message)
             }
     }
 
@@ -658,15 +754,15 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
         }
     }
 
-    var showProviderSetupDialog by remember { mutableStateOf(false) }
-    var showLocalLlmQuickSetupDialog by remember { mutableStateOf(false) }
+    var isProviderSetupDialogVisible by remember { mutableStateOf(false) }
+    var isLocalLlmQuickSetupDialogVisible by remember { mutableStateOf(false) }
     var localAiCapabilityFailureMessage by remember { mutableStateOf<String?>(null) }
-    var showSessionMemoryDialog by remember { mutableStateOf(false) }
+    var isSessionMemoryDialogVisible by remember { mutableStateOf(false) }
     var sessionMemorySessionId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         if (appContext.getActiveProvider() == ModelProvider.UNKNOWN) {
-            showProviderSetupDialog = true
+            isProviderSetupDialogVisible = true
         }
     }
 
@@ -687,7 +783,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                 }.getOrDefault(60)
             }
             if (refreshRate > 60) {
-                showVrrHintDialog = true
+                isVrrHintDialogVisible = true
             }
         }
     }
@@ -724,9 +820,9 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
         }
 
         if (AccountPreferences.device().shouldShowStarPrompt(sentMessageCount)) {
-            showHappinessGateDialog = true
+            isHappinessGateDialogVisible = true
         } else if (AccountPreferences.device().shouldShowSharePrompt(sentMessageCount)) {
-            showSharePromptDialog = true
+            isSharePromptDialogVisible = true
             Analytics.track(AnalyticsEvent.SHARE_PROMPT_SHOWN)
         }
     }
@@ -758,7 +854,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
         windowState?.let { state ->
             snapshotFlow { state.placement }
                 .collect { placement ->
-                    isFullScreen = (placement == WindowPlacement.Fullscreen)
+                    isFullScreen = placement == WindowPlacement.Fullscreen
                 }
         }
     }
@@ -779,20 +875,39 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
     }
 
     val onShowAboutMenuAction = {
-        showAboutDialog = true
+        isAboutDialogVisible = true
     }
-    val onNewChatMenuAction = {
+    val onNewStandardChat = {
         sessionManager.activeSessionId
-            ?.let { sessionManager.getOrCreateChatViewModel(it) }
-            ?.clearChat()
+            ?.let { sessionManager.getOrCreateChatViewModel(it).clearChat() }
         currentView = View.CHAT
     }
+    val onNewChatMenuAction = {
+        if (currentView == View.AGENTS) {
+            appShellNavigationState.requestNewAgentConversation()
+        } else {
+            onNewStandardChat()
+        }
+    }
     val onNewProjectMenuAction = {
-        showNewProjectDialog = true
+        isNewProjectDialogVisible = true
     }
     val onSearchInSessionsMenuAction = {
-        showGlobalSearchDialog = true
+        isGlobalSearchDialogVisible = true
     }
+    // Agent mode means the Agents view is shown, so the Agent menu items and their state come from it.
+    val onAgentMenuCommand: (AgentShellCommand) -> Unit = { command ->
+        if (currentView == View.AGENTS) appShellNavigationState.requestAgentCommand(command)
+    }
+    val latestOnAgentMenuCommand by rememberUpdatedState(onAgentMenuCommand)
+    val agentMenuActions = remember(appShellNavigationState, quickRunPanelState) {
+        AgentMenuActions(
+            onCommand = { command -> latestOnAgentMenuCommand(command) },
+            onOpenWorkspace = { path -> appShellNavigationState.requestAgentOpen(path) },
+            quickRuns = quickRunPanelState?.let(::quickRunMenuActions),
+        )
+    }
+    val agentMenuState = appShellNavigationState.agentMenuState
     val onShowSettingsMenuAction = {
         previousView = currentView
         currentView = View.SETTINGS
@@ -812,12 +927,11 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
     val onNavigateToDiscoverMenuAction = {
         currentView = View.DISCOVER
     }
-    val onToggleSidebarMenuAction = {
-        isSidebarExpanded = !isSidebarExpanded
-        NativeMenuBar.updateSidebarMenuLabel(isSidebarExpanded)
+    val onToggleSidebarMenuAction: () -> Unit = {
+        appShellNavigationState.toggleSidebar(currentView == View.AGENTS)
     }
     val onInvalidateCachesMenuAction = {
-        showInvalidateCacheDialog = true
+        isInvalidateCacheDialogVisible = true
     }
     val onExportBackupMenuAction = {
         exportBackup()
@@ -826,57 +940,106 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
         importBackup()
     }
     val onShowGettingStartedMenuAction = {
-        showOnboardingWizard = true
+        isOnboardingWizardVisible = true
     }
     val onOpenTerminalMenuAction = {
-        val opening = !showTerminalPanel
-        showTerminalPanel = opening
-        if (opening) Analytics.track(AnalyticsEvent.TERMINAL_OPENED, mapOf("source" to "toolbar"))
+        if (terminalPanelState.isOpen) {
+            agentHost.closeTerminal()
+        } else {
+            terminalPanelState.open()
+            Analytics.track(AnalyticsEvent.TERMINAL_OPENED, mapOf("source" to "toolbar"))
+        }
     }
+    val latestOnOpenTerminalMenuAction by rememberUpdatedState(onOpenTerminalMenuAction)
     val onClearPreferencesMenuAction = {
-        showClearPreferencesDialog = true
+        isClearPreferencesDialogVisible = true
     }
     val onTogglePlansMenuAction = {
-        showPlansInSidebar = !showPlansInSidebar
-        ApplicationPreferences.setShowPlansInSidebar(showPlansInSidebar)
-        NativeMenuBar.updatePlansMenuLabel(showPlansInSidebar)
+        shouldShowPlansInSidebar = !shouldShowPlansInSidebar
+        ApplicationPreferences.setShowPlansInSidebar(shouldShowPlansInSidebar)
+        NativeMenuBar.updatePlansMenuLabel(shouldShowPlansInSidebar)
     }
     val onToggleSkillsMenuAction = {
-        showSkillsInSidebar = !showSkillsInSidebar
-        ApplicationPreferences.setShowSkillsInSidebar(showSkillsInSidebar)
-        NativeMenuBar.updateSkillsMenuLabel(showSkillsInSidebar)
+        shouldShowSkillsInSidebar = !shouldShowSkillsInSidebar
+        ApplicationPreferences.setShowSkillsInSidebar(shouldShowSkillsInSidebar)
+        NativeMenuBar.updateSkillsMenuLabel(shouldShowSkillsInSidebar)
     }
     val onToggleProjectsMenuAction = {
-        showProjectsInSidebar = !showProjectsInSidebar
-        ApplicationPreferences.setShowProjectsInSidebar(showProjectsInSidebar)
-        NativeMenuBar.updateProjectsMenuLabel(showProjectsInSidebar)
+        shouldShowProjectsInSidebar = !shouldShowProjectsInSidebar
+        ApplicationPreferences.setShowProjectsInSidebar(shouldShowProjectsInSidebar)
+        NativeMenuBar.updateProjectsMenuLabel(shouldShowProjectsInSidebar)
     }
     val onToggleResourceCollectionsMenuAction = {
-        showResourceCollectionsInSidebar = !showResourceCollectionsInSidebar
-        ApplicationPreferences.setShowResourceCollectionsInSidebar(showResourceCollectionsInSidebar)
-        NativeMenuBar.updateResourceCollectionsMenuLabel(showResourceCollectionsInSidebar)
+        shouldShowResourceCollectionsInSidebar = !shouldShowResourceCollectionsInSidebar
+        ApplicationPreferences.setShowResourceCollectionsInSidebar(shouldShowResourceCollectionsInSidebar)
+        NativeMenuBar.updateResourceCollectionsMenuLabel(shouldShowResourceCollectionsInSidebar)
     }
     val onShowSystemDiagnosticsMenuAction = {
-        showSystemDiagnosticsDialog = true
+        isSystemDiagnosticsDialogVisible = true
     }
     val onNavigateToBookmarksMenuAction = {
         currentView = View.BOOKMARKS
     }
     val onSupportAskimoMenuAction = {
-        starPromptOpenedFromMenu = true
-        showStarPromptDialog = true
+        wasStarPromptOpenedFromMenu = true
+        isStarPromptDialogVisible = true
     }
     val onShareFeedbackMenuAction = {
         feedbackSentiment = "direct"
-        feedbackOpenedFromMenu = true
-        showFeedbackPromptDialog = true
+        wasFeedbackOpenedFromMenu = true
+        isFeedbackPromptDialogVisible = true
     }
     val onShowKeyboardShortcutsMenuAction = {
-        showKeyboardShortcutsDialog = true
+        isKeyboardShortcutsDialogVisible = true
+    }
+
+    val onNewAgentWindowMenuAction: (() -> Unit)? = agentWindowController?.let { controller -> { controller.openInNewWindow(null) } }
+    fun showSettings(section: SettingsSection? = null) {
+        section?.let { settingsSection = it }
+        if (currentView != View.SETTINGS) previousView = currentView
+        currentView = View.SETTINGS
+    }
+
+    // Main-window actions requested from an Agent window, which has already brought this window to front.
+    LaunchedEffect(agentWindowController) {
+        agentWindowController?.run {
+            mainCommands.collect { command ->
+                when (command) {
+                    MainWindowCommand.SHOW_ABOUT -> onShowAboutMenuAction()
+                    MainWindowCommand.SHOW_SETTINGS -> showSettings()
+                    MainWindowCommand.SHOW_SKILLS_SETTINGS -> showSettings(SettingsSection.SKILLS)
+                    MainWindowCommand.SHOW_PROVIDER_SETTINGS -> showSettings(SettingsSection.AI_PROVIDER)
+                    MainWindowCommand.ADD_PROVIDER -> settingsViewModel.openAddProviderWizard()
+                    MainWindowCommand.SHOW_UPDATE_DETAILS -> updateViewModel.showUpdateDialogForExistingRelease()
+                    MainWindowCommand.CHECK_FOR_UPDATES -> onCheckForUpdatesMenuAction()
+                    MainWindowCommand.NEW_PROJECT -> onNewProjectMenuAction()
+                    MainWindowCommand.SEARCH_IN_SESSIONS -> onSearchInSessionsMenuAction()
+                    MainWindowCommand.NAVIGATE_TO_DISCOVER -> onNavigateToDiscoverMenuAction()
+                    MainWindowCommand.NAVIGATE_TO_BOOKMARKS -> onNavigateToBookmarksMenuAction()
+                    MainWindowCommand.INVALIDATE_CACHES -> onInvalidateCachesMenuAction()
+                    MainWindowCommand.EXPORT_BACKUP -> onExportBackupMenuAction()
+                    MainWindowCommand.IMPORT_BACKUP -> onImportBackupMenuAction()
+                    MainWindowCommand.SHOW_GETTING_STARTED -> onShowGettingStartedMenuAction()
+                    MainWindowCommand.CLEAR_PREFERENCES -> onClearPreferencesMenuAction()
+                    MainWindowCommand.SHOW_SYSTEM_DIAGNOSTICS -> onShowSystemDiagnosticsMenuAction()
+                    MainWindowCommand.SUPPORT_ASKIMO -> onSupportAskimoMenuAction()
+                    MainWindowCommand.SHARE_FEEDBACK -> onShareFeedbackMenuAction()
+                    MainWindowCommand.SHOW_KEYBOARD_SHORTCUTS -> onShowKeyboardShortcutsMenuAction()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(isEffectiveSidebarExpanded) {
+        NativeMenuBar.updateSidebarMenuLabel(isEffectiveSidebarExpanded)
+    }
+
+    LaunchedEffect(agentMenuState) {
+        NativeMenuBar.updateAgentMenu(agentMenuState)
     }
 
     // React to locale changes - update menu bar and language settings
-    LaunchedEffect(locale, frameWindowScope) {
+    LaunchedEffect(locale, frameWindowScope, appMode) {
         LocalizationManager.setLocale(locale)
 
         frameWindowScope?.let { scope ->
@@ -895,23 +1058,28 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                 onExportBackup = onExportBackupMenuAction,
                 onImportBackup = onImportBackupMenuAction,
                 onShowGettingStarted = onShowGettingStartedMenuAction,
-                onOpenTerminal = onOpenTerminalMenuAction,
+                onOpenTerminal = { latestOnOpenTerminalMenuAction() },
                 onClearPreferences = onClearPreferencesMenuAction,
                 onTogglePlans = onTogglePlansMenuAction,
                 onToggleAgents = onToggleSkillsMenuAction,
                 onToggleProjects = onToggleProjectsMenuAction,
                 onToggleResourceCollections = onToggleResourceCollectionsMenuAction,
-                isPlansVisible = showPlansInSidebar,
-                isAgentsVisible = showSkillsInSidebar,
-                isProjectsVisible = showProjectsInSidebar,
-                isResourceCollectionsVisible = showResourceCollectionsInSidebar,
+                isPlansVisible = shouldShowPlansInSidebar,
+                isAgentsVisible = shouldShowSkillsInSidebar,
+                isProjectsVisible = shouldShowProjectsInSidebar,
+                isResourceCollectionsVisible = shouldShowResourceCollectionsInSidebar,
                 isFullScreen = isFullScreen,
                 onShowSystemDiagnostics = onShowSystemDiagnosticsMenuAction,
                 onNavigateToBookmarks = onNavigateToBookmarksMenuAction,
                 onSupportAskimo = onSupportAskimoMenuAction,
                 onShareFeedback = onShareFeedbackMenuAction,
                 onShowKeyboardShortcuts = onShowKeyboardShortcutsMenuAction,
+                mode = appMode,
+                agent = agentMenuActions.takeIf { appMode == AppMode.AGENT },
+                onNewAgentWindow = onNewAgentWindowMenuAction,
+                onQuitRequest = onQuit,
             )
+            NativeMenuBar.updateSidebarMenuLabel(isEffectiveSidebarExpanded)
         }
     }
 
@@ -929,1292 +1097,1339 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
         baseColorScheme
     }
 
-    val customTypography = remember(fontSettings) {
-        createCustomTypography(fontSettings)
-    }
-    val customCodeFontFamily = remember(fontSettings.codeFontFamily) {
-        loadCodeFontFamily(fontSettings.codeFontFamily)
-    }
-
     val handleResumeSession: (String) -> Unit = { sessionId ->
         sessionManager.switchToSession(sessionId)
         selectedProjectId = null
         currentView = View.CHAT
     }
 
-    provideLocalization(locale = locale) {
-        CompositionLocalProvider(
-            LocalFontScale provides fontSettings.effectiveScale,
-            LocalCodeFontFamily provides customCodeFontFamily,
-            LocalLayoutDensity provides layoutDensity,
-            LocalSpacing provides SpacingValues(scale = layoutDensity.scale),
-            LocalFooterSlot provides rememberFooterSlot(),
-            LocalUriHandler provides CustomUriHandler(
-                onShowFileViewer = { title, filePath, content ->
-                    fileViewerTitle = title
-                    fileViewerPath = filePath
-                    fileViewerContent = content
-                    showFileViewerDialog = true
-                },
-                onShowError = { title, message ->
-                    errorDialogState = ErrorDialogState(show = true, title = title, message = message)
-                },
-            ),
-        ) {
-            MaterialTheme(
-                colorScheme = colorScheme,
-                typography = customTypography,
+    askimoWindowContent(
+        windowId = AskimoWindowId.Main,
+        locale = locale,
+        colorScheme = colorScheme,
+        fontSettings = fontSettings,
+        layoutDensity = layoutDensity,
+        uriHandler = CustomUriHandler(
+            onShowFileViewer = { title, filePath, content ->
+                fileViewerTitle = title
+                fileViewerPath = filePath
+                fileViewerContent = content
+                isFileViewerDialogVisible = true
+            },
+            onShowError = { title, message ->
+                errorDialogState = ErrorDialogState(isVisible = true, title = title, message = message)
+            },
+        ),
+    ) {
+        if (!isReady) {
+            splashScreen()
+        } else {
+            appBackground(
+                backgroundImage = backgroundImage,
+                useDarkMode = useDarkMode,
+                modifier = Modifier.fillMaxSize(),
             ) {
-                if (!isReady) {
-                    splashScreen()
-                } else {
-                    appBackground(
-                        backgroundImage = backgroundImage,
-                        useDarkMode = useDarkMode,
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        // Main application structure: MenuBar → Body (Stack) → Footer
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    if (backgroundImage is BackgroundImage.None) {
-                                        MaterialTheme.colorScheme.background
-                                    } else {
-                                        Transparent
-                                    },
-                                ),
-                        ) {
-                            if (Platform.isWindows || Platform.isLinux) {
-                                composeTopMenuBar(
-                                    onShowAbout = onShowAboutMenuAction,
-                                    onNewChat = onNewChatMenuAction,
-                                    onNewProject = onNewProjectMenuAction,
-                                    onSearchInSessions = onSearchInSessionsMenuAction,
-                                    onShowSettings = onShowSettingsMenuAction,
-                                    onCheckForUpdates = onCheckForUpdatesMenuAction,
-                                    onToggleFullScreen = onToggleFullScreenMenuAction,
-                                    onNavigateToDiscover = onNavigateToDiscoverMenuAction,
-                                    onToggleSidebar = onToggleSidebarMenuAction,
-                                    onInvalidateCaches = onInvalidateCachesMenuAction,
-                                    onExportBackup = onExportBackupMenuAction,
-                                    onImportBackup = onImportBackupMenuAction,
-                                    onShowGettingStarted = onShowGettingStartedMenuAction,
-                                    onOpenTerminal = onOpenTerminalMenuAction,
-                                    onClearPreferences = onClearPreferencesMenuAction,
-                                    onTogglePlans = onTogglePlansMenuAction,
-                                    onToggleAgents = onToggleSkillsMenuAction,
-                                    onToggleProjects = onToggleProjectsMenuAction,
-                                    onToggleResourceCollections = onToggleResourceCollectionsMenuAction,
-                                    isPlansVisible = showPlansInSidebar,
-                                    isAgentsVisible = showSkillsInSidebar,
-                                    isProjectsVisible = showProjectsInSidebar,
-                                    isResourceCollectionsVisible = showResourceCollectionsInSidebar,
-                                    isFullScreen = isFullScreen,
-                                    onShowSystemDiagnostics = onShowSystemDiagnosticsMenuAction,
-                                    onNavigateToBookmarks = onNavigateToBookmarksMenuAction,
-                                    onSupportAskimo = onSupportAskimoMenuAction,
-                                    onShareFeedback = onShareFeedbackMenuAction,
-                                    onShowKeyboardShortcuts = onShowKeyboardShortcutsMenuAction,
-                                    isSidebarExpanded = isSidebarExpanded,
-                                    onExit = onQuit,
-                                )
-                            }
+                // Main application structure: MenuBar → Body (Stack) → Footer
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            if (backgroundImage is BackgroundImage.None) {
+                                MaterialTheme.colorScheme.background
+                            } else {
+                                Transparent
+                            },
+                        ),
+                ) {
+                    if (Platform.isWindows || Platform.isLinux) {
+                        composeTopMenuBar(
+                            onShowAbout = onShowAboutMenuAction,
+                            onNewChat = onNewChatMenuAction,
+                            onNewProject = onNewProjectMenuAction,
+                            onSearchInSessions = onSearchInSessionsMenuAction,
+                            onShowSettings = onShowSettingsMenuAction,
+                            onCheckForUpdates = onCheckForUpdatesMenuAction,
+                            onToggleFullScreen = onToggleFullScreenMenuAction,
+                            onNavigateToDiscover = onNavigateToDiscoverMenuAction,
+                            onToggleSidebar = onToggleSidebarMenuAction,
+                            onInvalidateCaches = onInvalidateCachesMenuAction,
+                            onExportBackup = onExportBackupMenuAction,
+                            onImportBackup = onImportBackupMenuAction,
+                            onShowGettingStarted = onShowGettingStartedMenuAction,
+                            onOpenTerminal = onOpenTerminalMenuAction,
+                            onClearPreferences = onClearPreferencesMenuAction,
+                            onTogglePlans = onTogglePlansMenuAction,
+                            onToggleAgents = onToggleSkillsMenuAction,
+                            onToggleProjects = onToggleProjectsMenuAction,
+                            onToggleResourceCollections = onToggleResourceCollectionsMenuAction,
+                            isPlansVisible = shouldShowPlansInSidebar,
+                            isAgentsVisible = shouldShowSkillsInSidebar,
+                            isProjectsVisible = shouldShowProjectsInSidebar,
+                            isResourceCollectionsVisible = shouldShowResourceCollectionsInSidebar,
+                            isFullScreen = isFullScreen,
+                            onShowSystemDiagnostics = onShowSystemDiagnosticsMenuAction,
+                            onNavigateToBookmarks = onNavigateToBookmarksMenuAction,
+                            onSupportAskimo = onSupportAskimoMenuAction,
+                            onShareFeedback = onShareFeedbackMenuAction,
+                            onShowKeyboardShortcuts = onShowKeyboardShortcutsMenuAction,
+                            isSidebarExpanded = isEffectiveSidebarExpanded,
+                            onExit = onQuit,
+                            mode = appMode,
+                            agent = agentMenuActions.takeIf { appMode == AppMode.AGENT },
+                            agentMenuState = agentMenuState,
+                            onNewAgentWindow = onNewAgentWindowMenuAction,
+                        )
+                    }
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .focusRequesterAutoFocus(rootFocusRequester)
-                                    .onFocusChanged { appHasFocus = it.hasFocus }
-                                    .focusable()
-                                    .onPreviewKeyEvent { keyEvent ->
-                                        val shortcut = KeyMapManager.handleKeyEvent(keyEvent)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .focusRequesterAutoFocus(rootFocusRequester)
+                            .onFocusChanged { hasAppFocus = it.hasFocus }
+                            .focusable()
+                            .onPreviewKeyEvent { keyEvent ->
+                                val shortcut = KeyMapManager.handleKeyEvent(keyEvent, appMode)
 
-                                        when (shortcut) {
-                                            AppShortcut.NEW_CHAT -> {
-                                                onNewChatMenuAction()
-                                                true
+                                when (shortcut) {
+                                    AppShortcut.NEW_CHAT -> {
+                                        onNewChatMenuAction()
+                                        true
+                                    }
+
+                                    AppShortcut.CREATE_PROJECT -> {
+                                        onNewProjectMenuAction()
+                                        true
+                                    }
+
+                                    AppShortcut.SEARCH_IN_CHAT -> {
+                                        // Outside Chat, let focused views (e.g. the Agent editor) handle find.
+                                        if (currentView == View.CHAT) {
+                                            if (chatViewModel?.isSearchMode == false) {
+                                                chatViewModel.enableSearchMode()
                                             }
-
-                                            AppShortcut.CREATE_PROJECT -> {
-                                                onNewProjectMenuAction()
-                                                true
-                                            }
-
-                                            AppShortcut.SEARCH_IN_CHAT -> {
-                                                // Outside Chat, let focused views (e.g. the Agent editor) handle find.
-                                                if (currentView == View.CHAT) {
-                                                    if (chatViewModel?.isSearchMode == false) {
-                                                        chatViewModel.enableSearchMode()
-                                                    }
-                                                    true
-                                                } else {
-                                                    false
-                                                }
-                                            }
-
-                                            AppShortcut.GLOBAL_SEARCH -> {
-                                                onSearchInSessionsMenuAction()
-                                                true
-                                            }
-
-                                            AppShortcut.QUICK_OPEN_SESSION -> {
-                                                showQuickSwitcherDialog = true
-                                                true
-                                            }
-
-                                            AppShortcut.TOGGLE_CHAT_HISTORY -> {
-                                                isSessionsExpanded = !isSessionsExpanded
-                                                true
-                                            }
-
-                                            AppShortcut.OPEN_SETTINGS -> {
-                                                onShowSettingsMenuAction()
-                                                true
-                                            }
-
-                                            AppShortcut.STOP_AI_RESPONSE -> {
-                                                if (chatViewModel?.isLoading == true) {
-                                                    chatViewModel.cancelResponse()
-                                                    true
-                                                } else {
-                                                    false
-                                                }
-                                            }
-
-                                            AppShortcut.QUIT_APPLICATION -> {
-                                                onQuit()
-                                                true
-                                            }
-
-                                            AppShortcut.ENTER_FULLSCREEN -> {
-                                                onToggleFullScreenMenuAction()
-                                                true
-                                            }
-
-                                            AppShortcut.NAVIGATE_TO_SESSIONS -> {
-                                                currentView = View.SESSIONS
-                                                true
-                                            }
-
-                                            AppShortcut.NAVIGATE_TO_PROJECTS -> {
-                                                currentView = View.PROJECTS
-                                                Analytics.track(AnalyticsEvent.RAG_PANEL_OPENED)
-                                                true
-                                            }
-
-                                            AppShortcut.SHOW_KEYBOARD_SHORTCUTS -> {
-                                                onShowKeyboardShortcutsMenuAction()
-                                                true
-                                            }
-
-                                            else -> false
+                                            true
+                                        } else {
+                                            false
                                         }
-                                    },
+                                    }
+
+                                    AppShortcut.GLOBAL_SEARCH -> {
+                                        onSearchInSessionsMenuAction()
+                                        true
+                                    }
+
+                                    AppShortcut.FIND_IN_FILES -> {
+                                        onAgentMenuCommand(AgentShellCommand.FIND_IN_FILES)
+                                        true
+                                    }
+
+                                    AppShortcut.REPLACE_IN_FILES -> {
+                                        onAgentMenuCommand(AgentShellCommand.REPLACE_IN_FILES)
+                                        true
+                                    }
+
+                                    AppShortcut.QUICK_OPEN_SESSION -> {
+                                        isQuickSwitcherDialogVisible = true
+                                        true
+                                    }
+
+                                    AppShortcut.TOGGLE_CHAT_HISTORY -> {
+                                        isSessionsExpanded = !isSessionsExpanded
+                                        true
+                                    }
+
+                                    AppShortcut.OPEN_SETTINGS -> {
+                                        onShowSettingsMenuAction()
+                                        true
+                                    }
+
+                                    AppShortcut.STOP_AI_RESPONSE -> {
+                                        if (chatViewModel?.isLoading == true) {
+                                            chatViewModel.cancelResponse()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+
+                                    AppShortcut.QUIT_APPLICATION -> {
+                                        onQuit()
+                                        true
+                                    }
+
+                                    AppShortcut.ENTER_FULLSCREEN -> {
+                                        onToggleFullScreenMenuAction()
+                                        true
+                                    }
+
+                                    AppShortcut.NAVIGATE_TO_SESSIONS -> {
+                                        currentView = View.SESSIONS
+                                        true
+                                    }
+
+                                    AppShortcut.NAVIGATE_TO_CHAT -> {
+                                        currentView = View.CHAT
+                                        true
+                                    }
+
+                                    AppShortcut.NAVIGATE_TO_AGENTS -> {
+                                        if (FeatureFlags.areAgentsEnabled) {
+                                            appShellNavigationState.collapseAgentSidebar()
+                                            currentView = View.AGENTS
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+
+                                    AppShortcut.NAVIGATE_TO_PROJECTS -> {
+                                        currentView = View.PROJECTS
+                                        Analytics.track(AnalyticsEvent.RAG_PANEL_OPENED)
+                                        true
+                                    }
+
+                                    AppShortcut.SHOW_KEYBOARD_SHORTCUTS -> {
+                                        onShowKeyboardShortcutsMenuAction()
+                                        true
+                                    }
+
+                                    AppShortcut.REPLACE_IN_EDITOR,
+                                    AppShortcut.GO_TO_DEFINITION,
+                                    AppShortcut.FIND_USAGES,
+                                    AppShortcut.FORMAT_DOCUMENT,
+                                    AppShortcut.RUN_AT_CARET,
+                                    AppShortcut.NAVIGATE_TO_BOOKMARKS,
+                                    AppShortcut.NEW_TERMINAL,
+                                    AppShortcut.EXPORT_BACKUP,
+                                    AppShortcut.IMPORT_BACKUP,
+                                    AppShortcut.CLOSE_SEARCH,
+                                    AppShortcut.NEXT_SEARCH_RESULT,
+                                    AppShortcut.PREVIOUS_SEARCH_RESULT,
+                                    AppShortcut.ATTACH_FILE,
+                                    AppShortcut.TOGGLE_VOICE_RECORDING,
+                                    AppShortcut.SEND_MESSAGE,
+                                    AppShortcut.NEW_LINE,
+                                    AppShortcut.TOGGLE_LAST_RESPONSE_PLAYBACK,
+                                    AppShortcut.FOCUS_MESSAGE_LIST,
+                                    AppShortcut.NEXT_AGENT_TAB,
+                                    AppShortcut.PREVIOUS_AGENT_TAB,
+                                    AppShortcut.CLOSE_AGENT_TAB,
+                                    AppShortcut.REOPEN_CLOSED_AGENT_TAB,
+                                    AppShortcut.TOGGLE_MARKDOWN_PREVIEW,
+                                    AppShortcut.SELECT_AGENT_TAB_1,
+                                    AppShortcut.SELECT_AGENT_TAB_2,
+                                    AppShortcut.SELECT_AGENT_TAB_3,
+                                    AppShortcut.SELECT_AGENT_TAB_4,
+                                    AppShortcut.SELECT_AGENT_TAB_5,
+                                    AppShortcut.SELECT_AGENT_TAB_6,
+                                    AppShortcut.SELECT_AGENT_TAB_7,
+                                    AppShortcut.SELECT_AGENT_TAB_8,
+                                    AppShortcut.SELECT_AGENT_TAB_9,
+                                    AppShortcut.OPEN_AGENT_FILE,
+                                    AppShortcut.REVEAL_OPEN_AGENT_FILE,
+                                    AppShortcut.ADD_SELECTION_TO_AGENT,
+                                    null,
+                                    -> false
+                                }
+                            },
+                    ) {
+                        if (currentView == View.SETTINGS) {
+                            settingsViewWithSidebar(
+                                onClose = {
+                                    currentView = previousView
+                                },
+                                settingsViewModel = settingsViewModel,
+                                selectedSection = settingsSection,
+                                onSectionChange = { section ->
+                                    settingsSection = section
+                                    if (section == SettingsSection.MCP_SERVERS) {
+                                        Analytics.track(AnalyticsEvent.MCP_SETTINGS_OPENED)
+                                    }
+                                },
+                            )
+                        } else {
+                            // Main View - With sidebar and content
+
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
                             ) {
-                                if (currentView == View.SETTINGS) {
-                                    settingsViewWithSidebar(
-                                        onClose = {
-                                            currentView = previousView
-                                        },
-                                        settingsViewModel = settingsViewModel,
-                                        selectedSection = settingsSection,
-                                        onSectionChange = { section ->
-                                            settingsSection = section
-                                            if (section == SettingsSection.MCP_SERVERS) {
-                                                Analytics.track(AnalyticsEvent.MCP_SETTINGS_OPENED)
-                                            }
-                                        },
-                                    )
-                                } else {
-                                    // Main View - With sidebar and content
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f),
+                                ) {
+                                    var shellWidthPx by remember { mutableIntStateOf(0) }
+                                    Row(modifier = Modifier.fillMaxSize().onSizeChanged { shellWidthPx = it.width }) {
+                                        BoxWithConstraints {
+                                            // Expanded width follows the saved fraction, capped only by the main content minimum.
+                                            val calculatedWidth = navigationSidebarWidth(maxWidth, sidebarWidthFraction)
 
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight(),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .weight(1f),
-                                        ) {
-                                            Row(modifier = Modifier.fillMaxSize()) {
-                                                if (currentView != View.AGENTS) {
-                                                    BoxWithConstraints {
-                                                        // Calculate actual sidebar width from fraction
-                                                        // Min 200dp, max 35% of screen width, default ~20%
-                                                        val minSidebarWidth = 200.dp
-                                                        val maxSidebarWidthFraction = 0.35f
-                                                        // Guard: max must never be less than min (happens when
-                                                        // the window is resized smaller than ~571dp wide)
-                                                        val maxSidebarWidth = maxOf(maxWidth * maxSidebarWidthFraction, minSidebarWidth)
-                                                        val calculatedWidth = (maxWidth * sidebarWidthFraction).coerceIn(
-                                                            minSidebarWidth,
-                                                            maxSidebarWidth,
-                                                        )
+                                            navigationSidebar(
+                                                isExpanded = isEffectiveSidebarExpanded,
+                                                width = calculatedWidth,
+                                                widthAnimationKey = currentView == View.AGENTS,
+                                                currentView = currentView,
+                                                isSessionsExpanded = isSessionsExpanded,
+                                                projectsViewModel = projectsViewModel,
+                                                sessionsViewModel = sessionsViewModel,
+                                                currentSessionId = if (currentView == View.CHAT) activeSessionId else null,
+                                                currentProjectId = if (currentView == View.PROJECT_DETAIL) selectedProjectId else null,
+                                                userProfile = userProfile,
+                                                showPlansInSidebar = shouldShowPlansInSidebar,
+                                                showSkillsInSidebar = shouldShowSkillsInSidebar,
+                                                showProjectsInSidebar = shouldShowProjectsInSidebar,
+                                                showResourceCollectionsInSidebar = shouldShowResourceCollectionsInSidebar,
+                                                onToggleExpand = {
+                                                    appShellNavigationState.toggleSidebar(currentView == View.AGENTS)
+                                                },
+                                                onNewChat = onNewStandardChat,
+                                                onToggleProjects = { currentView = View.PROJECTS },
+                                                onNewProject = {
+                                                    isNewProjectDialogVisible = true
+                                                },
+                                                onSelectProject = { projectId ->
+                                                    selectedProjectId = projectId
+                                                    currentView = View.PROJECT_DETAIL
+                                                },
+                                                onToggleSessions = { isSessionsExpanded = !isSessionsExpanded },
+                                                onNavigateToSessions = { currentView = View.SESSIONS },
+                                                onResumeSession = handleResumeSession,
+                                                onDeleteSession = { sessionId ->
+                                                    sessionsViewModel.deleteSessionWithCleanup(sessionId)
+                                                },
+                                                onStarSession = { sessionId, isStarred ->
+                                                    sessionsViewModel.updateSessionStarred(sessionId, isStarred)
+                                                },
+                                                onStarProject = { projectId, isStarred ->
+                                                    projectsViewModel.starProject(projectId, isStarred)
+                                                },
+                                                onRenameSession = { sessionId, _ ->
+                                                    sessionsViewModel.showRenameDialog(sessionId)
+                                                },
+                                                onExportSession = { sessionId ->
+                                                    sessionsViewModel.exportSession(sessionId)
+                                                },
+                                                onShowSessionSummary = { sessionId ->
+                                                    sessionMemorySessionId = sessionId
+                                                    isSessionMemoryDialogVisible = true
+                                                },
+                                                onMoveSessionToNewProject = {
+                                                    isNewProjectDialogVisible = true
+                                                },
+                                                onEditProject = { projectId ->
+                                                    editingProjectId = projectId
+                                                    isEditProjectDialogVisible = true
+                                                },
+                                                onDeleteProject = { projectId ->
+                                                    projectsViewModel.deleteProject(projectId)
+                                                    if (selectedProjectId == projectId) {
+                                                        currentView = View.SESSIONS
+                                                    }
+                                                },
+                                                onEditUserProfile = {
+                                                    isUserProfileDialogVisible = true
+                                                },
+                                                onNavigateToSettings = {
+                                                    previousView = currentView
+                                                    currentView = View.SETTINGS
+                                                },
+                                                onNavigateToAbout = {
+                                                    isAboutDialogVisible = true
+                                                },
+                                                onNavigateToPlans = {
+                                                    currentView = View.PLANS
+                                                    Analytics.track(AnalyticsEvent.PLAN_VIEW_OPENED)
+                                                },
+                                                onNavigateToSkills = {
+                                                    appShellNavigationState.collapseAgentSidebar()
+                                                    currentView = View.AGENTS
+                                                },
+                                                onNavigateToResourceCollections = {
+                                                    currentView = View.RESOURCE_COLLECTIONS
+                                                },
+                                            )
+                                        } // End BoxWithConstraints
 
-                                                        val effectiveSidebarExpanded = isSidebarExpanded
-
-                                                        navigationSidebar(
-                                                            isExpanded = effectiveSidebarExpanded,
-                                                            width = calculatedWidth,
-                                                            currentView = currentView,
-                                                            isProjectsExpanded = isProjectsExpanded,
-                                                            isSessionsExpanded = isSessionsExpanded,
-                                                            projectsViewModel = projectsViewModel,
-                                                            sessionsViewModel = sessionsViewModel,
-                                                            currentSessionId = if (currentView == View.CHAT) activeSessionId else null,
-                                                            currentProjectId = if (currentView == View.PROJECT_DETAIL) selectedProjectId else null,
-                                                            userProfile = userProfile,
-                                                            showPlansInSidebar = showPlansInSidebar,
-                                                            showSkillsInSidebar = showSkillsInSidebar,
-                                                            showProjectsInSidebar = showProjectsInSidebar,
-                                                            showResourceCollectionsInSidebar = showResourceCollectionsInSidebar,
-                                                            onToggleExpand = { isSidebarExpanded = !isSidebarExpanded },
-                                                            onNewChat = {
-                                                                chatViewModel?.clearChat()
-                                                                currentView = View.CHAT
-                                                            },
-                                                            onToggleProjects = { currentView = View.PROJECTS },
-                                                            onNewProject = {
-                                                                showNewProjectDialog = true
-                                                            },
-                                                            onSelectProject = { projectId ->
-                                                                selectedProjectId = projectId
-                                                                currentView = View.PROJECT_DETAIL
-                                                            },
-                                                            onToggleSessions = { isSessionsExpanded = !isSessionsExpanded },
-                                                            onNavigateToSessions = { currentView = View.SESSIONS },
-                                                            onResumeSession = handleResumeSession,
-                                                            onDeleteSession = { sessionId ->
-                                                                sessionsViewModel.deleteSessionWithCleanup(sessionId)
-                                                            },
-                                                            onStarSession = { sessionId, isStarred ->
-                                                                sessionsViewModel.updateSessionStarred(sessionId, isStarred)
-                                                            },
-                                                            onStarProject = { projectId, isStarred ->
-                                                                projectsViewModel.starProject(projectId, isStarred)
-                                                            },
-                                                            onRenameSession = { sessionId, _ ->
-                                                                sessionsViewModel.showRenameDialog(sessionId)
-                                                            },
-                                                            onExportSession = { sessionId ->
-                                                                sessionsViewModel.exportSession(sessionId)
-                                                            },
-                                                            onShowSessionSummary = { sessionId ->
-                                                                sessionMemorySessionId = sessionId
-                                                                showSessionMemoryDialog = true
-                                                            },
-                                                            onMoveSessionToNewProject = {
-                                                                showNewProjectDialog = true
-                                                            },
-                                                            onEditProject = { projectId ->
-                                                                editingProjectId = projectId
-                                                                showEditProjectDialog = true
-                                                            },
-                                                            onDeleteProject = { projectId ->
-                                                                projectsViewModel.deleteProject(projectId)
-                                                                if (selectedProjectId == projectId) {
-                                                                    currentView = View.SESSIONS
-                                                                }
-                                                            },
-                                                            onEditUserProfile = {
-                                                                showUserProfileDialog = true
-                                                            },
-                                                            onNavigateToSettings = {
-                                                                previousView = currentView
-                                                                currentView = View.SETTINGS
-                                                            },
-                                                            onNavigateToAbout = {
-                                                                showAboutDialog = true
-                                                            },
-                                                            onNavigateToPlans = {
-                                                                currentView = View.PLANS
-                                                                Analytics.track(AnalyticsEvent.PLAN_VIEW_OPENED)
-                                                            },
-                                                            onNavigateToSkills = { navigateToAgents() },
-                                                            onNavigateToDiscover = {
-                                                                currentView = View.DISCOVER
-                                                            },
-                                                            onNavigateToResourceCollections = {
-                                                                currentView = View.RESOURCE_COLLECTIONS
-                                                            },
-                                                        )
-                                                    } // End BoxWithConstraints
-                                                }
-
-                                                // Draggable divider
-                                                if (currentView != View.AGENTS && isSidebarExpanded) {
-                                                    // Need to recalculate containerWidth for the divider
-                                                    BoxWithConstraints {
-                                                        val containerWidth = maxWidth
-
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .width(8.dp)
-                                                                .fillMaxHeight()
-                                                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                                                .pointerHoverIcon(PointerIcon(Cursor(Cursor.E_RESIZE_CURSOR)))
-                                                                .pointerInput(containerWidth) {
-                                                                    detectDragGestures { change, dragAmount ->
-                                                                        change.consume()
-                                                                        // Calculate new fraction based on drag
-                                                                        val dragWidthDp = (dragAmount.x / density).dp
-                                                                        val newFraction = sidebarWidthFraction + (dragWidthDp / containerWidth)
-                                                                        // Min 10%, max 35%
-                                                                        val coercedFraction = newFraction.coerceIn(0.10f, 0.35f)
-                                                                        sidebarWidthFraction = coercedFraction
-                                                                        // Save preference
-                                                                        ThemePreferences.setMainSidebarWidthFraction(coercedFraction)
-                                                                    }
-                                                                },
-                                                            contentAlignment = Alignment.Center,
-                                                        ) {
-                                                            Column(
-                                                                modifier = Modifier
-                                                                    .width(2.dp)
-                                                                    .fillMaxHeight(0.1f),
-                                                                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                                                            ) {
-                                                                repeat(3) {
-                                                                    Box(
-                                                                        modifier = Modifier
-                                                                            .size(2.dp)
-                                                                            .background(
-                                                                                AppColors.tertiaryIconColor(),
-                                                                                shape = CircleShape,
-                                                                            ),
-                                                                    )
-                                                                }
+                                        // Draggable divider
+                                        if (isEffectiveSidebarExpanded) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(8.dp)
+                                                    .fillMaxHeight()
+                                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                                    .pointerHoverIcon(PointerIcon(Cursor(Cursor.E_RESIZE_CURSOR)))
+                                                    .pointerInput(Unit) {
+                                                        detectDragGestures { change, dragAmount ->
+                                                            change.consume()
+                                                            val shellWidth = shellWidthPx.toDp()
+                                                            if (shellWidth > 0.dp) {
+                                                                sidebarWidthFraction = navigationSidebarFractionAfterDrag(
+                                                                    shellWidth = shellWidth,
+                                                                    fraction = sidebarWidthFraction,
+                                                                    delta = dragAmount.x.toDp(),
+                                                                )
+                                                                ThemePreferences.setMainSidebarWidthFraction(sidebarWidthFraction)
                                                             }
                                                         }
-                                                    } // End BoxWithConstraints for divider
-                                                }
-
-                                                // Main content - only show when chatViewModel exists
-                                                if (chatViewModel != null) {
-                                                    mainContent(
-                                                        currentView = currentView,
-                                                        chatViewModel = chatViewModel,
-                                                        sessionsViewModel = sessionsViewModel,
-                                                        projectsViewModel = projectsViewModel,
-                                                        plansViewModel = plansViewModel,
-                                                        appContext = appContext,
-                                                        sessionManager = sessionManager,
-                                                        deleteSessionCommand = deleteSessionCommand,
-                                                        onResumeSession = handleResumeSession,
-                                                        onNavigateToChat = {
-                                                            currentView = View.CHAT
-                                                        },
-                                                        onNavigateToSessions = {
-                                                            currentView = View.SESSIONS
-                                                        },
-                                                        onSelectProject = { projectId ->
-                                                            selectedProjectId = projectId
-                                                            currentView = View.PROJECT_DETAIL
-                                                        },
-                                                        onEditProject = { projectId ->
-                                                            editingProjectId = projectId
-                                                            showEditProjectDialog = true
-                                                        },
-                                                        onNewProject = {
-                                                            showNewProjectDialog = true
-                                                        },
-                                                        onNavigateToProjects = {
-                                                            currentView = View.PROJECTS
-                                                        },
-                                                        onNavigateToPlans = {
-                                                            currentView = View.PLANS
-                                                            Analytics.track(AnalyticsEvent.PLAN_VIEW_OPENED)
-                                                        },
-                                                        onNavigateToSkills = { navigateToAgents() },
-                                                        onNavigateBackFromAgents = { currentView = viewBeforeAgents },
-                                                        onNavigateToSkillsSettings = {
-                                                            settingsSection = SettingsSection.AGENTS
-                                                            previousView = currentView
-                                                            currentView = View.SETTINGS
-                                                        },
-                                                        onNavigateToPlanDetail = {
-                                                            currentView = View.PLAN_DETAIL
-                                                        },
-                                                        onNavigateToPlanEditor = {
-                                                            currentView = View.PLAN_EDITOR
-                                                        },
-                                                        activeSessionId = activeSessionId,
-                                                        sessionChatState = sessionChatStates[activeSessionId],
-                                                        onChatStateChange = { inputText, attachments, editingMessage ->
-                                                            activeSessionId?.let { sessionId ->
-                                                                sessionChatStates[sessionId] = ChatViewState(
-                                                                    inputText = inputText,
-                                                                    attachments = attachments,
-                                                                    editingMessage = editingMessage,
-                                                                )
-                                                            }
-                                                        },
-                                                        selectedProjectId = selectedProjectId,
-                                                        userAvatarPath = userProfile?.preferences?.get("avatarPath"),
-                                                        userProfile = userProfile,
-                                                        discoverViewModel = discoverViewModel,
-                                                        bookmarksViewModel = bookmarksViewModel,
-                                                        showTokenUsageCard = showTokenUsageCard,
-                                                        onToggleTokenUsageCard = { enabled ->
-                                                            showTokenUsageCard = enabled
-                                                            ApplicationPreferences.setShowTokenUsageCard(enabled)
-                                                        },
-                                                        onOpenSystemDiagnostics = {
-                                                            showSystemDiagnosticsDialog = true
-                                                        },
-                                                        onNavigateToMcpSettings = {
-                                                            settingsSection = SettingsSection.MCP_SERVERS
-                                                            previousView = currentView
-                                                            currentView = View.SETTINGS
-                                                        },
-                                                        onNavigateToAiProviderSettings = {
-                                                            settingsSection = SettingsSection.AI_PROVIDER
-                                                            previousView = currentView
-                                                            currentView = View.SETTINGS
-                                                        },
-                                                        onSelectCollection = { collectionId ->
-                                                            selectedCollectionId = collectionId
-                                                            currentView = View.RESOURCE_COLLECTION_DETAIL
-                                                        },
-                                                        onNavigateBackFromCollection = {
-                                                            currentView = View.RESOURCE_COLLECTIONS
-                                                            selectedCollectionId = null
-                                                            resourceCollectionsViewModel.refresh()
-                                                        },
-                                                        onNavigateToResourceCollections = {
-                                                            currentView = View.RESOURCE_COLLECTIONS
-                                                        },
-                                                        selectedCollectionId = selectedCollectionId,
-                                                        resourceCollectionsViewModel = resourceCollectionsViewModel,
-                                                    )
-                                                } else {
-                                                    Box(
-                                                        modifier = Modifier.fillMaxSize(),
-                                                        contentAlignment = Alignment.Center,
-                                                    ) {
-                                                        Text(
-                                                            text = stringResource("chat.no.active.session"),
-                                                            style = AppTextStyles.bodySecondary,
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .width(2.dp)
+                                                        .fillMaxHeight(0.1f),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                                                ) {
+                                                    repeat(3) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(2.dp)
+                                                                .background(
+                                                                    AppColors.tertiaryIconColor(),
+                                                                    shape = CircleShape,
+                                                                ),
                                                         )
                                                     }
                                                 }
-                                            } // End Row (sidebar + divider + content)
-                                        }
-                                    } // End of main content column (chat/sessions)
-                                } // End of if-else (Settings OR Chat/Sessions)
-                            } // End of Row (Stack body)
-
-                            // Footer - Always visible at bottom
-                            footerBar(
-                                onShowUpdateDetails = {
-                                    updateViewModel.showUpdateDialogForExistingRelease()
-                                },
-                                onAddProvider = {
-                                    settingsViewModel.openAddProviderWizard()
-                                },
-                            )
-
-                            // Terminal Panel - BOTTOM position
-                            if (showTerminalPanel) {
-                                terminalPanel(
-                                    onClose = { showTerminalPanel = false },
-                                    panelHeight = terminalPanelSize,
-                                    onHeightChange = { newSize -> terminalPanelSize = newSize },
-                                    pendingCommand = pendingTerminalCommand,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        } // End of main Column
-                    } // End appBackground
-
-                    // Invalidate cache confirmation dialog
-                    if (showInvalidateCacheDialog) {
-                        alertDialog(
-                            onDismissRequest = { showInvalidateCacheDialog = false },
-                            title = { Text(stringResource("menu.invalidate.caches.title")) },
-                            text = { Text(stringResource("menu.invalidate.caches.message")) },
-                            confirmButton = {
-                                dangerButton(
-                                    onClick = {
-                                        showInvalidateCacheDialog = false
-                                        // Post the invalidate cache event
-                                        EventBus.post(InvalidateCacheEvent())
-                                        // Show success dialog
-                                        showCacheDeletedDialog = true
-                                    },
-                                ) {
-                                    Text(stringResource("action.yes"))
-                                }
-                            },
-                            dismissButton = {
-                                secondaryButton(
-                                    onClick = { showInvalidateCacheDialog = false },
-                                ) {
-                                    Text(stringResource("action.cancel"))
-                                }
-                            },
-                        )
-                    }
-
-                    // Cache deleted success dialog
-                    if (showCacheDeletedDialog) {
-                        alertDialog(
-                            onDismissRequest = { showCacheDeletedDialog = false },
-                            title = { Text(stringResource("menu.invalidate.caches.success.title")) },
-                            text = { Text(stringResource("menu.invalidate.caches.success.message")) },
-                            confirmButton = {
-                                primaryButton(
-                                    onClick = { showCacheDeletedDialog = false },
-                                ) {
-                                    Text(stringResource("action.ok"))
-                                }
-                            },
-                        )
-                    }
-
-                    // Clear preferences confirmation dialog
-                    if (showClearPreferencesDialog) {
-                        alertDialog(
-                            onDismissRequest = { showClearPreferencesDialog = false },
-                            title = { Text(stringResource("menu.clear.preferences.title")) },
-                            text = { Text(stringResource("menu.clear.preferences.message")) },
-                            confirmButton = {
-                                dangerButton(
-                                    onClick = {
-                                        showClearPreferencesDialog = false
-                                        ApplicationPreferences.clearAll()
-                                        showPreferencesClearedDialog = true
-                                    },
-                                ) {
-                                    Text(stringResource("action.yes"))
-                                }
-                            },
-                            dismissButton = {
-                                secondaryButton(
-                                    onClick = { showClearPreferencesDialog = false },
-                                ) {
-                                    Text(stringResource("action.cancel"))
-                                }
-                            },
-                        )
-                    }
-
-                    // Preferences cleared success dialog
-                    if (showPreferencesClearedDialog) {
-                        alertDialog(
-                            onDismissRequest = { showPreferencesClearedDialog = false },
-                            title = { Text(stringResource("menu.clear.preferences.success.title")) },
-                            text = { Text(stringResource("menu.clear.preferences.success.message")) },
-                            confirmButton = {
-                                primaryButton(
-                                    onClick = { showPreferencesClearedDialog = false },
-                                ) {
-                                    Text(stringResource("action.ok"))
-                                }
-                            },
-                        )
-                    }
-
-                    // Import backup confirmation dialog
-                    if (showImportBackupConfirm) {
-                        alertDialog(
-                            onDismissRequest = {
-                                showImportBackupConfirm = false
-                                pendingImportBackupPath = null
-                            },
-                            title = { Text(stringResource("backup.import.confirm.title")) },
-                            text = { Text(stringResource("backup.import.confirm.message")) },
-                            confirmButton = {
-                                primaryButton(
-                                    onClick = {
-                                        showImportBackupConfirm = false
-                                        pendingImportBackupPath?.let { path ->
-                                            scope.launch {
-                                                try {
-                                                    withContext(Dispatchers.IO) {
-                                                        BackupManager.importBackup(path)
-                                                    }
-
-                                                    errorDialogState = ErrorDialogState(
-                                                        show = true,
-                                                        title = LocalizationManager.getString("backup.import.success.title"),
-                                                        message = LocalizationManager.getString("backup.import.success.message"),
-                                                    )
-                                                } catch (e: Exception) {
-                                                    errorDialogState = ErrorDialogState(
-                                                        show = true,
-                                                        title = LocalizationManager.getString("backup.import.error.title"),
-                                                        message = LocalizationManager.getString("backup.import.error.message", e.message ?: "Unknown error"),
-                                                    )
-                                                    log.error("Error importing backup.", e)
-                                                } finally {
-                                                    pendingImportBackupPath = null
-                                                }
                                             }
                                         }
-                                    },
-                                ) {
-                                    Text(stringResource("action.yes"))
-                                }
-                            },
-                            dismissButton = {
-                                secondaryButton(
-                                    onClick = {
-                                        showImportBackupConfirm = false
-                                        pendingImportBackupPath = null
-                                    },
-                                ) {
-                                    Text(stringResource("action.cancel"))
-                                }
-                            },
-                        )
-                    }
 
-                    // Provider setup required dialog
-                    if (showProviderSetupDialog) {
-                        AppComponents.scaffoldDialog(
-                            onDismissRequest = {
-                                showProviderSetupDialog = false
-                                localAiCapabilityFailureMessage = null
-                            },
-                            width = 520.dp,
-                            title = {
-                                Text(
-                                    text = stringResource("provider.setup.required.title"),
-                                    style = AppTextStyles.pageTitle,
-                                )
-                            },
-                        ) {
-                            Text(
-                                text = stringResource("provider.setup.required.message"),
-                                style = AppTextStyles.body,
-                            )
-                            localAiCapabilityFailureMessage?.let { message ->
-                                Text(
-                                    text = message,
-                                    style = AppTextStyles.caption,
-                                    color = AppColors.warningColor(),
-                                )
-                            }
-
-                            Spacer(Modifier.height(Spacing.large))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
-                            ) {
-                                providerSetupOptionCard(
-                                    icon = Icons.Default.Cloud,
-                                    title = stringResource("provider.setup.required.button"),
-                                    subtitle = stringResource("provider.setup.required.button.subtitle"),
-                                    onClick = {
-                                        showProviderSetupDialog = false
-                                        settingsViewModel.onChangeProvider()
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                providerSetupOptionCard(
-                                    icon = Icons.Default.Computer,
-                                    title = stringResource("provider.setup.required.use_local_ai"),
-                                    subtitle = stringResource("provider.setup.required.use_local_ai.subtitle"),
-                                    onClick = {
-                                        val platformSupported = LlamaServerCatalog.detectCurrentPlatform() != null
-                                        if (platformSupported) {
-                                            showProviderSetupDialog = false
-                                            localAiCapabilityFailureMessage = null
-                                            showLocalLlmQuickSetupDialog = true
+                                        // Main content - only show when chatViewModel exists
+                                        if (chatViewModel != null) {
+                                            mainContent(
+                                                currentView = currentView,
+                                                chatViewModel = chatViewModel,
+                                                sessionsViewModel = sessionsViewModel,
+                                                projectsViewModel = projectsViewModel,
+                                                plansViewModel = plansViewModel,
+                                                appContext = appContext,
+                                                sessionManager = sessionManager,
+                                                deleteSessionCommand = deleteSessionCommand,
+                                                onResumeSession = handleResumeSession,
+                                                onNavigateToChat = {
+                                                    currentView = View.CHAT
+                                                },
+                                                onNavigateToSessions = {
+                                                    currentView = View.SESSIONS
+                                                },
+                                                onSelectProject = { projectId ->
+                                                    selectedProjectId = projectId
+                                                    currentView = View.PROJECT_DETAIL
+                                                },
+                                                onEditProject = { projectId ->
+                                                    editingProjectId = projectId
+                                                    isEditProjectDialogVisible = true
+                                                },
+                                                onNewProject = {
+                                                    isNewProjectDialogVisible = true
+                                                },
+                                                onNavigateToProjects = {
+                                                    currentView = View.PROJECTS
+                                                },
+                                                onNavigateToPlans = {
+                                                    currentView = View.PLANS
+                                                    Analytics.track(AnalyticsEvent.PLAN_VIEW_OPENED)
+                                                },
+                                                onNavigateToSkills = {
+                                                    appShellNavigationState.collapseAgentSidebar()
+                                                    currentView = View.AGENTS
+                                                },
+                                                onNewAgentTask = { workspacePath ->
+                                                    appShellNavigationState.requestAgentOpen(workspacePath, newConversation = true)
+                                                    appShellNavigationState.collapseAgentSidebar()
+                                                    currentView = View.AGENTS
+                                                },
+                                                onOpenAgentConversation = { workspacePath, conversationId ->
+                                                    appShellNavigationState.requestAgentOpen(workspacePath, conversationId = conversationId)
+                                                    appShellNavigationState.collapseAgentSidebar()
+                                                    currentView = View.AGENTS
+                                                },
+                                                onNavigateToDiscover = {
+                                                    currentView = View.DISCOVER
+                                                },
+                                                externalAgentOpenRequest = appShellNavigationState.agentOpenRequest,
+                                                consumeExternalAgentOpenRequest = appShellNavigationState::consumeAgentOpenRequest,
+                                                externalNewConversationRequestKey =
+                                                appShellNavigationState.agentNewConversationRequestKey,
+                                                consumeExternalNewConversationRequest =
+                                                appShellNavigationState::consumeNewAgentConversationRequest,
+                                                externalAgentCommandRequest =
+                                                appShellNavigationState.agentCommandRequest,
+                                                consumeExternalAgentCommandRequest =
+                                                appShellNavigationState::consumeAgentCommandRequest,
+                                                onAgentMenuStateChange = appShellNavigationState::updateAgentMenuState,
+                                                onOpenTerminal = { directory ->
+                                                    if (!terminalPanelState.isOpen) {
+                                                        Analytics.track(AnalyticsEvent.TERMINAL_OPENED, mapOf("source" to "workspace"))
+                                                    }
+                                                    agentHost.openTerminal(directory)
+                                                },
+                                                onRunInTerminal = { directory, command, title ->
+                                                    if (!terminalPanelState.isOpen) {
+                                                        Analytics.track(AnalyticsEvent.TERMINAL_OPENED, mapOf("source" to "git_blame"))
+                                                    }
+                                                    agentHost.runInTerminal(directory, command, title)
+                                                },
+                                                agentWorkspace = agentHost.activeWorkspace,
+                                                quickRunPanelState = quickRunPanelState,
+                                                breakpointStore = agentHost.breakpoints,
+                                                debugPanelState = agentHost.debug,
+                                                onShowQuickRuns = terminalPanelState::showQuickRuns,
+                                                onNavigateToSkillsSettings = {
+                                                    settingsSection = SettingsSection.SKILLS
+                                                    previousView = currentView
+                                                    currentView = View.SETTINGS
+                                                },
+                                                onNavigateToPlanDetail = {
+                                                    currentView = View.PLAN_DETAIL
+                                                },
+                                                onNavigateToPlanEditor = {
+                                                    currentView = View.PLAN_EDITOR
+                                                },
+                                                activeSessionId = activeSessionId,
+                                                onChatStateChange = { inputText, attachments, editingMessage ->
+                                                    activeSessionId?.let { sessionId ->
+                                                        sessionChatStates[sessionId] = ChatViewState(
+                                                            inputText = inputText,
+                                                            attachments = attachments,
+                                                            editingMessage = editingMessage,
+                                                        )
+                                                    }
+                                                },
+                                                selectedProjectId = selectedProjectId,
+                                                userAvatarPath = userProfile?.run { preferences["avatarPath"] },
+                                                userProfile = userProfile,
+                                                discoverViewModel = discoverViewModel,
+                                                bookmarksViewModel = bookmarksViewModel,
+                                                showTokenUsageCard = isTokenUsageCardVisible,
+                                                onToggleTokenUsageCard = { enabled ->
+                                                    isTokenUsageCardVisible = enabled
+                                                    ApplicationPreferences.setShowTokenUsageCard(enabled)
+                                                },
+                                                onOpenSystemDiagnostics = {
+                                                    isSystemDiagnosticsDialogVisible = true
+                                                },
+                                                onNavigateToMcpSettings = {
+                                                    settingsSection = SettingsSection.MCP_SERVERS
+                                                    previousView = currentView
+                                                    currentView = View.SETTINGS
+                                                },
+                                                onNavigateToAiProviderSettings = {
+                                                    settingsSection = SettingsSection.AI_PROVIDER
+                                                    previousView = currentView
+                                                    currentView = View.SETTINGS
+                                                },
+                                                onSelectCollection = { collectionId ->
+                                                    selectedCollectionId = collectionId
+                                                    currentView = View.RESOURCE_COLLECTION_DETAIL
+                                                },
+                                                onNavigateBackFromCollection = {
+                                                    currentView = View.RESOURCE_COLLECTIONS
+                                                    selectedCollectionId = null
+                                                    resourceCollectionsViewModel.refresh()
+                                                },
+                                                onNavigateToResourceCollections = {
+                                                    currentView = View.RESOURCE_COLLECTIONS
+                                                },
+                                                selectedCollectionId = selectedCollectionId,
+                                                resourceCollectionsViewModel = resourceCollectionsViewModel,
+                                            )
                                         } else {
-                                            // Only an unsupported OS/arch blocks this path; RAM is
-                                            // advisory-only, shown per-model in the picker instead.
-                                            localAiCapabilityFailureMessage =
-                                                LocalizationManager.getString("settings.local_llm.binary.unsupported_platform")
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-
-                            Spacer(Modifier.height(Spacing.large))
-
-                            // De-emphasized "do nothing for now" escape hatch, set apart from
-                            // the two real setup paths above.
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                                linkButton(
-                                    onClick = {
-                                        showProviderSetupDialog = false
-                                        localAiCapabilityFailureMessage = null
-                                    },
-                                ) {
-                                    Text(stringResource("provider.setup.required.skip"))
-                                }
-                            }
-                        }
-                    }
-
-                    if (showLocalLlmQuickSetupDialog) {
-                        localLlmQuickSetupDialog(
-                            onDismiss = { showLocalLlmQuickSetupDialog = false },
-                            onOpenFullSettings = {
-                                showLocalLlmQuickSetupDialog = false
-                                settingsSection = SettingsSection.LOCAL_LLM
-                                previousView = currentView
-                                currentView = View.SETTINGS
-                            },
-                        )
-                    }
-
-                    val wizard = settingsViewModel.wizardViewModel
-                    if (wizard != null) {
-                        providerWizardDialog(viewModel = wizard)
-                    }
-
-                    // About Dialog
-                    if (showAboutDialog) {
-                        aboutDialog(onDismiss = { showAboutDialog = false })
-                    }
-
-                    // System Diagnostics Dialog
-                    if (showSystemDiagnosticsDialog) {
-                        systemResourcesDialog(
-                            onDismiss = { showSystemDiagnosticsDialog = false },
-                            onExportTelemetry = {
-                                scope.launch {
-                                    val timestamp = withContext(Dispatchers.IO) {
-                                        LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
-                                    }
-                                    val targetFile = FileDialogUtils.pickSavePath(
-                                        suggestedName = "telemetry_$timestamp",
-                                        extension = "zip",
-                                        title = LocalizationManager.getString("telemetry.export.dialog.title"),
-                                    ) ?: return@launch
-
-                                    val result = TelemetryExportService.export(appContext.telemetry, targetFile)
-                                    if (result.isFailure) {
-                                        errorDialogState = ErrorDialogState(
-                                            show = true,
-                                            title = LocalizationManager.getString("telemetry.export.error.title"),
-                                            message = LocalizationManager.getString(
-                                                "telemetry.export.error.message",
-                                                result.exceptionOrNull()?.message ?: "Unknown error",
-                                            ),
-                                        )
-                                    }
-                                }
-                            },
-                            telemetryContent = { telemetryPanel(maxHeight = 480.dp) },
-                        )
-                    }
-
-                    // Keyboard Shortcuts Dialog
-                    if (showKeyboardShortcutsDialog) {
-                        keyboardShortcutsDialog(
-                            onDismiss = { showKeyboardShortcutsDialog = false },
-                        )
-                    }
-
-                    // User Profile Dialog
-                    if (showUserProfileDialog) {
-                        userProfile?.let { currentProfile ->
-                            userProfileDialog(
-                                profile = currentProfile,
-                                onDismiss = { showUserProfileDialog = false },
-                                onSave = { updatedProfile ->
-                                    scope.launch {
-                                        val profileRepo = DatabaseManager.getInstance().getUserProfileRepository()
-                                        withContext(Dispatchers.IO) {
-                                            profileRepo.saveProfile(updatedProfile)
-                                        }
-                                        userProfile = updatedProfile
-
-                                        // Update AppContext with new personalization directive
-                                        val personalizationContext = withContext(Dispatchers.IO) {
-                                            profileRepo.getPersonalizationContext()
-                                        }
-                                        AppContext.getInstance().setUserProfileDirective(personalizationContext)
-
-                                        showUserProfileDialog = false
-                                    }
-                                },
-                            )
-                        }
-                    }
-
-                    // Onboarding Wizard Dialog
-                    if (showOnboardingWizard) {
-                        onboardingWizardDialog(
-                            initialName = userProfile?.name ?: "",
-                            initialOccupation = userProfile?.occupation ?: "",
-                            onPersonaSelected = { plans, skills, projects ->
-                                showPlansInSidebar = plans
-                                showSkillsInSidebar = skills
-                                showProjectsInSidebar = projects
-                                NativeMenuBar.updatePlansMenuLabel(plans)
-                                NativeMenuBar.updateSkillsMenuLabel(skills)
-                                NativeMenuBar.updateProjectsMenuLabel(projects)
-                            },
-                            onComplete = { locale, analyticsAccepted, name, occupation ->
-                                scope.launch {
-                                    ThemePreferences.setLocale(locale)
-                                    if (analyticsAccepted) Analytics.optIn() else Analytics.optOut()
-                                    if (name.isNotBlank() || occupation.isNotBlank()) {
-                                        val profileRepo = DatabaseManager.getInstance().getUserProfileRepository()
-                                        val updated = (
-                                            userProfile ?: UserProfile(
-                                                id = UUID.randomUUID().toString(),
-                                            )
-                                            ).copy(
-                                            name = name.takeIf { it.isNotBlank() },
-                                            occupation = occupation.takeIf { it.isNotBlank() },
-                                        )
-                                        withContext(Dispatchers.IO) { profileRepo.saveProfile(updated) }
-                                        userProfile = updated
-                                        val ctx = withContext(Dispatchers.IO) { profileRepo.getPersonalizationContext() }
-                                        AppContext.getInstance().setUserProfileDirective(ctx)
-                                    }
-                                    ApplicationPreferences.markOnboardingCompleted()
-                                    showOnboardingWizard = false
-                                }
-                            },
-                        )
-                    }
-
-                    if (updateViewModel.showUpdateDialog || updateViewModel.errorMessage != null) {
-                        updateCheckDialog(
-                            viewModel = updateViewModel,
-                            onDismiss = {
-                                updateViewModel.dismissUpdateDialog()
-                            },
-                        )
-                    }
-
-                    if (sessionsViewModel.showExportDialog) {
-                        exportSessionDialog(
-                            sessionTitle = sessionsViewModel.exportSessionTitle,
-                            selectedFormat = sessionsViewModel.exportFormat,
-                            defaultFilename = sessionsViewModel.exportDefaultFilename,
-                            onFormatChange = { format ->
-                                sessionsViewModel.updateExportFormat(format)
-                            },
-                            onDismiss = { sessionsViewModel.dismissExportDialog() },
-                            onExport = { fullPath ->
-                                sessionsViewModel.executeExport(fullPath)
-                            },
-                        )
-                    }
-
-                    sessionsViewModel.successMessage?.let { message ->
-                        Dialog(onDismissRequest = { sessionsViewModel.dismissSuccessMessage() }) {
-                            Surface(
-                                modifier = Modifier.width(450.dp),
-                                shape = MaterialTheme.shapes.large,
-                                tonalElevation = 8.dp,
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(Spacing.extraLarge),
-                                    verticalArrangement = Arrangement.spacedBy(Spacing.large),
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
-                                        verticalAlignment = Alignment.Top,
-                                    ) {
-                                        successIcon(size = 32.dp)
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Text(
-                                                text = stringResource("session.export.success.title"),
-                                                style = MaterialTheme.typography.titleLarge,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
-                                            Text(
-                                                text = message,
-                                                style = AppTextStyles.bodySecondary,
-                                            )
-                                        }
-                                    }
-
-                                    primaryButton(
-                                        onClick = { sessionsViewModel.dismissSuccessMessage() },
-                                        modifier = Modifier.align(Alignment.End),
-                                    ) {
-                                        Text(stringResource("action.ok"))
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // File Overwrite Confirmation Dialog
-                    if (sessionsViewModel.showOverwriteConfirmation) {
-                        Dialog(onDismissRequest = { sessionsViewModel.cancelOverwrite() }) {
-                            Surface(
-                                modifier = Modifier.width(450.dp),
-                                shape = MaterialTheme.shapes.large,
-                                tonalElevation = 8.dp,
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(Spacing.extraLarge),
-                                    verticalArrangement = Arrangement.spacedBy(Spacing.large),
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
-                                        verticalAlignment = Alignment.Top,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Warning,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(32.dp),
-                                        )
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Text(
-                                                text = stringResource("file.overwrite.title"),
-                                                style = MaterialTheme.typography.titleLarge,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
-                                            Text(
-                                                text = stringResource("file.overwrite.message"),
-                                                style = AppTextStyles.bodySecondary,
-                                            )
-                                            sessionsViewModel.pendingExportPath?.let { path ->
+                                            Box(
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
                                                 Text(
-                                                    text = path,
-                                                    style = AppTextStyles.caption,
-                                                    modifier = Modifier.padding(top = Spacing.extraSmall),
+                                                    text = stringResource("chat.no.active.session"),
+                                                    style = AppTextStyles.bodySecondary,
                                                 )
                                             }
                                         }
-                                    }
+                                    } // End Row (sidebar + divider + content)
+                                }
+                            } // End of main content column (chat/sessions)
+                        } // End of if-else (Settings OR Chat/Sessions)
+                    } // End of Row (Stack body)
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(Spacing.small, Alignment.End),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        secondaryButton(
-                                            onClick = { sessionsViewModel.cancelOverwrite() },
-                                        ) {
-                                            Text(stringResource("action.cancel"))
-                                        }
+                    // Terminal Panel - above the footer
+                    if (terminalPanelState.isOpen) {
+                        bottomPanel(
+                            terminalState = terminalPanelState,
+                            onClose = agentHost::closeTerminal,
+                            pendingCommand = agentHost.pendingTerminalCommand,
+                            onPendingCommandConsumed = agentHost::consumePendingTerminalCommand,
+                            openDirectoryRequest = agentHost.terminalDirectoryRequest.takeIf { currentView == View.AGENTS },
+                            // Quick Runs belong to the Agent workspace, whose header hosts their dialog.
+                            quickRunPanelState = quickRunPanelState?.takeIf { currentView == View.AGENTS },
+                            debugPanelState = agentHost.debug,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
 
-                                        dangerButton(
-                                            onClick = { sessionsViewModel.confirmOverwrite() },
-                                        ) {
-                                            Text(stringResource("file.overwrite.confirm"))
+                    // Footer - Always visible at bottom
+                    footerBar(
+                        mode = appMode,
+                        onShowUpdateDetails = {
+                            updateViewModel.showUpdateDialogForExistingRelease()
+                        },
+                        onAddProvider = {
+                            settingsViewModel.openAddProviderWizard()
+                        },
+                    )
+                } // End of main Column
+                toastHost()
+            } // End appBackground
+
+            // Invalidate cache confirmation dialog
+            if (isInvalidateCacheDialogVisible) {
+                alertDialog(
+                    onDismissRequest = { isInvalidateCacheDialogVisible = false },
+                    title = { Text(stringResource("menu.invalidate.caches.title")) },
+                    text = { Text(stringResource("menu.invalidate.caches.message")) },
+                    confirmButton = {
+                        dangerButton(
+                            onClick = {
+                                isInvalidateCacheDialogVisible = false
+                                // Post the invalidate cache event
+                                EventBus.post(InvalidateCacheEvent())
+                                // Show success dialog
+                                isCacheDeletedDialogVisible = true
+                            },
+                        ) {
+                            Text(stringResource("action.yes"))
+                        }
+                    },
+                    dismissButton = {
+                        secondaryButton(
+                            onClick = { isInvalidateCacheDialogVisible = false },
+                        ) {
+                            Text(stringResource("action.cancel"))
+                        }
+                    },
+                )
+            }
+
+            // Cache deleted success dialog
+            if (isCacheDeletedDialogVisible) {
+                alertDialog(
+                    onDismissRequest = { isCacheDeletedDialogVisible = false },
+                    title = { Text(stringResource("menu.invalidate.caches.success.title")) },
+                    text = { Text(stringResource("menu.invalidate.caches.success.message")) },
+                    confirmButton = {
+                        primaryButton(
+                            onClick = { isCacheDeletedDialogVisible = false },
+                        ) {
+                            Text(stringResource("action.ok"))
+                        }
+                    },
+                )
+            }
+
+            // Clear preferences confirmation dialog
+            if (isClearPreferencesDialogVisible) {
+                alertDialog(
+                    onDismissRequest = { isClearPreferencesDialogVisible = false },
+                    title = { Text(stringResource("menu.clear.preferences.title")) },
+                    text = { Text(stringResource("menu.clear.preferences.message")) },
+                    confirmButton = {
+                        dangerButton(
+                            onClick = {
+                                isClearPreferencesDialogVisible = false
+                                ApplicationPreferences.clearAll()
+                                isPreferencesClearedDialogVisible = true
+                            },
+                        ) {
+                            Text(stringResource("action.yes"))
+                        }
+                    },
+                    dismissButton = {
+                        secondaryButton(
+                            onClick = { isClearPreferencesDialogVisible = false },
+                        ) {
+                            Text(stringResource("action.cancel"))
+                        }
+                    },
+                )
+            }
+
+            // Preferences cleared success dialog
+            if (isPreferencesClearedDialogVisible) {
+                alertDialog(
+                    onDismissRequest = { isPreferencesClearedDialogVisible = false },
+                    title = { Text(stringResource("menu.clear.preferences.success.title")) },
+                    text = { Text(stringResource("menu.clear.preferences.success.message")) },
+                    confirmButton = {
+                        primaryButton(
+                            onClick = { isPreferencesClearedDialogVisible = false },
+                        ) {
+                            Text(stringResource("action.ok"))
+                        }
+                    },
+                )
+            }
+
+            // Import backup confirmation dialog
+            if (isImportBackupConfirmVisible) {
+                alertDialog(
+                    onDismissRequest = {
+                        isImportBackupConfirmVisible = false
+                        pendingImportBackupPath = null
+                    },
+                    title = { Text(stringResource("backup.import.confirm.title")) },
+                    text = { Text(stringResource("backup.import.confirm.message")) },
+                    confirmButton = {
+                        primaryButton(
+                            onClick = {
+                                isImportBackupConfirmVisible = false
+                                pendingImportBackupPath?.let { path ->
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                BackupManager.importBackup(path)
+                                            }
+
+                                            errorDialogState = ErrorDialogState(
+                                                isVisible = true,
+                                                title = LocalizationManager.getString("backup.import.success.title"),
+                                                message = LocalizationManager.getString("backup.import.success.message"),
+                                            )
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            errorDialogState = ErrorDialogState(
+                                                isVisible = true,
+                                                title = LocalizationManager.getString("backup.import.error.title"),
+                                                message = LocalizationManager.getString("backup.import.error.message", e.message ?: "Unknown error"),
+                                            )
+                                            log.error("Error importing backup.", e)
+                                        } finally {
+                                            pendingImportBackupPath = null
                                         }
                                     }
+                                }
+                            },
+                        ) {
+                            Text(stringResource("action.yes"))
+                        }
+                    },
+                    dismissButton = {
+                        secondaryButton(
+                            onClick = {
+                                isImportBackupConfirmVisible = false
+                                pendingImportBackupPath = null
+                            },
+                        ) {
+                            Text(stringResource("action.cancel"))
+                        }
+                    },
+                )
+            }
+
+            // Provider setup required dialog
+            if (isProviderSetupDialogVisible) {
+                AppComponents.scaffoldDialog(
+                    onDismissRequest = {
+                        isProviderSetupDialogVisible = false
+                        localAiCapabilityFailureMessage = null
+                    },
+                    width = 520.dp,
+                    title = {
+                        Text(
+                            text = stringResource("provider.setup.required.title"),
+                        )
+                    },
+                ) {
+                    Text(
+                        text = stringResource("provider.setup.required.message"),
+                        style = AppTextStyles.body,
+                    )
+                    localAiCapabilityFailureMessage?.let { message ->
+                        Text(
+                            text = message,
+                            style = AppTextStyles.caption,
+                            color = AppColors.warningColor(),
+                        )
+                    }
+
+                    Spacer(Modifier.height(Spacing.large))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
+                    ) {
+                        providerSetupOptionCard(
+                            icon = Icons.Default.Cloud,
+                            title = stringResource("provider.setup.required.button"),
+                            subtitle = stringResource("provider.setup.required.button.subtitle"),
+                            onClick = {
+                                isProviderSetupDialogVisible = false
+                                settingsViewModel.onChangeProvider()
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        providerSetupOptionCard(
+                            icon = Icons.Default.Computer,
+                            title = stringResource("provider.setup.required.use_local_ai"),
+                            subtitle = stringResource("provider.setup.required.use_local_ai.subtitle"),
+                            onClick = {
+                                val isPlatformSupported = LlamaServerCatalog.detectCurrentPlatform() != null
+                                if (isPlatformSupported) {
+                                    isProviderSetupDialogVisible = false
+                                    localAiCapabilityFailureMessage = null
+                                    isLocalLlmQuickSetupDialogVisible = true
+                                } else {
+                                    // Only an unsupported OS/arch blocks this path; RAM is
+                                    // advisory-only, shown per-model in the picker instead.
+                                    localAiCapabilityFailureMessage =
+                                        LocalizationManager.getString("settings.local_llm.binary.unsupported_platform")
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    Spacer(Modifier.height(Spacing.large))
+
+                    // De-emphasized "do nothing for now" escape hatch, set apart from
+                    // the two real setup paths above.
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        linkButton(
+                            onClick = {
+                                isProviderSetupDialogVisible = false
+                                localAiCapabilityFailureMessage = null
+                            },
+                        ) {
+                            Text(stringResource("provider.setup.required.skip"))
+                        }
+                    }
+                }
+            }
+
+            if (isLocalLlmQuickSetupDialogVisible) {
+                localLlmQuickSetupDialog(
+                    onDismiss = { isLocalLlmQuickSetupDialogVisible = false },
+                    onOpenFullSettings = {
+                        isLocalLlmQuickSetupDialogVisible = false
+                        settingsSection = SettingsSection.LOCAL_LLM
+                        previousView = currentView
+                        currentView = View.SETTINGS
+                    },
+                )
+            }
+
+            val wizard = settingsViewModel.wizardViewModel
+            if (wizard != null) {
+                providerWizardDialog(viewModel = wizard)
+            }
+
+            // About Dialog
+            if (isAboutDialogVisible) {
+                aboutDialog(onDismiss = { isAboutDialogVisible = false })
+            }
+
+            // System Diagnostics Dialog
+            if (isSystemDiagnosticsDialogVisible) {
+                systemResourcesDialog(
+                    onDismiss = { isSystemDiagnosticsDialogVisible = false },
+                    onExportTelemetry = {
+                        scope.launch {
+                            val timestamp = withContext(Dispatchers.IO) {
+                                LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
+                            }
+                            val targetFile = FileDialogUtils.pickSavePath(
+                                suggestedName = "telemetry_$timestamp",
+                                extension = "zip",
+                                title = LocalizationManager.getString("telemetry.export.dialog.title"),
+                            )
+
+                            if (targetFile != null) {
+                                val result = TelemetryExportService.export(appContext.telemetry, targetFile)
+                                if (result.isFailure) {
+                                    errorDialogState = ErrorDialogState(
+                                        isVisible = true,
+                                        title = LocalizationManager.getString("telemetry.export.error.title"),
+                                        message = LocalizationManager.getString(
+                                            "telemetry.export.error.message",
+                                            result.exceptionOrNull()?.message ?: "Unknown error",
+                                        ),
+                                    )
                                 }
                             }
                         }
-                    }
+                    },
+                    telemetryContent = { telemetryPanel(maxHeight = 480.dp) },
+                )
+            }
 
-                    // Rename Session Dialog
-                    if (sessionsViewModel.showRenameDialog) {
-                        renameSessionDialog(
-                            currentTitle = sessionsViewModel.renameCurrentTitle,
-                            onDismiss = { sessionsViewModel.dismissRenameDialog() },
-                            onRename = { newTitle ->
-                                sessionsViewModel.executeRename(newTitle)
-                                // Refresh the session title in ChatViewModel if currently viewing this session
-                                chatViewModel?.refreshSessionTitle()
-                            },
-                        )
-                    }
+            // Keyboard Shortcuts Dialog
+            if (isKeyboardShortcutsDialogVisible) {
+                keyboardShortcutsDialog(
+                    onDismiss = { isKeyboardShortcutsDialogVisible = false },
+                )
+            }
 
-                    // Session Memory Dialog (Developer Mode)
-                    if (showSessionMemoryDialog) {
-                        sessionMemoryDialog(
-                            sessionId = sessionMemorySessionId,
-                            onLoadMemory = { sid ->
+            // User Profile Dialog
+            if (isUserProfileDialogVisible) {
+                userProfile?.let { currentProfile ->
+                    userProfileDialog(
+                        profile = currentProfile,
+                        onDismiss = { isUserProfileDialogVisible = false },
+                        onSave = { updatedProfile ->
+                            scope.launch {
+                                val profileRepo = DatabaseManager.getInstance().getUserProfileRepository()
                                 withContext(Dispatchers.IO) {
-                                    DatabaseManager.getInstance().getSessionMemoryRepository().getBySessionId(sid)
+                                    profileRepo.saveProfile(updatedProfile)
                                 }
-                            },
-                            onDismiss = {
-                                showSessionMemoryDialog = false
-                                sessionMemorySessionId = null
-                            },
-                        )
-                    }
+                                userProfile = updatedProfile
 
-                    // Star Prompt Dialog (One-time after usage)
-                    if (showStarPromptDialog) {
-                        starPromptDialog(
-                            onDismiss = {
-                                starPromptOpenedFromMenu = false
-                                showStarPromptDialog = false
-                            },
-                            onMaybeLater = {
-                                Analytics.track(AnalyticsEvent.STAR_PROMPT_DISMISSED)
-                                if (!starPromptOpenedFromMenu) {
-                                    AccountPreferences.device().snoozeStarPrompt()
+                                // Update AppContext with new personalization directive
+                                val personalizationContext = withContext(Dispatchers.IO) {
+                                    profileRepo.getPersonalizationContext()
                                 }
-                            },
-                            onStar = {
-                                Analytics.track(AnalyticsEvent.STAR_PROMPT_ACCEPTED)
-                                AccountPreferences.device().markStarredPositively()
-                                AccountPreferences.device().dismissStarPromptPermanently()
-                                runCatching {
-                                    if (Desktop.isDesktopSupported()) {
-                                        Desktop.getDesktop().browse(
-                                            URI("https://github.com/askimo-ai/askimo"),
-                                        )
-                                    }
-                                }.onFailure { log.error("Can not open the browser", it) }
-                            },
-                            onAlreadyStarred = {
-                                Analytics.track(AnalyticsEvent.STAR_PROMPT_ACCEPTED)
-                                AccountPreferences.device().markStarredPositively()
-                                AccountPreferences.device().dismissStarPromptPermanently()
-                                starPromptOpenedFromMenu = false
-                                showStarPromptDialog = false
-                            },
-                            showReminderOnMaybeLater = !starPromptOpenedFromMenu,
-                        )
-                    }
+                                AppContext.getInstance().setUserProfileDirective(personalizationContext)
 
-                    // Share Prompt Dialog (power-user milestone, separate from the star prompt)
-                    if (showSharePromptDialog) {
-                        sharePromptDialog(
-                            onDismiss = {
-                                showSharePromptDialog = false
-                            },
-                            onMaybeLater = {
-                                Analytics.track(AnalyticsEvent.SHARE_PROMPT_DISMISSED)
-                                AccountPreferences.device().snoozeSharePrompt()
-                            },
-                            onShared = {
-                                Analytics.track(AnalyticsEvent.SHARE_PROMPT_ACCEPTED)
-                                AccountPreferences.device().dismissSharePromptPermanently()
-                            },
-                            onClose = {
-                                showSharePromptDialog = false
-                            },
-                        )
-                    }
+                                isUserProfileDialogVisible = false
+                            }
+                        },
+                    )
+                }
+            }
 
-                    // Happiness Gate Dialog — shown first; only happy users see the star prompt
-                    if (showHappinessGateDialog) {
-                        happinessGateDialog(
-                            onHappy = {
-                                showHappinessGateDialog = false
-                                starPromptOpenedFromMenu = false
-                                showStarPromptDialog = true
-                                Analytics.track(AnalyticsEvent.STAR_PROMPT_SHOWN)
-                            },
-                            onNeutral = {
-                                showHappinessGateDialog = false
-                                feedbackSentiment = "neutral"
-                                showFeedbackPromptDialog = true
-                            },
-                            onUnhappy = {
-                                showHappinessGateDialog = false
-                                feedbackSentiment = "unhappy"
-                                showFeedbackPromptDialog = true
-                            },
-                        )
-                    }
+            // Onboarding Wizard Dialog
+            if (isOnboardingWizardVisible) {
+                onboardingWizardDialog(
+                    initialName = userProfile?.name.orEmpty(),
+                    initialOccupation = userProfile?.occupation.orEmpty(),
+                    onPersonaSelected = { plans, skills, projects ->
+                        shouldShowPlansInSidebar = plans
+                        shouldShowSkillsInSidebar = skills
+                        shouldShowProjectsInSidebar = projects
+                        NativeMenuBar.updatePlansMenuLabel(plans)
+                        NativeMenuBar.updateSkillsMenuLabel(skills)
+                        NativeMenuBar.updateProjectsMenuLabel(projects)
+                    },
+                    onComplete = { locale, analyticsAccepted, name, occupation ->
+                        scope.launch {
+                            ThemePreferences.setLocale(locale)
+                            if (analyticsAccepted) Analytics.optIn() else Analytics.optOut()
+                            if (name.isNotBlank() || occupation.isNotBlank()) {
+                                val profileRepo = DatabaseManager.getInstance().getUserProfileRepository()
+                                val updated = (
+                                    userProfile ?: UserProfile(
+                                        id = UUID.randomUUID().toString(),
+                                    )
+                                    ).copy(
+                                    name = name.takeIf { it.isNotBlank() },
+                                    occupation = occupation.takeIf { it.isNotBlank() },
+                                )
+                                withContext(Dispatchers.IO) { profileRepo.saveProfile(updated) }
+                                userProfile = updated
+                                val ctx = withContext(Dispatchers.IO) { profileRepo.getPersonalizationContext() }
+                                AppContext.getInstance().setUserProfileDirective(ctx)
+                            }
+                            ApplicationPreferences.markOnboardingCompleted()
+                            isOnboardingWizardVisible = false
+                        }
+                    },
+                )
+            }
 
-                    // Feedback prompt — shown after neutral/unhappy; user picks reasons and optionally adds a comment
-                    if (showFeedbackPromptDialog) {
-                        feedbackPromptDialog(
-                            onSubmit = { reasons, comment, email ->
-                                val effectiveSentiment = if (
-                                    feedbackSentiment in listOf("unhappy", "neutral") && comment.isBlank()
-                                ) {
-                                    "no_comment"
-                                } else {
-                                    feedbackSentiment
-                                }
-                                Analytics.sendFeedbackDirect(
-                                    sentiment = effectiveSentiment,
-                                    reasons = reasons.joinToString(",") { it.name.lowercase() },
-                                    comment = comment,
-                                    email = email.trim(),
+            if (updateViewModel.isUpdateDialogVisible || updateViewModel.errorMessage != null) {
+                updateCheckDialog(
+                    viewModel = updateViewModel,
+                    onDismiss = {
+                        updateViewModel.dismissUpdateDialog()
+                    },
+                )
+            }
+
+            if (sessionsViewModel.isExportDialogVisible) {
+                exportSessionDialog(
+                    sessionTitle = sessionsViewModel.exportSessionTitle,
+                    selectedFormat = sessionsViewModel.exportFormat,
+                    defaultFilename = sessionsViewModel.exportDefaultFilename,
+                    onFormatChange = { format ->
+                        sessionsViewModel.updateExportFormat(format)
+                    },
+                    onDismiss = { sessionsViewModel.dismissExportDialog() },
+                    onExport = { fullPath ->
+                        sessionsViewModel.executeExport(fullPath)
+                    },
+                )
+            }
+
+            sessionsViewModel.successMessage?.let { message ->
+                AppComponents.alertDialog(
+                    onDismissRequest = { sessionsViewModel.dismissSuccessMessage() },
+                    modifier = Modifier.width(450.dp),
+                    icon = { successIcon(size = 32.dp) },
+                    title = {
+                        Text(
+                            text = stringResource("session.export.success.title"),
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = message,
+                            style = AppTextStyles.bodySecondary,
+                        )
+                    },
+                    confirmButton = {
+                        primaryButton(onClick = { sessionsViewModel.dismissSuccessMessage() }) {
+                            Text(stringResource("action.ok"))
+                        }
+                    },
+                )
+            }
+
+            // File Overwrite Confirmation Dialog
+            if (sessionsViewModel.isOverwriteConfirmationVisible) {
+                AppComponents.alertDialog(
+                    onDismissRequest = { sessionsViewModel.cancelOverwrite() },
+                    modifier = Modifier.width(450.dp),
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(32.dp),
+                        )
+                    },
+                    title = {
+                        Text(
+                            text = stringResource("file.overwrite.title"),
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+                            Text(
+                                text = stringResource("file.overwrite.message"),
+                                style = AppTextStyles.bodySecondary,
+                            )
+                            sessionsViewModel.pendingExportPath?.let { path ->
+                                Text(
+                                    text = path,
+                                    style = AppTextStyles.caption,
+                                )
+                            }
+                        }
+                    },
+                    dismissButton = {
+                        secondaryButton(onClick = { sessionsViewModel.cancelOverwrite() }) {
+                            Text(stringResource("action.cancel"))
+                        }
+                    },
+                    confirmButton = {
+                        dangerButton(onClick = { sessionsViewModel.confirmOverwrite() }) {
+                            Text(stringResource("file.overwrite.confirm"))
+                        }
+                    },
+                )
+            }
+
+            // Rename Session Dialog
+            if (sessionsViewModel.isRenameDialogVisible) {
+                renameSessionDialog(
+                    currentTitle = sessionsViewModel.renameCurrentTitle,
+                    onDismiss = { sessionsViewModel.dismissRenameDialog() },
+                    onRename = { newTitle ->
+                        sessionsViewModel.executeRename(newTitle)
+                        // Refresh the session title in ChatViewModel if currently viewing this session
+                        chatViewModel?.refreshSessionTitle()
+                    },
+                )
+            }
+
+            // Session Memory Dialog (Developer Mode)
+            if (isSessionMemoryDialogVisible) {
+                sessionMemoryDialog(
+                    sessionId = sessionMemorySessionId,
+                    onLoadMemory = { sid ->
+                        withContext(Dispatchers.IO) {
+                            DatabaseManager.getInstance().getSessionMemoryRepository().getBySessionId(sid)
+                        }
+                    },
+                    onDismiss = {
+                        isSessionMemoryDialogVisible = false
+                        sessionMemorySessionId = null
+                    },
+                )
+            }
+
+            // Star Prompt Dialog (One-time after usage)
+            if (isStarPromptDialogVisible) {
+                starPromptDialog(
+                    onDismiss = {
+                        wasStarPromptOpenedFromMenu = false
+                        isStarPromptDialogVisible = false
+                    },
+                    onMaybeLater = {
+                        Analytics.track(AnalyticsEvent.STAR_PROMPT_DISMISSED)
+                        if (!wasStarPromptOpenedFromMenu) {
+                            AccountPreferences.device().snoozeStarPrompt()
+                        }
+                    },
+                    onStar = {
+                        Analytics.track(AnalyticsEvent.STAR_PROMPT_ACCEPTED)
+                        AccountPreferences.device().markStarredPositively()
+                        AccountPreferences.device().dismissStarPromptPermanently()
+                        runCatching {
+                            if (Desktop.isDesktopSupported()) {
+                                Desktop.getDesktop().browse(
+                                    URI("https://github.com/askimo-ai/askimo"),
+                                )
+                            }
+                        }.onFailure { log.error("Can not open the browser", it) }
+                    },
+                    onAlreadyStarred = {
+                        Analytics.track(AnalyticsEvent.STAR_PROMPT_ACCEPTED)
+                        AccountPreferences.device().markStarredPositively()
+                        AccountPreferences.device().dismissStarPromptPermanently()
+                        wasStarPromptOpenedFromMenu = false
+                        isStarPromptDialogVisible = false
+                    },
+                    showReminderOnMaybeLater = !wasStarPromptOpenedFromMenu,
+                )
+            }
+
+            // Share Prompt Dialog (power-user milestone, separate from the star prompt)
+            if (isSharePromptDialogVisible) {
+                sharePromptDialog(
+                    onDismiss = {
+                        isSharePromptDialogVisible = false
+                    },
+                    onMaybeLater = {
+                        Analytics.track(AnalyticsEvent.SHARE_PROMPT_DISMISSED)
+                        AccountPreferences.device().snoozeSharePrompt()
+                    },
+                    onShared = {
+                        Analytics.track(AnalyticsEvent.SHARE_PROMPT_ACCEPTED)
+                        AccountPreferences.device().dismissSharePromptPermanently()
+                    },
+                    onClose = {
+                        isSharePromptDialogVisible = false
+                    },
+                )
+            }
+
+            // Happiness Gate Dialog — shown first; only happy users see the star prompt
+            if (isHappinessGateDialogVisible) {
+                happinessGateDialog(
+                    onHappy = {
+                        isHappinessGateDialogVisible = false
+                        wasStarPromptOpenedFromMenu = false
+                        isStarPromptDialogVisible = true
+                        Analytics.track(AnalyticsEvent.STAR_PROMPT_SHOWN)
+                    },
+                    onNeutral = {
+                        isHappinessGateDialogVisible = false
+                        feedbackSentiment = "neutral"
+                        isFeedbackPromptDialogVisible = true
+                    },
+                    onUnhappy = {
+                        isHappinessGateDialogVisible = false
+                        feedbackSentiment = "unhappy"
+                        isFeedbackPromptDialogVisible = true
+                    },
+                )
+            }
+
+            // Feedback prompt — shown after neutral/unhappy; user picks reasons and optionally adds a comment
+            if (isFeedbackPromptDialogVisible) {
+                feedbackPromptDialog(
+                    onSubmit = { reasons, comment, email ->
+                        val effectiveSentiment = if (
+                            feedbackSentiment in listOf("unhappy", "neutral") && comment.isBlank()
+                        ) {
+                            "no_comment"
+                        } else {
+                            feedbackSentiment
+                        }
+                        Analytics.sendFeedbackDirect(
+                            sentiment = effectiveSentiment,
+                            reasons = reasons.joinToString(",") { it.name.lowercase() },
+                            comment = comment,
+                            email = email.trim(),
+                        )
+                    },
+                    onClose = {
+                        if (!wasFeedbackOpenedFromMenu) {
+                            AccountPreferences.device().markFeedbackCompletedWithoutStarring()
+                        }
+                        AccountPreferences.device().dismissStarPromptPermanently()
+                        wasFeedbackOpenedFromMenu = false
+                        isFeedbackPromptDialogVisible = false
+                    },
+                    onSnooze = {
+                        AccountPreferences.device().snoozeStarPrompt()
+                        wasFeedbackOpenedFromMenu = false
+                        isFeedbackPromptDialogVisible = false
+                    },
+                    showReminderOnSkip = !wasFeedbackOpenedFromMenu,
+                    pathSentiment = if (wasFeedbackOpenedFromMenu) null else feedbackSentiment,
+                )
+            }
+
+            // VRR / G-Sync hint dialog (Windows, one-time, high-refresh displays)
+            if (isVrrHintDialogVisible) {
+                alertDialog(
+                    onDismissRequest = {
+                        AccountPreferences.device().dismissVrrHint()
+                        isVrrHintDialogVisible = false
+                    },
+                    title = { Text(stringResource("settings.hardware.acceleration.vrr.hint.title")) },
+                    text = { Text(stringResource("settings.hardware.acceleration.vrr.hint.message")) },
+                    confirmButton = {
+                        primaryButton(
+                            onClick = {
+                                AccountPreferences.device().setHardwareAccelerationEnabled(false)
+                                AccountPreferences.device().dismissVrrHint()
+                                isVrrHintDialogVisible = false
+                                errorDialogState = ErrorDialogState(
+                                    isVisible = true,
+                                    title = LocalizationManager.getString("settings.hardware.acceleration.restart.title"),
+                                    message = LocalizationManager.getString("settings.hardware.acceleration.restart.message"),
                                 )
                             },
-                            onClose = {
-                                if (!feedbackOpenedFromMenu) {
-                                    AccountPreferences.device().markFeedbackCompletedWithoutStarring()
-                                }
-                                AccountPreferences.device().dismissStarPromptPermanently()
-                                feedbackOpenedFromMenu = false
-                                showFeedbackPromptDialog = false
-                            },
-                            onSnooze = {
-                                AccountPreferences.device().snoozeStarPrompt()
-                                feedbackOpenedFromMenu = false
-                                showFeedbackPromptDialog = false
-                            },
-                            showReminderOnSkip = !feedbackOpenedFromMenu,
-                            pathSentiment = if (feedbackOpenedFromMenu) null else feedbackSentiment,
-                        )
-                    }
-
-                    // VRR / G-Sync hint dialog (Windows, one-time, high-refresh displays)
-                    if (showVrrHintDialog) {
-                        alertDialog(
-                            onDismissRequest = {
+                        ) {
+                            Text(stringResource("settings.hardware.acceleration.vrr.hint.disable"))
+                        }
+                    },
+                    dismissButton = {
+                        secondaryButton(
+                            onClick = {
                                 AccountPreferences.device().dismissVrrHint()
-                                showVrrHintDialog = false
+                                isVrrHintDialogVisible = false
                             },
-                            title = { Text(stringResource("settings.hardware.acceleration.vrr.hint.title")) },
-                            text = { Text(stringResource("settings.hardware.acceleration.vrr.hint.message")) },
-                            confirmButton = {
-                                primaryButton(
-                                    onClick = {
-                                        AccountPreferences.device().setHardwareAccelerationEnabled(false)
-                                        AccountPreferences.device().dismissVrrHint()
-                                        showVrrHintDialog = false
-                                        errorDialogState = ErrorDialogState(
-                                            show = true,
-                                            title = LocalizationManager.getString("settings.hardware.acceleration.restart.title"),
-                                            message = LocalizationManager.getString("settings.hardware.acceleration.restart.message"),
-                                        )
-                                    },
-                                ) {
-                                    Text(stringResource("settings.hardware.acceleration.vrr.hint.disable"))
-                                }
-                            },
-                            dismissButton = {
-                                secondaryButton(
-                                    onClick = {
-                                        AccountPreferences.device().dismissVrrHint()
-                                        showVrrHintDialog = false
-                                    },
-                                ) {
-                                    Text(stringResource("settings.hardware.acceleration.vrr.hint.keep"))
-                                }
-                            },
-                        )
-                    }
+                        ) {
+                            Text(stringResource("settings.hardware.acceleration.vrr.hint.keep"))
+                        }
+                    },
+                )
+            }
 
-                    if (errorDialogState.show) {
-                        errorDialog(
-                            title = errorDialogState.title,
-                            message = errorDialogState.message,
-                            linkText = errorDialogState.linkText,
-                            linkUrl = errorDialogState.linkUrl,
-                            details = errorDialogState.details,
-                            actionLabel = errorDialogState.actionLabel,
-                            action = errorDialogState.action,
-                            onDismiss = {
-                                errorDialogState = ErrorDialogState()
-                            },
-                        )
-                    }
+            if (errorDialogState.isVisible) {
+                errorDialog(
+                    title = errorDialogState.title,
+                    message = errorDialogState.message,
+                    linkText = errorDialogState.linkText,
+                    linkUrl = errorDialogState.linkUrl,
+                    details = errorDialogState.details,
+                    actionLabel = errorDialogState.actionLabel,
+                    action = errorDialogState.action,
+                    onDismiss = {
+                        errorDialogState = ErrorDialogState()
+                    },
+                )
+            }
 
-                    // File Viewer Dialog (fallback when system cannot open files)
-                    if (showFileViewerDialog) {
-                        fileViewerDialog(
-                            title = fileViewerTitle,
-                            filePath = fileViewerPath,
-                            content = fileViewerContent,
-                            onDismiss = {
-                                showFileViewerDialog = false
-                            },
-                        )
-                    }
+            agentWindowController?.let { agentWindowDialogs(it, AskimoWindowId.Main) }
 
-                    // New Project Dialog
-                    if (showNewProjectDialog) {
-                        newProjectDialog(
-                            onDismiss = { showNewProjectDialog = false },
-                            onCreateProject = { _, _ ->
-                                projectsViewModel.refresh()
-                            },
-                            onNavigateToProject = { projectId ->
-                                showNewProjectDialog = false
-                                projectsViewModel.refresh()
-                                selectedProjectId = projectId
-                                currentView = View.PROJECT_DETAIL
-                            },
-                        )
-                    }
+            // File Viewer Dialog (fallback when system cannot open files)
+            if (isFileViewerDialogVisible) {
+                fileViewerDialog(
+                    title = fileViewerTitle,
+                    filePath = fileViewerPath,
+                    content = fileViewerContent,
+                    onDismiss = {
+                        isFileViewerDialogVisible = false
+                    },
+                )
+            }
 
-                    // Edit Project Dialog
-                    if (showEditProjectDialog && editingProjectId != null) {
-                        editProjectDialog(
-                            projectId = editingProjectId!!,
-                            onDismiss = {
-                                showEditProjectDialog = false
-                                editingProjectId = null
-                            },
-                            onSave = { projectId, name, description, knowledgeSources ->
-                                projectsViewModel.updateProject(projectId, name, description, knowledgeSources)
-                                showEditProjectDialog = false
-                                editingProjectId = null
-                            },
-                            onSetDefaultDirective = { projectId, directiveId ->
-                                projectsViewModel.setDefaultDirective(projectId, directiveId)
-                            },
-                        )
-                    }
+            // New Project Dialog
+            if (isNewProjectDialogVisible) {
+                newProjectDialog(
+                    onDismiss = { isNewProjectDialogVisible = false },
+                    onCreateProject = { _, _ ->
+                        projectsViewModel.refresh()
+                    },
+                    onNavigateToProject = { projectId ->
+                        isNewProjectDialogVisible = false
+                        projectsViewModel.refresh()
+                        selectedProjectId = projectId
+                        currentView = View.PROJECT_DETAIL
+                    },
+                )
+            }
 
-                    if (showGlobalSearchDialog) {
-                        globalSearchDialog(
-                            onDismiss = { showGlobalSearchDialog = false },
-                            onNavigateToMessage = { sessionId, messageId ->
-                                log.debug("Navigate to message: sessionId='$sessionId', messageId='$messageId'")
+            // Edit Project Dialog
+            val currentEditingProjectId = editingProjectId
+            if (isEditProjectDialogVisible && currentEditingProjectId != null) {
+                editProjectDialog(
+                    projectId = currentEditingProjectId,
+                    onDismiss = {
+                        isEditProjectDialogVisible = false
+                        editingProjectId = null
+                    },
+                    onSave = { projectId, name, description, knowledgeSources ->
+                        projectsViewModel.updateProject(projectId, name, description, knowledgeSources)
+                        isEditProjectDialogVisible = false
+                        editingProjectId = null
+                    },
+                    onSetDefaultDirective = { projectId, directiveId ->
+                        projectsViewModel.setDefaultDirective(projectId, directiveId)
+                    },
+                )
+            }
 
-                                showGlobalSearchDialog = false
+            if (isGlobalSearchDialogVisible) {
+                globalSearchDialog(
+                    onDismiss = { isGlobalSearchDialogVisible = false },
+                    onNavigateToMessage = { sessionId, messageId ->
+                        log.debug("Navigate to message: sessionId='$sessionId', messageId='$messageId'")
 
-                                if (currentView != View.CHAT) {
-                                    log.debug("Switching from {} to CHAT view", currentView)
-                                    currentView = View.CHAT
+                        isGlobalSearchDialogVisible = false
+
+                        if (currentView != View.CHAT) {
+                            log.debug("Switching from {} to CHAT view", currentView)
+                            currentView = View.CHAT
+                        }
+
+                        sessionManager.switchToSession(sessionId)
+
+                        scope.launch {
+                            val chatViewModel = sessionManager.getOrCreateChatViewModel(sessionId)
+
+                            snapshotFlow { chatViewModel.messages }
+                                .first { messages ->
+                                    messages.isNotEmpty() && messages.any { it.id == messageId }
                                 }
 
-                                sessionManager.switchToSession(sessionId)
+                            val messageTimestamp = chatViewModel.messages.find { it.id == messageId }?.timestamp
 
-                                scope.launch {
-                                    val chatViewModel = sessionManager.getOrCreateChatViewModel(sessionId)
+                            if (messageTimestamp != null) {
+                                log.debug(
+                                    "Messages loaded, jumping to message with timestamp: {}",
+                                    messageTimestamp,
+                                )
+                                chatViewModel.jumpToMessage(messageId, messageTimestamp)
+                            } else {
+                                log.warn("Message not found or has no timestamp after loading: messageId='$messageId'")
+                            }
+                        }
+                    },
+                )
+            }
 
-                                    snapshotFlow { chatViewModel.messages }
-                                        .first { messages ->
-                                            messages.isNotEmpty() && messages.any { it.id == messageId }
-                                        }
-
-                                    val message = chatViewModel.messages.find { it.id == messageId }
-
-                                    if (message != null && message.timestamp != null) {
-                                        log.debug(
-                                            "Messages loaded, jumping to message with timestamp: {}",
-                                            message.timestamp,
-                                        )
-                                        chatViewModel.jumpToMessage(messageId, message.timestamp!!)
-                                    } else {
-                                        log.warn("Message not found or has no timestamp after loading: messageId='$messageId'")
-                                    }
-                                }
-                            },
-                        )
-                    }
-
-                    if (showQuickSwitcherDialog) {
-                        quickSwitcherDialog(
-                            sessions = sessionsViewModel.recentSessions,
-                            onDismiss = { showQuickSwitcherDialog = false },
-                            onSelectSession = { sessionId ->
-                                showQuickSwitcherDialog = false
-                                if (currentView != View.CHAT) {
-                                    currentView = View.CHAT
-                                }
-                                handleResumeSession(sessionId)
-                            },
-                        )
-                    }
-                } // MaterialTheme
-            } // CompositionLocalProvider
-        } // ProvideLocalization
-    }
+            if (isQuickSwitcherDialogVisible) {
+                quickSwitcherDialog(
+                    sessions = sessionsViewModel.recentSessions,
+                    onDismiss = { isQuickSwitcherDialogVisible = false },
+                    onSelectSession = { sessionId ->
+                        isQuickSwitcherDialogVisible = false
+                        if (currentView != View.CHAT) {
+                            currentView = View.CHAT
+                        }
+                        handleResumeSession(sessionId)
+                    },
+                )
+            }
+        }
+    } // askimoWindowContent
 }
 
 @Composable
@@ -2276,7 +2491,23 @@ fun mainContent(
     onNavigateToProjects: () -> Unit = {},
     onNavigateToPlans: () -> Unit = {},
     onNavigateToSkills: () -> Unit = {},
-    onNavigateBackFromAgents: () -> Unit = {},
+    onNewAgentTask: (workspacePath: String?) -> Unit = {},
+    onOpenAgentConversation: (workspacePath: String, conversationId: String) -> Unit = { _, _ -> },
+    onNavigateToDiscover: () -> Unit = {},
+    externalAgentOpenRequest: AgentOpenRequest? = null,
+    consumeExternalAgentOpenRequest: (AgentOpenRequest) -> Boolean = { true },
+    externalNewConversationRequestKey: Int = 0,
+    consumeExternalNewConversationRequest: (Int) -> Boolean = { it > 0 },
+    externalAgentCommandRequest: AgentShellCommandRequest? = null,
+    consumeExternalAgentCommandRequest: (AgentShellCommandRequest) -> Boolean = { true },
+    onAgentMenuStateChange: (AgentMenuState) -> Unit = {},
+    onOpenTerminal: (File) -> Unit = {},
+    onRunInTerminal: (directory: File, command: String, title: String) -> Unit = { _, _, _ -> },
+    agentWorkspace: ActiveWorkspace,
+    quickRunPanelState: QuickRunPanelState? = null,
+    breakpointStore: BreakpointStore? = null,
+    debugPanelState: DebugPanelState? = null,
+    onShowQuickRuns: () -> Unit = {},
     onNavigateToSkillsSettings: () -> Unit = {},
     onNavigateToPlanDetail: () -> Unit = {},
     onNavigateToPlanEditor: () -> Unit = {},
@@ -2286,7 +2517,6 @@ fun mainContent(
     onNavigateBackFromCollection: () -> Unit = {},
     onNavigateToResourceCollections: () -> Unit = {},
     activeSessionId: String?,
-    sessionChatState: ChatViewState?,
     onChatStateChange: (TextFieldValue, List<FileAttachmentDTO>, ChatMessageDTO?) -> Unit,
     selectedProjectId: String?,
     selectedCollectionId: String?,
@@ -2327,6 +2557,19 @@ fun mainContent(
                 onOpenSystemDiagnostics = onOpenSystemDiagnostics,
                 telemetry = appContext.telemetry,
                 labelsBySessionId = sessionsViewModel.labelsBySessionId,
+                onNewAgentTask = onNewAgentTask,
+                cloneRepositoryDialog = { workspacePath, onCloned, onDismiss ->
+                    agentCloneRepositoryDialog(workspacePath, onCloned, onDismiss)
+                },
+                onOpenAgentConversation = onOpenAgentConversation,
+                onOpenPlan = { plan ->
+                    plansViewModel.selectPlan(plan)
+                    onNavigateToPlanDetail()
+                },
+                onOpenPlanRun = { plan, execution ->
+                    plansViewModel.openExecution(plan, execution)
+                    onNavigateToPlanDetail()
+                },
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -2359,6 +2602,9 @@ fun mainContent(
                     },
                     onNavigateToMcpSettings = onNavigateToMcpSettings,
                     onNavigateToResourceCollections = onNavigateToResourceCollections,
+                    onNavigateToPlans = onNavigateToPlans,
+                    onNavigateToAgents = onNavigateToSkills,
+                    onNavigateToDiscover = onNavigateToDiscover,
                     onMoveSessionToNewProject = { _ -> onNewProject() },
                     userAvatarPath = userAvatarPath,
                     projectSidePanelSlot = { proj, ragStatus, ragPct, indexedPaths, expanded, onExpandedChange, onAddToChat ->
@@ -2436,7 +2682,7 @@ fun mainContent(
                         ) {
                             Text(
                                 text = stringResource("project.not.found"),
-                                style = MaterialTheme.typography.bodyLarge,
+                                style = AppTextStyles.body,
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
@@ -2482,14 +2728,14 @@ fun mainContent(
                 viewModel = plansViewModel,
                 onBack = onNavigateToPlans,
                 onEditPlan = {
-                    plansViewModel.selectedPlan?.id?.let { planId ->
-                        plansViewModel.startEditPlan(planId)
+                    plansViewModel.selectedPlan?.let { plan ->
+                        plansViewModel.startEditPlan(plan.id)
                         onNavigateToPlanEditor()
                     }
                 },
                 onDuplicatePlan = {
-                    plansViewModel.selectedPlan?.id?.let { planId ->
-                        plansViewModel.startDuplicatePlan(planId)
+                    plansViewModel.selectedPlan?.let { plan ->
+                        plansViewModel.startDuplicatePlan(plan.id)
                         onNavigateToPlanEditor()
                     }
                 },
@@ -2503,8 +2749,21 @@ fun mainContent(
             )
 
             View.AGENTS -> agentsView(
+                activeWorkspace = agentWorkspace,
                 onNavigateToSkillsSettings = onNavigateToSkillsSettings,
-                onBack = onNavigateBackFromAgents,
+                onOpenTerminal = onOpenTerminal,
+                onRunInTerminal = onRunInTerminal,
+                externalNewConversationRequestKey = externalNewConversationRequestKey,
+                consumeExternalNewConversationRequest = consumeExternalNewConversationRequest,
+                externalCommandRequest = externalAgentCommandRequest,
+                consumeExternalCommandRequest = consumeExternalAgentCommandRequest,
+                quickRunPanelState = quickRunPanelState,
+                breakpointStore = breakpointStore,
+                debugPanelState = debugPanelState,
+                onShowQuickRuns = onShowQuickRuns,
+                onMenuStateChange = onAgentMenuStateChange,
+                externalOpenRequest = externalAgentOpenRequest,
+                consumeExternalOpenRequest = consumeExternalAgentOpenRequest,
             )
 
             View.BOOKMARKS -> {
@@ -2536,7 +2795,7 @@ fun mainContent(
                     ) {
                         Text(
                             text = "Resource Collections ViewModel not initialized",
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = AppTextStyles.body,
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
@@ -2558,7 +2817,7 @@ fun mainContent(
                     ) {
                         Text(
                             text = stringResource("resourcecollections.error.not.found"),
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = AppTextStyles.body,
                             color = MaterialTheme.colorScheme.error,
                         )
                     }

@@ -22,7 +22,7 @@ class XAiModelFactory : OpenAiCompatibleChatModelFactory<XAiSettings>() {
 
     override fun availableModels(settings: XAiSettings): List<ModelDTO> {
         val apiKey = settings.apiKey.takeIf { it.isNotBlank() } ?: return emptyList()
-        return fetchModels(apiKey = apiKey, url = "${settings.baseUrl.trimEnd('/')}/models", providerName = XAI)
+        return fetchModels(apiKey = apiKey, url = "${settings.baseUrl.trimEnd('/')}/models")
             .map { ModelDTO.of(XAI, it) }
     }
 

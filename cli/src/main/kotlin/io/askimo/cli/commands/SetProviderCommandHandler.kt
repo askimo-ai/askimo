@@ -9,6 +9,7 @@ import io.askimo.core.logging.display
 import io.askimo.core.logging.logger
 import io.askimo.core.providers.DefaultMessageResolver
 import io.askimo.core.providers.ModelProvider
+import io.askimo.core.providers.ProviderInstance
 import io.askimo.core.providers.ProviderInstanceService
 import io.askimo.core.providers.ProviderRegistry
 import org.jline.reader.ParsedLine
@@ -53,8 +54,7 @@ class SetProviderCommandHandler(
                 activateInstance(existing.id, existing.displayName, provider)
             } else {
                 val newInstance = ProviderRegistry.createInstance(providerType = provider, displayName = name)
-                providerInstanceService.add(newInstance)
-                activateInstance(newInstance.id, name, provider)
+                addAndActivate(newInstance, name, provider)
             }
             return
         }
@@ -75,8 +75,7 @@ class SetProviderCommandHandler(
             when {
                 instances.isEmpty() -> {
                     val newInstance = ProviderRegistry.createInstance(providerType = provider)
-                    providerInstanceService.add(newInstance)
-                    activateInstance(newInstance.id, newInstance.displayName, provider)
+                    addAndActivate(newInstance, newInstance.displayName, provider)
                 }
 
                 instances.size == 1 -> {
@@ -115,8 +114,19 @@ class SetProviderCommandHandler(
         return provider
     }
 
+    private fun addAndActivate(instance: ProviderInstance, displayName: String, provider: ModelProvider) {
+        providerInstanceService.add(instance).onFailure { error ->
+            log.display("❌ Couldn't add $displayName: ${error.message ?: error.javaClass.simpleName}")
+            return
+        }
+        activateInstance(instance.id, displayName, provider)
+    }
+
     private fun activateInstance(instanceId: String, displayName: String, provider: ModelProvider) {
-        providerInstanceService.setActive(instanceId)
+        providerInstanceService.setActive(instanceId).onFailure { error ->
+            log.display("❌ Couldn't switch to $displayName: ${error.message ?: error.javaClass.simpleName}")
+            return
+        }
         log.display("✅ Switched to: $displayName (${ProviderRegistry.getProviderDisplayName(provider)})")
         log.display("💡 Use `:models` to list available models for this instance.")
         log.display("💡 Then use `:set-param model <modelName>` to choose one.")

@@ -47,8 +47,10 @@ object ThemePreferences {
     private const val BACKGROUND_IMAGE_KEY = "background_image"
     private const val ACCENT_COLOR_KEY = "accent_color"
     private const val THEME_PALETTE_STYLE_KEY = "theme_palette_style"
+
+    // Device-level, not per-account: the theme and window geometry are needed before login.
     private val prefs: PropertyFilePreferences
-        get() = PropertyFilePreferences(AskimoHome.base().resolve("prefs/theme.properties"))
+        get() = PropertyFilePreferences(AskimoHome.profileBase().resolve("prefs/theme.properties"))
 
     private val _themeMode = MutableStateFlow(loadThemeMode())
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
@@ -179,12 +181,12 @@ object ThemePreferences {
      * visually audit a screen in both themes.
      */
     fun toggleDarkLightMode() {
-        val effectivelyDark = when (_themeMode.value) {
+        val isEffectivelyDark = when (_themeMode.value) {
             ThemeMode.DARK -> true
             ThemeMode.LIGHT -> false
             ThemeMode.SYSTEM -> detectMacOSDarkMode()
         }
-        setThemeMode(if (effectivelyDark) ThemeMode.LIGHT else ThemeMode.DARK)
+        setThemeMode(if (isEffectivelyDark) ThemeMode.LIGHT else ThemeMode.DARK)
     }
 
     fun setFontSettings(settings: FontSettings) {

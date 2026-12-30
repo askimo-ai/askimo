@@ -44,6 +44,19 @@ jobs:
         if: runner.os == 'Linux'
         run: echo "testcontainers.reuse.enable=true" >> ~/.testcontainers.properties
 
+      # Find in Files engine tests (shared-jvm) skip their ripgrep cases unless a binary is
+      # provided. Use the same pinned, checksum-verified ripgrep the desktop app bundles.
+      - name: Prepare ripgrep for search tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon desktop:downloadRipgrep
+          RG="$(find "$PWD/desktop/build/ripgrep" -type f \( -name rg -o -name rg.exe \) | head -n1)"
+          [ -n "$RG" ] || { echo "❌ ripgrep not found after downloadRipgrep" >&2; exit 1; }
+          if [ "$RUNNER_OS" = "Windows" ]; then RG="$(cygpath -w "$RG")"; fi
+          "$RG" --version
+          echo "ASKIMO_SEARCH_RG=$RG" >> "$GITHUB_ENV"
+
       - name: Run tests (Linux)
         if: runner.os == 'Linux'
         run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx2g" test

@@ -8,8 +8,8 @@ package io.askimo.core.mcp
  * Resolves template strings by replacing placeholders with actual values.
  *
  * Supports two types of placeholders:
- * - Simple: {{key}} - replaced with the value of parameterValues[key]
- * - Conditional: {{?key:value}} - includes 'value' only if parameterValues[key] == "true"
+ * - Simple: {{key}} - replaced with the parameter value stored under `key`
+ * - Conditional: {{?key:value}} - includes 'value' only if the parameter stored under `key` is "true"
  *
  * Example:
  * ```
@@ -42,7 +42,7 @@ class TemplateResolver(private val parameterValues: Map<String, String>) {
         val simpleRegex = """\{\{(\w+)\}\}""".toRegex()
         result = simpleRegex.replace(result) { match ->
             val key = match.groupValues[1]
-            parameterValues[key] ?: ""
+            parameterValues[key].orEmpty()
         }
 
         return result
@@ -92,9 +92,9 @@ class TemplateResolver(private val parameterValues: Map<String, String>) {
         val result = mutableMapOf<String, String>()
         val sources = mutableMapOf<String, String>()
 
-        templates.forEach { (templateKey, template) ->
+        for ((templateKey, template) in templates) {
             val resolved = resolve(template)
-            if (resolved.isBlank()) return@forEach
+            if (resolved.isBlank()) continue
 
             // Check if this is a comma-separated KEY=value format
             if (resolved.contains('=')) {

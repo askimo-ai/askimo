@@ -84,11 +84,11 @@ object AttachmentStorageManager {
             log.error("File too large: ${sourceFile.name} (${e.fileSize} bytes, max: ${e.maxAllowedSize} bytes)")
             throw e
         } catch (e: AttachmentStorageException) {
-            log.error("Failed to save attachment file: ${e.message}")
+            log.error("Failed to save attachment file: ${e.message ?: e.javaClass.simpleName}")
             throw e
         } catch (e: Exception) {
-            log.error("Failed to save attachment file: ${e.message}", e)
-            throw AttachmentStorageException("Failed to save attachment file: ${e.message}", e)
+            log.error("Failed to save attachment file: ${e.message ?: e.javaClass.simpleName}", e)
+            throw AttachmentStorageException("Failed to save attachment file: ${e.message ?: e.javaClass.simpleName}", e)
         }
     }
 
@@ -150,7 +150,7 @@ object AttachmentStorageManager {
             // Return the first file (there should only be one)
             return files.firstOrNull { it.isFile }
         } catch (e: Exception) {
-            log.error("Failed to retrieve attachment file: ${e.message}", e)
+            log.error("Failed to retrieve attachment file: ${e.message ?: e.javaClass.simpleName}", e)
             return null
         }
     }
@@ -172,7 +172,7 @@ object AttachmentStorageManager {
                 log.debug("Deleted attachment: attachmentId=$attachmentId")
             }
         } catch (e: Exception) {
-            log.error("Failed to delete attachment file: ${e.message}", e)
+            log.error("Failed to delete attachment file: ${e.message ?: e.javaClass.simpleName}", e)
         }
     }
 }

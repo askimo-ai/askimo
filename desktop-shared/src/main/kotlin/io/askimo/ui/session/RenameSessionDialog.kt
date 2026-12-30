@@ -26,7 +26,6 @@ import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
-import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.ui.focusRequesterAutoFocus
 
 /**
@@ -67,14 +66,13 @@ fun renameSessionDialog(
         title = {
             Text(
                 text = stringResource("session.rename.title"),
-                style = AppTextStyles.pageTitle,
             )
         },
         content = {
             OutlinedTextField(
                 value = newTitle,
-                onValueChange = {
-                    newTitle = it
+                onValueChange = { title ->
+                    newTitle = title
                     error = null
                 },
                 label = { Text(stringResource("session.rename.field.label")) },

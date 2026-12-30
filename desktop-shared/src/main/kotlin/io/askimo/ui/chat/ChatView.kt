@@ -86,6 +86,7 @@ import io.askimo.core.chat.domain.Project
 import io.askimo.core.chat.dto.ChatMessageDTO
 import io.askimo.core.chat.dto.FileAttachmentDTO
 import io.askimo.core.config.AppConfig
+import io.askimo.core.config.FeatureFlags
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.error.AppErrorEvent
@@ -101,6 +102,7 @@ import io.askimo.core.rag.RagIndexer
 import io.askimo.core.rag.container.IndexingContainerType
 import io.askimo.core.util.TimeUtil.formatDisplay
 import io.askimo.core.util.formatFileSize
+import io.askimo.ui.common.components.linkButton
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
@@ -113,6 +115,7 @@ import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.LocalBackgroundActive
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
+import io.askimo.ui.common.theme.transcriptTheme
 import io.askimo.ui.common.ui.TooltipPlacement
 import io.askimo.ui.common.ui.focusRequesterAutoFocus
 import io.askimo.ui.common.ui.themedRichTooltip
@@ -122,6 +125,7 @@ import io.askimo.ui.service.AvatarService
 import io.askimo.ui.session.labelBadgeRow
 import io.askimo.ui.session.sessionActionsMenu
 import io.askimo.ui.session.sessionMemoryDialog
+import io.askimo.ui.voice.VoicePlaybackController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
@@ -151,6 +155,9 @@ fun chatView(
     onNavigateToProject: ((String) -> Unit)? = null,
     onNavigateToMcpSettings: (() -> Unit)? = null,
     onNavigateToResourceCollections: (() -> Unit)? = null,
+    onNavigateToPlans: (() -> Unit)? = null,
+    onNavigateToAgents: (() -> Unit)? = null,
+    onNavigateToDiscover: (() -> Unit)? = null,
     onMoveSessionToNewProject: (sessionId: String) -> Unit = {},
     userAvatarPath: String? = null,
     serverBaseUrl: String? = null,
@@ -303,6 +310,7 @@ fun chatView(
 
     // When there is no project (e.g. user clicked "New Chat"), drop any pending
     // attachments that were added from the project side panel.
+    @Suppress("NullKeyTriggeredEffect") // Clears on leaving a project; a skipped null → project → null had nothing to clear.
     LaunchedEffect(project) {
         if (project == null) attachments = emptyList()
     }
@@ -313,7 +321,7 @@ fun chatView(
     }
 
     // Session memory dialog state
-    var showSessionMemoryDialog by remember { mutableStateOf(false) }
+    var isSessionMemoryDialogVisible by remember { mutableStateOf(false) }
     var sessionMemorySessionId by remember { mutableStateOf<String?>(null) }
 
     // Hoisted scroll state — owned here so the whole messages area responds to scroll
@@ -327,11 +335,11 @@ fun chatView(
     val indexedPaths by projectIndexStateManager.indexedPaths.collectAsState()
 
     // Side panel state (RAG sources, MCP, etc.)
-    var sidePanelExpanded by remember { mutableStateOf(ApplicationPreferences.getProjectSidePanelExpanded()) }
+    var isSidePanelExpanded by remember { mutableStateOf(ApplicationPreferences.getProjectSidePanelExpanded()) }
 
     // Save panel state when it changes
-    LaunchedEffect(sidePanelExpanded) {
-        ApplicationPreferences.setProjectSidePanelExpanded(sidePanelExpanded)
+    LaunchedEffect(isSidePanelExpanded) {
+        ApplicationPreferences.setProjectSidePanelExpanded(isSidePanelExpanded)
     }
 
     // Check initial RAG status when project changes and subscribe to indexing events
@@ -341,7 +349,7 @@ fun chatView(
             val ragIndexer = try {
                 GlobalContext.get().get<RagIndexer>()
             } catch (e: Exception) {
-                log.warn("RagIndexer not available: ${e.message}", e)
+                log.warn("RagIndexer not available: ${e.message ?: e.javaClass.simpleName}", e)
                 null
             }
 
@@ -442,7 +450,7 @@ fun chatView(
     // can trigger it even when the input field itself isn't focused.
     val voiceToggleHandler = remember {
         object {
-            var enabled: Boolean = false
+            var isEnabled: Boolean = false
             var toggle: () -> Unit = {}
         }
     }
@@ -522,8 +530,8 @@ fun chatView(
                 .onPreviewKeyEvent { keyEvent ->
                     val shortcut = KeyMapManager.handleKeyEvent(keyEvent)
 
-                    when (shortcut) {
-                        AppShortcut.SEARCH_IN_CHAT -> {
+                    when {
+                        shortcut == AppShortcut.SEARCH_IN_CHAT -> {
                             if (!isSearchMode) {
                                 actions.searchMessages("")
                                 true
@@ -532,7 +540,7 @@ fun chatView(
                             }
                         }
 
-                        AppShortcut.CLOSE_SEARCH -> {
+                        shortcut == AppShortcut.CLOSE_SEARCH -> {
                             if (isSearchMode) {
                                 actions.clearSearch()
                                 true
@@ -541,7 +549,7 @@ fun chatView(
                             }
                         }
 
-                        AppShortcut.NEXT_SEARCH_RESULT -> {
+                        shortcut == AppShortcut.NEXT_SEARCH_RESULT -> {
                             if (isSearchMode && searchResults.isNotEmpty()) {
                                 actions.nextSearchResult()
                                 true
@@ -550,7 +558,7 @@ fun chatView(
                             }
                         }
 
-                        AppShortcut.PREVIOUS_SEARCH_RESULT -> {
+                        shortcut == AppShortcut.PREVIOUS_SEARCH_RESULT -> {
                             if (isSearchMode && searchResults.isNotEmpty()) {
                                 actions.previousSearchResult()
                                 true
@@ -559,7 +567,7 @@ fun chatView(
                             }
                         }
 
-                        AppShortcut.TOGGLE_LAST_RESPONSE_PLAYBACK -> {
+                        shortcut == AppShortcut.TOGGLE_LAST_RESPONSE_PLAYBACK -> {
                             val lastAiMessage = messages.lastOrNull { !it.isUser }
                             val id = lastAiMessage?.id
                             if (id != null && lastAiMessage.content.isNotBlank()) {
@@ -577,12 +585,12 @@ fun chatView(
                             }
                         }
 
-                        AppShortcut.FOCUS_MESSAGE_LIST -> {
+                        shortcut == AppShortcut.FOCUS_MESSAGE_LIST -> {
                             messageListFocusRequester.requestFocus()
                             true
                         }
 
-                        AppShortcut.ATTACH_FILE -> {
+                        shortcut == AppShortcut.ATTACH_FILE -> {
                             if (!isLoading) {
                                 scope.launch {
                                     val paths = FileDialogUtils.pickFilePaths(selectFileTitle)
@@ -596,8 +604,8 @@ fun chatView(
                             }
                         }
 
-                        AppShortcut.TOGGLE_VOICE_RECORDING -> {
-                            if (!isLoading && voiceToggleHandler.enabled) {
+                        shortcut == AppShortcut.TOGGLE_VOICE_RECORDING -> {
+                            if (!isLoading && voiceToggleHandler.isEnabled) {
                                 voiceToggleHandler.toggle()
                                 true
                             } else {
@@ -734,7 +742,7 @@ fun chatView(
                                     SelectionContainer {
                                         Text(
                                             text = sessionTitle,
-                                            style = MaterialTheme.typography.titleLarge,
+                                            style = AppTextStyles.viewTitle,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -754,14 +762,14 @@ fun chatView(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 // Bookmark popover — always visible
-                                var showBookmarksPopover by remember { mutableStateOf(false) }
+                                var isBookmarksPopoverVisible by remember { mutableStateOf(false) }
                                 val pinnedMessages = messages.filter {
                                     it.id != null && it.id in bookmarkedMessageIds
                                 }
                                 // Auto-close popover when the last pinned message is removed
                                 LaunchedEffect(pinnedMessages.isEmpty()) {
                                     if (pinnedMessages.isEmpty()) {
-                                        showBookmarksPopover = false
+                                        isBookmarksPopoverVisible = false
                                     }
                                 }
                                 Box {
@@ -773,7 +781,7 @@ fun chatView(
                                         },
                                     ) {
                                         IconButton(
-                                            onClick = { showBookmarksPopover = true },
+                                            onClick = { isBookmarksPopoverVisible = true },
                                             modifier = Modifier
                                                 .size(36.dp)
                                                 .pointerHoverIcon(PointerIcon.Hand),
@@ -792,8 +800,8 @@ fun chatView(
                                     }
 
                                     AppComponents.dropdownMenu(
-                                        expanded = showBookmarksPopover,
-                                        onDismissRequest = { showBookmarksPopover = false },
+                                        expanded = isBookmarksPopoverVisible,
+                                        onDismissRequest = { isBookmarksPopoverVisible = false },
                                         modifier = Modifier.widthIn(min = 480.dp),
                                     ) {
                                         if (pinnedMessages.isEmpty()) {
@@ -818,13 +826,12 @@ fun chatView(
                                                             )
                                                             Text(
                                                                 text = stringResource("chat.bookmarks.popover.empty.title"),
-                                                                style = AppTextStyles.body,
                                                                 color = MaterialTheme.colorScheme.onSurface,
                                                             )
                                                         }
                                                         Text(
                                                             text = stringResource("chat.bookmarks.popover.empty.hint"),
-                                                            style = AppTextStyles.caption,
+                                                            style = AppTextStyles.hint,
                                                         )
                                                     }
                                                 },
@@ -910,7 +917,6 @@ fun chatView(
                                                                 ) {
                                                                     Text(
                                                                         text = msg.content.take(120),
-                                                                        style = AppTextStyles.body,
                                                                         color = MaterialTheme.colorScheme.onSurface,
                                                                         maxLines = 3,
                                                                         overflow = TextOverflow.Ellipsis,
@@ -932,7 +938,7 @@ fun chatView(
                                                             if (id != null && ts != null) {
                                                                 onJumpToMessage(id, ts)
                                                             }
-                                                            showBookmarksPopover = false
+                                                            isBookmarksPopoverVisible = false
                                                         },
                                                         contentPadding = androidx.compose.foundation.layout.PaddingValues(
                                                             horizontal = Spacing.large,
@@ -956,7 +962,7 @@ fun chatView(
                                         onMoveSessionToNewProject = onMoveSessionToNewProject,
                                         onShowSessionSummary = { sid ->
                                             sessionMemorySessionId = sid
-                                            showSessionMemoryDialog = true
+                                            isSessionMemoryDialogVisible = true
                                         },
                                     )
                                 }
@@ -1072,34 +1078,36 @@ fun chatView(
                             suggestedName = nameWithoutExt,
                             extension = ext,
                             title = saveDialogTitle,
-                        ) ?: return@launch
-                        val resolvedPath = attachment.filePath?.takeIf { it.isNotBlank() }
-                            ?: attachment.storagePath?.takeIf { it.isNotBlank() }
-                        resolvedPath?.let { filePath ->
-                            val sourceFile = File(filePath)
-                            if (sourceFile.exists()) {
-                                try {
-                                    sourceFile.copyTo(targetFile, overwrite = true)
-                                    log.debug("Downloaded attachment: ${attachment.fileName} to ${targetFile.absolutePath}")
-                                } catch (e: Exception) {
-                                    log.error("Error copying attachment file: ${e.message}", e)
+                        )
+                        if (targetFile != null) {
+                            val resolvedPath = attachment.filePath?.takeIf { it.isNotBlank() }
+                                ?: attachment.storagePath?.takeIf { it.isNotBlank() }
+                            resolvedPath?.let { filePath ->
+                                val sourceFile = File(filePath)
+                                if (sourceFile.exists()) {
+                                    try {
+                                        sourceFile.copyTo(targetFile, overwrite = true)
+                                        log.debug("Downloaded attachment: ${attachment.fileName} to ${targetFile.absolutePath}")
+                                    } catch (e: Exception) {
+                                        log.error("Error copying attachment file: ${e.message ?: e.javaClass.simpleName}", e)
+                                    }
+                                } else {
+                                    log.error("Source file not found: $filePath")
                                 }
-                            } else {
-                                log.error("Source file not found: $filePath")
-                            }
-                        } ?: log.error("Attachment file path is null: ${attachment.fileName}")
+                            } ?: log.error("Attachment file path is null: ${attachment.fileName}")
+                        }
                     }
                 }
 
-                var warningBannerDismissed by remember(sessionId) { mutableStateOf(false) }
+                var isWarningBannerDismissed by remember(sessionId) { mutableStateOf(false) }
 
                 val memoryBanners: @Composable () -> Unit = {
-                    if (memoryPressureLevel == MemoryPressureLevel.WARNING && !warningBannerDismissed) {
+                    if (memoryPressureLevel == MemoryPressureLevel.WARNING && !isWarningBannerDismissed) {
                         memoryPressureBanner(
                             message = stringResource("memory.pressure.warning.message"),
                             isCritical = false,
                             isCompressing = isCompressing,
-                            onDismiss = { warningBannerDismissed = true },
+                            onDismiss = { isWarningBannerDismissed = true },
                             onCompress = { actions.compressMemory() },
                         )
                     }
@@ -1175,7 +1183,7 @@ fun chatView(
                         isContextSizeLearned = isContextSizeLearned,
                         onCompressMemory = { actions.compressMemory() },
                         onVoiceToggleHandlerReady = { enabled, toggle ->
-                            voiceToggleHandler.enabled = enabled
+                            voiceToggleHandler.isEnabled = enabled
                             voiceToggleHandler.toggle = toggle
                         },
                         modifier = fieldModifier,
@@ -1185,7 +1193,7 @@ fun chatView(
                 // ── Auto-scroll logic ────────────────────────────────────────────
                 val currentUserMessageCount = messages.count { it.isUser }
                 var lastUserMessageCount by remember { mutableStateOf(0) }
-                var userScrolledUp by remember { mutableStateOf(false) }
+                var hasUserScrolledUp by remember { mutableStateOf(false) }
                 var lastSeenPrependGeneration by remember { mutableStateOf(prependGeneration) }
                 var savedScrollValue by remember { mutableStateOf(-1) }
                 var savedScrollMax by remember { mutableStateOf(-1) }
@@ -1199,7 +1207,7 @@ fun chatView(
                 LaunchedEffect(currentUserMessageCount) {
                     if (currentUserMessageCount > lastUserMessageCount) {
                         lastUserMessageCount = currentUserMessageCount
-                        userScrolledUp = false
+                        hasUserScrolledUp = false
                         messagesScrollState.scrollTo(messagesScrollState.maxValue)
                     }
                 }
@@ -1209,7 +1217,7 @@ fun chatView(
                 LaunchedEffect(messagesScrollState.value) {
                     if (messagesScrollState.isScrollInProgress) {
                         val distanceFromBottom = messagesScrollState.maxValue - messagesScrollState.value
-                        userScrolledUp = distanceFromBottom > 100
+                        hasUserScrolledUp = distanceFromBottom > 100
                     }
                     if (messagesScrollState.value < 100 && hasMoreMessages && !isLoadingPrevious) {
                         actions.loadPrevious()
@@ -1224,7 +1232,7 @@ fun chatView(
                         messagesScrollState.scrollTo((sv + addedHeight).coerceIn(0, messagesScrollState.maxValue))
                         savedScrollValue = -1
                         savedScrollMax = -1
-                    } else if (!userScrolledUp && sv < 0) {
+                    } else if (!hasUserScrolledUp && sv < 0) {
                         messagesScrollState.scrollTo(messagesScrollState.maxValue)
                     }
                 }
@@ -1242,18 +1250,20 @@ fun chatView(
 
                 // Scroll to a bookmarked or jump-target message after jumpToMessage loads context
                 LaunchedEffect(pendingScrollToMessageId) {
-                    val targetId = pendingScrollToMessageId ?: return@LaunchedEffect
-                    if (messages.isNotEmpty() && messagesScrollState.maxValue > 0) {
-                        val targetIndex = messages.indexOfFirst { it.id == targetId }
-                        if (targetIndex >= 0) {
-                            val estimatedPosition = (
-                                targetIndex.toFloat() / messages.size *
-                                    messagesScrollState.maxValue
-                                ).toInt().coerceIn(0, messagesScrollState.maxValue)
-                            messagesScrollState.animateScrollTo(estimatedPosition)
+                    val targetId = pendingScrollToMessageId
+                    if (targetId != null) {
+                        if (messages.isNotEmpty() && messagesScrollState.maxValue > 0) {
+                            val targetIndex = messages.indexOfFirst { it.id == targetId }
+                            if (targetIndex >= 0) {
+                                val estimatedPosition = (
+                                    targetIndex.toFloat() / messages.size *
+                                        messagesScrollState.maxValue
+                                    ).toInt().coerceIn(0, messagesScrollState.maxValue)
+                                messagesScrollState.animateScrollTo(estimatedPosition)
+                            }
                         }
+                        actions.clearPendingScroll()
                     }
-                    actions.clearPendingScroll()
                 }
 
                 // ── Messages area ────────────────────────────────────────────────
@@ -1285,11 +1295,16 @@ fun chatView(
                             ) {
                                 Text(
                                     stringResource("chat.welcome"),
-                                    style = MaterialTheme.typography.bodyLarge,
+                                    style = AppTextStyles.body,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 memoryBanners()
                                 inputField(Modifier.fillMaxWidth())
+                                chatWelcomeLinks(
+                                    onNavigateToPlans = onNavigateToPlans,
+                                    onNavigateToAgents = onNavigateToAgents,
+                                    onNavigateToDiscover = onNavigateToDiscover,
+                                )
                             }
                         }
                     } else {
@@ -1312,70 +1327,74 @@ fun chatView(
                                     isSearchMode && searchResults.isEmpty() && !isSearching -> {
                                         Text(
                                             stringResource("chat.search.not.found", searchQuery),
-                                            style = MaterialTheme.typography.bodyLarge,
+                                            style = AppTextStyles.body,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.align(Alignment.Center).padding(top = Spacing.extraLarge),
                                         )
                                     }
 
                                     isSearchMode -> {
-                                        chatMessageList(
-                                            messages = searchResults,
-                                            isThinking = false,
-                                            thinkingElapsedSeconds = 0,
-                                            spinnerFrame = spinnerFrame.toString(),
-                                            isLoadingPrevious = false,
-                                            searchQuery = searchQuery,
-                                            currentSearchResultIndex = currentSearchResultIndex,
-                                            onMessageClick = onJumpToMessage,
-                                            onEditMessage = { message ->
-                                                if (message.isUser) {
-                                                    actions.startEditingMessage(message)
-                                                    inputText = TextFieldValue(text = message.content, selection = TextRange(0))
-                                                    attachments = message.attachments
-                                                } else {
-                                                    editingAIMessage = message
-                                                }
-                                            },
-                                            onDownloadAttachment = downloadAttachment,
-                                            userAvatarPainter = userAvatarPainter,
-                                            aiAvatarPainter = aiAvatarPainter,
-                                            onRetryMessage = { messageId -> actions.retryMessage(messageId, enabledMcpServerIds) },
-                                            viewportTopY = viewportBounds?.top,
-                                            projectId = project?.id,
-                                            onForkFromMessage = { messageId -> actions.forkFromMessage(messageId) },
-                                        )
+                                        transcriptTheme {
+                                            chatMessageList(
+                                                messages = searchResults,
+                                                isThinking = false,
+                                                thinkingElapsedSeconds = 0,
+                                                spinnerFrame = spinnerFrame.toString(),
+                                                isLoadingPrevious = false,
+                                                searchQuery = searchQuery,
+                                                currentSearchResultIndex = currentSearchResultIndex,
+                                                onMessageClick = onJumpToMessage,
+                                                onEditMessage = { message ->
+                                                    if (message.isUser) {
+                                                        actions.startEditingMessage(message)
+                                                        inputText = TextFieldValue(text = message.content, selection = TextRange(0))
+                                                        attachments = message.attachments
+                                                    } else {
+                                                        editingAIMessage = message
+                                                    }
+                                                },
+                                                onDownloadAttachment = downloadAttachment,
+                                                userAvatarPainter = userAvatarPainter,
+                                                aiAvatarPainter = aiAvatarPainter,
+                                                onRetryMessage = { messageId -> actions.retryMessage(messageId, enabledMcpServerIds) },
+                                                viewportTopY = viewportBounds?.top,
+                                                projectId = project?.id,
+                                                onForkFromMessage = { messageId -> actions.forkFromMessage(messageId) },
+                                            )
+                                        }
                                     }
 
                                     else -> {
-                                        chatMessageList(
-                                            messages = messages,
-                                            isThinking = isThinking,
-                                            thinkingElapsedSeconds = thinkingElapsedSeconds,
-                                            spinnerFrame = spinnerFrame.toString(),
-                                            isLoadingPrevious = isLoadingPrevious,
-                                            onEditMessage = { message ->
-                                                if (message.isUser) {
-                                                    actions.startEditingMessage(message)
-                                                    inputText = TextFieldValue(text = message.content, selection = TextRange(0))
-                                                    attachments = message.attachments
-                                                } else {
-                                                    editingAIMessage = message
-                                                }
-                                            },
-                                            onDownloadAttachment = downloadAttachment,
-                                            userAvatarPainter = userAvatarPainter,
-                                            aiAvatarPainter = aiAvatarPainter,
-                                            onRetryMessage = { messageId -> actions.retryMessage(messageId, enabledMcpServerIds) },
-                                            viewportTopY = viewportBounds?.top,
-                                            projectId = project?.id,
-                                            activeTimeline = activeTimeline,
-                                            completedGroupsByMessageId = completedTimelines,
-                                            bookmarkedMessageIds = bookmarkedMessageIds,
-                                            onToggleBookmark = { messageId -> actions.toggleBookmark(messageId) },
-                                            onForkFromMessage = { messageId -> actions.forkFromMessage(messageId) },
-                                            onDeleteMessage = { messageId -> actions.deleteMessage(messageId) },
-                                        )
+                                        transcriptTheme {
+                                            chatMessageList(
+                                                messages = messages,
+                                                isThinking = isThinking,
+                                                thinkingElapsedSeconds = thinkingElapsedSeconds,
+                                                spinnerFrame = spinnerFrame.toString(),
+                                                isLoadingPrevious = isLoadingPrevious,
+                                                onEditMessage = { message ->
+                                                    if (message.isUser) {
+                                                        actions.startEditingMessage(message)
+                                                        inputText = TextFieldValue(text = message.content, selection = TextRange(0))
+                                                        attachments = message.attachments
+                                                    } else {
+                                                        editingAIMessage = message
+                                                    }
+                                                },
+                                                onDownloadAttachment = downloadAttachment,
+                                                userAvatarPainter = userAvatarPainter,
+                                                aiAvatarPainter = aiAvatarPainter,
+                                                onRetryMessage = { messageId -> actions.retryMessage(messageId, enabledMcpServerIds) },
+                                                viewportTopY = viewportBounds?.top,
+                                                projectId = project?.id,
+                                                activeTimeline = activeTimeline,
+                                                completedGroupsByMessageId = completedTimelines,
+                                                bookmarkedMessageIds = bookmarkedMessageIds,
+                                                onToggleBookmark = { messageId -> actions.toggleBookmark(messageId) },
+                                                onForkFromMessage = { messageId -> actions.forkFromMessage(messageId) },
+                                                onDeleteMessage = { messageId -> actions.deleteMessage(messageId) },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1455,8 +1474,8 @@ fun chatView(
                     ragIndexingStatus,
                     ragIndexingPercentage,
                     indexedPaths,
-                    sidePanelExpanded,
-                    { sidePanelExpanded = it },
+                    isSidePanelExpanded,
+                    { isSidePanelExpanded = it },
                     { filePaths ->
                         val newAttachments = filePaths.map { path ->
                             val file = File(path)
@@ -1530,7 +1549,7 @@ fun chatView(
     }
 
     // Session memory dialog
-    if (showSessionMemoryDialog) {
+    if (isSessionMemoryDialogVisible) {
         sessionMemoryDialog(
             sessionId = sessionMemorySessionId,
             onLoadMemory = { sid ->
@@ -1539,7 +1558,7 @@ fun chatView(
                 }
             },
             onDismiss = {
-                showSessionMemoryDialog = false
+                isSessionMemoryDialogVisible = false
                 sessionMemorySessionId = null
             },
         )
@@ -1616,6 +1635,42 @@ private fun memoryPressureBanner(
                     tint = fg,
                     modifier = Modifier.size(14.dp),
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Links under the empty-chat input that point to the other ways of working in Askimo, one per row.
+ * Each link is hidden when its feature is turned off or the host app doesn't provide the navigation.
+ */
+@Composable
+internal fun chatWelcomeLinks(
+    onNavigateToPlans: (() -> Unit)?,
+    onNavigateToAgents: (() -> Unit)?,
+    onNavigateToDiscover: (() -> Unit)?,
+) {
+    val links = buildList {
+        if (FeatureFlags.arePlansEnabled && onNavigateToPlans != null) {
+            add(stringResource("chat.welcome.plans") to onNavigateToPlans)
+        }
+        if (FeatureFlags.areAgentsEnabled && onNavigateToAgents != null) {
+            add(stringResource("chat.welcome.agents") to onNavigateToAgents)
+        }
+        if (onNavigateToDiscover != null) {
+            add(stringResource("chat.welcome.explore") to onNavigateToDiscover)
+        }
+    }
+    if (links.isEmpty()) return
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+    ) {
+        links.forEach { (label, onClick) ->
+            linkButton(onClick = onClick) {
+                Text(label, style = AppTextStyles.caption)
             }
         }
     }

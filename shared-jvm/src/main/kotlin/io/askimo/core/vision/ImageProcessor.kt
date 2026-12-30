@@ -20,6 +20,7 @@ import java.time.Duration
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Base64
+import java.util.Locale
 import javax.imageio.IIOImage
 import javax.imageio.ImageIO
 import javax.imageio.ImageWriteParam
@@ -99,7 +100,7 @@ object ImageProcessor {
                 log.warn(
                     "Aggressive compression detected ($savedPercent% reduction). " +
                         "Consider using higher quality images or reducing resolution before upload. " +
-                        "Final quality: ${"%.2f".format(quality)}",
+                        "Final quality: ${"%.2f".format(Locale.ROOT, quality)}",
                 )
             }
 
@@ -107,11 +108,11 @@ object ImageProcessor {
                 "Image processed: ${originalWidth}x$originalHeight → " +
                     "${resizedImage.width}x${resizedImage.height}, " +
                     "size ${imageBytes.size} → ${compressed.size} bytes " +
-                    "(-$savedBytes, $savedPercent%), quality=${"%.2f".format(quality)}",
+                    "(-$savedBytes, $savedPercent%), quality=${"%.2f".format(Locale.ROOT, quality)}",
             )
 
             // Save to temp file for debugging if debug logging is enabled
-            if (AppConfig.developer.active) {
+            if (AppConfig.developer.isActive) {
                 try {
                     val tempDir = File(System.getProperty("java.io.tmpdir"), "askimo-images")
                     tempDir.mkdirs()
@@ -119,11 +120,11 @@ object ImageProcessor {
                         DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS"),
                     )
                     val debugFile =
-                        File(tempDir, "processed_${timestamp}_${newWidth}x${newHeight}_q${String.format("%.2f", quality)}.jpg")
+                        File(tempDir, "processed_${timestamp}_${newWidth}x${newHeight}_q${String.format(Locale.ROOT, "%.2f", quality)}.jpg")
                     debugFile.writeBytes(compressed)
                     log.debug("Saved processed image to: ${debugFile.absolutePath}")
                 } catch (e: Exception) {
-                    log.debug("Failed to save debug image: ${e.message}")
+                    log.debug("Failed to save debug image: ${e.message ?: e.javaClass.simpleName}")
                 }
             }
 
@@ -255,8 +256,8 @@ object ImageProcessor {
         // Enable progressive JPEG for better quality perception at same file size
         params.progressiveMode = ImageWriteParam.MODE_DEFAULT
 
-        MemoryCacheImageOutputStream(out).use {
-            writer.output = it
+        MemoryCacheImageOutputStream(out).use { imageOutput ->
+            writer.output = imageOutput
             writer.write(null, IIOImage(image, null, null), params)
         }
 
@@ -281,7 +282,7 @@ object ImageProcessor {
         maxHeight: Int = DEFAULT_MAX_HEIGHT,
     ): String? {
         try {
-            log.debug("Downloading image from: $imageUrl (original MIME: $originalMimeType)")
+            log.debug("Downloading image from: $imageUrl (original MIME: ${originalMimeType ?: "unknown"})")
 
             val httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(30))

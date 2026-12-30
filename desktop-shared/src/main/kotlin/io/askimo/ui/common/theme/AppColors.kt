@@ -5,6 +5,13 @@
 package io.askimo.ui.common.theme
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.LibraryBooks
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardColors
@@ -22,10 +29,14 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.askimo.core.event.EventSeverity
 
 /**
  * Every color token in Askimo — the single place to look when changing "what color is X".
@@ -40,6 +51,7 @@ import androidx.compose.ui.unit.dp
  * | UI element                                             | Function(s) |
  * |----------------------------------------------------------|-------------|
  * | Main/sidebar background                                   | [Background] |
+ * | Main content surface (transparent over a background image) | [contentSurfaceColor] |
  * | Selected item background and content                      | [Selection] |
  * | Sidebar background                                        | [sidebarSurfaceColor] |
  * | Sidebar header row (logo/title bar)                       | [sidebarHeaderColor] + [sidebarHeaderContentColor] |
@@ -57,6 +69,9 @@ import androidx.compose.ui.unit.dp
  * | Small numeric count badge (e.g. bookmark count)           | [countBadgeAccentColor] |
  * | Disabled text/icon                                        | [disabledContentColor] |
  * | Delete/remove icon button                                 | [destructiveIconColor] |
+ * | Breakpoint dot in the editor gutter                       | [breakpointColor] / [breakpointHoverColor] |
+ * | Line a stopped program is on, and its gutter arrow        | [executionLineColor] / [executionArrowColor] |
+ * | Stop-process icon button (next to a run/restart [primaryIconButtonColors]) | [stopIconButtonColors] |
  * | Warning icon/accent (non-destructive)                     | [warningColor] |
  * | Draggable resize handle/divider, hovered                  | [resizeHandleHoverColor] |
  * | Tool-call/agent-step status dot or icon                   | [statusAccentColor] / [statusIconColor] with [StatusTone] |
@@ -67,11 +82,16 @@ import androidx.compose.ui.unit.dp
  * | Background-image / thumbnail picker tile scrim            | [imageThumbnailScrimColor] |
  * | Code block background                                     | [codeBlockBackground] / [codeBlockContentColor] |
  * | Secondary/tertiary icon or text (non-interactive)         | [secondaryIconColor] / [tertiaryIconColor] |
- * | Inline bar-chart track / value label (pass the bar's own series color) | [chartBarTrackColor] / [chartValueLabelColor] |
+ * | Color telling peers apart (agent, workspace, chart series, tool category) | [categoricalColors] with [CategoricalHue.at] (enum ordinal / rank) or [CategoricalHue.forKey] (open-ended id); for filter chips pass the hue to `AppComponents.filterChip(hue = ...)` |
+ * | Uncolored tag chip beside a categorical chip              | [surfaceColor] with [Elevation.RAISED] + [neutralChipBorderColor] |
+ * | Inline bar-chart track / value label (pass the bar's series color, e.g. `categoricalColors(...).fill`) | [chartBarTrackColor] / [chartValueLabelColor] |
  * | Loading-skeleton placeholder box                          | [skeletonPlaceholderColor] |
  * | Text/badge tint derived from a card's own contentColor (pass the card's `contentColor`) | [cardBadgeContainerColor] / [cardSecondaryContentColor] / [cardMonospaceDetailColor] |
  */
 object AppColors {
+    private const val EVENT_SEVERITY_TINT_ALPHA = 0.07f
+    private const val CATEGORICAL_SOFT_ALPHA = 0.16f
+    private val CATEGORICAL_DARK_CONTENT = Color(0xFF111111)
 
     /** Contrast measurements and foreground-color selection shared by color roles. */
     object Contrast {
@@ -239,7 +259,7 @@ object AppColors {
             minimumRatio = if (tier == Elevation.ACCENT) Selection.MINIMUM_CONTENT_CONTRAST else 4.5f,
         )
 
-        else -> MaterialTheme.colorScheme.onSurface
+        Elevation.RECESSED, Elevation.RAISED, Elevation.EMPHASIS -> MaterialTheme.colorScheme.onSurface
     }
 
     /**
@@ -339,10 +359,13 @@ object AppColors {
     )
 
     @Composable
-    fun navigationRailItemColors(): NavigationRailItemColors = NavigationRailItemDefaults.colors(
-        selectedIconColor = Selection.content(),
+    fun navigationRailItemColors(
+        selectedIconColor: Color = Selection.content(),
+        indicatorColor: Color = Selection.background(),
+    ): NavigationRailItemColors = NavigationRailItemDefaults.colors(
+        selectedIconColor = selectedIconColor,
         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        indicatorColor = Selection.background(),
+        indicatorColor = indicatorColor,
     )
 
     // ── Buttons & Icons ───────────────────────────────────────────────────────
@@ -358,6 +381,17 @@ object AppColors {
     @Composable
     fun primaryIconButtonColors(): IconButtonColors = IconButtonDefaults.iconButtonColors(
         contentColor = MaterialTheme.colorScheme.primary,
+        disabledContentColor = disabledContentColor(),
+    )
+
+    /**
+     * Icon button that stops a running process. [MaterialTheme.colorScheme.error] reads as
+     * "stop" at a glance next to a [primaryIconButtonColors] run/restart button, and it turns
+     * into the standard disabled tint once there is nothing left to stop.
+     */
+    @Composable
+    fun stopIconButtonColors(): IconButtonColors = IconButtonDefaults.iconButtonColors(
+        contentColor = MaterialTheme.colorScheme.error,
         disabledContentColor = disabledContentColor(),
     )
 
@@ -413,6 +447,14 @@ object AppColors {
         GIT,
         ENV,
         BUILD,
+        PDF,
+        WORD,
+        SPREADSHEET,
+        PRESENTATION,
+        IMAGE,
+        AUDIO,
+        VIDEO,
+        ARCHIVE,
     }
 
     /**
@@ -456,6 +498,14 @@ object AppColors {
             FileTypeTone.GIT -> if (isDark) Color(0xFFF5A0BC) else Color(0xFFA04A69)
             FileTypeTone.ENV -> if (isDark) Color(0xFFF0D561) else Color(0xFF786000)
             FileTypeTone.BUILD -> if (isDark) Color(0xFFB0BEC5) else Color(0xFF455A64)
+            FileTypeTone.PDF -> if (isDark) Color(0xFFFF8A80) else Color(0xFFB3261E)
+            FileTypeTone.WORD -> if (isDark) Color(0xFF82B1FF) else Color(0xFF185ABD)
+            FileTypeTone.SPREADSHEET -> if (isDark) Color(0xFF81C784) else Color(0xFF217346)
+            FileTypeTone.PRESENTATION -> if (isDark) Color(0xFFFFAB91) else Color(0xFFC43E1C)
+            FileTypeTone.IMAGE -> if (isDark) Color(0xFFE1BEE7) else Color(0xFF7B1FA2)
+            FileTypeTone.AUDIO -> if (isDark) Color(0xFFFFCC80) else Color(0xFF9A5B00)
+            FileTypeTone.VIDEO -> if (isDark) Color(0xFF80DEEA) else Color(0xFF006874)
+            FileTypeTone.ARCHIVE -> if (isDark) Color(0xFFBCAAA4) else Color(0xFF5D4037)
         }
     }
 
@@ -471,6 +521,97 @@ object AppColors {
         val background = fileTypeBadgeColor(tone)
         return listOf(Color.White, Color(0xFF111111)).maxBy { contrastRatio(background, it) }
     }
+
+    // ── Categorical (identity) colors ─────────────────────────────────────────
+
+    /**
+     * Ordered, accent-independent hues for telling peers apart when the color carries no
+     * meaning of its own — agent badges, workspace avatars, chart series, MCP tool categories.
+     * Every hue keeps at least 4.5:1 contrast on light and dark surfaces, so peers stay distinct
+     * in neutral/white accent themes where Material container roles collapse to grey.
+     *
+     * The first 8 hues are the most distinct; prefer them for short lists. Append only, never
+     * reorder: callers map ordinals, ranks, and hashes onto this order.
+     */
+    enum class CategoricalHue(internal val light: Color, internal val dark: Color) {
+        BLUE(Color(0xFF145DA0), Color(0xFF75B7FF)),
+        AMBER(Color(0xFF8F5200), Color(0xFFFFB74D)),
+        GREEN(Color(0xFF2D6A3F), Color(0xFF8FE19E)),
+        VIOLET(Color(0xFF6435B8), Color(0xFFB39DFF)),
+        ROSE(Color(0xFFA51D38), Color(0xFFFF9AAF)),
+        TEAL(Color(0xFF006B7A), Color(0xFF75D9E8)),
+        MAGENTA(Color(0xFF9A2C8E), Color(0xFFF29AE6)),
+        OLIVE(Color(0xFF556300), Color(0xFFC8DD6A)),
+        INDIGO(Color(0xFF3043A1), Color(0xFF9AA9FF)),
+        RUST(Color(0xFFA63820), Color(0xFFFF8A65)),
+        LIME(Color(0xFF3A6800), Color(0xFFA8E06B)),
+        PINK(Color(0xFFA82D64), Color(0xFFFF8FC8)),
+        BROWN(Color(0xFF7A4A2A), Color(0xFFD9A07A)),
+        GOLD(Color(0xFF735600), Color(0xFFF4D36D)),
+        SAND(Color(0xFF6E6040), Color(0xFFD8C9A0)),
+        SLATE(Color(0xFF4A5A6A), Color(0xFFAEBFCF)),
+        ;
+
+        /** Resolved colors for this hue on a light ([isDark] = false) or dark surface. */
+        fun colors(isDark: Boolean): CategoricalColors {
+            val fill = if (isDark) dark else light
+            return CategoricalColors(
+                fill = fill,
+                onFill = Contrast.contentColor(fill, listOf(Color.White, CATEGORICAL_DARK_CONTENT)),
+                softContainer = fill.copy(alpha = CATEGORICAL_SOFT_ALPHA),
+                onSoftContainer = fill,
+            )
+        }
+
+        companion object {
+            /** Hue for an enum ordinal or a rank; wraps past the palette size (negative-safe). */
+            fun at(index: Int): CategoricalHue = entries[Math.floorMod(index, entries.size)]
+
+            /** Hue for an open-ended identity; the same key always gets the same hue. */
+            fun forKey(key: String): CategoricalHue = at(key.hashCode())
+        }
+    }
+
+    /**
+     * Two styles derived from one [CategoricalHue]: solid ([fill] + [onFill]) for letter badges,
+     * avatars, bars, and legend dots; soft ([softContainer] + [onSoftContainer]) for text chips,
+     * where many solid colored chips in a list would be loud.
+     */
+    @Immutable
+    data class CategoricalColors(
+        val fill: Color,
+        val onFill: Color,
+        val softContainer: Color,
+        val onSoftContainer: Color,
+    )
+
+    /** [CategoricalHue.colors] resolved for the current theme's surface. */
+    @Composable
+    fun categoricalColors(hue: CategoricalHue): CategoricalColors = hue.colors(isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f)
+
+    /**
+     * The kinds of content that the app lists, each with the [icon] and the [hue] that stand for it. This is the one
+     * place that decides how a kind looks: the sidebar, the start page, the page headers and any other screen that
+     * draws a kind take both from here (through [contentTypeIcon][io.askimo.ui.common.components.contentTypeIcon]), so
+     * a kind never changes icon or color from one screen to the next. Each kind has an icon and a hue of its own, so
+     * two kinds are never confused; give a new kind ones that are not used yet.
+     */
+    enum class ContentType(val icon: ImageVector, val hue: CategoricalHue) {
+        CHAT(Icons.AutoMirrored.Filled.Chat, CategoricalHue.BLUE),
+        PROJECT(Icons.Default.Workspaces, CategoricalHue.GREEN),
+        RESOURCE_COLLECTION(Icons.AutoMirrored.Filled.LibraryBooks, CategoricalHue.TEAL),
+        PLAN(Icons.Default.PlayCircle, CategoricalHue.AMBER),
+        AGENT(Icons.Default.SmartToy, CategoricalHue.VIOLET),
+        MCP(Icons.Default.Extension, CategoricalHue.ROSE),
+    }
+
+    /** The colors of [type]'s icon and chip, resolved for the current theme's surface. */
+    @Composable
+    fun contentTypeColors(type: ContentType): CategoricalColors = categoricalColors(type.hue)
+
+    /** Border for an uncolored tag chip sitting beside a categorical chip. */
+    @Composable
+    fun neutralChipBorderColor(): Color = MaterialTheme.colorScheme.outlineVariant
 
     /**
      * Background tint for a small colored badge/chip distinguishing a category or variant
@@ -521,6 +662,70 @@ object AppColors {
     @Composable
     fun warningColor(): Color = MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
 
+    /** Consistent semantic accent used by notification cards and toast cards. */
+    @Composable
+    fun eventSeverityAccentColor(severity: EventSeverity): Color {
+        val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+        return when (severity) {
+            EventSeverity.INFO -> MaterialTheme.colorScheme.primary
+            EventSeverity.SUCCESS -> if (isDark) Color(0xFF72D6A0) else Color(0xFF16834A)
+            EventSeverity.WARNING -> if (isDark) Color(0xFFFFC857) else Color(0xFF9A5B00)
+            EventSeverity.ERROR -> MaterialTheme.colorScheme.error
+        }
+    }
+
+    /**
+     * Background for a search match. Always amber so a match looks the same in every theme;
+     * only the shade and opacity adapt to light or dark so the text on top stays readable.
+     */
+    @Composable
+    fun searchMatchHighlightColor(): Color = if (isDarkSurface()) Color(0xFFFFB300).copy(alpha = 0.35f) else Color(0xFFFFD54F).copy(alpha = 0.6f)
+
+    /**
+     * Background for the current search match (e.g. the one Enter jumps to). Same amber family as
+     * [searchMatchHighlightColor], stronger so it stands out among the other matches.
+     */
+    @Composable
+    fun searchActiveMatchHighlightColor(): Color = if (isDarkSurface()) Color(0xFFFF8F00).copy(alpha = 0.6f) else Color(0xFFFF8F00).copy(alpha = 0.5f)
+
+    /** Background for removed text in a replace preview or diff. Always red, adapted to light or dark. */
+    @Composable
+    fun diffRemovedColor(): Color = if (isDarkSurface()) Color(0xFFE57373).copy(alpha = 0.35f) else Color(0xFFE53935).copy(alpha = 0.22f)
+
+    /** Background for added text in a replace preview or diff. Always green, adapted to light or dark. */
+    @Composable
+    fun diffAddedColor(): Color = if (isDarkSurface()) Color(0xFF81C784).copy(alpha = 0.35f) else Color(0xFF43A047).copy(alpha = 0.25f)
+
+    /** Whole-line tint for a line containing removed text; fainter than [diffRemovedColor]. */
+    @Composable
+    fun diffRemovedLineColor(): Color = diffRemovedColor().let { it.copy(alpha = it.alpha * 0.4f) }
+
+    /** Whole-line tint for a line containing added text; fainter than [diffAddedColor]. */
+    @Composable
+    fun diffAddedLineColor(): Color = diffAddedColor().let { it.copy(alpha = it.alpha * 0.4f) }
+
+    /** Solid red for the `-` marker of a removed diff line; dark enough to read on [diffRemovedColor]. */
+    @Composable
+    fun diffRemovedMarkerColor(): Color = if (isDarkSurface()) Color(0xFFE57373) else Color(0xFFC62828)
+
+    /** Solid green for the `+` marker of an added diff line; dark enough to read on [diffAddedColor]. */
+    @Composable
+    fun diffAddedMarkerColor(): Color = if (isDarkSurface()) Color(0xFF81C784) else Color(0xFF2E7D32)
+
+    /** Faint tint for a diff hunk header (`@@ … @@`) row so hunks stand apart from code. */
+    @Composable
+    fun diffHunkHeaderColor(): Color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkSurface()) 0.14f else 0.08f)
+
+    @Composable
+    private fun isDarkSurface(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+
+    /** Softly tinted raised surface for an event severity card. */
+    @Composable
+    fun eventSeverityContainerColor(severity: EventSeverity): Color {
+        val surface = surfaceColor(Elevation.RAISED).compositeOver(MaterialTheme.colorScheme.surface)
+        return eventSeverityAccentColor(severity).copy(alpha = EVENT_SEVERITY_TINT_ALPHA).compositeOver(surface)
+    }
+
     /**
      * Muted destructive-action tint — the standard tint for delete/remove icon buttons
      * across the app, slightly softer than [warningColor] since it's an available action
@@ -528,6 +733,26 @@ object AppColors {
      */
     @Composable
     fun destructiveIconColor(): Color = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+
+    /** The dot of a line breakpoint in the editor gutter: solid when active, an outline when it isn't, faint on hover. */
+    @Composable
+    fun breakpointColor(): Color = MaterialTheme.colorScheme.error
+
+    /** The faint dot that shows where a click on the gutter would set a breakpoint. */
+    @Composable
+    fun breakpointHoverColor(): Color = MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+
+    /** The dot of a breakpoint that is turned off: kept in the gutter, but gray, as no program stops there. */
+    @Composable
+    fun breakpointDisabledColor(): Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+
+    /** The background of the editor line a stopped program is on. */
+    @Composable
+    fun executionLineColor(): Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+
+    /** The gutter arrow beside the line a stopped program is on. */
+    @Composable
+    fun executionArrowColor(): Color = MaterialTheme.colorScheme.primary
 
     /**
      * Accent tint for a draggable resize handle/divider while hovered — signals
@@ -604,6 +829,9 @@ object AppColors {
         disabledLeadingIconColor = disabledContentColor(),
         disabledTrailingIconColor = disabledContentColor(),
     )
+
+    @Composable
+    fun contentSurfaceColor(): Color = if (LocalBackgroundActive.current) Color.Transparent else MaterialTheme.colorScheme.surface
 
     // ── Sidebar Colors ────────────────────────────────────────────────────────
 

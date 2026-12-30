@@ -74,7 +74,7 @@ class SystemTextToSpeechService(private val config: VoiceConfig) : TextToSpeechS
             throw VoiceServiceException(notFoundMessage(platform), e)
         } catch (e: Exception) {
             log.warn("System TTS failed", e)
-            throw VoiceServiceException("System TTS failed: ${e.message}", e)
+            throw VoiceServiceException("System TTS failed: ${e.message ?: e.javaClass.simpleName}", e)
         }
     }
 
@@ -200,7 +200,7 @@ class SystemTextToSpeechService(private val config: VoiceConfig) : TextToSpeechS
         awaitOrKill(process)
         if (process.exitValue() != 0) return emptyList()
         return output.lineSequence()
-            .mapNotNull { line -> Regex("""^(\S.*?)\s{2,}\S+\s+#""").find(line)?.groupValues?.get(1)?.trim() }
+            .mapNotNull { line -> Regex("""^(\S.*?)\s{2,}\S+\s+#""").find(line)?.run { groupValues[1].trim() } }
             .filter { it.isNotBlank() }
             .distinct()
             .toList()
@@ -249,9 +249,9 @@ class SystemTextToSpeechService(private val config: VoiceConfig) : TextToSpeechS
         val cmd = buildList {
             add("say")
             if (useConfiguredVoice) {
-                config.ttsVoice.takeIf { it.isNotBlank() }?.let {
+                config.ttsVoice.takeIf { it.isNotBlank() }?.let { voice ->
                     add("-v")
-                    add(it)
+                    add(voice)
                 }
             }
             addAll(speedArgs(SystemTtsPlatform.MACOS, config.ttsSpeed))
@@ -266,9 +266,9 @@ class SystemTextToSpeechService(private val config: VoiceConfig) : TextToSpeechS
     private fun linuxCommand(useConfiguredVoice: Boolean): List<String> = buildList {
         add("espeak-ng")
         if (useConfiguredVoice) {
-            config.ttsVoice.takeIf { it.isNotBlank() }?.let {
+            config.ttsVoice.takeIf { it.isNotBlank() }?.let { voice ->
                 add("-v")
-                add(it)
+                add(voice)
             }
         }
         addAll(speedArgs(SystemTtsPlatform.LINUX, config.ttsSpeed))
@@ -280,7 +280,7 @@ class SystemTextToSpeechService(private val config: VoiceConfig) : TextToSpeechS
         val outFile = Files.createTempFile("askimo-tts-", ".wav")
         val voiceLine = config.ttsVoice.takeIf { useConfiguredVoice && it.isNotBlank() }
             ?.let { "try { \$s.SelectVoice('${it.replace("'", "''")}') } catch {}" }
-            ?: ""
+            .orEmpty()
         val script = """
             Add-Type -AssemblyName System.Speech
             ${'$'}s = New-Object System.Speech.Synthesis.SpeechSynthesizer

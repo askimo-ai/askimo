@@ -65,7 +65,7 @@ object PlanFileContentReader {
                 .build()
         } catch (e: Exception) {
             log.warn("Invalid URL '{}': {}", url, e.message)
-            return "[Error: invalid URL '$url' — ${e.message}]"
+            return "[Error: invalid URL '$url' — ${e.message ?: e.javaClass.simpleName}]"
         }
 
         return try {
@@ -78,7 +78,7 @@ object PlanFileContentReader {
             buildBlock(header, text, input.maxKb * 1024L)
         } catch (e: Exception) {
             log.warn("Failed to fetch URL '{}': {}", url, e.message)
-            "[Error: could not fetch '$url' — ${e.message}]"
+            "[Error: could not fetch '$url' — ${e.message ?: e.javaClass.simpleName}]"
         }
     }
 
@@ -152,7 +152,7 @@ object PlanFileContentReader {
 
         val sb = StringBuilder()
         var totalBytes = 0L
-        var truncated = false
+        var isTruncated = false
 
         for (file in files) {
             val header = "=== ${file.relativeTo(root).path} ===\n"
@@ -161,14 +161,14 @@ object PlanFileContentReader {
             val blockBytes = block.toByteArray(Charsets.UTF_8).size
 
             if (totalBytes + blockBytes > maxBytes) {
-                truncated = true
+                isTruncated = true
                 break
             }
             sb.append(block)
             totalBytes += blockBytes
         }
 
-        if (truncated) {
+        if (isTruncated) {
             sb.append("[... content truncated at ${maxBytes / 1024} KB limit — remaining files omitted ...]")
         }
 
@@ -204,7 +204,7 @@ object PlanFileContentReader {
             val sample = file.inputStream().use { it.readNBytes(8192) }
             val nonPrintable = sample.count { b ->
                 val c = b.toInt() and 0xFF
-                c < 0x09 || (c in 0x0E..0x1F)
+                c < 0x09 || c in 0x0E..0x1F
             }
             nonPrintable.toDouble() / sample.size > BINARY_THRESHOLD
         } catch (_: Exception) {

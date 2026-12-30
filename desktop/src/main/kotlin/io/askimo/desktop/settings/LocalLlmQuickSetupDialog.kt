@@ -28,6 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
+import io.askimo.core.event.EventBus
+import io.askimo.core.event.user.LlamaBinaryDownloadCompletedEvent
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.providers.llama.HuggingFaceGgufBrowser
 import io.askimo.core.providers.llama.LlamaDownloadManager
@@ -44,7 +46,10 @@ import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withContext
 
 /**
@@ -70,7 +75,7 @@ fun localLlmQuickSetupDialog(onDismiss: () -> Unit, onOpenFullSettings: () -> Un
 
     // ── Phase 1: binary download + engine start ────────────────────────────────────────────
     val binaryDownloadState by LlamaDownloadManager.binaryDownload.collectAsState()
-    val binaryDownloading = binaryDownloadState != null && binaryDownloadState?.error == null
+    val isBinaryDownloading = binaryDownloadState != null && binaryDownloadState?.error == null
     var isBinaryDownloaded by remember {
         mutableStateOf(platform != null && LlamaServerDownloader.isDownloaded(platform))
     }
@@ -86,11 +91,15 @@ fun localLlmQuickSetupDialog(onDismiss: () -> Unit, onOpenFullSettings: () -> Un
     }
 
     // Refreshes isBinaryDownloaded once the download finishes — downloads run app-scoped, not
-    // tied to this dialog's lifecycle (see LlamaDownloadManager).
-    LaunchedEffect(binaryDownloadState, platform) {
-        if (platform != null && binaryDownloadState == null) {
-            val nowDownloaded = LlamaServerDownloader.isDownloaded(platform)
-            if (nowDownloaded != isBinaryDownloaded) isBinaryDownloaded = nowDownloaded
+    // tied to this dialog's lifecycle (see LlamaDownloadManager). Listens for the completion event
+    // rather than binaryDownloadState going back to null, which a fast download would not show.
+    LaunchedEffect(platform) {
+        if (platform != null) {
+            val refresh = { isBinaryDownloaded = LlamaServerDownloader.isDownloaded(platform) }
+            EventBus.internalEvents
+                .onSubscription { refresh() }
+                .filterIsInstance<LlamaBinaryDownloadCompletedEvent>()
+                .collect { refresh() }
         }
     }
 
@@ -117,6 +126,8 @@ fun localLlmQuickSetupDialog(onDismiss: () -> Unit, onOpenFullSettings: () -> Un
                 // popularModels() here (raw download-count sorting frequently surfaces
                 // non-chat/esoteric repos before a recognizable family name).
                 recommendedModels = HuggingFaceGgufBrowser.starterPicks()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 modelsError = e.message ?: "Failed to load recommended models."
             } finally {
@@ -134,13 +145,14 @@ fun localLlmQuickSetupDialog(onDismiss: () -> Unit, onOpenFullSettings: () -> Un
         downloadedEntries = withContext(Dispatchers.IO) { LlamaModelDownloader.listDownloadedEntries() }
     }
 
-    var autoFinishHandled by remember { mutableStateOf(false) }
-    var autoFinishSucceeded by remember { mutableStateOf(false) }
-    LaunchedEffect(proxyStatus.running, downloadedEntries) {
-        if (autoFinishHandled || !proxyStatus.running) return@LaunchedEffect
-        val chatEntry = downloadedEntries.firstOrNull { !it.isEmbedding } ?: return@LaunchedEffect
-        autoFinishHandled = true
-        autoFinishSucceeded = withContext(Dispatchers.IO) { autoFinishLocalLlmProviderSetup(chatEntry) }
+    var isAutoFinishHandled by remember { mutableStateOf(false) }
+    var hasAutoFinishSucceeded by remember { mutableStateOf(false) }
+    LaunchedEffect(proxyStatus.isRunning, downloadedEntries) {
+        val chatEntry = downloadedEntries.firstOrNull { !it.isEmbedding }
+        if (!isAutoFinishHandled && proxyStatus.isRunning && chatEntry != null) {
+            isAutoFinishHandled = true
+            hasAutoFinishSucceeded = withContext(Dispatchers.IO) { autoFinishLocalLlmProviderSetup(chatEntry) }
+        }
     }
 
     AppComponents.scaffoldDialog(
@@ -149,10 +161,10 @@ fun localLlmQuickSetupDialog(onDismiss: () -> Unit, onOpenFullSettings: () -> Un
         // Wide enough for localLlmModelRow's title + embedding/RAM-fit badges to sit on one
         // line for most entries; the row itself wraps gracefully below this width too.
         width = 640.dp,
-        title = { Text(text = stringResource("settings.local_llm.quick_setup.title"), style = AppTextStyles.pageTitle) },
+        title = { Text(text = stringResource("settings.local_llm.quick_setup.title")) },
         actions = {
             Spacer(Modifier.weight(1f))
-            if (autoFinishHandled) {
+            if (isAutoFinishHandled) {
                 primaryButton(onClick = onDismiss) {
                     Text(stringResource("settings.local_llm.quick_setup.done"))
                 }
@@ -163,16 +175,15 @@ fun localLlmQuickSetupDialog(onDismiss: () -> Unit, onOpenFullSettings: () -> Un
             }
         },
     ) {
-        if (platform == null) {
-            Text(
-                text = stringResource("settings.local_llm.binary.unsupported_platform"),
-                style = AppTextStyles.body,
-                color = AppColors.warningColor(),
-            )
-            return@scaffoldDialog
-        }
-
         when {
+            platform == null -> {
+                Text(
+                    text = stringResource("settings.local_llm.binary.unsupported_platform"),
+                    style = AppTextStyles.body,
+                    color = AppColors.warningColor(),
+                )
+            }
+
             !isBinaryDownloaded -> {
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
                     Text(text = stringResource("settings.local_llm.quick_setup.phase1.title"), style = AppTextStyles.sectionTitle)
@@ -181,7 +192,7 @@ fun localLlmQuickSetupDialog(onDismiss: () -> Unit, onOpenFullSettings: () -> Un
                         style = AppTextStyles.bodySecondary,
                         color = AppTextStyles.secondaryContent,
                     )
-                    if (binaryDownloading) {
+                    if (isBinaryDownloading) {
                         downloadProgress(binaryDownloadState?.downloadedBytes ?: 0L, binaryDownloadState?.totalBytes ?: -1L)
                     }
                     binaryDownloadState?.error?.let { error ->
@@ -194,17 +205,17 @@ fun localLlmQuickSetupDialog(onDismiss: () -> Unit, onOpenFullSettings: () -> Un
                 }
             }
 
-            autoFinishHandled -> {
+            isAutoFinishHandled -> {
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
                     Text(
                         text = stringResource(
-                            if (autoFinishSucceeded) "settings.local_llm.quick_setup.success.title" else "settings.local_llm.quick_setup.success.fallback_title",
+                            if (hasAutoFinishSucceeded) "settings.local_llm.quick_setup.success.title" else "settings.local_llm.quick_setup.success.fallback_title",
                         ),
                         style = AppTextStyles.sectionTitle,
                     )
                     Text(
                         text = stringResource(
-                            if (autoFinishSucceeded) "settings.local_llm.quick_setup.success.description" else "settings.local_llm.quick_setup.success.fallback_description",
+                            if (hasAutoFinishSucceeded) "settings.local_llm.quick_setup.success.description" else "settings.local_llm.quick_setup.success.fallback_description",
                         ),
                         style = AppTextStyles.bodySecondary,
                         color = AppTextStyles.secondaryContent,
@@ -229,7 +240,7 @@ fun localLlmQuickSetupDialog(onDismiss: () -> Unit, onOpenFullSettings: () -> Un
                         }
 
                         modelsError != null -> Text(
-                            text = LocalizationManager.getString("settings.local_llm.quick_setup.phase2.error", modelsError ?: ""),
+                            text = LocalizationManager.getString("settings.local_llm.quick_setup.phase2.error", modelsError.orEmpty()),
                             style = AppTextStyles.caption,
                             color = AppColors.warningColor(),
                         )

@@ -96,7 +96,7 @@ fun main(args: Array<String>) {
     Analytics.initialize()
     Analytics.sendInstallPingIfNeeded()
     Analytics.sendLaunchPing()
-    val hasRag = AskimoHome.projectsDir().toFile().let { it.exists() && (it.listFiles()?.isNotEmpty() == true) }
+    val hasRag = AskimoHome.projectsDir().toFile().let { it.exists() && it.listFiles()?.isNotEmpty() == true }
     Analytics.track(
         AnalyticsEvent.APP_STARTED,
         mapOf(
@@ -342,7 +342,7 @@ fun main(args: Array<String>) {
             terminal.flush()
         }
     } catch (e: IOException) {
-        log.displayError("❌ Error: ${e.message}", e)
+        log.displayError("❌ Error: ${e.message ?: e.javaClass.simpleName}", e)
     }
 }
 
@@ -490,7 +490,7 @@ private fun checkForUpdatesAsync() {
             val updateService = CliUpdateService()
             updateService.checkAndNotifyUpdate()
         } catch (e: Exception) {
-            log.debug("Update check failed: ${e.message}")
+            log.debug("Update check failed: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 }
@@ -604,7 +604,6 @@ private fun executeRecipe(
         val executor =
             RecipeExecutor(
                 appContext = appContext,
-                registry = RecipeRegistry(),
                 tools = toolRegistry,
             )
 

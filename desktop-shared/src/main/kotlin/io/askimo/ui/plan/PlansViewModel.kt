@@ -17,11 +17,13 @@ import io.askimo.core.plan.PlanStepEvent
 import io.askimo.core.plan.PlanYamlParser
 import io.askimo.core.plan.domain.PlanDef
 import io.askimo.core.plan.domain.PlanExecution
+import io.askimo.core.util.suspendRunCatching
 import io.askimo.ui.common.export.ExportFormat
 import io.askimo.ui.common.preferences.AccountPreferences
 import io.askimo.ui.plan.PlanExportService.ExportMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,7 +42,7 @@ import java.io.File
  *
  * Per-plan state caching: while a plan is running, or has a pending result that hasn't
  * been persisted to history yet, the run state (inputs, result, error, step progress) is
- * cached in [planStateCache] keyed by plan ID. This lets the user navigate to another plan
+ * cached in `planStateCache` keyed by plan ID. This lets the user navigate to another plan
  * and come back without losing in-flight or just-completed state. The cache entry is evicted
  * as soon as the run finishes (success or failure) so the user always sees fresh history on
  * the next visit.
@@ -64,11 +66,11 @@ class PlansViewModel(
         private set
 
     /** Which tab is selected in the gallery: true = Built-in, false = My Plans only. */
-    var galleryShowAll by mutableStateOf(true)
+    var isGalleryShowingAll by mutableStateOf(true)
         private set
 
     fun selectGalleryTab(showAll: Boolean) {
-        galleryShowAll = showAll
+        isGalleryShowingAll = showAll
     }
 
     var selectedPlan by mutableStateOf<PlanDef?>(null)
@@ -227,14 +229,15 @@ class PlansViewModel(
             EventBus.internalEvents
                 .filterIsInstance<DiagramFixedEvent>()
                 .collect { event ->
-                    val current = runResult ?: return@collect
-                    if (current.executionId != event.entityId) return@collect
-                    val updatedOutput = current.output.replace(event.originalDiagram, event.fixedDiagram)
-                    if (updatedOutput != current.output) {
-                        log.debug("Updating plan result diagram for execution {}", event.entityId)
-                        runResult = current.copy(output = updatedOutput)
-                        withContext(Dispatchers.IO) {
-                            planService.updateExecutionOutput(current.executionId, updatedOutput)
+                    val current = runResult
+                    if (current != null && current.executionId == event.entityId) {
+                        val updatedOutput = current.output.replace(event.originalDiagram, event.fixedDiagram)
+                        if (updatedOutput != current.output) {
+                            log.debug("Updating plan result diagram for execution {}", event.entityId)
+                            runResult = current.copy(output = updatedOutput)
+                            withContext(Dispatchers.IO) {
+                                planService.updateExecutionOutput(current.executionId, updatedOutput)
+                            }
                         }
                     }
                 }
@@ -245,16 +248,19 @@ class PlansViewModel(
         scope.launch {
             isLoadingPlans = true
             plansError = null
-            runCatching {
-                withContext(Dispatchers.IO) { planService.getPlans() }
-            }.fold(
-                onSuccess = { plans = it },
-                onFailure = {
-                    plansError = it.message
-                    log.error("Failed to load plans", it)
-                },
-            )
-            isLoadingPlans = false
+            try {
+                suspendRunCatching {
+                    withContext(Dispatchers.IO) { planService.getPlans() }
+                }.fold(
+                    onSuccess = { plans = it },
+                    onFailure = { error ->
+                        plansError = error.message
+                        log.error("Failed to load plans", error)
+                    },
+                )
+            } finally {
+                isLoadingPlans = false
+            }
         }
     }
 
@@ -286,7 +292,7 @@ class PlansViewModel(
             activeExecutionId = cached.activeExecutionId
         } else {
             val defaults = plan.inputs.associate { it.key to it.default }
-            val persisted = accountPreferences?.getPlanInputs(plan.id) ?: emptyMap()
+            val persisted = accountPreferences?.getPlanInputs(plan.id).orEmpty()
             inputValues = defaults + persisted
             runResult = null
             runError = null
@@ -295,6 +301,16 @@ class PlansViewModel(
         }
 
         loadExecutionsForPlan(plan.id)
+    }
+
+    /**
+     * Opens [plan] showing what [execution] produced, as when picked from the history panel.
+     * While a run is in progress only the plan is opened: the run writes into the same
+     * result state, so restoring an old run then would be overwritten or hide the live one.
+     */
+    fun openExecution(plan: PlanDef, execution: PlanExecution) {
+        selectPlan(plan)
+        if (!isRunning) restoreInputs(execution)
     }
 
     fun clearSelection() {
@@ -309,7 +325,7 @@ class PlansViewModel(
         val sanitized = value.replace("\u0000", "")
         inputValues = inputValues + (key to sanitized)
         // Live validation for number type
-        val inputDef = selectedPlan?.inputs?.find { it.key == key }
+        val inputDef = selectedPlan?.run { inputs.find { it.key == key } }
         val newErrors = inputErrors.toMutableMap()
         if (inputDef?.type == "number" && sanitized.isNotBlank() && sanitized.toDoubleOrNull() == null) {
             newErrors[key] = "${inputDef.label} must be a number"
@@ -317,81 +333,30 @@ class PlansViewModel(
             newErrors.remove(key)
         }
         inputErrors = newErrors
-        selectedPlan?.id?.let { accountPreferences?.setPlanInputs(it, inputValues) }
+        selectedPlan?.let { accountPreferences?.setPlanInputs(it.id, inputValues) }
     }
 
     fun runPlan() {
         val plan = selectedPlan ?: return
 
-        // Validate required inputs + type coercion
-        val errors = mutableMapOf<String, String>()
-        plan.inputs.forEach { input ->
-            val v = inputValues[input.key].orEmpty()
-            if (input.required && v.isBlank()) {
-                errors[input.key] = "${input.label} is required"
-            } else if (input.type == "number" && v.isNotBlank() && v.toDoubleOrNull() == null) {
-                errors[input.key] = "${input.label} must be a number"
-            }
-        }
+        val errors = validatePlanInputs(plan.inputs, inputValues)
         if (errors.isNotEmpty()) {
             inputErrors = errors
             return
         }
 
         scope.launch {
-            isRunning = true
-            runError = null
-            stepProgress = emptyList()
-            activeExecutionId = null
+            beginRun()
+            val progressJob = collectStepProgress()
 
-            // Subscribe to step events for this run — filter by executionId once we have it.
-            // We open the collector before starting execution so we never miss the first event.
-            val progressJob = launch {
-                EventBus.internalEvents
-                    .filterIsInstance<PlanStepEvent>()
-                    .collect { event ->
-                        val execId = activeExecutionId
-                        // Accept events that match our active execution, or before we know it yet
-                        // (first Started event tells us the executionId)
-                        if (execId == null || event.executionId == execId) {
-                            if (execId == null) activeExecutionId = event.executionId
-                            // WaitingForInput pauses the executor — surface it for the UI
-                            if (event is PlanStepEvent.WaitingForInput) {
-                                pendingQuestion = event
-                            }
-                            stepProgress = stepProgress + event
-                        }
-                    }
+            try {
+                executeRun(plan)
+            } finally {
+                progressJob.cancel()
+                isRunning = false
+                pendingQuestion = null
+                pendingAnswerText = ""
             }
-
-            runCatching {
-                withContext(Dispatchers.IO) { planService.run(plan.id, inputValues) }
-            }.fold(
-                onSuccess = { result ->
-                    result.fold(
-                        onSuccess = { planResult ->
-                            runResult = planResult
-                            val saved = withContext(Dispatchers.IO) {
-                                planService.getExecutions(plan.id).firstOrNull { it.id == planResult.executionId }
-                            }
-                            planTotalInputTokens = saved?.totalInputTokens
-                            planTotalOutputTokens = saved?.totalOutputTokens
-                            planTotalTokens = saved?.totalTokens
-                            planTotalDurationMs = saved?.totalDurationMs
-                        },
-                        onFailure = { runError = it.message ?: "Plan failed" },
-                    )
-                },
-                onFailure = {
-                    runError = it.message ?: "Unexpected error"
-                    log.error("Plan run failed for '${plan.id}'", it)
-                },
-            )
-
-            progressJob.cancel()
-            isRunning = false
-            pendingQuestion = null
-            pendingAnswerText = ""
 
             // The result is now persisted to history; the next visit to this plan
             // should start fresh so the user sees the updated execution list.
@@ -399,6 +364,64 @@ class PlansViewModel(
 
             loadExecutionsForPlan(plan.id)
         }
+    }
+
+    private fun beginRun() {
+        isRunning = true
+        runError = null
+        stepProgress = emptyList()
+        activeExecutionId = null
+    }
+
+    /**
+     * Subscribes to step events for the run being started — filtered by executionId once we have it.
+     * It is opened before the execution starts so the first event is never missed.
+     */
+    private fun CoroutineScope.collectStepProgress(): Job = launch {
+        EventBus.internalEvents
+            .filterIsInstance<PlanStepEvent>()
+            .collect { event -> recordStepEvent(event) }
+    }
+
+    private fun recordStepEvent(event: PlanStepEvent) {
+        val execId = activeExecutionId
+        // Accept events that match our active execution, or before we know it yet
+        // (first Started event tells us the executionId)
+        if (execId != null && event.executionId != execId) return
+        if (execId == null) activeExecutionId = event.executionId
+        // WaitingForInput pauses the executor — surface it for the UI
+        if (event is PlanStepEvent.WaitingForInput) {
+            pendingQuestion = event
+        }
+        stepProgress = stepProgress + event
+    }
+
+    private suspend fun executeRun(plan: PlanDef) {
+        suspendRunCatching {
+            withContext(Dispatchers.IO) { planService.run(plan.id, inputValues) }
+        }.fold(
+            onSuccess = { result ->
+                result.fold(
+                    onSuccess = { planResult -> recordRunResult(planResult) },
+                    onFailure = { runError = it.message ?: "Plan failed" },
+                )
+            },
+            onFailure = { error ->
+                runError = error.message ?: "Unexpected error"
+                log.error("Plan run failed for '${plan.id}'", error)
+            },
+        )
+    }
+
+    private suspend fun recordRunResult(planResult: PlanRunResult) {
+        runResult = planResult
+        val saved = withContext(Dispatchers.IO) {
+            planService.getExecution(planResult.executionId)
+        }
+        planTotalInputTokens = saved?.totalInputTokens
+        planTotalOutputTokens = saved?.totalOutputTokens
+        planTotalTokens = saved?.totalTokens
+        planTotalDurationMs = saved?.totalDurationMs
     }
 
     fun clearResult() {
@@ -415,7 +438,7 @@ class PlansViewModel(
         planTotalOutputTokens = null
         planTotalTokens = null
         planTotalDurationMs = null
-        selectedPlan?.id?.let { planStateCache.remove(it) }
+        selectedPlan?.let { planStateCache.remove(it.id) }
     }
 
     /** Updates the text the user is typing as an answer to the current [pendingQuestion]. */
@@ -468,26 +491,28 @@ class PlansViewModel(
             isFollowingUp = true
             followUpError = null
 
-            runCatching {
-                withContext(Dispatchers.IO) { planService.runFollowUp(executionId, text) }
-            }.fold(
-                onSuccess = { result ->
-                    result.fold(
-                        onSuccess = { newResult ->
-                            runResult = newResult
-                            followUpText = ""
-                            selectedPlan?.id?.let { loadExecutionsForPlan(it) }
-                        },
-                        onFailure = { followUpError = it.message ?: "Follow-up failed" },
-                    )
-                },
-                onFailure = {
-                    followUpError = it.message ?: "Unexpected error"
-                    log.error("Follow-up failed for execution '$executionId'", it)
-                },
-            )
-
-            isFollowingUp = false
+            try {
+                suspendRunCatching {
+                    withContext(Dispatchers.IO) { planService.runFollowUp(executionId, text) }
+                }.fold(
+                    onSuccess = { result ->
+                        result.fold(
+                            onSuccess = { newResult ->
+                                runResult = newResult
+                                followUpText = ""
+                                selectedPlan?.let { loadExecutionsForPlan(it.id) }
+                            },
+                            onFailure = { followUpError = it.message ?: "Follow-up failed" },
+                        )
+                    },
+                    onFailure = { error ->
+                        followUpError = error.message ?: "Unexpected error"
+                        log.error("Follow-up failed for execution '$executionId'", error)
+                    },
+                )
+            } finally {
+                isFollowingUp = false
+            }
         }
     }
 
@@ -503,7 +528,7 @@ class PlansViewModel(
         val plan = selectedPlan ?: return
         val result = runResult ?: return
         scope.launch {
-            val exported = runCatching {
+            val exported = suspendRunCatching {
                 withContext(Dispatchers.IO) {
                     PlanExportService.export(
                         plan = plan,
@@ -527,9 +552,9 @@ class PlansViewModel(
 
     fun deletePlan(planId: String) {
         scope.launch {
-            runCatching {
+            suspendRunCatching {
                 withContext(Dispatchers.IO) { planService.deletePlan(planId) }
-            }
+            }.onFailure { log.warn("Failed to delete plan $planId", it) }
             onPlanChanged?.invoke(planId, true)
             planStateCache.remove(planId)
             loadPlans()
@@ -539,9 +564,9 @@ class PlansViewModel(
     fun deleteExecution(executionId: String) {
         val planId = selectedPlan?.id ?: return
         scope.launch {
-            runCatching {
+            suspendRunCatching {
                 withContext(Dispatchers.IO) { planService.deleteExecution(executionId) }
-            }
+            }.onFailure { log.warn("Failed to delete plan execution $executionId", it) }
             loadExecutionsForPlan(planId)
         }
     }
@@ -612,7 +637,7 @@ class PlansViewModel(
     fun startEditPlan(planId: String) {
         scope.launch {
             val yaml = withContext(Dispatchers.IO) {
-                runCatching { planService.loadYaml(planId) }.getOrNull() ?: ""
+                runCatching { planService.loadYaml(planId) }.getOrNull().orEmpty()
             }
             editingPlanId = planId
             editorYaml = yaml
@@ -629,7 +654,7 @@ class PlansViewModel(
     fun startDuplicatePlan(planId: String) {
         scope.launch {
             val yaml = withContext(Dispatchers.IO) {
-                runCatching { planService.loadYamlForDuplicate(planId) }.getOrNull() ?: ""
+                runCatching { planService.loadYamlForDuplicate(planId) }.getOrNull().orEmpty()
             }
             editingPlanId = null // treat as new plan (no existing id to overwrite)
             editorYaml = yaml
@@ -662,21 +687,24 @@ class PlansViewModel(
         scope.launch {
             isGeneratingYaml = true
             aiGenerateError = null
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    planService.generateYamlFromPrompt(prompt)
+            try {
+                val result = suspendRunCatching {
+                    withContext(Dispatchers.IO) {
+                        planService.generateYamlFromPrompt(prompt)
+                    }
                 }
+                result.fold(
+                    onSuccess = { yaml ->
+                        updateEditorYaml(yaml)
+                    },
+                    onFailure = { error ->
+                        aiGenerateError = error.message ?: "Generation failed"
+                        log.error("AI YAML generation failed", error)
+                    },
+                )
+            } finally {
+                isGeneratingYaml = false
             }
-            result.fold(
-                onSuccess = { yaml ->
-                    updateEditorYaml(yaml)
-                },
-                onFailure = {
-                    aiGenerateError = it.message ?: "Generation failed"
-                    log.error("AI YAML generation failed", it)
-                },
-            )
-            isGeneratingYaml = false
         }
     }
 
@@ -689,25 +717,28 @@ class PlansViewModel(
         scope.launch {
             isSaving = true
             saveError = null
-            runCatching {
-                withContext(Dispatchers.IO) { planService.savePlan(editorYaml) }
-            }.fold(
-                onSuccess = { result ->
-                    result.fold(
-                        onSuccess = { saved ->
-                            loadPlans()
-                            onSuccess()
-                            onPlanChanged?.let { cb -> scope.launch { cb(saved.id, false) } }
-                        },
-                        onFailure = { saveError = it.message ?: "Save failed" },
-                    )
-                },
-                onFailure = {
-                    saveError = it.message ?: "Unexpected error"
-                    log.error("Failed to save plan YAML", it)
-                },
-            )
-            isSaving = false
+            try {
+                suspendRunCatching {
+                    withContext(Dispatchers.IO) { planService.savePlan(editorYaml) }
+                }.fold(
+                    onSuccess = { result ->
+                        result.fold(
+                            onSuccess = { saved ->
+                                loadPlans()
+                                onSuccess()
+                                onPlanChanged?.let { cb -> scope.launch { cb(saved.id, false) } }
+                            },
+                            onFailure = { saveError = it.message ?: "Save failed" },
+                        )
+                    },
+                    onFailure = { error ->
+                        saveError = error.message ?: "Unexpected error"
+                        log.error("Failed to save plan YAML", error)
+                    },
+                )
+            } finally {
+                isSaving = false
+            }
         }
     }
 
@@ -721,9 +752,10 @@ class PlansViewModel(
 
     private fun loadExecutionsForPlan(planId: String) {
         scope.launch {
-            runCatching {
+            suspendRunCatching {
                 withContext(Dispatchers.IO) { planService.getExecutions(planId) }
             }.onSuccess { executions = it }
+                .onFailure { log.warn("Failed to load executions for plan '$planId'", it) }
         }
     }
 

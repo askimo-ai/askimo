@@ -6,11 +6,17 @@ package io.askimo.core.agent.repository
 
 import io.askimo.core.agent.domain.AgentAttachment
 import io.askimo.core.agent.domain.AgentRunRecord
+import io.askimo.core.chat.dto.ToolCallDisplay
+import io.askimo.core.chat.dto.ToolCallInfo
+import io.askimo.core.chat.dto.ToolCallKind
+import io.askimo.core.chat.dto.ToolCallStatus
+import io.askimo.core.chat.dto.TurnTimelineEntry
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.util.AskimoHome
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
@@ -224,6 +230,40 @@ class AgentRunHistoryRepositoryIT {
     }
 
     @Test
+    fun `should round-trip a tool call display in content blocks`() {
+        val display = ToolCallDisplay(ToolCallKind.READ, paths = listOf("/w/src/Panel.kt"), startLine = 1, endLine = 90)
+        val record = newRecord().copy(
+            contentBlocks = listOf(
+                TurnTimelineEntry.Tool(
+                    ToolCallInfo(toolName = "Viewing", status = ToolCallStatus.DONE, arguments = "{}", display = display),
+                ),
+            ),
+        )
+
+        historyRepository.save(record)
+
+        val saved = historyRepository.findByWorkspaceId(testWorkspaceId).first { it.id == record.id }
+        assertEquals(display, (saved.contentBlocks.single() as TurnTimelineEntry.Tool).toolCall.display)
+    }
+
+    @Test
+    fun `should load tool calls saved before tool call displays existed`() {
+        val record = newRecord()
+        historyRepository.save(record)
+        databaseManager.driver.execute(
+            null,
+            """UPDATE agent_run_history SET content_json = '[{"type":"io.askimo.core.chat.dto.TurnTimelineEntry.Tool",""" +
+                """"toolCall":{"toolName":"Read","status":"DONE","arguments":"a.kt"}}]' WHERE id = '${record.id}'""",
+            0,
+        )
+
+        val saved = historyRepository.findByWorkspaceId(testWorkspaceId).first { it.id == record.id }
+        val toolCall = (saved.contentBlocks.single() as TurnTimelineEntry.Tool).toolCall
+        assertEquals("Read", toolCall.toolName)
+        assertNull(toolCall.display)
+    }
+
+    @Test
     fun `should treat null optional fields as null after round-trip`() {
         val record = newRecord()
 
@@ -290,6 +330,52 @@ class AgentRunHistoryRepositoryIT {
             historyRepository.deleteByWorkspaceId(otherWorkspaceId)
             deleteWorkspace(otherWorkspaceId)
         }
+    }
+
+    @Test
+    fun `recent conversations are represented by their latest turn, most recently active first`() {
+        val baseTime = Instant.parse("2024-01-01T00:00:00Z")
+        val quiet = newRecord(conversationId = "conv-quiet", userInput = "quiet 1", createdAt = baseTime)
+        val busyFirst = newRecord(conversationId = "conv-busy", userInput = "busy 1", createdAt = baseTime.plus(5.seconds))
+        val busyLast = newRecord(conversationId = "conv-busy", userInput = "busy 2", createdAt = baseTime.plus(20.seconds))
+        val middle = newRecord(conversationId = "conv-middle", userInput = "middle 1", createdAt = baseTime.plus(10.seconds))
+        listOf(busyLast, quiet, middle, busyFirst).forEach(historyRepository::save)
+
+        assertEquals(listOf(busyLast.id, middle.id, quiet.id), historyRepository.findRecentConversations(limit = 10).map { it.id })
+        assertEquals(listOf(busyLast.id, middle.id), historyRepository.findRecentConversations(limit = 2).map { it.id })
+    }
+
+    @Test
+    fun `pinning applies to every turn of the conversation and survives new turns`() {
+        val baseTime = Instant.parse("2024-01-01T00:00:00Z")
+        val first = newRecord(conversationId = "conv-pin", createdAt = baseTime)
+        val other = newRecord(conversationId = "conv-other", createdAt = baseTime.plus(1.seconds))
+        listOf(first, other).forEach(historyRepository::save)
+
+        historyRepository.setPinnedForConversation("conv-pin", true)
+        historyRepository.save(newRecord(conversationId = "conv-pin", createdAt = baseTime.plus(2.seconds)))
+
+        assertTrue(historyRepository.findByConversationId("conv-pin").all { it.isPinned })
+        assertFalse(historyRepository.findByConversationId("conv-other").single().isPinned)
+
+        historyRepository.setPinnedForConversation("conv-pin", false)
+        historyRepository.save(newRecord(conversationId = "conv-pin", createdAt = baseTime.plus(3.seconds)))
+
+        assertTrue(historyRepository.findByConversationId("conv-pin").none { it.isPinned })
+    }
+
+    @Test
+    fun `workspace history returns pinned conversations first even beyond the limit`() {
+        val baseTime = Instant.parse("2024-01-01T00:00:00Z")
+        val oldPinned = newRecord(conversationId = "conv-old", createdAt = baseTime)
+        val newer = (1..3).map { newRecord(conversationId = "conv-new-$it", createdAt = baseTime.plus((it * 10).seconds)) }
+        (newer + oldPinned).forEach(historyRepository::save)
+        historyRepository.setPinnedForConversation("conv-old", true)
+
+        assertEquals(
+            listOf(oldPinned.id, newer[2].id),
+            historyRepository.findByWorkspaceId(testWorkspaceId, limit = 2).map { it.id },
+        )
     }
 
     @Test

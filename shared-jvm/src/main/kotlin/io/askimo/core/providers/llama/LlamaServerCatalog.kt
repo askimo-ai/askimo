@@ -47,7 +47,7 @@ data class LlamaServerPlatform(
      */
     fun executableName(releaseTag: String): String = when (id) {
         LlamaPlatformId.WINDOWS_X86_64, LlamaPlatformId.WINDOWS_AARCH64 -> "llama-server.exe"
-        else -> "llama-$releaseTag/llama-server"
+        LlamaPlatformId.MACOS, LlamaPlatformId.LINUX_X86_64, LlamaPlatformId.LINUX_AARCH64 -> "llama-$releaseTag/llama-server"
     }
 }
 
