@@ -336,7 +336,7 @@ class NotificationEventCardUiTest {
     fun `the Set up button runs the setup command in this window and closes the popup`() = runComposeUiTest {
         val runCodes = CopyOnWriteArrayList<RunCodeEvent>()
         val card = show(
-            agentFailure(authRequired = true, command = "claude login"),
+            agentFailure(authRequired = true, command = "claude auth login"),
             windowId = AskimoWindowId.Agent("agent-7"),
             runCodes = runCodes,
         )
@@ -346,7 +346,8 @@ class NotificationEventCardUiTest {
 
         assertEquals(listOf("dismiss"), card.log)
         assertEquals(1, runCodes.size)
-        assertEquals("claude login", runCodes.single().code)
+        assertEquals("a1", runCodes.single().setupAgentId)
+        assertEquals("claude auth login", runCodes.single().code)
         assertEquals("bash", runCodes.single().language)
         assertEquals(true, runCodes.single().canExecute)
         assertEquals("agent-7", runCodes.single().windowId)

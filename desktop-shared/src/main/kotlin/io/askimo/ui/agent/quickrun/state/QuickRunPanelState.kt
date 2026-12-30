@@ -21,7 +21,6 @@ import io.askimo.core.language.CodeLanguage
 import io.askimo.core.logging.logger
 import io.askimo.core.run.RunTargetKind
 import io.askimo.ui.agent.quickrun.model.QuickRun
-import io.askimo.ui.agent.quickrun.model.QuickRunMenuItem
 import io.askimo.ui.agent.quickrun.model.QuickRunMenuState
 import io.askimo.ui.agent.quickrun.model.QuickRunState
 import io.askimo.ui.agent.quickrun.model.resolveQuickRunWorkingDirectory
@@ -119,6 +118,9 @@ class QuickRunPanelState internal constructor(
     internal val workspaceRoot: File? get() = workspaceContext?.root
 
     internal var dialogRequest by mutableStateOf<QuickRunDialogRequest?>(null)
+        private set
+
+    internal var isManageDialogRequested by mutableStateOf(false)
         private set
 
     /** Ids of the open temporary sessions, which run a target from a file and aren't saved. */
@@ -292,6 +294,14 @@ class QuickRunPanelState internal constructor(
         }
     }
 
+    internal fun requestManageQuickRuns() {
+        if (quickRunStore.isReady.value) isManageDialogRequested = true
+    }
+
+    internal fun dismissManageQuickRuns() {
+        isManageDialogRequested = false
+    }
+
     internal fun requestStart(quickRunId: String) {
         startRequest = QuickRunStartRequest.Saved(quickRunId)
     }
@@ -449,6 +459,7 @@ class QuickRunPanelState internal constructor(
             if (workspaceContext == next) return
             closeSessionsLocked()
             dialogRequest = null
+            isManageDialogRequested = false
             startRequest = null
             workspaceContext = next
         }
@@ -615,15 +626,13 @@ internal fun QuickRunPanelState.recentQuickRuns(): List<QuickRun> {
     return remember(quickRunState.items, runTimes) { quickRunState.items.sortedByLastRun(runTimes) }
 }
 
-/** What the Run menu shows for these Quick Runs. */
+/** What the Run menu needs to enable its actions without listing saved Quick Run names. */
 @Composable
 internal fun QuickRunPanelState.quickRunMenuState(): QuickRunMenuState {
     val isReady by quickRunsReady.collectAsState()
-    val quickRuns = recentQuickRuns()
-    val runningIds = sessions.filter { it.isActive }.mapTo(HashSet()) { it.quickRun.id }
     return QuickRunMenuState(
         isReady = isReady,
-        items = quickRuns.map { QuickRunMenuItem(it.id, it.name, isRunning = it.id in runningIds) },
+        hasRunning = sessions.any { it.isActive },
     )
 }
 

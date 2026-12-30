@@ -5,6 +5,7 @@
 package io.askimo.core.agent
 
 import io.askimo.core.i18n.LocalizationManager
+import io.askimo.core.logging.logger
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
@@ -87,6 +88,9 @@ class AgentPermissionGate(workspaceRoot: File? = null) {
     private val workspace: Path? = workspaceRoot?.let { canonical(it.toPath()) }
     private val sessionRules = ConcurrentHashMap.newKeySet<String>()
 
+    /** Correlates turns using the same gate without logging workspace paths or session IDs. */
+    val logId: Int = System.identityHashCode(this)
+
     fun decide(mode: AgentMode, request: AgentToolRequest): Decision {
         if (mode.isReadOnly && request.category != ToolCategory.READ) return blocked(mode, request.toolName)
         val keys = sessionKeys(request)
@@ -139,19 +143,22 @@ class AgentPermissionGate(workspaceRoot: File? = null) {
         onStatus: (String) -> Unit,
         respond: (allowed: Boolean, denyMessage: String?) -> Unit,
     ): AgentApprovalRequest? {
+        val context = "agent=$agentName gate=$logId request=${requestId.hashCode()} mode=$mode category=${request.category}"
         when (val decision = decide(mode, request)) {
             Decision.Allow -> {
+                log.debug("Agent approval: {} decision=allow reason=session_rule", context)
                 respond(true, null)
                 return null
             }
 
             is Decision.Deny -> {
+                log.debug("Agent approval: {} decision=deny reason=read_only", context)
                 onStatus(decision.userMessage)
                 respond(false, decision.agentMessage)
                 return null
             }
 
-            Decision.Ask -> Unit
+            Decision.Ask -> log.debug("Agent approval: {} decision=ask callback={}", context, onApprovalRequest != null)
         }
 
         val actions = buildList {
@@ -168,9 +175,11 @@ class AgentPermissionGate(workspaceRoot: File? = null) {
             detail = request.detail,
             actions = actions,
         ) { actionId ->
+            log.debug("Agent approval: {} action={}", context, actionId)
             when (actionId) {
                 ACTION_ALLOW_SESSION -> {
-                    remember(request)
+                    val wasRemembered = remember(request)
+                    log.debug("Agent approval: {} remembered={}", context, wasRemembered)
                     respond(true, null)
                 }
 
@@ -218,6 +227,8 @@ class AgentPermissionGate(workspaceRoot: File? = null) {
     }
 
     companion object {
+        private val log = logger<AgentPermissionGate>()
+
         const val ACTION_ALLOW = "allow"
         const val ACTION_ALLOW_SESSION = "allow_session"
         const val ACTION_DENY = "deny"

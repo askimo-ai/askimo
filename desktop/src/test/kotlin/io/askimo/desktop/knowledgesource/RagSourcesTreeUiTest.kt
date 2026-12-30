@@ -41,6 +41,7 @@ import io.askimo.core.rag.state.IndexStateManager
 import io.askimo.test.extensions.AskimoTestHome
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -929,25 +930,30 @@ class RagSourcesTreeUiTest {
     @Test
     fun `new sources send the search back to building the index`(@TempDir tempDir: Path) = runComposeUiTest {
         val f = fixture(tempDir)
+        val allowRebuild = CompletableDeferred<Unit>()
         var sources by mutableStateOf<List<KnowledgeSourceConfig>>(listOf(f.notesSource))
         setContent {
             askimoTheme(lightColorScheme(), FontSettings()) {
-                ragSourcesTree(sources = sources, modifier = Modifier.fillMaxSize())
+                ragSourcesTree(
+                    sources = sources,
+                    modifier = Modifier.fillMaxSize(),
+                    indexBuilder = { currentSources ->
+                        if (f.docsSource in currentSources) allowRebuild.await()
+                        buildFlatIndex(currentSources)
+                    },
+                )
             }
         }
         search("alpha")
         awaitText(text("rag.tree.search.no.results"))
 
-        mainClock.autoAdvance = false
         runOnIdle { sources = listOf(f.docsSource) }
-        mainClock.advanceTimeByFrame()
-        mainClock.advanceTimeByFrame()
-
-        assertTrue(exists(text("rag.tree.search.indexing")))
+        awaitText(text("rag.tree.search.indexing"))
         assertFalse(exists(text("rag.tree.search.no.results")))
 
-        mainClock.autoAdvance = true
+        allowRebuild.complete(Unit)
         awaitText(text("rag.tree.search.results.count", 1))
+        awaitText("alpha.txt")
     }
 
     @Test

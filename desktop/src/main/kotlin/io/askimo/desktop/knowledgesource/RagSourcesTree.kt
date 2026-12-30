@@ -83,6 +83,7 @@ import java.io.File
  * @param onAddToChat    Called with file paths to attach to chat; `null` to disable.
  * @param onWatchToggle  Called when toggling "watch for changes" on a top-level folder
  *                       (level 0 only); `null` to disable the toggle UI.
+ * @param indexBuilder   Builds the search index on [Dispatchers.IO] when the sources change.
  */
 @Composable
 fun ragSourcesTree(
@@ -94,13 +95,14 @@ fun ragSourcesTree(
     onRemove: (KnowledgeSourceConfig) -> Unit = {},
     onAddToChat: ((List<String>) -> Unit)? = null,
     onWatchToggle: ((LocalFoldersKnowledgeSourceConfig, Boolean) -> Unit)? = null,
+    indexBuilder: suspend (List<KnowledgeSourceConfig>) -> List<String> = { buildFlatIndex(it) },
 ) {
     val chatSelection = remember { mutableStateSetOf<String>() }
 
     // Folder expanded state — survives search mode switches
     val expandedFolders = remember { mutableStateMapOf<String, Boolean>() }
 
-    val flatIndex = rememberFlatIndex(sources)
+    val flatIndex = rememberFlatIndex(sources, indexBuilder)
     var searchQuery by remember { mutableStateOf("") }
     val searchResults = rememberSearchResults(searchQuery, flatIndex)
 
@@ -159,12 +161,15 @@ fun ragSourcesTree(
  * thread never blocks. `null` while it is being built.
  */
 @Composable
-private fun rememberFlatIndex(sources: List<KnowledgeSourceConfig>): List<String>? {
+private fun rememberFlatIndex(
+    sources: List<KnowledgeSourceConfig>,
+    indexBuilder: suspend (List<KnowledgeSourceConfig>) -> List<String>,
+): List<String>? {
     var flatIndex by remember { mutableStateOf<List<String>?>(null) }
     LaunchedEffect(sources) {
         flatIndex = null // reset to show loading if needed
         flatIndex = withContext(Dispatchers.IO) {
-            buildFlatIndex(sources)
+            indexBuilder(sources)
         }
     }
     return flatIndex
