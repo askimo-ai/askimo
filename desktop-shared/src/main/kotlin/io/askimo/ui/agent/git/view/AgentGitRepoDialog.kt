@@ -159,8 +159,9 @@ internal fun agentGitRepoDialog(
     AppComponents.scaffoldDialogFixedBody(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag(GIT_REPO_DIALOG_TEST_TAG),
-        // The columns' dividers run to the bottom edge.
+        // The columns run to the side and bottom edges.
         bodyBottomPadding = 0.dp,
+        bodyHorizontalPadding = 0.dp,
         title = {
             gitRepoTitle(
                 repoRoot = request.repoRoot,
@@ -293,8 +294,8 @@ private fun gitRepoTitle(repoRoot: Path, isLoading: Boolean, onRefresh: () -> Un
 }
 
 /**
- * The title as a dropdown of [picker]'s repositories: each shows its folder name over its path in the workspace, with a
- * check mark on [current]. Picking another one reopens the dialog on it.
+ * The title as a dropdown of [picker]'s repositories: each shows its folder name, over its path unless that is just the
+ * name, with a check mark on [current]. Picking another one reopens the dialog on it.
  */
 @Composable
 private fun gitRepoPicker(title: String, current: Path, picker: GitRepoPicker) {
@@ -324,13 +325,15 @@ private fun gitRepoPicker(title: String, current: Path, picker: GitRepoPicker) {
                 text = {
                     Column {
                         Text(text = gitRepoName(root), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            text = gitRepoPickerPath(root, picker.workspaceRoot),
-                            style = AppTextStyles.hint,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        gitRepoPickerPath(root, picker.workspaceRoot)?.let { path ->
+                            Text(
+                                text = path,
+                                style = AppTextStyles.hint,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 },
                 leadingIcon = {

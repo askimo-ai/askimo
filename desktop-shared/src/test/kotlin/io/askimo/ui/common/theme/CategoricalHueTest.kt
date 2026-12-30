@@ -44,4 +44,12 @@ class CategoricalHueTest {
             "Add a CategoricalHue for the new ToolCategory so category chips stay unique",
         )
     }
+
+    @Test
+    fun `every content type has an icon and a hue of its own`() {
+        val types = AppColors.ContentType.entries
+
+        assertEquals(types.size, types.map { it.hue }.toSet().size, "two content types share a hue")
+        assertEquals(types.size, types.map { it.icon }.toSet().size, "two content types share an icon")
+    }
 }

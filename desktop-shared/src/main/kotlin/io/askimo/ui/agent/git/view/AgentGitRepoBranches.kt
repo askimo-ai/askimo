@@ -217,7 +217,7 @@ private fun LazyListScope.gitRepoBranchLists(
 @Composable
 private fun gitRepoBranchesHeader(summary: VcsRepoSummary, block: GitWriteBlock?, onNewBranch: ((String) -> Unit)?) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = Spacing.small),
+        modifier = Modifier.fillMaxWidth().padding(start = Spacing.small, end = Spacing.extraSmall),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

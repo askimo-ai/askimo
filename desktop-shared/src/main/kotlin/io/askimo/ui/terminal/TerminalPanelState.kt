@@ -38,6 +38,9 @@ import kotlin.math.roundToInt
 class TerminalPanelState internal constructor(
     private val store: WorkspaceStateStore,
     private val windowId: String? = null,
+    private val createWidget: (directory: String, backgroundColor: Color, foregroundColor: Color) -> JediTermWidget = { directory, background, foreground ->
+        createTerminalWidget(background, foreground, directory, windowId).apply { start() }
+    },
 ) {
     private val log = logger<TerminalPanelState>()
     private val sessions = mutableMapOf<String, JediTermWidget>()
@@ -180,7 +183,7 @@ class TerminalPanelState internal constructor(
     /** Returns the tab's live shell, starting it in the tab's directory on first use. */
     internal fun session(tab: TerminalTabState, backgroundColor: Color, foregroundColor: Color): JediTermWidget = sessions.getOrPut(tab.id) {
         val directory = File(tab.directory).takeIf(File::isDirectory) ?: defaultDirectory
-        createTerminalWidget(backgroundColor, foregroundColor, directory.absolutePath, windowId).apply { start() }
+        createWidget(directory.absolutePath, backgroundColor, foregroundColor)
     }
 
     internal fun dispose() {

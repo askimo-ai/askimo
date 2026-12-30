@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.jediterm.terminal.TtyConnector
 import com.jediterm.terminal.ui.JediTermWidget
@@ -50,6 +51,7 @@ import java.awt.Cursor
 import java.io.File
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
+import androidx.compose.ui.graphics.Color as ComposeColor
 
 private const val TERMINAL_CONNECTOR_START_TIMEOUT_MILLIS = 15_000L
 private val log = currentFileLogger()
@@ -86,7 +88,7 @@ fun terminalPanel(
 }
 
 @Composable
-private fun terminalPanelContent(
+internal fun terminalPanelContent(
     state: TerminalPanelState,
     onClose: () -> Unit,
     pendingCommand: PendingTerminalCommand?,
@@ -95,21 +97,79 @@ private fun terminalPanelContent(
     modifier: Modifier,
     toolRail: (@Composable () -> Unit)?,
     toolContent: (@Composable (backgroundColor: Color, foregroundColor: Color, modifier: Modifier) -> Unit)?,
+    terminalView: @Composable (tab: TerminalTabState, backgroundColor: Color, foregroundColor: Color) -> Unit = { tab, background, foreground ->
+        terminalSessionView(state, tab, background, foreground)
+    },
 ) {
-    // Get theme colors from Material3
     val backgroundColor = MaterialTheme.colorScheme.surface
-    val foregroundColor = MaterialTheme.colorScheme.onSurface
     val terminalBackground = Color(backgroundColor.toArgb())
-    val terminalForeground = Color(foregroundColor.toArgb())
+    val terminalForeground = Color(MaterialTheme.colorScheme.onSurface.toArgb())
 
     // Kept outside the tab row, which is rebuilt whenever the selected tab changes.
     var tabPopup by remember { mutableStateOf<Pair<String, TerminalTabPopup>?>(null) }
+    val resize = remember { TerminalResizeState() }
+
+    terminalPanelEffects(
+        state = state,
+        openDirectoryRequest = openDirectoryRequest,
+        pendingCommand = pendingCommand,
+        onPendingCommandConsumed = onPendingCommandConsumed,
+        terminalBackground = terminalBackground,
+        terminalForeground = terminalForeground,
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(resize.displayHeight(state.panelHeight, LocalDensity.current))
+            .background(backgroundColor)
+            .clipToBounds(), // Clip to bounds to prevent white overflow
+    ) {
+        terminalResizeHandle(state, resize)
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            toolRail?.invoke()
+
+            if (toolContent != null) {
+                toolContent(terminalBackground, terminalForeground, Modifier.weight(1f).fillMaxHeight())
+            } else {
+                terminalTabsContent(
+                    state = state,
+                    onClose = onClose,
+                    tabPopup = tabPopup,
+                    onTabPopupChange = { tabPopup = it },
+                    surfaceColor = backgroundColor,
+                    terminalBackground = terminalBackground,
+                    terminalForeground = terminalForeground,
+                    terminalView = terminalView,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            }
+        }
+    }
+}
+
+/** Keeps a tab open and runs the pending directory request and command for [state]. */
+@Composable
+private fun terminalPanelEffects(
+    state: TerminalPanelState,
+    openDirectoryRequest: TerminalDirectoryRequest?,
+    pendingCommand: PendingTerminalCommand?,
+    onPendingCommandConsumed: (String) -> Unit,
+    terminalBackground: Color,
+    terminalForeground: Color,
+) {
     val hasUnhandledDirectoryRequest = openDirectoryRequest != null &&
         openDirectoryRequest.id != state.lastHandledDirectoryRequestId
+    val isOpeningTab = hasUnhandledDirectoryRequest || pendingCommand?.isOwnTab == true
 
-    // Every visible panel shows at least one tab, unless a directory request is about to add one.
-    LaunchedEffect(state.tabs.isEmpty(), hasUnhandledDirectoryRequest) {
-        if (!hasUnhandledDirectoryRequest) state.ensureTab()
+    // Every visible panel shows at least one tab, unless a directory request or titled command is about to add one.
+    LaunchedEffect(state.tabs.isEmpty(), isOpeningTab) {
+        if (!isOpeningTab) state.ensureTab()
     }
 
     LaunchedEffect(openDirectoryRequest?.id) {
@@ -127,145 +187,128 @@ private fun terminalPanelContent(
             injectPendingCommand(state, pendingCommand, terminalBackground, terminalForeground, onPendingCommandConsumed)
         }
     }
+}
 
-    val terminalTabs = state.tabs
-    val currentTab = state.selectedTab
-    val selectedTabIndex = terminalTabs.indexOfFirst { it.id == currentTab?.id }.coerceAtLeast(0)
-    val panelHeight = state.panelHeight
-
-    // Get density for pixel to Dp conversion
-    val density = androidx.compose.ui.platform.LocalDensity.current
-
-    // Track accumulated drag for smooth resize
-    var accumulatedDragY by remember { mutableStateOf(0f) }
-    var isDragging by remember { mutableStateOf(false) }
-
-    // Calculate current display height (original + accumulated drag)
-    val currentDisplayHeight = if (isDragging) {
-        val dragDp = with(density) { accumulatedDragY.toDp() }
-        (panelHeight - dragDp).coerceIn(MIN_TERMINAL_PANEL_HEIGHT_DP.dp, MAX_TERMINAL_PANEL_HEIGHT_DP.dp)
-    } else {
-        panelHeight
-    }
-
-    Column(
-        modifier = modifier
+/** The draggable top edge that resizes the panel; [resize] holds the drag in progress. */
+@Composable
+private fun terminalResizeHandle(state: TerminalPanelState, resize: TerminalResizeState) {
+    val density = LocalDensity.current
+    Box(
+        modifier = Modifier
             .fillMaxWidth()
-            .height(currentDisplayHeight)
-            .background(backgroundColor)
-            .clipToBounds(), // Clip to bounds to prevent white overflow
-    ) {
-        // Draggable resize handle (top edge)
+            .height(4.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant)
+            .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.N_RESIZE_CURSOR)))
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { resize.start() },
+                    onDragEnd = { resize.end(state.panelHeight, density)?.let(state::updateHeight) },
+                    onDragCancel = { resize.cancel() },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        resize.drag(dragAmount.y)
+                    },
+                )
+            },
+    )
+}
+
+/** The tab header over the terminal of the selected tab. */
+@Composable
+private fun terminalTabsContent(
+    state: TerminalPanelState,
+    onClose: () -> Unit,
+    tabPopup: Pair<String, TerminalTabPopup>?,
+    onTabPopupChange: (Pair<String, TerminalTabPopup>?) -> Unit,
+    surfaceColor: ComposeColor,
+    terminalBackground: Color,
+    terminalForeground: Color,
+    terminalView: @Composable (tab: TerminalTabState, backgroundColor: Color, foregroundColor: Color) -> Unit,
+    modifier: Modifier,
+) {
+    val currentTab = state.selectedTab
+    Column(modifier = modifier) {
+        terminalHeader(state, currentTab, tabPopup, onTabPopupChange, onClose)
+
+        // An opaque background keeps any white from showing through behind the terminal.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(4.dp)
-                .background(MaterialTheme.colorScheme.outlineVariant)
-                .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.N_RESIZE_CURSOR)))
-                .pointerInput(Unit) {
-                    detectDragGestures(
-                        onDragStart = {
-                            isDragging = true
-                            accumulatedDragY = 0f
-                        },
-                        onDragEnd = {
-                            // Apply the accumulated drag to the actual height state
-                            if (accumulatedDragY != 0f) {
-                                val dragDp = with(density) { accumulatedDragY.toDp() }
-                                state.updateHeight(state.panelHeight - dragDp)
-                            }
-                            isDragging = false
-                            accumulatedDragY = 0f
-                        },
-                        onDragCancel = {
-                            isDragging = false
-                            accumulatedDragY = 0f
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            // Accumulate the drag movement
-                            accumulatedDragY += dragAmount.y
-                        },
-                    )
-                },
-        )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
+                .weight(1f)
+                .background(surfaceColor),
         ) {
-            toolRail?.invoke()
-
-            if (toolContent != null) {
-                toolContent(terminalBackground, terminalForeground, Modifier.weight(1f).fillMaxHeight())
-            } else {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                ) {
-                    panelHeader(
-                        tabs = {
-                            panelTabRow(selectedIndex = selectedTabIndex, tabCount = terminalTabs.size) {
-                                terminalTabs.forEachIndexed { index, tab ->
-                                    terminalTab(
-                                        title = tab.title,
-                                        selected = selectedTabIndex == index,
-                                        popup = tabPopup?.takeIf { it.first == tab.id }?.second,
-                                        onPopupChange = { popup -> tabPopup = popup?.let { tab.id to it } },
-                                        onSelect = { state.select(tab.id) },
-                                        onRename = { title -> state.rename(tab.id, title) },
-                                        onClose = { state.closeTab(tab.id) },
-                                    )
-                                }
-                            }
-                        },
-                        actions = {
-                            panelAction(
-                                icon = Icons.Default.Add,
-                                contentDescription = "New Terminal",
-                                onClick = { state.addTab(state.defaultDirectory) },
-                            )
-                            panelAction(
-                                icon = Icons.Default.Close,
-                                contentDescription = "Close Terminal Panel",
-                                onClick = onClose,
-                            )
-                        },
-                    )
-
-                    // Terminal content - show selected tab
-                    // Add an opaque background Box to prevent any white from showing through
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .background(backgroundColor), // This ensures dark background always shows
-                    ) {
-                        if (currentTab != null) {
-                            // Use key() to force SwingPanel recreation when tab or workspace changes
-                            key(state.generation, currentTab.id) {
-                                freezableContent(
-                                    frozen = TerminalFreeze.isActive(LocalAskimoWindowId.current),
-                                    snapshot = { state.session(currentTab, terminalBackground, terminalForeground).component.snapshot() },
-                                    modifier = Modifier.fillMaxSize(),
-                                ) {
-                                    SwingPanel(
-                                        factory = {
-                                            state.session(currentTab, terminalBackground, terminalForeground).component.apply {
-                                                background = terminalBackground
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
-                            }
-                        }
-                    }
+            if (currentTab != null) {
+                // key() forces SwingPanel recreation when the tab or workspace changes.
+                key(state.generation, currentTab.id) {
+                    terminalView(currentTab, terminalBackground, terminalForeground)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun terminalHeader(
+    state: TerminalPanelState,
+    currentTab: TerminalTabState?,
+    tabPopup: Pair<String, TerminalTabPopup>?,
+    onTabPopupChange: (Pair<String, TerminalTabPopup>?) -> Unit,
+    onClose: () -> Unit,
+) {
+    val tabs = state.tabs
+    val selectedTabIndex = tabs.indexOfFirst { it.id == currentTab?.id }.coerceAtLeast(0)
+    panelHeader(
+        tabs = {
+            panelTabRow(selectedIndex = selectedTabIndex, tabCount = tabs.size) {
+                tabs.forEachIndexed { index, tab ->
+                    terminalTab(
+                        title = tab.title,
+                        selected = selectedTabIndex == index,
+                        popup = tabPopup?.takeIf { it.first == tab.id }?.second,
+                        onPopupChange = { popup -> onTabPopupChange(popup?.let { tab.id to it }) },
+                        onSelect = { state.select(tab.id) },
+                        onRename = { title -> state.rename(tab.id, title) },
+                        onClose = { state.closeTab(tab.id) },
+                    )
+                }
+            }
+        },
+        actions = {
+            panelAction(
+                icon = Icons.Default.Add,
+                contentDescription = "New Terminal",
+                onClick = { state.addTab(state.defaultDirectory) },
+            )
+            panelAction(
+                icon = Icons.Default.Close,
+                contentDescription = "Close Terminal Panel",
+                onClick = onClose,
+            )
+        },
+    )
+}
+
+/** The Swing terminal of [tab], frozen to a snapshot while a dialog or popup must draw over it. */
+@Composable
+private fun terminalSessionView(
+    state: TerminalPanelState,
+    tab: TerminalTabState,
+    terminalBackground: Color,
+    terminalForeground: Color,
+) {
+    freezableContent(
+        frozen = TerminalFreeze.isActive(LocalAskimoWindowId.current),
+        snapshot = { state.session(tab, terminalBackground, terminalForeground).component.snapshot() },
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        SwingPanel(
+            factory = {
+                state.session(tab, terminalBackground, terminalForeground).component.apply {
+                    background = terminalBackground
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
@@ -278,19 +321,32 @@ private suspend fun openDirectoryTab(
 ) {
     val tab = state.addTab(request.directory, terminalTitle(request))
     val command = request.initialCommand?.takeIf(String::isNotBlank) ?: return
+    writeWhenReady(state, tab, command, submit = true, backgroundColor, foregroundColor)
+}
+
+/** Starts [tab]'s shell and writes [command] once the shell is ready, then Enter when [submit]. */
+private suspend fun writeWhenReady(
+    state: TerminalPanelState,
+    tab: TerminalTabState,
+    command: String,
+    submit: Boolean,
+    backgroundColor: Color,
+    foregroundColor: Color,
+) {
     val widget = state.session(tab, backgroundColor, foregroundColor)
     val connector = withTimeoutOrNull(TERMINAL_CONNECTOR_START_TIMEOUT_MILLIS.milliseconds) { awaitReadyConnector(widget) }
     if (connector == null) {
-        log.error("[terminal] connector did not become ready for {}", request.directory)
+        log.error("[terminal] connector did not become ready for {}", tab.directory)
     } else {
         connector.write(command)
-        connector.write("\n")
+        if (submit) connector.write("\n")
     }
 }
 
 /**
- * Injects a pending command into the active terminal tab. Waits for the PTY to start before
- * writing, which avoids double-injection from composition racing with shell startup.
+ * Injects a pending command into the active terminal tab, or into a new tab when it has a title.
+ * Waits for the PTY to start before writing, which avoids double-injection from composition
+ * racing with shell startup.
  */
 private suspend fun injectPendingCommand(
     state: TerminalPanelState,
@@ -299,6 +355,12 @@ private suspend fun injectPendingCommand(
     foregroundColor: Color,
     onConsumed: (String) -> Unit,
 ) {
+    if (command.isOwnTab) {
+        val tab = state.addTab(state.defaultDirectory, command.title)
+        writeWhenReady(state, tab, command.code, command.canExecute, backgroundColor, foregroundColor)
+        onConsumed(command.id)
+        return
+    }
     state.ensureTab()
     val tab = state.selectedTab ?: return
     val widget = state.session(tab, backgroundColor, foregroundColor)
@@ -324,12 +386,17 @@ private suspend fun awaitReadyConnector(widget: JediTermWidget): TtyConnector {
  * @property canExecute  When true the terminal submits immediately (appends \n).
  *                         When false the command is only pasted so the user can review it.
  * @property id            Unique id of this request, so sending the same command again is handled again.
+ * @property title         When set, the command runs in a new tab with this title instead of the
+ *                         selected one, which may be busy with another program.
  */
 data class PendingTerminalCommand(
     val code: String,
     val canExecute: Boolean = false,
     val id: String = UUID.randomUUID().toString(),
-)
+    val title: String? = null,
+) {
+    internal val isOwnTab: Boolean get() = !title.isNullOrBlank()
+}
 
 data class TerminalDirectoryRequest(
     val directory: File,

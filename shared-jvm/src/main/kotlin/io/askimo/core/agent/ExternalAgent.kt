@@ -89,17 +89,8 @@ interface ExternalAgent {
     fun discoverSlashEntries(workDir: File, askimoSkills: List<SkillDefinition> = emptyList()): Result<List<AgentSlashEntry>> = Result.success(commands.flatMap { it.flatten() }.map(AgentCommand::toSlashEntry))
 
     /**
-     * Whether Askimo can collect an API key from the user and inject it into the agent process.
-     * `true`  → show inline API key input when [isConfigured] returns false (e.g. Antigravity CLI).
-     * `false` → show [configurationHint] as a read-only banner (e.g. Claude Code uses OAuth login).
-     */
-    val isApiKeyRequired: Boolean get() = false
-
-    /**
      * Human-readable hint shown below the agent picker when [isBinaryAvailable] is `true`
      * but [isConfigured] returns `false`.
-     * Only relevant when [isApiKeyRequired] is `false`; for key-based agents the UI renders
-     * an inline key input instead.
      */
     val configurationHint: String get() = ""
 
@@ -107,12 +98,17 @@ interface ExternalAgent {
     val configurationCommand: String? get() = null
 
     /**
+     * Whether Askimo offers a "Set up" action that runs [configurationCommand] in its terminal.
+     * Agents without a setup command return false; an agent can also return false to hide the
+     * action while it still has a command.
+     */
+    val isSetupSupported: Boolean get() = !configurationCommand.isNullOrBlank()
+
+    /**
      * Optional non-blocking heads-up shown above the conversation title whenever non-null —
      * unlike [configurationHint], this does **not** gate [readiness]/[isConfigured]: the agent
      * is still fully usable, this just surfaces a caveat about the *current* configuration
-     * that's easy to miss (e.g. Antigravity CLI silently falling back to its own low-limit
-     * starter quota instead of the user's own Gemini quota because a required config file
-     * entry is missing). Re-evaluated on demand — implementations doing file/IO checks here
+     * that's easy to miss. Re-evaluated on demand — implementations doing file/IO checks here
      * should keep them cheap since the UI may call this on every recomposition of the header.
      */
     val nonBlockingWarning: AgentWarning? get() = null
@@ -125,9 +121,9 @@ interface ExternalAgent {
 
     /**
      * Best-effort token usage / duration metadata captured from the most recent execution's
-     * own stream-json output (e.g. Claude's `result` event, Antigravity's `usage` map).
+     * own stream-json output (e.g. Claude's `result` event).
      * All fields inside are nullable and `null` overall for agents that don't expose
-     * structured usage (e.g. Codex today) — the UI hides the metadata row in that case.
+     * structured usage — the UI hides the metadata row in that case.
      */
     val lastExecutionUsage: AgentUsage? get() = null
 
@@ -137,6 +133,12 @@ interface ExternalAgent {
      * Defaults to Autopilot only — the historical "run without prompts" behavior.
      */
     val supportedModes: Set<AgentMode> get() = setOf(AgentMode.AUTOPILOT)
+
+    /**
+     * Model guidance for [mode] that [runTracked] appends to the system prompt. Override to add
+     * what is specific to this agent, e.g. which of its tools a mode still allows.
+     */
+    fun modeInstructions(mode: AgentMode): String = AgentModeInstructions.forMode(mode)
 
     /**
      * Returns `true` if the agent binary is installed and reachable on `PATH`.
@@ -200,14 +202,6 @@ interface ExternalAgent {
     val isNativeSkillDiscoverySupported: Boolean get() = false
 
     /**
-     * Saves an API key for this agent via [io.askimo.core.security.SecureKeyManager]
-     * and optionally syncs it to the matching chat provider settings in AppContext.
-     * Only called when [isApiKeyRequired] is `true`.
-     * Default implementation is a no-op — override in agents that need key injection.
-     */
-    fun saveApiKey(key: String) {}
-
-    /**
      * Best-effort request to terminate the turn currently in flight inside [run]/[runTracked],
      * if any. Safe to call even when nothing is running (no-op in that case) — callers don't
      * need to track whether a run is active before invoking this.
@@ -242,7 +236,7 @@ interface ExternalAgent {
      * The full accumulated output is returned when the process exits.
      *
      * Conversation memory is **not** managed by Askimo. Each CLI agent (Claude Code,
-     * Antigravity, Cursor, Codex, ...) owns its own conversation/context store internally,
+     * GitHub Copilot CLI, ...) owns its own conversation/context store internally,
      * addressed by an opaque session id. To continue a prior conversation instead of
      * starting a fresh one, pass the id previously captured via [lastExecutionSessionId]
      * as [resumeSessionId] — the implementation translates it into that agent's native
@@ -316,7 +310,7 @@ interface ExternalAgent {
         if (mode != options.mode) onModeChanged(mode, null)
         val startMs = System.currentTimeMillis()
         val result = run(
-            systemPrompt = AgentModeInstructions.appendTo(systemPrompt, mode),
+            systemPrompt = AgentModeInstructions.appendTo(systemPrompt, modeInstructions(mode)),
             userInput = userInput,
             workDir = workDir,
             resumeSessionId = resumeSessionId,

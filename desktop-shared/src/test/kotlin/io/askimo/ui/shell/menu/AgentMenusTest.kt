@@ -57,16 +57,18 @@ class AgentMenusTest {
         val switch = entries.filterIsInstance<MenuEntry.Submenu>().single()
 
         assertTrue(entries.action("menu.open.workspace").isEnabled)
+        assertTrue(entries.action("menu.clone.repository").isEnabled)
         assertEquals(listOf("menu.all.workspaces"), switch.entries.map { (it as MenuEntry.Action).label })
         assertFalse(switch.entries.action("menu.all.workspaces").isEnabled)
         assertFalse(entries.action("menu.close.tab").isEnabled)
         assertFalse(entries.action("menu.reopen.closed.tab").isEnabled)
 
+        entries.action("menu.clone.repository").onClick()
         val withTabs = agentFileMenuEntries(AgentMenuState(hasActiveTab = true, hasClosedTab = true), actions) { it }
         withTabs.action("menu.reopen.closed.tab").onClick()
 
         assertTrue(withTabs.action("menu.close.tab").isEnabled)
-        assertEquals(listOf(AgentShellCommand.REOPEN_CLOSED_TAB), commands)
+        assertEquals(listOf(AgentShellCommand.CLONE_REPOSITORY, AgentShellCommand.REOPEN_CLOSED_TAB), commands)
     }
 
     @Test
@@ -134,7 +136,7 @@ class AgentMenusTest {
 
         assertEquals(
             listOf(
-                "repository", "branchCommits", "compareWithBase", "uncommitted", "repoHistory", MenuEntry.Separator,
+                "repository", "compareWithBase", "uncommitted", "repoHistory", MenuEntry.Separator,
                 "fetch", "pull", "push", MenuEntry.Separator, "switchBranch", "stash", "commit",
             ),
             entries.map { (it as? MenuEntry.Action)?.label?.removePrefix("agents.workspace.git.menu.") ?: it },

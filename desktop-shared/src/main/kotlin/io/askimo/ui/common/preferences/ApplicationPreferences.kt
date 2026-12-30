@@ -209,6 +209,15 @@ object ApplicationPreferences {
         safePutBoolean(SHOW_TOKEN_USAGE_CARD_KEY, show)
     }
 
+    private const val CHAT_SIDEBAR_EXPANDED_KEY = "ui.chat_sidebar_expanded"
+
+    /** Whether the main window's sidebar is expanded outside Agents; collapsed until the user expands it. */
+    fun getChatSidebarExpanded(): Boolean = safeGetBoolean(CHAT_SIDEBAR_EXPANDED_KEY, false)
+
+    fun setChatSidebarExpanded(expanded: Boolean) {
+        safePutBoolean(CHAT_SIDEBAR_EXPANDED_KEY, expanded)
+    }
+
     private const val SIDEBAR_SESSIONS_SORT_OPTION_KEY = "ui.sidebar_sessions_sort_option"
     private const val SIDEBAR_SESSIONS_GROUP_OPTION_KEY = "ui.sidebar_sessions_group_option"
 

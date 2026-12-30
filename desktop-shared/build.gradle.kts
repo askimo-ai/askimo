@@ -60,6 +60,7 @@ dependencies {
     testImplementation(testFixtures(project(":shared-jvm")))
     testImplementation(libs.lincheck)
     testImplementation(libs.konsist)
+    testImplementation(libs.mockito.kotlin)
 }
 
 kotlin {

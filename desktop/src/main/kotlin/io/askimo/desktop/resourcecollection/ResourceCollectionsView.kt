@@ -27,7 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -67,6 +66,7 @@ import io.askimo.core.chat.repository.CollectionSortColumn
 import io.askimo.core.chat.repository.CollectionSortDirection
 import io.askimo.core.rag.state.IndexStatus
 import io.askimo.core.util.TimeUtil
+import io.askimo.ui.common.components.contentTypeIcon
 import io.askimo.ui.common.components.embeddingModelNotConfiguredBanner
 import io.askimo.ui.common.components.indexStatusIcon
 import io.askimo.ui.common.components.indexStatusLabel
@@ -121,12 +121,7 @@ fun resourceCollectionsView(
                         horizontalArrangement = Arrangement.spacedBy(Spacing.small),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.LibraryBooks,
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                            tint = MaterialTheme.colorScheme.onBackground,
-                        )
+                        contentTypeIcon(AppColors.ContentType.RESOURCE_COLLECTION)
                         Text(
                             text = stringResource("resourcecollections.title"),
                             style = AppTextStyles.pageTitle,

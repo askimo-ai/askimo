@@ -4,16 +4,26 @@
  */
 package io.askimo.ui.discover
 
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -26,6 +36,7 @@ import io.askimo.core.plan.domain.PlanExecutionStatus
 import io.askimo.core.plan.repository.PlanDefRepository
 import io.askimo.core.telemetry.TelemetryCollector
 import io.askimo.core.util.AskimoHome
+import io.askimo.ui.common.hasInkOf
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
@@ -38,6 +49,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.File
 import java.nio.file.Path
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
@@ -126,6 +138,7 @@ class DiscoverViewTest {
         viewModel: DiscoverViewModel,
         onResumeSession: (String) -> Unit = {},
         onNewAgentTask: ((String?) -> Unit)? = {},
+        cloneRepositoryDialog: (@Composable (String?, (File) -> Unit, () -> Unit) -> Unit)? = null,
         onOpenAgentConversation: (String, String) -> Unit = { _, _ -> },
         onOpenPlanRun: (String, String) -> Unit = { _, _ -> },
         colorScheme: ColorScheme = lightColorScheme(),
@@ -147,6 +160,7 @@ class DiscoverViewTest {
                     onOpenSystemDiagnostics = {},
                     telemetry = TelemetryCollector(db.getLlmUsageRepository()),
                     onNewAgentTask = onNewAgentTask,
+                    cloneRepositoryDialog = cloneRepositoryDialog,
                     onOpenAgentConversation = onOpenAgentConversation,
                     onOpenPlanRun = { plan, execution -> onOpenPlanRun(plan.id, execution.id) },
                 )
@@ -227,6 +241,71 @@ class DiscoverViewTest {
     }
 
     @Test
+    fun `recent rows and action cards draw each type's icon in the type's color`() {
+        seedAgentConversation("conv1", "project")
+        seedPlanRun()
+        val rowIcons = mapOf(
+            "chat:c1" to AppColors.ContentType.CHAT,
+            "agent:conv1" to AppColors.ContentType.AGENT,
+            "plan:e1" to AppColors.ContentType.PLAN,
+        )
+        val actionIcons = mapOf(
+            DiscoverKind.CHAT to AppColors.ContentType.CHAT,
+            DiscoverKind.AGENT to AppColors.ContentType.AGENT,
+            DiscoverKind.PLAN to AppColors.ContentType.PLAN,
+        )
+
+        listOf(false, true).forEach { isDark ->
+            val theme = if (isDark) "dark" else "light"
+            runDiscoverTest {
+                showDiscover(viewModel(), colorScheme = if (isDark) darkColorScheme() else lightColorScheme())
+
+                rowIcons.forEach { (key, type) ->
+                    val icon = onNodeWithTag(recentRowIconTag(key), useUnmergedTree = true).performScrollTo().captureToImage().toPixelMap()
+                    assertTrue(icon.hasInkOf(type.hue.colors(isDark).fill), "$key row icon in $theme theme")
+                }
+                actionIcons.forEach { (kind, type) ->
+                    val tag = discoverActionTag(kind) + ACTION_ICON_TAG_SUFFIX
+                    val icon = onNodeWithTag(tag, useUnmergedTree = true).performScrollTo().captureToImage().toPixelMap()
+                    assertTrue(icon.hasInkOf(type.hue.colors(isDark).onSoftContainer), "$kind action icon in $theme theme")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `chat, agent and plan cards say what each is for, with their buttons lined up at the bottom`() {
+        val descriptions = mapOf(
+            DiscoverKind.CHAT to "Ask anything; add projects and your own documents for context.",
+            DiscoverKind.AGENT to "Run AI agents backed by",
+            DiscoverKind.PLAN to "Automate multi-step AI workflows",
+        )
+
+        runDiscoverTest {
+            showDiscover(viewModel())
+
+            descriptions.forEach { (kind, description) ->
+                onNodeWithTag(discoverActionCardTag(kind)).assert(hasAnyDescendant(hasText(description, substring = true)))
+                onNodeWithTag(discoverActionCardTag(kind)).assert(hasAnyDescendant(hasTestTag(discoverActionTag(kind))))
+            }
+            // The agent description wraps to more lines than the chat one.
+            val buttonTops = DiscoverKind.entries.map { onNodeWithTag(discoverActionTag(it)).getUnclippedBoundsInRoot().top }
+            assertEquals(1, buttonTops.distinct().size, "button tops: $buttonTops")
+        }
+    }
+
+    @Test
+    fun `Explore offers only the chat add-ons, since agents and plans have their own cards`() {
+        runDiscoverTest {
+            showDiscover(viewModel())
+
+            onAllNodesWithTag("discover.explore.RESOURCE_COLLECTIONS").assertCountEquals(1)
+            onAllNodesWithTag("discover.explore.AGENTS").assertCountEquals(0)
+            onAllNodesWithTag("discover.explore.PLANS").assertCountEquals(0)
+        }
+    }
+
+    @Test
     fun `actions stay in default order even when a plan is most recent`() {
         seedAgentConversation("conv1", "project")
         seedPlanRun()
@@ -243,6 +322,54 @@ class DiscoverViewTest {
     }
 
     @Test
+    fun `the agent menu offers cloning a repository, and the cloned folder starts a new agent task`() {
+        val started = mutableListOf<String?>()
+        val cloned = tempDir.resolve("cloned").toFile()
+        var dialogStartPath: String? = "unset"
+
+        runDiscoverTest {
+            showDiscover(
+                viewModel(),
+                onNewAgentTask = { started += it },
+                cloneRepositoryDialog = { startPath, onCloned, onDismiss ->
+                    dialogStartPath = startPath
+                    Text("Clone dialog", modifier = Modifier.testTag("fakeCloneDialog"))
+                    Text("Finish", modifier = Modifier.testTag("fakeCloneFinish").clickable { onCloned(cloned) })
+                    Text("Cancel", modifier = Modifier.testTag("fakeCloneCancel").clickable { onDismiss() })
+                },
+            )
+            onAllNodesWithTag("fakeCloneDialog").assertCountEquals(0)
+
+            onNodeWithTag(discoverActionTag(DiscoverKind.AGENT) + ACTION_MENU_TAG_SUFFIX).performClick()
+            onAllNodesWithText("Open Folder…").assertCountEquals(1)
+            onNodeWithTag(CLONE_REPOSITORY_ITEM_TAG).performClick()
+            onAllNodesWithTag("fakeCloneDialog").assertCountEquals(1)
+            onNodeWithTag("fakeCloneCancel").performClick()
+            onAllNodesWithTag("fakeCloneDialog").assertCountEquals(0)
+            assertTrue(started.isEmpty())
+
+            onNodeWithTag(discoverActionTag(DiscoverKind.AGENT) + ACTION_MENU_TAG_SUFFIX).performClick()
+            onNodeWithTag(CLONE_REPOSITORY_ITEM_TAG).performClick()
+            onNodeWithTag("fakeCloneFinish").performClick()
+            onAllNodesWithTag("fakeCloneDialog").assertCountEquals(0)
+        }
+
+        assertEquals(listOf<String?>(cloned.path), started)
+        assertEquals(null, dialogStartPath)
+    }
+
+    @Test
+    fun `the agent menu has no clone item when no dialog is supplied`() {
+        runDiscoverTest {
+            showDiscover(viewModel())
+
+            onNodeWithTag(discoverActionTag(DiscoverKind.AGENT) + ACTION_MENU_TAG_SUFFIX).performClick()
+            onAllNodesWithText("Open Folder…").assertCountEquals(1)
+            onAllNodesWithTag(CLONE_REPOSITORY_ITEM_TAG).assertCountEquals(0)
+        }
+    }
+
+    @Test
     fun `agent UI needs a handler and used features leave Explore`() {
         seedPlanRun()
 
@@ -253,10 +380,9 @@ class DiscoverViewTest {
             val chat = onNodeWithTag(discoverActionTag(DiscoverKind.CHAT)).getUnclippedBoundsInRoot()
             assertTrue(chat.right <= plan.left)
 
+            onAllNodesWithTag(discoverActionCardTag(DiscoverKind.AGENT)).assertCountEquals(0)
             onAllNodesWithTag(discoverActionTag(DiscoverKind.AGENT)).assertCountEquals(0)
             onAllNodesWithTag(recentFilterTag(RecentFilter.AGENT)).assertCountEquals(0)
-            onAllNodesWithTag("discover.explore.AGENTS").assertCountEquals(0)
-            onAllNodesWithTag("discover.explore.PLANS").assertCountEquals(0)
             onAllNodesWithTag("discover.explore.MCP").assertCountEquals(0)
             onAllNodesWithTag("discover.explore.RESOURCE_COLLECTIONS").assertCountEquals(1)
         }

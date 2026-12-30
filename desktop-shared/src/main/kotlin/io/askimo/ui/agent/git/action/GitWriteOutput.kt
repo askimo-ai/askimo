@@ -11,10 +11,10 @@ import io.askimo.core.vcs.VcsOutputLine
  * Collects the output of a running write action for [onChange], as a terminal shows it: a line that git redraws
  * is replaced by the line that follows it, and color codes are removed. Leading blank lines are skipped. Only the last
  * [MAX_LINES] lines are kept, after a `…` line when some were dropped. Git's two reading threads call [accept], so it
- * is synchronized; [onChange] runs on them. After [close], lines are ignored.
+ * is synchronized; [onChange] runs on them. After [close], lines are ignored. [label] names the action in the log.
  */
 internal class GitWriteOutput(
-    private val action: GitWriteAction,
+    private val label: String,
     private val onChange: (List<String>) -> Unit,
 ) {
     private val lines = ArrayDeque<String>()
@@ -26,7 +26,7 @@ internal class GitWriteOutput(
     fun accept(line: VcsOutputLine) {
         if (isClosed) return
         val text = line.text.replace(ESCAPE_SEQUENCE, "").trimEnd()
-        if (!line.isRedrawn) log.debug("[git-write] {}: {}", action, text)
+        if (!line.isRedrawn) log.debug("[git-write] {}: {}", label, text)
         when {
             isLastRedrawn && text.isEmpty() -> isLastRedrawn = line.isRedrawn
 

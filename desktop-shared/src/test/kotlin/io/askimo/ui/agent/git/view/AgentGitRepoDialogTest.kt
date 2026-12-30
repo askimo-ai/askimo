@@ -10,6 +10,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -17,12 +20,12 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.filter
@@ -32,6 +35,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -51,7 +55,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.askimo.core.agent.domain.AgentAttachment
 import io.askimo.core.vcs.VcsCommit
-import io.askimo.core.vcs.VcsCompareTarget
 import io.askimo.core.vcs.VcsDiffSide
 import io.askimo.core.vcs.VcsFileStatus
 import io.askimo.core.vcs.VcsLogQuery
@@ -91,7 +94,9 @@ import io.askimo.ui.agent.git.state.AgentGitRepoDialogRequest
 import io.askimo.ui.agent.git.state.AgentGitRepoView
 import io.askimo.ui.agent.git.state.GitRepoColumnFocus
 import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.FontSettings
+import io.askimo.ui.common.theme.SpacingValues
 import io.askimo.ui.common.theme.askimoTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
@@ -108,6 +113,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
+import kotlin.math.abs
 import androidx.compose.ui.test.hasText as hasTextMatcher
 import androidx.compose.ui.test.isEnabled as isEnabledMatcher
 
@@ -161,7 +167,7 @@ class AgentGitRepoDialogTest {
     }
 
     @Test
-    fun `Commits lists the branch's commits and shows the chosen file's change in the chosen commit`(@TempDir tempDir: Path) = runComposeUiTest {
+    fun `History lists the branch's commits with those on the base and shows the chosen file's change in the chosen commit`(@TempDir tempDir: Path) = runComposeUiTest {
         val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
         val terminal = CopyOnWriteArrayList<Pair<Path, VcsCommit>>()
         val dismissed = AtomicInteger()
@@ -170,18 +176,18 @@ class AgentGitRepoDialogTest {
                 dialog(
                     tempDir,
                     vcs,
-                    view = AgentGitRepoView.COMMITS,
+                    view = AgentGitRepoView.HISTORY,
                     onOpenCommitInTerminal = { root, commit -> terminal += root to commit },
                     onDismiss = dismissed::incrementAndGet,
                 )
             }
         }
 
-        // The newest commit that is not on the base is selected, with its first file.
+        // The newest commit is selected, with its first file; the commits on the base are listed too, with no filter for them.
         openDiff()
         waitUntil(timeoutMillis = 5_000) { hasText("src/Main.kt in ffff") }
-        assertEquals(listOf(VcsLogQuery(tempDir, HEAD_OID, DETECTED_BASE.oid, folder = null)), vcs.repository.logQueries)
-        onNodeWithTag(GIT_REPO_NOT_ON_BASE_FILTER_TEST_TAG).assertIsSelected().assertTextEquals("Not on origin/main")
+        assertEquals(listOf(VcsLogQuery(tempDir, HEAD_OID, exclude = null, folder = null)), vcs.repository.logQueries)
+        assertFalse(hasText("Not on origin/main"))
         assertEquals(MERGE_COMMIT.id to OLDER_COMMIT.id, vcs.repository.fileRequests.single())
         assertEquals(1, onAllNodesWithText("Merge").fetchSemanticsNodes().size, "only the merge commit is tagged")
 
@@ -205,11 +211,6 @@ class AgentGitRepoDialogTest {
 
         textIn(GIT_REPO_FILES_COLUMN_TEST_TAG, "Open in Terminal").performClick()
         assertEquals(listOf(tempDir to MERGE_COMMIT), terminal)
-
-        // Without the filter, the commits on the base are listed too.
-        onNodeWithTag(GIT_REPO_NOT_ON_BASE_FILTER_TEST_TAG).performClick()
-        waitUntil(timeoutMillis = 5_000) { vcs.repository.logQueries.size == 2 }
-        assertEquals(VcsLogQuery(tempDir, HEAD_OID, exclude = null, folder = null), vcs.repository.logQueries.last())
     }
 
     @Test
@@ -263,6 +264,28 @@ class AgentGitRepoDialogTest {
     }
 
     @Test
+    fun `the rows run from divider to divider, the outer columns to the dialog's edges, and the diff keeps a margin on both sides`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.HISTORY) } }
+        waitUntil(timeoutMillis = 5_000) { exists(branchRow("refs/heads/feature")) && hasText("Changed files: 2") }
+
+        val dialog = onNodeWithTag(GIT_REPO_DIALOG_TEST_TAG).getBoundsInRoot()
+        val branchesDivider = onNodeWithTag(GIT_REPO_BRANCHES_DIVIDER_TEST_TAG).getBoundsInRoot()
+        val historyDivider = onNodeWithTag(GIT_REPO_HISTORY_DIVIDER_TEST_TAG).getBoundsInRoot()
+        val filesDivider = onNodeWithTag(GIT_REPO_FILES_DIVIDER_TEST_TAG).getBoundsInRoot()
+        assertSpan(dialog.left, branchesDivider.left, branchRow("refs/heads/feature"))
+        assertSpan(branchesDivider.right, historyDivider.left, GIT_REPO_UNCOMMITTED_ROW_TEST_TAG)
+        assertSpan(branchesDivider.right, historyDivider.left, GIT_REPO_COMMITS_LIST_TEST_TAG)
+        assertSpan(historyDivider.right, filesDivider.left, GIT_REPO_COMMIT_FILES_TEST_TAG)
+
+        textIn(GIT_REPO_COMMIT_FILES_TEST_TAG, "docs/Old.md → docs/Guide.md").performClick()
+        waitUntil(timeoutMillis = 5_000) { hasText("docs/Guide.md in ffff") && exists(GIT_REPO_BRANCHES_STRIP_TEST_TAG) }
+        val margin = SpacingValues().small
+        assertSpan(onNodeWithTag(GIT_REPO_FILES_DIVIDER_TEST_TAG).getBoundsInRoot().right, dialog.right, GIT_REPO_DIFF_COLUMN_TEST_TAG)
+        assertSpan(onNodeWithTag(GIT_REPO_FILES_DIVIDER_TEST_TAG).getBoundsInRoot().right + margin, dialog.right - margin, GIT_DIFF_VIEW_TEST_TAG)
+    }
+
+    @Test
     fun `a file's right-click menu opens it in the editor while it is on disk, and keeps Copy Path once it is gone`(@TempDir tempDir: Path) = runComposeUiTest {
         tempDir.resolve("src").createDirectories().resolve("Main.kt").writeText("fun main() {}\n")
         val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
@@ -285,9 +308,9 @@ class AgentGitRepoDialogTest {
     }
 
     @Test
-    fun `Commits keeps the chosen commit on Refresh, and lists the new HEAD's commits when HEAD moves`(@TempDir tempDir: Path) = runComposeUiTest {
+    fun `History keeps the chosen commit on Refresh, and lists the new HEAD's commits when HEAD moves`(@TempDir tempDir: Path) = runComposeUiTest {
         val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
-        setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.COMMITS) } }
+        setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.HISTORY) } }
         waitUntil(timeoutMillis = 5_000) { hasText(OLDER_COMMIT.subject) }
         openDiff()
         textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, OLDER_COMMIT.subject).performClick()
@@ -302,9 +325,8 @@ class AgentGitRepoDialogTest {
         vcs.repository.commits = emptyList()
         vcs.snapshot.value = VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = NEW_HEAD)))
 
-        waitUntil(timeoutMillis = 5_000) { hasText("No commits since origin/main") }
-        assertEquals(VcsLogQuery(tempDir, NEW_HEAD, DETECTED_BASE.oid, folder = null), vcs.repository.logQueries.last())
-        assertFalse(hasText(OLDER_COMMIT.subject))
+        waitUntil(timeoutMillis = 5_000) { vcs.repository.logQueries.last().include == NEW_HEAD && !hasText(OLDER_COMMIT.subject) }
+        assertEquals(VcsLogQuery(tempDir, NEW_HEAD, exclude = null, folder = null), vcs.repository.logQueries.last())
     }
 
     @Test
@@ -320,8 +342,8 @@ class AgentGitRepoDialogTest {
         onNodeWithText("2 files · +4 −1 since bbbbbbb").assertExists()
         assertEquals(listOf(VcsDiffSide.Commit(BASE_OID) to VcsDiffSide.Commit(HEAD_OID)), vcs.repository.compareFileRequests())
         assertEquals(Triple(VcsDiffSide.Commit(BASE_OID), VcsDiffSide.Commit(HEAD_OID), listOf("src/Main.kt")), vcs.repository.comparePatches().last())
-        // The commits below it are the branch's own, not those on the base.
-        assertEquals(listOf(VcsLogQuery(tempDir, HEAD_OID, DETECTED_BASE.oid, folder = null)), vcs.repository.logQueries)
+        // The commits below it are the whole history, those on the base included.
+        assertEquals(listOf(VcsLogQuery(tempDir, HEAD_OID, exclude = null, folder = null)), vcs.repository.logQueries)
 
         textIn(GIT_REPO_COMPARE_FILES_TEST_TAG, "docs/Old.md → docs/Guide.md").performClick()
         waitUntil(timeoutMillis = 5_000) { hasText("docs/Guide.md at aaaa") }
@@ -358,8 +380,7 @@ class AgentGitRepoDialogTest {
         // Without a view, the dialog opens on the uncommitted changes when there are some.
         openDiff()
         waitUntil(timeoutMillis = 5_000) { hasText("src/Clash.kt at worktree") }
-        onNodeWithTag(GIT_REPO_NOT_ON_BASE_FILTER_TEST_TAG).assertIsSelected()
-        assertEquals(listOf(VcsLogQuery(tempDir, HEAD_OID, DETECTED_BASE.oid, folder = null)), vcs.repository.logQueries)
+        assertEquals(listOf(VcsLogQuery(tempDir, HEAD_OID, exclude = null, folder = null)), vcs.repository.logQueries)
         textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, OLDER_COMMIT.subject).performClick()
         waitUntil(timeoutMillis = 5_000) { hasText("src/Main.kt in eeee") }
 
@@ -842,7 +863,7 @@ class AgentGitRepoDialogTest {
         val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "main", headOid = null))))
         vcs.repository.head = null
         vcs.repository.worktree = listOf(VcsWorktreeEntry("src/Main.kt", previousPath = null, index = 'A', worktree = '.', status = VcsFileStatus.ADDED))
-        setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.COMMITS) } }
+        setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.HISTORY) } }
 
         openDiff()
         waitUntil(timeoutMillis = 5_000) { hasText("src/Main.kt at index") }
@@ -852,7 +873,7 @@ class AgentGitRepoDialogTest {
         assertEquals(listOf(VcsDiffSide.Empty to VcsDiffSide.Index), vcs.repository.rangeFileRequests)
         textIn(GIT_REPO_HISTORY_COLUMN_TEST_TAG, "No commits yet").assertExists()
         onNodeWithTag(GIT_REPO_UNCOMMITTED_ROW_TEST_TAG).assertExists()
-        listOf(GIT_REPO_SINCE_BASE_ROW_TEST_TAG, GIT_REPO_BASE_PICKER_TEST_TAG, GIT_REPO_NOT_ON_BASE_FILTER_TEST_TAG, GIT_REPO_COMMITS_LIST_TEST_TAG)
+        listOf(GIT_REPO_SINCE_BASE_ROW_TEST_TAG, GIT_REPO_BASE_PICKER_TEST_TAG, GIT_REPO_COMMITS_LIST_TEST_TAG)
             .forEach { assertFalse(exists(it), "$it before the first commit") }
         assertTrue(vcs.repository.logQueries.isEmpty())
 
@@ -1011,6 +1032,8 @@ class AgentGitRepoDialogTest {
         roots = listOf(app, lib)
         onNodeWithTag(GIT_REPO_PICKER_TEST_TAG).assertIsEnabled().performClick()
         waitUntil(timeoutMillis = 5_000) { hasText(Path.of("libs", "lib").toString()) }
+        // app sits directly in the workspace, so its path would only repeat its name.
+        onAllNodesWithText("app", useUnmergedTree = true).assertCountEquals(1)
         onNodeWithText("lib").performClick()
         assertEquals(listOf(AgentGitRepoDialogRequest(lib, view = AgentGitRepoView.HISTORY)), picked)
 
@@ -1729,7 +1752,7 @@ class AgentGitRepoDialogTest {
             repository.operation = VcsRepoOperation.REBASE
             repository.rebaseProgress = VcsRebaseProgress(step = 1, total = 2, branch = "feature", stoppedOid = OLDER_COMMIT.id, subject = OLDER_COMMIT.subject, hasAutostash = false)
         }
-        setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.COMMITS) } }
+        setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.HISTORY) } }
         waitUntil(timeoutMillis = 5_000) { exists(GIT_REPO_COMMIT_FILES_TEST_TAG) }
         assertFalse(exists(GIT_REPO_CHANGES_LIST_TEST_TAG))
 
@@ -2014,21 +2037,40 @@ class AgentGitRepoDialogTest {
     }
 
     @Test
-    fun `a branch only behind its upstream says to pull, marks no commit, and shows the group above an empty list`(@TempDir tempDir: Path) = runComposeUiTest {
+    fun `an unpushed commit's row has a green bar on its left edge and a green tint, and a pushed commit's row has neither`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
+        vcs.repository.trackUpstream(ahead = 1, behind = 0)
+        vcs.repository.logFor = { query -> if (query.exclude == UPSTREAM_OID) listOf(MERGE_COMMIT) else null }
+        setContent { themed { dialog(tempDir, vcs) } }
+        waitUntil(timeoutMillis = 5_000) { unpushedMarks().fetchSemanticsNodes().isNotEmpty() && hasText(OLDER_COMMIT.subject) }
+        waitForIdle()
+
+        val green = AppColors.CategoricalHue.GREEN.colors(isDark = false)
+        val surface = lightColorScheme().surface
+        val unpushed = commitRowPixels(MERGE_COMMIT.subject)
+        val pushed = commitRowPixels(OLDER_COMMIT.subject)
+        assertSameColor(green.fill, unpushed.edge)
+        assertSameColor(green.softContainer.compositeOver(surface), unpushed.background)
+        assertSameColor(surface, pushed.edge)
+        assertSameColor(surface, pushed.background)
+    }
+
+    @Test
+    fun `a branch only behind its upstream says to pull, marks no commit, and shows the group above its commits`(@TempDir tempDir: Path) = runComposeUiTest {
         val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
         val repository = vcs.repository
         repository.trackUpstream(ahead = 0, behind = 2)
-        repository.logFor = { query -> if (query.include == UPSTREAM_OID) UPSTREAM_ONLY else emptyList() }
+        repository.logFor = { query -> if (query.include == UPSTREAM_OID) UPSTREAM_ONLY else null }
         setContent { themed { dialog(tempDir, vcs) } }
 
-        waitUntil(timeoutMillis = 5_000) { exists(GIT_REPO_UPSTREAM_ONLY_TEST_TAG) && hasText("No commits since origin/main") }
+        waitUntil(timeoutMillis = 5_000) { exists(GIT_REPO_UPSTREAM_ONLY_TEST_TAG) && hasText(OLDER_COMMIT.subject) }
         upstreamOnlyCaption("Pull to bring them into feature").assertExists()
         unpushedMarks().assertCountEquals(0)
         assertFalse(repository.logQueries.any { it.exclude == UPSTREAM_OID })
 
         onNodeWithTag(GIT_REPO_UPSTREAM_ONLY_TEST_TAG).performClick()
         waitUntil(timeoutMillis = 5_000) { hasText(UPSTREAM_ONLY[0].subject) }
-        onNodeWithText("No commits since origin/main").assertExists()
+        textIn(GIT_REPO_COMMITS_LIST_TEST_TAG, OLDER_COMMIT.subject).assertExists()
     }
 
     @Test
@@ -2075,26 +2117,27 @@ class AgentGitRepoDialogTest {
         assertFalse(exists(GIT_REPO_UPSTREAM_NOTE_TEST_TAG))
     }
 
-    @Test
-    fun `Not on base starts off when the base is the upstream, and its choice holds`(@TempDir tempDir: Path) = runComposeUiTest {
-        val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
-        vcs.repository.baseSource = VcsCompareTarget.Source.UPSTREAM
-        setContent { themed { dialog(tempDir, vcs) } }
-
-        waitUntil(timeoutMillis = 5_000) { exists(GIT_REPO_NOT_ON_BASE_FILTER_TEST_TAG) && vcs.repository.logQueries.isNotEmpty() }
-        onNodeWithTag(GIT_REPO_NOT_ON_BASE_FILTER_TEST_TAG).assertIsNotSelected()
-        assertEquals(listOf(VcsLogQuery(tempDir, HEAD_OID, exclude = null, folder = null)), vcs.repository.logQueries)
-
-        onNodeWithTag(GIT_REPO_NOT_ON_BASE_FILTER_TEST_TAG).performClick()
-        waitUntil(timeoutMillis = 5_000) { vcs.repository.logQueries.size == 2 }
-        onNodeWithTag(GIT_REPO_NOT_ON_BASE_FILTER_TEST_TAG).assertIsSelected()
-        assertEquals(VcsLogQuery(tempDir, HEAD_OID, DETECTED_BASE.oid, folder = null), vcs.repository.logQueries.last())
-    }
-
     /** The "Only on" group's caption, whether it fits or is cut with a tooltip. */
     private fun ComposeUiTest.upstreamOnlyCaption(text: String) = onAllNodesWithText(text, useUnmergedTree = true).filterToOne(hasAnyAncestor(hasTestTag(GIT_REPO_UPSTREAM_ONLY_TEST_TAG)))
 
     private fun ComposeUiTest.unpushedMarks() = onAllNodes(hasTestTag(GIT_COMMIT_UNPUSHED_TEST_TAG), useUnmergedTree = true)
+
+    private class RowPixels(val edge: Color, val background: Color)
+
+    /** The color at the left edge of the History row with [subject], and in its top padding, past the text's start. */
+    private fun ComposeUiTest.commitRowPixels(subject: String): RowPixels {
+        val pixels = onAllNodes(hasClickAction() and hasText(subject, substring = true))
+            .filterToOne(hasAnyAncestor(hasTestTag(GIT_REPO_COMMITS_LIST_TEST_TAG)))
+            .captureToImage()
+            .toPixelMap()
+        return RowPixels(edge = pixels[1, pixels.height / 2], background = pixels[pixels.width / 2, 1])
+    }
+
+    private fun assertSameColor(expected: Color, actual: Color) {
+        fun delta(a: Float, b: Float) = abs(a - b) * 255
+        val isClose = delta(expected.red, actual.red) <= 2 && delta(expected.green, actual.green) <= 2 && delta(expected.blue, actual.blue) <= 2
+        assertTrue(isClose, "expected $expected but was $actual")
+    }
 
     /** The upstream's own commits, and of the branch's, only [MERGE_COMMIT] is not on the upstream. */
     private fun upstreamLog(query: VcsLogQuery): List<VcsCommit>? = when {
@@ -2229,6 +2272,13 @@ class AgentGitRepoDialogTest {
         }
         waitForIdle()
         return onNodeWithTag(tag).getBoundsInRoot().left - before
+    }
+
+    /** Asserts that the node tagged [tag] runs from [left] to [right], to within half a pixel. */
+    private fun ComposeUiTest.assertSpan(left: Dp, right: Dp, tag: String) {
+        val bounds = onNodeWithTag(tag).getBoundsInRoot()
+        assertEquals(left.value, bounds.left.value, 0.5f, "$tag's left edge")
+        assertEquals(right.value, bounds.right.value, 0.5f, "$tag's right edge")
     }
 
     /** The Changes row for [path] at [index]: a file with staged and unstaged changes has a row in each group. */

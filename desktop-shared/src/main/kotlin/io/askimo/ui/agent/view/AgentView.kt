@@ -42,10 +42,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -221,6 +219,9 @@ fun agentsView(
 
     val chooseFolderTitle = stringResource("agents.view.empty.choose.folder")
 
+    // Shown by the empty state's button and the File menu's Clone Git Repository…, with or without a workspace.
+    var isCloneDialogVisible by remember { mutableStateOf(false) }
+
     // Deferred so the modal chooser doesn't run inside the effect that handled the menu command.
     fun openWorkspaceFromPicker() {
         val startFolder = currentWorkspace?.path
@@ -259,15 +260,16 @@ fun agentsView(
             )
         } else if (currentWorkspace == null) {
             publishMenuState(AgentMenuState(recentWorkspaces = recentMenuWorkspaces, quickRuns = quickRunMenu), onMenuStateChange)
-            // Without a workspace only Open Workspace applies; other commands are dropped so they don't
-            // run later against a workspace picked meanwhile.
+            // Without a workspace only Open Workspace and Clone Git Repository apply; other commands are dropped so
+            // they don't run later against a workspace picked meanwhile.
             LaunchedEffect(externalCommandRequest) {
                 val request = externalCommandRequest
-                if (request != null &&
-                    consumeExternalCommandRequest(request) &&
-                    request.command == AgentShellCommand.OPEN_WORKSPACE
-                ) {
-                    openWorkspaceFromPicker()
+                if (request != null && consumeExternalCommandRequest(request)) {
+                    if (request.command == AgentShellCommand.OPEN_WORKSPACE) {
+                        openWorkspaceFromPicker()
+                    } else if (request.command == AgentShellCommand.CLONE_REPOSITORY) {
+                        isCloneDialogVisible = true
+                    }
                 }
             }
             // Opens the requested workspace; the workspace branch then consumes the request and opens
@@ -278,7 +280,11 @@ fun agentsView(
                     ?.takeIf { it.isDirectory }
                     ?.let(viewModel::selectWorkspace)
             }
-            agentWorkspaceEmptyState(onSelectWorkspace = viewModel::selectWorkspace)
+            agentWorkspaceEmptyState(
+                onSelectWorkspace = viewModel::selectWorkspace,
+                onCloneRepository = { isCloneDialogVisible = true },
+                onWorkspacesChanged = { recentMenuWorkspacesRefreshKey++ },
+            )
         } else {
             DisposableEffect(currentWorkspace.id) {
                 AgentRunManager.markOpen(currentWorkspace.id)
@@ -789,6 +795,8 @@ fun agentsView(
 
                         AgentShellCommand.OPEN_WORKSPACE -> openWorkspaceFromPicker()
 
+                        AgentShellCommand.CLONE_REPOSITORY -> isCloneDialogVisible = true
+
                         AgentShellCommand.SHOW_ALL_WORKSPACES -> showAllWorkspacesRequestKey++
 
                         AgentShellCommand.CLOSE_TAB -> closeActiveAgentTab()
@@ -811,7 +819,6 @@ fun agentsView(
                         AgentShellCommand.ADD_SELECTION_TO_AGENT -> activeSelection?.let(::addSelectionToAgent)
 
                         AgentShellCommand.GIT_REPOSITORY,
-                        AgentShellCommand.GIT_BRANCH_COMMITS,
                         AgentShellCommand.GIT_COMPARE,
                         AgentShellCommand.GIT_UNCOMMITTED,
                         AgentShellCommand.GIT_HISTORY,
@@ -842,7 +849,6 @@ fun agentsView(
                 if (viewModel.pendingHistoryRecord != null) setChatPanelExpanded(true)
             }
 
-            val agentViewBorderColor = AppColors.codeBlockBorderColor()
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -860,17 +866,7 @@ fun agentsView(
                     }
                     .onFocusChanged { hasAgentViewFocus = it.hasFocus }
                     .focusRequesterAutoFocus(agentViewFocusRequester)
-                    .focusable()
-                    .drawWithContent {
-                        drawContent()
-                        val strokeWidth = 1.dp.toPx()
-                        drawLine(
-                            color = agentViewBorderColor,
-                            start = Offset(strokeWidth / 2, 0f),
-                            end = Offset(strokeWidth / 2, size.height),
-                            strokeWidth = strokeWidth,
-                        )
-                    },
+                    .focusable(),
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     agentsPageHeader(
@@ -1156,6 +1152,17 @@ fun agentsView(
                 }
             }
         }
+
+        if (isCloneDialogVisible) {
+            agentCloneRepositoryDialog(
+                workspacePath = currentWorkspace?.path ?: recentMenuWorkspaces.firstOrNull { !it.isMissing }?.path,
+                onCloned = { directory ->
+                    isCloneDialogVisible = false
+                    viewModel.selectWorkspace(directory)
+                },
+                onDismiss = { isCloneDialogVisible = false },
+            )
+        }
     }
 }
 
@@ -1176,20 +1183,7 @@ private fun agentViewLoadingSkeleton(
             }
         },
     )
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .drawWithContent {
-                drawContent()
-                val strokeWidth = 1.dp.toPx()
-                drawLine(
-                    color = borderColor,
-                    start = Offset(strokeWidth / 2, 0f),
-                    end = Offset(strokeWidth / 2, size.height),
-                    strokeWidth = strokeWidth,
-                )
-            },
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier

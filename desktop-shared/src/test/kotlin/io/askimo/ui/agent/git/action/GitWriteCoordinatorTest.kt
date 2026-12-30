@@ -670,7 +670,7 @@ class GitWriteCoordinatorTest {
     @Test
     fun `output keeps the last lines after an ellipsis, and ignores lines once closed`() {
         var shown = emptyList<String>()
-        val output = GitWriteOutput(GitWriteAction.COMMIT) { shown = it }
+        val output = GitWriteOutput(GitWriteAction.COMMIT.name) { shown = it }
         val count = GitWriteOutput.MAX_LINES + 2
 
         (1..count).forEach { output.accept(VcsOutputLine("line $it")) }

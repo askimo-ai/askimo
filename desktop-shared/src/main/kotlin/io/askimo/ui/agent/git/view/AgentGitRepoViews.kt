@@ -16,6 +16,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -121,7 +122,7 @@ internal fun ColumnScope.gitRepoCommitFiles(
     header: @Composable ColumnScope.() -> Unit,
 ) {
     if (state.selected == null) return
-    header()
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.small), content = header)
     val folderToggle = gitRepoFolderToggle(state)
     when (val files = state.files) {
         null -> Box(modifier = Modifier.fillMaxWidth().padding(Spacing.small), contentAlignment = Alignment.Center) {
@@ -147,7 +148,7 @@ internal fun ColumnScope.gitRepoCommitFiles(
             )
             // Under the count, not beside it: the column is narrow and the label would be cut.
             folderToggle?.let { (label, onClick) ->
-                TextButton(onClick = onClick, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
+                TextButton(onClick = onClick, modifier = Modifier.padding(horizontal = Spacing.small).pointerHoverIcon(PointerIcon.Hand)) {
                     Text(text = label, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 }
             }
@@ -451,48 +452,48 @@ internal fun ColumnScope.gitRepoCompareFiles(
 private fun gitRepoCompareHeader(state: GitRepoCompareState, onAddToAgent: () -> Unit) {
     val files = (state.files as? VcsRepoResult.Ok)?.value
     val canAdd = !files.isNullOrEmpty() && !state.isPreparingAttachment
-    files?.let { list ->
-        overflowTooltipText(
-            text = gitRepoCompareSummary(list, state.range?.mergeBase.orEmpty()),
-            style = AppTextStyles.body,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = Spacing.small),
-        )
-    }
-    Row(
-        modifier = Modifier
-            .toggleable(value = state.isIncludingUncommitted, role = Role.Checkbox, onValueChange = state::includeUncommitted)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .testTag(GIT_REPO_COMPARE_UNCOMMITTED_TEST_TAG),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(checked = state.isIncludingUncommitted, onCheckedChange = null)
-        Text(text = stringResource("agents.workspace.gitRepo.compare.includeUncommitted"), style = AppTextStyles.body)
-    }
-    TextButton(
-        onClick = onAddToAgent,
-        enabled = canAdd,
-        modifier = Modifier.pointerHoverIcon(if (canAdd) PointerIcon.Hand else PointerIcon.Default),
-    ) {
-        if (state.isPreparingAttachment) {
-            AppComponents.loadingSpinner(size = 16.dp)
-            Spacer(modifier = Modifier.width(Spacing.small))
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.small)) {
+        files?.let { list ->
+            overflowTooltipText(
+                text = gitRepoCompareSummary(list, state.range?.mergeBase.orEmpty()),
+                style = AppTextStyles.body,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Text(stringResource("agents.workspace.gitRepo.compare.addToAgent"))
-    }
-    state.attachmentProblem?.let { problem ->
-        Text(
-            text = stringResource(
-                when (problem) {
-                    GitBranchDiffProblem.LIMIT_REACHED -> "agents.editor.gitDiff.attachmentLimit"
-                    GitBranchDiffProblem.FAILED -> "agents.workspace.gitRepo.compare.addFailed"
-                },
-            ),
-            style = AppTextStyles.caption,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(horizontal = Spacing.small),
-        )
+        Row(
+            modifier = Modifier
+                .toggleable(value = state.isIncludingUncommitted, role = Role.Checkbox, onValueChange = state::includeUncommitted)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .testTag(GIT_REPO_COMPARE_UNCOMMITTED_TEST_TAG),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = state.isIncludingUncommitted, onCheckedChange = null)
+            Text(text = stringResource("agents.workspace.gitRepo.compare.includeUncommitted"), style = AppTextStyles.body)
+        }
+        TextButton(
+            onClick = onAddToAgent,
+            enabled = canAdd,
+            modifier = Modifier.pointerHoverIcon(if (canAdd) PointerIcon.Hand else PointerIcon.Default),
+        ) {
+            if (state.isPreparingAttachment) {
+                AppComponents.loadingSpinner(size = 16.dp)
+                Spacer(modifier = Modifier.width(Spacing.small))
+            }
+            Text(stringResource("agents.workspace.gitRepo.compare.addToAgent"))
+        }
+        state.attachmentProblem?.let { problem ->
+            Text(
+                text = stringResource(
+                    when (problem) {
+                        GitBranchDiffProblem.LIMIT_REACHED -> "agents.editor.gitDiff.attachmentLimit"
+                        GitBranchDiffProblem.FAILED -> "agents.workspace.gitRepo.compare.addFailed"
+                    },
+                ),
+                style = AppTextStyles.caption,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
     }
 }
 

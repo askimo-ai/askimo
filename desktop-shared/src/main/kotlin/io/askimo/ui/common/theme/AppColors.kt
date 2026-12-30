@@ -5,6 +5,13 @@
 package io.askimo.ui.common.theme
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.LibraryBooks
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardColors
@@ -26,6 +33,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.askimo.core.event.EventSeverity
@@ -580,6 +588,26 @@ object AppColors {
     /** [CategoricalHue.colors] resolved for the current theme's surface. */
     @Composable
     fun categoricalColors(hue: CategoricalHue): CategoricalColors = hue.colors(isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f)
+
+    /**
+     * The kinds of content that the app lists, each with the [icon] and the [hue] that stand for it. This is the one
+     * place that decides how a kind looks: the sidebar, the start page, the page headers and any other screen that
+     * draws a kind take both from here (through [contentTypeIcon][io.askimo.ui.common.components.contentTypeIcon]), so
+     * a kind never changes icon or color from one screen to the next. Each kind has an icon and a hue of its own, so
+     * two kinds are never confused; give a new kind ones that are not used yet.
+     */
+    enum class ContentType(val icon: ImageVector, val hue: CategoricalHue) {
+        CHAT(Icons.AutoMirrored.Filled.Chat, CategoricalHue.BLUE),
+        PROJECT(Icons.Default.Workspaces, CategoricalHue.GREEN),
+        RESOURCE_COLLECTION(Icons.AutoMirrored.Filled.LibraryBooks, CategoricalHue.TEAL),
+        PLAN(Icons.Default.PlayCircle, CategoricalHue.AMBER),
+        AGENT(Icons.Default.SmartToy, CategoricalHue.VIOLET),
+        MCP(Icons.Default.Extension, CategoricalHue.ROSE),
+    }
+
+    /** The colors of [type]'s icon and chip, resolved for the current theme's surface. */
+    @Composable
+    fun contentTypeColors(type: ContentType): CategoricalColors = categoricalColors(type.hue)
 
     /** Border for an uncolored tag chip sitting beside a categorical chip. */
     @Composable

@@ -277,25 +277,6 @@ class AppContext private constructor(
     fun requireActiveInstance(): ProviderInstance = params.activeInstance ?: throw ProviderNotConfiguredException()
 
     /**
-     * Gets (or lazily creates) settings for the first instance of [provider] type.
-     * If no instance of that type exists, a new one is created with default settings and
-     * added to [params.providerInstances].
-     *
-     * Prefer [requireActiveInstance] for active-instance operations. This method is intended
-     * only for callers that need settings for a *specific* provider type (e.g. CodexAgent, AntigravityAgent).
-     */
-    fun getOrCreateProviderSettings(provider: ModelProvider): ProviderSettings {
-        val existing = params.providerInstances.firstOrNull { it.providerType == provider }
-        if (existing != null) return existing.settings
-        val newInstance = ProviderInstance.create(
-            displayName = provider.providerKey(),
-            providerType = provider,
-        )
-        params.upsertInstance(newInstance)
-        return newInstance.settings
-    }
-
-    /**
      * Persists the current [params] to the YAML config file via [AppConfig].
      */
     fun save() {

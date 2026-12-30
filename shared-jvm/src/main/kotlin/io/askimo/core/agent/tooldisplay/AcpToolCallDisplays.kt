@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 
 /**
- * Maps an Agent Client Protocol `tool_call` update (Copilot, Antigravity) by its `kind`, `locations`
+ * Maps an Agent Client Protocol `tool_call` update (Copilot) by its `kind`, `locations`
  * and `rawInput`. Copilot reads, for example, arrive as
  * `{"kind":"read","title":"Viewing …","rawInput":{"path":"…","view_range":[1,90]}}`.
  */

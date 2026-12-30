@@ -24,7 +24,7 @@ object ExternalAgentLoader {
 
     /**
      * Returns the display names of all known agents in preferred display order.
-     * Use this to build UI labels like "Claude Code, Antigravity CLI, or Codex".
+     * Use this to build UI labels like "Claude Code or GitHub Copilot CLI".
      */
     fun displayNames(): List<String> = ALL.map { it.name }
 

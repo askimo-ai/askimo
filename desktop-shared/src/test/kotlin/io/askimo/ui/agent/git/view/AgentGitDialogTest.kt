@@ -13,6 +13,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.filter
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -45,6 +46,7 @@ import io.askimo.ui.agent.git.state.AgentGitDialogRequest
 import io.askimo.ui.agent.git.state.AgentGitDialogView
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.FontSettings
+import io.askimo.ui.common.theme.SpacingValues
 import io.askimo.ui.common.theme.askimoTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -239,6 +241,27 @@ class AgentGitDialogTest {
         waitUntil { onAllNodes(hasText("subject 3") and hasAnyAncestor(hasTestTag(GIT_HISTORY_DETAILS_TEST_TAG))).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(2, vcs.commitCalls.size)
         onNodeWithText("new line in c3").assertExists()
+    }
+
+    @Test
+    fun `history's list runs from the dialog's left edge to the divider, and the commit keeps a margin on both sides`(@TempDir tempDir: Path) = runComposeUiTest {
+        val vcs = FakeHistoryVcs()
+        val request = request(tempDir, "Main.kt").copy(view = AgentGitDialogView.History(), repoRoot = tempDir)
+        setContent { themed { historyDialog(request, vcs) } }
+        waitUntil { vcs.streams.size == 1 }
+        vcs.streams[0].send(VcsHistoryEvent.Commits(listOf(commit(1), commit(2)), null))
+        vcs.streams[0].send(VcsHistoryEvent.End(VcsHistoryEnd.COMPLETE, null))
+        waitUntil { onAllNodesWithText("new line in c1").fetchSemanticsNodes().isNotEmpty() }
+
+        val dialog = onNodeWithTag(GIT_DIALOG_TEST_TAG).getBoundsInRoot()
+        val divider = onNodeWithTag(GIT_HISTORY_DIVIDER_TEST_TAG).getBoundsInRoot()
+        val list = onNodeWithTag(GIT_HISTORY_LIST_TEST_TAG).getBoundsInRoot()
+        val diff = onNodeWithTag(GIT_DIFF_VIEW_TEST_TAG).getBoundsInRoot()
+        val margin = SpacingValues().medium
+        assertEquals(dialog.left.value, list.left.value, 0.5f, "the list's left edge")
+        assertEquals(divider.left.value, list.right.value, 0.5f, "the list's right edge")
+        assertEquals((divider.right + margin).value, diff.left.value, 0.5f, "the diff's left edge")
+        assertEquals((dialog.right - margin).value, diff.right.value, 0.5f, "the diff's right edge")
     }
 
     private fun listRow(text: String): SemanticsMatcher = hasText(text, substring = true) and hasAnyAncestor(hasTestTag(GIT_HISTORY_LIST_TEST_TAG))

@@ -32,7 +32,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -51,6 +50,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import io.askimo.core.AppConstants.DOMAIN
 import io.askimo.core.plan.domain.PlanDef
 import io.askimo.core.plan.domain.PlanScope
+import io.askimo.ui.common.components.contentTypeIcon
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
@@ -107,12 +109,7 @@ fun plansGalleryView(
                         horizontalArrangement = Arrangement.spacedBy(Spacing.small),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            Icons.Default.PlayCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                            tint = MaterialTheme.colorScheme.onBackground,
-                        )
+                        contentTypeIcon(AppColors.ContentType.PLAN)
                         Text(
                             text = stringResource("plans.title"),
                             style = AppTextStyles.pageTitle,
@@ -225,90 +222,101 @@ private fun plansGalleryBody(
     onEditPlan: (String) -> Unit,
     onDuplicatePlan: (String) -> Unit,
 ) {
-    viewModel.plansError?.let { error ->
-        Surface(
-            modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.large),
-            color = MaterialTheme.colorScheme.errorContainer,
-            shape = MaterialTheme.shapes.medium,
-        ) {
-            Text(
-                text = error,
-                modifier = Modifier.padding(Spacing.large),
-                style = AppTextStyles.body,
+    viewModel.plansError?.let { plansErrorBanner(it) }
 
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
-        }
-    }
-
-    // Filter plans by tab
-    val visiblePlans = if (viewModel.isGalleryShowingAll) {
-        viewModel.plans.filter { it.isBuiltIn }
-    } else {
-        viewModel.plans.filter { !it.isBuiltIn }
-    }
-
+    val visiblePlans = visibleGalleryPlans(viewModel.plans, viewModel.isGalleryShowingAll)
     if (visiblePlans.isEmpty()) {
-        Box(
-            modifier = Modifier.fillMaxWidth().height(200.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = if (viewModel.isGalleryShowingAll) "📋" else "🤖",
-                    style = AppTextStyles.emptyStateEmoji,
-                )
+        plansEmptyState(showingBuiltIn = viewModel.isGalleryShowingAll)
+    } else {
+        planRows(
+            plans = visiblePlans,
+            onSelectPlan = onSelectPlan,
+            onEditPlan = onEditPlan,
+            onDuplicatePlan = onDuplicatePlan,
+            onDeletePlan = viewModel::deletePlan,
+        )
+    }
+}
+
+@Composable
+private fun plansErrorBanner(message: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.large),
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Text(
+            text = message,
+            modifier = Modifier.padding(Spacing.large),
+            style = AppTextStyles.body,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+        )
+    }
+}
+
+@Composable
+private fun plansEmptyState(showingBuiltIn: Boolean) {
+    Box(
+        modifier = Modifier.fillMaxWidth().height(200.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = if (showingBuiltIn) "📋" else "🤖",
+                style = AppTextStyles.emptyStateEmoji,
+            )
+            Spacer(modifier = Modifier.height(Spacing.small))
+            Text(
+                text = stringResource(if (showingBuiltIn) "plans.empty" else "plans.tab.my.plans.empty"),
+                style = AppTextStyles.bodySecondary,
+            )
+            if (!showingBuiltIn) {
                 Spacer(modifier = Modifier.height(Spacing.small))
                 Text(
-                    text = if (viewModel.isGalleryShowingAll) {
-                        stringResource("plans.empty")
-                    } else {
-                        stringResource("plans.tab.my.plans.empty")
-                    },
-
+                    text = stringResource("plans.tab.my.plans.empty.hint"),
                     style = AppTextStyles.bodySecondary,
                 )
-                if (!viewModel.isGalleryShowingAll) {
-                    Spacer(modifier = Modifier.height(Spacing.small))
-                    Text(
-                        text = stringResource("plans.tab.my.plans.empty.hint"),
-                        style = AppTextStyles.bodySecondary,
-                    )
-                }
             }
         }
-    } else {
-        visiblePlans.chunked(2).forEach { row ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Max)
-                    .padding(bottom = Spacing.large),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.large),
-            ) {
-                row.forEach { plan ->
-                    // TEAM plans are admin-managed and read-only on the client — only
-                    // built-in and PERSONAL (user-owned) plans allow edit/delete.
-                    val isEditable = !plan.isBuiltIn && plan.scope != PlanScope.TEAM
-                    planCard(
-                        plan = plan,
-                        onSelect = { onSelectPlan(plan) },
-                        onDelete = if (isEditable) {
-                            { viewModel.deletePlan(plan.id) }
-                        } else {
-                            null
-                        },
-                        onEdit = if (isEditable) {
-                            { onEditPlan(plan.id) }
-                        } else {
-                            null
-                        },
-                        onDuplicate = { onDuplicatePlan(plan.id) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun planRows(
+    plans: List<PlanDef>,
+    onSelectPlan: (PlanDef) -> Unit,
+    onEditPlan: (String) -> Unit,
+    onDuplicatePlan: (String) -> Unit,
+    onDeletePlan: (String) -> Unit,
+) {
+    plans.chunked(2).forEach { row ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Max)
+                .padding(bottom = Spacing.large),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.large),
+        ) {
+            row.forEach { plan ->
+                val isEditable = isPlanEditable(plan)
+                planCard(
+                    plan = plan,
+                    onSelect = { onSelectPlan(plan) },
+                    onDelete = if (isEditable) {
+                        { onDeletePlan(plan.id) }
+                    } else {
+                        null
+                    },
+                    onEdit = if (isEditable) {
+                        { onEditPlan(plan.id) }
+                    } else {
+                        null
+                    },
+                    onDuplicate = { onDuplicatePlan(plan.id) },
+                    modifier = Modifier.weight(1f),
+                )
             }
+            if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
         }
     }
 }
@@ -395,8 +403,6 @@ private fun planCard(
     onDuplicate: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    var isMenuVisible by remember { mutableStateOf(false) }
-
     clickableCard(
         onClick = onSelect,
         // fillMaxHeight stretches the card to match the tallest card in the row (IntrinsicSize.Max)
@@ -408,108 +414,13 @@ private fun planCard(
                 .fillMaxHeight()
                 .padding(Spacing.large),
         ) {
-            // ── Icon + title (wrapping) + menu — all on one line ───────────
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Text(
-                    text = plan.icon.ifBlank { "📋" },
-                    style = AppTextStyles.emptyStateEmoji,
-                )
-                Spacer(modifier = Modifier.width(Spacing.small))
-                Text(
-                    text = plan.name,
-                    style = AppTextStyles.sectionTitle,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(top = Spacing.extraSmall),
-                )
-                if (plan.scope == PlanScope.TEAM) {
-                    AssistChip(
-                        onClick = {},
-                        label = {
-                            Text(
-                                text = stringResource("directive.scope.team"),
-                                style = AppTextStyles.hint,
-                            )
-                        },
-                        modifier = Modifier.height(24.dp),
-                        colors = AssistChipDefaults.assistChipColors(
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                            labelColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                        ),
-                        border = AssistChipDefaults.assistChipBorder(
-                            enabled = true,
-                            borderColor = MaterialTheme.colorScheme.outlineVariant,
-                        ),
-                    )
-                    Spacer(modifier = Modifier.width(Spacing.extraSmall))
-                }
-                if (onDelete != null || onEdit != null || onDuplicate != null) {
-                    Box {
-                        IconButton(onClick = { isMenuVisible = true }, modifier = Modifier.size(24.dp)) {
-                            Icon(
-                                Icons.Default.MoreVert,
-                                contentDescription = "More options",
-                                tint = AppTextStyles.secondaryContent,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                        AppComponents.dropdownMenu(
-                            expanded = isMenuVisible,
-                            onDismissRequest = { isMenuVisible = false },
-                        ) {
-                            if (onDuplicate != null) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource("plans.duplicate")) },
-                                    leadingIcon = {
-                                        Icon(Icons.Default.ContentCopy, null, tint = MaterialTheme.colorScheme.onSurface)
-                                    },
-                                    onClick = {
-                                        isMenuVisible = false
-                                        onDuplicate()
-                                    },
-                                    colors = AppColors.menuItemColors(),
-                                )
-                            }
-                            if (onEdit != null) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource("plans.editor.menu.edit")) },
-                                    leadingIcon = {
-                                        Icon(Icons.Default.Edit, null, tint = MaterialTheme.colorScheme.onSurface)
-                                    },
-                                    onClick = {
-                                        isMenuVisible = false
-                                        onEdit()
-                                    },
-                                    colors = AppColors.menuItemColors(),
-                                )
-                            }
-                            if (onDelete != null) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource("action.delete")) },
-                                    leadingIcon = {
-                                        Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error)
-                                    },
-                                    onClick = {
-                                        isMenuVisible = false
-                                        onDelete()
-                                    },
-                                    colors = AppColors.menuItemColors(),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            planCardHeader(plan, onDelete, onEdit, onDuplicate)
 
-            // ── Description ───────────────────────────────────────────────
             if (plan.description.isNotBlank()) {
                 Spacer(modifier = Modifier.height(Spacing.small))
                 themedTooltip(text = plan.description) {
                     Text(
                         text = plan.description,
-
                         style = AppTextStyles.caption,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
@@ -517,30 +428,158 @@ private fun planCard(
                 }
             }
 
-            // ── Push steps/play row to the bottom of every card ───────────
+            // Push the steps/play row to the bottom of every card
             Spacer(modifier = Modifier.weight(1f))
             Spacer(modifier = Modifier.height(Spacing.medium))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "${plan.steps.size} ${if (plan.steps.size == 1) "step" else "steps"}",
-                    style = AppTextStyles.hint,
-                )
-                Icon(
-                    Icons.Default.PlayArrow,
-                    contentDescription = stringResource("plans.run"),
-                    tint = if (isHovered) {
-                        AppTextStyles.primaryContent
-                    } else {
-                        AppColors.cardMutedIconColor(AppTextStyles.primaryContent)
+            planCardFooter(stepCount = plan.steps.size, isHovered = isHovered)
+        }
+    }
+}
+
+/** Icon, title (wrapping), the chip of a team plan and the menu, all on one line. */
+@Composable
+private fun planCardHeader(
+    plan: PlanDef,
+    onDelete: (() -> Unit)?,
+    onEdit: (() -> Unit)?,
+    onDuplicate: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            text = planIcon(plan),
+            style = AppTextStyles.emptyStateEmoji,
+        )
+        Spacer(modifier = Modifier.width(Spacing.small))
+        Text(
+            text = plan.name,
+            style = AppTextStyles.sectionTitle,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(top = Spacing.extraSmall),
+        )
+        if (plan.scope == PlanScope.TEAM) {
+            teamPlanChip()
+            Spacer(modifier = Modifier.width(Spacing.extraSmall))
+        }
+        if (onDelete != null || onEdit != null || onDuplicate != null) {
+            planCardMenu(onDelete, onEdit, onDuplicate)
+        }
+    }
+}
+
+@Composable
+private fun teamPlanChip() {
+    AssistChip(
+        onClick = {},
+        label = {
+            Text(
+                text = stringResource("directive.scope.team"),
+                style = AppTextStyles.hint,
+            )
+        },
+        modifier = Modifier.height(24.dp),
+        colors = AssistChipDefaults.assistChipColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            labelColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        ),
+        border = AssistChipDefaults.assistChipBorder(
+            enabled = true,
+            borderColor = MaterialTheme.colorScheme.outlineVariant,
+        ),
+    )
+}
+
+@Composable
+private fun planCardMenu(
+    onDelete: (() -> Unit)?,
+    onEdit: (() -> Unit)?,
+    onDuplicate: (() -> Unit)?,
+) {
+    var isMenuVisible by remember { mutableStateOf(false) }
+
+    Box {
+        IconButton(onClick = { isMenuVisible = true }, modifier = Modifier.size(24.dp)) {
+            Icon(
+                Icons.Default.MoreVert,
+                contentDescription = "More options",
+                tint = AppTextStyles.secondaryContent,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        AppComponents.dropdownMenu(
+            expanded = isMenuVisible,
+            onDismissRequest = { isMenuVisible = false },
+        ) {
+            if (onDuplicate != null) {
+                planMenuItem(
+                    label = stringResource("plans.duplicate"),
+                    icon = Icons.Default.ContentCopy,
+                    iconTint = MaterialTheme.colorScheme.onSurface,
+                    onClick = {
+                        isMenuVisible = false
+                        onDuplicate()
                     },
-                    modifier = Modifier.size(20.dp),
+                )
+            }
+            if (onEdit != null) {
+                planMenuItem(
+                    label = stringResource("plans.editor.menu.edit"),
+                    icon = Icons.Default.Edit,
+                    iconTint = MaterialTheme.colorScheme.onSurface,
+                    onClick = {
+                        isMenuVisible = false
+                        onEdit()
+                    },
+                )
+            }
+            if (onDelete != null) {
+                planMenuItem(
+                    label = stringResource("action.delete"),
+                    icon = Icons.Default.Delete,
+                    iconTint = MaterialTheme.colorScheme.error,
+                    onClick = {
+                        isMenuVisible = false
+                        onDelete()
+                    },
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun planMenuItem(label: String, icon: ImageVector, iconTint: Color, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label) },
+        leadingIcon = { Icon(icon, null, tint = iconTint) },
+        onClick = onClick,
+        colors = AppColors.menuItemColors(),
+    )
+}
+
+@Composable
+private fun planCardFooter(stepCount: Int, isHovered: Boolean) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = planStepsLabel(stepCount),
+            style = AppTextStyles.hint,
+        )
+        Icon(
+            Icons.Default.PlayArrow,
+            contentDescription = stringResource("plans.run"),
+            tint = if (isHovered) {
+                AppTextStyles.primaryContent
+            } else {
+                AppColors.cardMutedIconColor(AppTextStyles.primaryContent)
+            },
+            modifier = Modifier.size(20.dp),
+        )
     }
 }

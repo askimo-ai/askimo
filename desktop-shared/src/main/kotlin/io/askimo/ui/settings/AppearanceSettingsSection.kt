@@ -4,11 +4,9 @@
  */
 package io.askimo.ui.settings
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,14 +24,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
@@ -46,11 +40,9 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,11 +53,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.painter.BitmapPainter
-import androidx.compose.ui.graphics.toComposeImageBitmap
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -80,27 +67,20 @@ import io.askimo.core.config.AppConfig
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.ui.common.components.dangerButton
 import io.askimo.ui.common.components.primaryButton
-import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.preferences.AccountPreferences
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.BackgroundImage
-import io.askimo.ui.common.theme.DefaultThemeSeed
 import io.askimo.ui.common.theme.FontSize
 import io.askimo.ui.common.theme.LayoutDensity
 import io.askimo.ui.common.theme.LineSpacing
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemeMode
-import io.askimo.ui.common.theme.ThemePaletteStyle
 import io.askimo.ui.common.theme.ThemePreferences
-import io.askimo.ui.common.theme.applyAccentToColorScheme
-import io.askimo.ui.common.theme.detectMacOSDarkMode
 import io.askimo.ui.common.theme.loadCodeFontFamily
 import io.askimo.ui.common.theme.loadUiFontFamily
-import io.askimo.ui.common.theme.parseAccentColor
-import io.askimo.ui.common.theme.toAccentHex
 import io.askimo.ui.common.ui.asyncImage
 import io.askimo.ui.common.ui.clickableCard
 import io.askimo.ui.common.ui.themedTooltip
@@ -108,69 +88,8 @@ import io.askimo.ui.common.ui.util.FileDialogUtils
 import io.askimo.ui.service.AvatarService
 import io.askimo.ui.service.BackgroundImageService
 import io.askimo.ui.util.Platform
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import java.io.File
 import java.util.Locale
-import javax.swing.JColorChooser
-import javax.swing.SwingUtilities
-import javax.swing.UIManager
-import kotlin.coroutines.resume
-import kotlin.math.roundToInt
-import kotlin.time.Duration.Companion.milliseconds
-import org.jetbrains.skia.Image as SkiaImage
-
-private data class AccentPreset(
-    val label: String,
-    val hex: String,
-    val color: Color,
-)
-
-private data class PaletteStyleOption(
-    val style: ThemePaletteStyle,
-    val titleKey: String,
-    val descriptionKey: String,
-)
-
-private val paletteStyleOptions = listOf(
-    PaletteStyleOption(
-        style = ThemePaletteStyle.BALANCED,
-        titleKey = "settings.appearance.palette.balanced",
-        descriptionKey = "settings.appearance.palette.balanced.description",
-    ),
-    PaletteStyleOption(
-        style = ThemePaletteStyle.VIBRANT,
-        titleKey = "settings.appearance.palette.vibrant",
-        descriptionKey = "settings.appearance.palette.vibrant.description",
-    ),
-    PaletteStyleOption(
-        style = ThemePaletteStyle.LITERAL,
-        titleKey = "settings.appearance.palette.literal",
-        descriptionKey = "settings.appearance.palette.literal.description",
-    ),
-    PaletteStyleOption(
-        style = ThemePaletteStyle.SOFT,
-        titleKey = "settings.appearance.palette.soft",
-        descriptionKey = "settings.appearance.palette.soft.description",
-    ),
-)
-
-private val accentPresets = listOf(
-    AccentPreset(label = "White", hex = "#FFFFFF", color = Color(0xFFFFFFFF)),
-    AccentPreset(label = "Blue", hex = "#0284C7", color = Color(0xFF0284C7)),
-    AccentPreset(label = "Emerald", hex = "#10B981", color = Color(0xFF10B981)),
-    AccentPreset(label = "Violet", hex = "#8B5CF6", color = Color(0xFF8B5CF6)),
-    AccentPreset(label = "Rose", hex = "#E11D48", color = Color(0xFFE11D48)),
-    AccentPreset(label = "Amber", hex = "#F59E0B", color = Color(0xFFF59E0B)),
-    AccentPreset(label = "Gray", hex = "#707070", color = Color(0xFF707070)),
-    // Legacy curated theme primaries (kept as quick accent presets)
-    AccentPreset(label = "Sepia", hex = "#6B4226", color = Color(0xFF6B4226)),
-    AccentPreset(label = "Ocean", hex = "#0284C7", color = Color(0xFF0284C7)),
-    AccentPreset(label = "Nord", hex = "#88C0D0", color = Color(0xFF88C0D0)),
-    AccentPreset(label = "Sage", hex = "#4A7C59", color = Color(0xFF4A7C59)),
-    AccentPreset(label = "Indigo", hex = "#818CF8", color = Color(0xFF818CF8)),
-)
 
 private val dropdownCompactMinWidth = 140.dp
 private val dropdownCompactMaxWidth = 240.dp
@@ -379,277 +298,7 @@ fun appearanceSettingsSection() {
 }
 
 @Composable
-private fun accentColorSection() {
-    val savedAccentHex by ThemePreferences.accentColorHex.collectAsState()
-    val selectedPaletteStyle by ThemePreferences.themePaletteStyle.collectAsState()
-    val currentThemeMode by ThemePreferences.themeMode.collectAsState()
-    var accentInput by remember(savedAccentHex) { mutableStateOf(savedAccentHex.orEmpty()) }
-    val parsedAccent = remember(accentInput) { parseAccentColor(accentInput) }
-    val normalizedInput = remember(accentInput) { parseAccentColor(accentInput)?.let(::toAccentHex) }
-    val pickerTitle = stringResource("settings.appearance.accent.pick.title")
-    val scope = rememberCoroutineScope()
-    val isDarkPreview = when (currentThemeMode) {
-        ThemeMode.DARK -> true
-        ThemeMode.LIGHT -> false
-        ThemeMode.SYSTEM -> detectMacOSDarkMode()
-    }
-
-    // Debounce: apply valid hex 300 ms after the user stops typing.
-    // Presets and the color picker bypass this and apply immediately via applyAccent().
-    LaunchedEffect(accentInput) {
-        if (parsedAccent != null && normalizedInput != savedAccentHex) {
-            delay(300.milliseconds)
-            ThemePreferences.setAccentColorHex(normalizedInput)
-        }
-    }
-
-    Text(
-        text = stringResource("settings.appearance.accent"),
-        style = AppTextStyles.sectionTitle,
-    )
-    Text(
-        text = stringResource("settings.appearance.accent.description"),
-        style = AppTextStyles.caption,
-    )
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(Spacing.large),
-            verticalArrangement = Arrangement.spacedBy(Spacing.medium),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = accentInput,
-                    onValueChange = { accentInput = it.trim() },
-                    modifier = Modifier.widthIn(max = 300.dp),
-                    label = { Text(stringResource("settings.appearance.accent.label")) },
-                    placeholder = { Text("#0284C7") },
-                    singleLine = true,
-                    isError = accentInput.isNotBlank() && parsedAccent == null,
-                    supportingText = {
-                        if (accentInput.isNotBlank() && parsedAccent == null) {
-                            Text(
-                                text = stringResource("settings.appearance.accent.invalid"),
-                                style = AppTextStyles.caption,
-                            )
-                        }
-                    },
-                    colors = AppColors.outlinedTextFieldColors(),
-                )
-
-                secondaryButton(
-                    onClick = {
-                        scope.launch {
-                            val selected = pickAccentColor(
-                                initial = parsedAccent,
-                                title = pickerTitle,
-                            )
-                            if (selected != null) {
-                                val hex = toAccentHex(selected)
-                                accentInput = hex
-                                ThemePreferences.setAccentColorHex(hex)
-                            }
-                        }
-                    },
-                ) {
-                    Text(stringResource("settings.appearance.accent.pick"))
-                }
-
-                if (savedAccentHex != null) {
-                    secondaryButton(
-                        onClick = {
-                            ThemePreferences.setAccentColorHex(null)
-                            accentInput = ""
-                        },
-                    ) {
-                        Text(stringResource("settings.appearance.accent.reset"))
-                    }
-                }
-            }
-
-            Text(
-                text = stringResource("settings.appearance.accent.presets"),
-                style = AppTextStyles.groupTitle,
-            )
-
-            // Preset tiles — apply immediately on click
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                verticalArrangement = Arrangement.spacedBy(Spacing.small),
-            ) {
-                accentPresets.forEach { preset ->
-                    accentPresetTile(
-                        preset = preset,
-                        selected = normalizedInput == preset.hex ||
-                            (savedAccentHex == null && accentInput.isBlank() && preset.color == DefaultThemeSeed),
-                        onClick = {
-                            accentInput = preset.hex
-                            ThemePreferences.setAccentColorHex(preset.hex)
-                        },
-                    )
-                }
-            }
-
-            // Preview swatches — always reflect what would be applied
-            val previewScheme = if (parsedAccent != null) {
-                applyAccentToColorScheme(
-                    accent = parsedAccent,
-                    isDark = isDarkPreview,
-                    paletteStyle = selectedPaletteStyle,
-                )
-            } else {
-                MaterialTheme.colorScheme
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                verticalArrangement = Arrangement.spacedBy(Spacing.small),
-            ) {
-                accentColorSwatch(
-                    AppColors.Background.navigation(previewScheme),
-                    stringResource("settings.appearance.accent.swatch.navigation"),
-                )
-                accentColorSwatch(
-                    previewScheme.background,
-                    stringResource("settings.appearance.accent.swatch.background"),
-                )
-                accentColorSwatch(previewScheme.primary, stringResource("settings.appearance.accent.swatch.primary"))
-                accentColorSwatch(previewScheme.primaryContainer, stringResource("settings.appearance.accent.swatch.primary.container"))
-                accentColorSwatch(previewScheme.onPrimaryContainer, stringResource("settings.appearance.accent.swatch.on.primary.container"))
-            }
-        }
-    }
-
-    Text(
-        text = stringResource("settings.appearance.palette"),
-        style = AppTextStyles.groupTitle,
-    )
-    Text(
-        text = stringResource("settings.appearance.palette.description"),
-        style = AppTextStyles.caption,
-    )
-
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-        paletteStyleOptions.forEach { option ->
-            themeOption(
-                title = stringResource(option.titleKey),
-                description = stringResource(option.descriptionKey),
-                icon = { },
-                selected = selectedPaletteStyle == option.style,
-                onClick = { ThemePreferences.setThemePaletteStyle(option.style) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun accentColorSwatch(color: Color, label: String) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .background(color, RoundedCornerShape(6.dp))
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp)),
-        )
-        Text(
-            text = label,
-            style = AppTextStyles.hint,
-        )
-    }
-}
-
-@Composable
-private fun accentPresetTile(
-    preset: AccentPreset,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val selectedTextColor = AppColors.Selection.content()
-    Card(
-        modifier = Modifier
-            .width(92.dp)
-            .heightIn(min = 72.dp)
-            .clickableCard(cornerRadius = 12.dp, onClick = onClick),
-        colors = if (selected) AppColors.cardColors(AppColors.Elevation.ACCENT) else AppColors.cardColors(AppColors.Elevation.RAISED),
-        shape = RoundedCornerShape(12.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(Spacing.small),
-            verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-            horizontalAlignment = Alignment.Start,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(18.dp)
-                    .background(preset.color, CircleShape)
-                    .border(
-                        width = if (selected) 2.dp else 1.dp,
-                        color = if (selected) selectedTextColor else MaterialTheme.colorScheme.outlineVariant,
-                        shape = CircleShape,
-                    ),
-            )
-
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.micro)) {
-                Text(
-                    text = preset.label,
-                    style = AppTextStyles.fieldLabel,
-                    color = if (selected) selectedTextColor else AppTextStyles.primaryContent,
-                )
-                Text(
-                    text = preset.hex,
-                    style = AppTextStyles.hint,
-                    color = if (selected) AppColors.secondaryContentColorFor(AppColors.Elevation.ACCENT) else AppTextStyles.secondaryContent,
-                )
-            }
-        }
-    }
-}
-
-/**
- * Shows the native color-chooser dialog and returns the picked [Color], or null if cancelled.
- */
-private suspend fun pickAccentColor(initial: Color?, title: String): Color? = suspendCancellableCoroutine { continuation ->
-    SwingUtilities.invokeLater {
-        val initialAwt = initial?.toAwtColor() ?: UIManager.getColor("ColorChooser.swatchesDefaultRecentColor")
-        val picked = JColorChooser.showDialog(
-            null,
-            title,
-            initialAwt,
-        )
-        val result = picked?.let { color ->
-            Color(
-                red = color.red / 255f,
-                green = color.green / 255f,
-                blue = color.blue / 255f,
-            )
-        }
-        if (continuation.isActive) {
-            continuation.resume(result)
-        }
-    }
-}
-
-private fun Color.toAwtColor(): java.awt.Color {
-    val r = (red * 255f).roundToInt().coerceIn(0, 255)
-    val g = (green * 255f).roundToInt().coerceIn(0, 255)
-    val b = (blue * 255f).roundToInt().coerceIn(0, 255)
-    return java.awt.Color(r, g, b)
-}
-
-@Composable
-private fun themeOption(
+internal fun themeOption(
     title: String,
     description: String,
     icon: @Composable () -> Unit,
@@ -835,252 +484,6 @@ private fun avatarSetting(
                     ) {
                         Text(stringResource("action.remove"))
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun backgroundImageOption(
-    backgroundImage: BackgroundImage,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val painter = remember(backgroundImage) {
-        try {
-            val bytes: ByteArray? = when (backgroundImage) {
-                is BackgroundImage.Preset -> Thread.currentThread().contextClassLoader
-                    ?.getResourceAsStream(backgroundImage.resourcePath)?.readBytes()
-                    ?: object {}.javaClass.getResourceAsStream("/${backgroundImage.resourcePath}")
-                        ?.readBytes()
-
-                is BackgroundImage.Custom -> {
-                    val f = File(backgroundImage.filePath)
-                    if (f.exists()) f.readBytes() else null
-                }
-
-                is BackgroundImage.None -> null
-            }
-            if (bytes != null) BitmapPainter(SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()) else null
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    Card(
-        onClick = onClick,
-        modifier = modifier
-            .size(width = 140.dp, height = 90.dp)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .then(
-                if (selected) {
-                    Modifier.border(
-                        width = 2.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                } else {
-                    Modifier
-                },
-            ),
-        shape = RoundedCornerShape(12.dp),
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            if (painter != null) {
-                Image(
-                    painter = painter,
-                    contentDescription = backgroundImage.displayName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                // Dim overlay so label text is readable
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(AppColors.imageThumbnailScrimColor()),
-                )
-            } else {
-                // "None" — plain surface tile
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                )
-            }
-
-            // Label
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .padding(Spacing.small),
-            ) {
-                Text(
-                    text = backgroundImage.displayName,
-                    style = AppTextStyles.fieldLabel,
-                    color = if (painter != null) Color.White else Color.Unspecified,
-                )
-            }
-
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(Spacing.extraSmall)
-                        .size(20.dp)
-                        .background(MaterialTheme.colorScheme.primary, shape = CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Default.Check,
-                        contentDescription = "Selected",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(12.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * A tile that lets the user browse for their own image file.
- * When [current] is non-null the tile shows a preview of the chosen image;
- * clicking it opens the file picker so they can replace it.
- * A small delete button appears in the top-start corner when an image is active
- * so the user can remove it and revert to no background.
- */
-@Composable
-private fun backgroundImageCustomOption(
-    current: BackgroundImage.Custom?,
-    selected: Boolean,
-    onFilePicked: (String) -> Unit,
-    onRemove: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val scope = rememberCoroutineScope()
-    val browseLabel = stringResource("settings.background.image.browse")
-
-    val painter = remember(current) {
-        if (current == null) {
-            null
-        } else {
-            try {
-                val f = File(current.filePath)
-                if (f.exists()) {
-                    BitmapPainter(SkiaImage.makeFromEncoded(f.readBytes()).toComposeImageBitmap())
-                } else {
-                    null
-                }
-            } catch (_: Exception) {
-                null
-            }
-        }
-    }
-
-    Card(
-        onClick = {
-            scope.launch {
-                val path = FileDialogUtils.pickImagePath(browseLabel)
-                if (path != null) onFilePicked(path)
-            }
-        },
-        modifier = modifier
-            .size(width = 140.dp, height = 90.dp)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .then(
-                if (selected) {
-                    Modifier.border(
-                        width = 2.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                } else {
-                    Modifier
-                },
-            ),
-        shape = RoundedCornerShape(12.dp),
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            if (painter != null) {
-                Image(
-                    painter = painter,
-                    contentDescription = browseLabel,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(AppColors.imageThumbnailScrimColor()),
-                )
-            } else {
-                // No custom image yet — show a dashed/placeholder tile
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Default.AddPhotoAlternate,
-                        contentDescription = browseLabel,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
-            }
-
-            // Label
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .padding(Spacing.small),
-            ) {
-                Text(
-                    text = if (painter != null) stringResource("settings.background.image.custom") else browseLabel,
-                    style = AppTextStyles.fieldLabel,
-                    color = if (painter != null) Color.White else Color.Unspecified,
-                )
-            }
-
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(Spacing.extraSmall)
-                        .size(20.dp)
-                        .background(MaterialTheme.colorScheme.primary, shape = CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Default.Check,
-                        contentDescription = "Selected",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(12.dp),
-                    )
-                }
-
-                // Delete button — top-start corner
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(Spacing.extraSmall)
-                        .size(20.dp)
-                        .background(MaterialTheme.colorScheme.error, shape = CircleShape)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable { onRemove() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = "Remove custom background",
-                        tint = MaterialTheme.colorScheme.onError,
-                        modifier = Modifier.size(12.dp),
-                    )
                 }
             }
         }

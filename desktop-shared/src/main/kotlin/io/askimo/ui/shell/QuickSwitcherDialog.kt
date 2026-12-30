@@ -67,14 +67,9 @@ fun quickSwitcherDialog(
 ) {
     var query by remember { mutableStateOf("") }
     var selectedIndex by remember { mutableIntStateOf(0) }
-    val focusRequester = remember { FocusRequester() }
 
     val results = sessions.filteredByQuery(query)
     LaunchedEffect(query) { selectedIndex = 0 }
-
-    fun openSelected() {
-        results.getOrNull(selectedIndex)?.let { onSelectSession(it.id) }
-    }
 
     AppComponents.scaffoldDialogLazyColumn(
         onDismissRequest = onDismiss,
@@ -82,86 +77,99 @@ fun quickSwitcherDialog(
         width = 560.dp,
         maxHeightFraction = 0.6f,
         stickyHeader = {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text(stringResource("sidebar.quickSwitcher.placeholder")) },
-                leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = null) },
-                singleLine = true,
-                colors = AppColors.outlinedTextFieldColors(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequesterAutoFocus(focusRequester)
-                    .onKeyEvent { keyEvent ->
-                        if (keyEvent.type != KeyEventType.KeyDown) {
-                            false
-                        } else {
-                            when (keyEvent.key) {
-                                Key.DirectionDown -> {
-                                    if (results.isNotEmpty()) selectedIndex = (selectedIndex + 1).coerceAtMost(results.lastIndex)
-                                    true
-                                }
-
-                                Key.DirectionUp -> {
-                                    if (results.isNotEmpty()) selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
-                                    true
-                                }
-
-                                Key.Enter -> {
-                                    openSelected()
-                                    true
-                                }
-
-                                else -> false
-                            }
-                        }
-                    },
+            quickSwitcherSearchField(
+                query = query,
+                onQueryChange = { query = it },
+                onKeyDown = { key ->
+                    handleQuickSwitcherKey(
+                        key = key,
+                        selectedIndex = selectedIndex,
+                        resultCount = results.size,
+                        onSelectionChange = { selectedIndex = it },
+                        onOpenSelected = { results.getOrNull(selectedIndex)?.let { onSelectSession(it.id) } },
+                    )
+                },
             )
         },
         content = {
             if (results.isEmpty()) {
-                item {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(120.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource("sidebar.quickSwitcher.noResults"),
-                            style = AppTextStyles.bodySecondary,
-                        )
-                    }
-                }
+                item { quickSwitcherEmptyState() }
             } else {
                 items(results.size) { index ->
-                    val session = results[index]
-                    val isSelected = index == selectedIndex
-                    clickableCard(
-                        onClick = { onSelectSession(session.id) },
-                        colors = if (isSelected) {
-                            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                        } else {
-                            CardDefaults.cardColors()
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.extraSmall),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(Spacing.small),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.History,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = AppTextStyles.secondaryContent,
-                            )
-                            Column {
-                                Text(text = session.title, style = AppTextStyles.body)
-                            }
-                        }
-                    }
+                    quickSwitcherRow(
+                        session = results[index],
+                        isSelected = index == selectedIndex,
+                        onSelect = onSelectSession,
+                    )
                 }
             }
         },
     )
+}
+
+@Composable
+private fun quickSwitcherSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onKeyDown: (Key) -> Boolean,
+) {
+    val focusRequester = remember { FocusRequester() }
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        placeholder = { Text(stringResource("sidebar.quickSwitcher.placeholder")) },
+        leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = null) },
+        singleLine = true,
+        colors = AppColors.outlinedTextFieldColors(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRequesterAutoFocus(focusRequester)
+            .onKeyEvent { keyEvent -> keyEvent.type == KeyEventType.KeyDown && onKeyDown(keyEvent.key) },
+    )
+}
+
+@Composable
+private fun quickSwitcherEmptyState() {
+    Box(
+        modifier = Modifier.fillMaxWidth().height(120.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource("sidebar.quickSwitcher.noResults"),
+            style = AppTextStyles.bodySecondary,
+        )
+    }
+}
+
+@Composable
+private fun quickSwitcherRow(
+    session: ChatSession,
+    isSelected: Boolean,
+    onSelect: (sessionId: String) -> Unit,
+) {
+    clickableCard(
+        onClick = { onSelect(session.id) },
+        colors = if (isSelected) {
+            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+        } else {
+            CardDefaults.cardColors()
+        },
+        modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.extraSmall),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(Spacing.small),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+        ) {
+            Icon(
+                imageVector = Icons.Default.History,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = AppTextStyles.secondaryContent,
+            )
+            Column {
+                Text(text = session.title, style = AppTextStyles.body)
+            }
+        }
+    }
 }

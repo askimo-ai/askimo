@@ -188,7 +188,7 @@ class ProcessBuilderExt private constructor(command: List<String>, pathResolver:
                     localAppData,
                     (System.getenv("windir") ?: "C:\\Windows") + "\\System32",
                     // Common per-tool installer layout: %LOCALAPPDATA%\<tool>\bin\<tool>.exe
-                    // (e.g. `agy`, several Node-based CLI installers).
+                    // (e.g. several Node-based CLI installers).
                     localAppData?.let { "$it\\$executableName\\bin" },
                     localAppData?.let { "$it\\Programs\\$executableName" },
                     appData?.let { "$it\\$executableName\\bin" },

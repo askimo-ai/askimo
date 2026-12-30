@@ -14,10 +14,12 @@ import io.askimo.core.event.EventType
 import io.askimo.core.event.internal.RunCodeEvent
 import io.askimo.core.event.user.AgentFailureEvent
 import io.askimo.core.event.user.AgentFailureOperation
+import io.askimo.core.i18n.LocalizationManager
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 class ToastQueueTest {
 
@@ -75,10 +77,42 @@ class ToastQueueTest {
         assertEquals(event.severity, toast.severity)
         assertEquals("event.agent.authentication.required", toast.title.key)
         val action = assertNotNull(toast.action)
-        assertEquals("event.agent.open.terminal", action.label.key)
+        assertEquals("agents.setup.action", action.label.key)
+        assertEquals(listOf("Copilot"), action.label.arguments)
+        assertEquals("copilot login", action.tooltip)
         val runCodeEvent = assertIs<RunCodeEvent>(action.event)
         assertEquals("copilot login", runCodeEvent.code)
-        assertEquals(false, runCodeEvent.canExecute)
+        assertEquals(true, runCodeEvent.canExecute)
+        assertEquals(LocalizationManager.getString("agents.setup.terminal.title", "Copilot"), runCodeEvent.terminalTitle)
+    }
+
+    @Test
+    fun `agent failures offer setup whatever the error when the agent has a setup command`() {
+        val event = AgentFailureEvent(
+            agentId = "goose",
+            agentName = "Goose",
+            operation = AgentFailureOperation.RUN,
+            errorMessage = "Please check your account with your provider to add more credits",
+            isAuthenticationRequired = false,
+            configurationCommand = "goose configure",
+        )
+
+        val action = assertNotNull(assertNotNull(event.toastContent).action)
+        assertEquals("agents.setup.action", action.label.key)
+        assertEquals("goose configure", assertIs<RunCodeEvent>(action.event).code)
+    }
+
+    @Test
+    fun `agent failures without a setup command offer no action`() {
+        val event = AgentFailureEvent(
+            agentId = "claude",
+            agentName = "Claude",
+            operation = AgentFailureOperation.RUN,
+            errorMessage = "Authentication required",
+            isAuthenticationRequired = true,
+        )
+
+        assertNull(assertNotNull(event.toastContent).action)
     }
 
     @Test

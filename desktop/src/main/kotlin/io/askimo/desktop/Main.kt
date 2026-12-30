@@ -128,6 +128,7 @@ import io.askimo.ui.agent.model.AgentOpenRequest
 import io.askimo.ui.agent.model.AgentShellCommand
 import io.askimo.ui.agent.model.AgentShellCommandRequest
 import io.askimo.ui.agent.quickrun.state.QuickRunPanelState
+import io.askimo.ui.agent.view.agentCloneRepositoryDialog
 import io.askimo.ui.agent.view.agentsView
 import io.askimo.ui.bookmarks.BookmarksViewModel
 import io.askimo.ui.bookmarks.bookmarksView
@@ -573,7 +574,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
             val isForMain = agentWindowController?.presents(AskimoWindowId.Main, event) ?: AskimoWindowId.Main.owns(event.windowId)
             if (isForMain) {
                 if (!terminalPanelState.isOpen) Analytics.track(AnalyticsEvent.TERMINAL_OPENED, mapOf("source" to "run_code"))
-                agentHost.runCode(code = event.code, canExecute = event.canExecute)
+                agentHost.runCode(code = event.code, canExecute = event.canExecute, terminalTitle = event.terminalTitle)
             }
         }
     }
@@ -2557,6 +2558,9 @@ fun mainContent(
                 telemetry = appContext.telemetry,
                 labelsBySessionId = sessionsViewModel.labelsBySessionId,
                 onNewAgentTask = onNewAgentTask,
+                cloneRepositoryDialog = { workspacePath, onCloned, onDismiss ->
+                    agentCloneRepositoryDialog(workspacePath, onCloned, onDismiss)
+                },
                 onOpenAgentConversation = onOpenAgentConversation,
                 onOpenPlan = { plan ->
                     plansViewModel.selectPlan(plan)

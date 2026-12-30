@@ -138,7 +138,7 @@ private fun skillRunHistoryPanelRow(
                         timeLabel,
                         style = AppTextStyles.caption,
                     )
-                    // Which agent ran this turn (e.g. Claude Code, Antigravity) — surfaced so a
+                    // Which agent ran this turn (e.g. Claude Code, GitHub Copilot CLI) — surfaced so a
                     // workspace's history stays legible once multiple agents have been used
                     // across its runs, not just the timestamp/title.
                     if (agentName != null) {

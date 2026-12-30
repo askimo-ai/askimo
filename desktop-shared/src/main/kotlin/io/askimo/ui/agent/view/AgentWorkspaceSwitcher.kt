@@ -34,8 +34,10 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PushPin
@@ -78,7 +80,6 @@ import io.askimo.core.db.DatabaseManager
 import io.askimo.ui.agent.model.MAX_RECENT_WORKSPACES
 import io.askimo.ui.agent.model.WorkspaceEntry
 import io.askimo.ui.agent.run.state.AgentRunManager
-import io.askimo.ui.common.components.dangerButton
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.dialog.chooseWorkspaceDirectory
@@ -91,7 +92,6 @@ import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.TooltipPlacement
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.common.window.LocalAgentWindowLauncher
-import io.askimo.ui.common.workspace.WorkspaceStateStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -101,7 +101,7 @@ import java.io.File
 /**
  * The workspace picker in the Agent header. A [showAllRequestKey] above zero that changes opens the gallery,
  * as File > Switch Workspace > All Workspaces… does. [onWorkspacesChanged] runs after a workspace is added,
- * renamed, pinned or removed here.
+ * cloned, renamed, pinned or removed here. The New button adds a folder, or clones a Git repository and opens it.
  */
 @Composable
 internal fun agentWorkspaceSwitcher(
@@ -118,6 +118,7 @@ internal fun agentWorkspaceSwitcher(
     var refreshKey by remember { mutableStateOf(0) }
     var isWorkspaceMenuVisible by remember { mutableStateOf(false) }
     var isGalleryVisible by remember { mutableStateOf(false) }
+    var isCloneDialogVisible by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Workspace?>(null) }
     var renameText by remember { mutableStateOf("") }
     var removeTarget by remember { mutableStateOf<Workspace?>(null) }
@@ -159,6 +160,10 @@ internal fun agentWorkspaceSwitcher(
             isGalleryVisible = false
             refreshKey++
         }
+    }
+
+    fun openCloneDialog() {
+        isCloneDialogVisible = true
     }
 
     val recentWorkspaces = remember(workspaces, currentWorkspace.id) {
@@ -204,23 +209,11 @@ internal fun agentWorkspaceSwitcher(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
             ) {
-                themedTooltip(text = if (isCompact) addWorkspaceDialogTitle else "") {
-                    primaryButton(onClick = ::addWorkspace) {
-                        Icon(
-                            Icons.Default.Add,
-                            contentDescription = addWorkspaceDialogTitle,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        if (!isCompact) {
-                            Spacer(Modifier.width(Spacing.extraSmall))
-                            Text(
-                                addWorkspaceDialogTitle,
-                                style = AppTextStyles.caption,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
+                newWorkspaceButton(
+                    onAddFolder = ::addWorkspace,
+                    onCloneRepository = ::openCloneDialog,
+                    isCompact = isCompact,
+                )
                 Spacer(Modifier.weight(1f))
             }
         }
@@ -263,11 +256,10 @@ internal fun agentWorkspaceSwitcher(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    primaryButton(onClick = ::addWorkspace) {
-                        Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(Spacing.extraSmall))
-                        Text(stringResource("agents.view.workspace.switcher.add"))
-                    }
+                    newWorkspaceButton(
+                        onAddFolder = ::addWorkspace,
+                        onCloneRepository = ::openCloneDialog,
+                    )
                 }
             },
             stickyHeader = {
@@ -376,6 +368,19 @@ internal fun agentWorkspaceSwitcher(
         }
     }
 
+    if (isCloneDialogVisible) {
+        agentCloneRepositoryDialog(
+            workspacePath = currentWorkspace.path,
+            onCloned = { directory ->
+                isCloneDialogVisible = false
+                isGalleryVisible = false
+                onSelectWorkspace(directory)
+                refreshKey++
+            },
+            onDismiss = { isCloneDialogVisible = false },
+        )
+    }
+
     renameTarget?.let { target ->
         val focusRequester = remember { FocusRequester() }
         AppComponents.alertDialog(
@@ -413,29 +418,74 @@ internal fun agentWorkspaceSwitcher(
     }
 
     removeTarget?.let { target ->
-        AppComponents.alertDialog(
-            onDismissRequest = { removeTarget = null },
-            confirmButton = {
-                dangerButton(
-                    onClick = {
-                        scope.launch {
-                            withContext(Dispatchers.IO) { workspaceRepository.deleteWithHistory(target.id) }
-                            WorkspaceStateStore.shared.forget(target.id)
-                            AgentRunManager.closeAgentRun(target.id)
-                            removeTarget = null
-                            refreshKey++
-                        }
-                    },
-                ) {
-                    Text(stringResource("action.remove"))
-                }
+        removeWorkspaceDialog(
+            workspace = target,
+            onRemoved = {
+                removeTarget = null
+                refreshKey++
             },
-            dismissButton = {
-                secondaryButton(onClick = { removeTarget = null }) { Text(stringResource("action.cancel")) }
-            },
-            title = { Text(stringResource("agents.view.workspace.switcher.remove.title", target.name)) },
-            text = { Text(stringResource("agents.view.workspace.switcher.remove.message")) },
+            onDismiss = { removeTarget = null },
         )
+    }
+}
+
+/** Test tags of the New button in [newWorkspaceButton] and of the two items of its menu. */
+internal const val NEW_WORKSPACE_BUTTON_TAG = "agent.workspace.new"
+internal const val NEW_WORKSPACE_FOLDER_TAG = "agent.workspace.new.folder"
+internal const val NEW_WORKSPACE_CLONE_TAG = "agent.workspace.new.clone"
+
+/**
+ * The folder that the Clone dialog starts in: the one that holds the workspace at [workspacePath], where its sibling
+ * projects usually are, or the user's home folder when that one is gone.
+ */
+internal fun cloneStartFolder(workspacePath: String): String = File(workspacePath).parentFile?.takeIf(File::isDirectory)?.path
+    ?: System.getProperty("user.home")
+
+/**
+ * **New**: a button that opens a menu with the two ways to get a workspace, **Workspace from existing sources…**
+ * ([onAddFolder]) and **Clone a Git repository…** ([onCloneRepository]). With [isCompact] the button shows only its
+ * icon, and its name in a tooltip.
+ */
+@Composable
+internal fun newWorkspaceButton(
+    onAddFolder: () -> Unit,
+    onCloneRepository: () -> Unit,
+    modifier: Modifier = Modifier,
+    isCompact: Boolean = false,
+) {
+    var isMenuVisible by remember { mutableStateOf(false) }
+    val title = stringResource("agents.view.workspace.switcher.new.title")
+    Box(modifier = modifier) {
+        themedTooltip(text = if (isCompact) title else "") {
+            primaryButton(onClick = { isMenuVisible = true }, modifier = Modifier.testTag(NEW_WORKSPACE_BUTTON_TAG)) {
+                Icon(Icons.Default.Add, contentDescription = title, modifier = Modifier.size(18.dp))
+                if (!isCompact) {
+                    Spacer(Modifier.width(Spacing.extraSmall))
+                    Text(stringResource("agents.view.workspace.switcher.new"), style = AppTextStyles.caption, maxLines = 1)
+                }
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+        }
+        dropdownMenu(expanded = isMenuVisible, onDismissRequest = { isMenuVisible = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource("agents.view.workspace.switcher.new.folder")) },
+                leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    isMenuVisible = false
+                    onAddFolder()
+                },
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).testTag(NEW_WORKSPACE_FOLDER_TAG),
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource("agents.view.workspace.switcher.new.clone")) },
+                leadingIcon = { Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    isMenuVisible = false
+                    onCloneRepository()
+                },
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).testTag(NEW_WORKSPACE_CLONE_TAG),
+            )
+        }
     }
 }
 
@@ -595,8 +645,8 @@ internal fun workspaceMenu(
                             // Fixed size so the row doesn't reflow when the remove button appears.
                             Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                                 if (isHovered) {
-                                    workspaceMenuRemoveButton(
-                                        workspace = entry.workspace,
+                                    workspaceRemoveButton(
+                                        tag = workspaceMenuRemoveTag(entry.workspace),
                                         isRunning = isRunning,
                                         onRemove = { onRemove(entry.workspace) },
                                     )
@@ -626,31 +676,6 @@ internal fun workspaceMenu(
             onClick = onShowAll,
             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
         )
-    }
-}
-
-@Composable
-private fun workspaceMenuRemoveButton(
-    workspace: Workspace,
-    isRunning: Boolean,
-    onRemove: () -> Unit,
-) {
-    val label = stringResource("action.remove")
-    themedTooltip(
-        text = if (isRunning) stringResource("agents.view.workspace.switcher.remove.running.disabled") else label,
-    ) {
-        IconButton(
-            onClick = onRemove,
-            enabled = !isRunning,
-            modifier = Modifier.size(24.dp).testTag(workspaceMenuRemoveTag(workspace)).pointerHoverIcon(PointerIcon.Hand),
-        ) {
-            Icon(
-                Icons.Default.Delete,
-                contentDescription = label,
-                modifier = Modifier.size(16.dp),
-                tint = if (isRunning) AppColors.tertiaryIconColor() else AppColors.destructiveIconColor(),
-            )
-        }
     }
 }
 

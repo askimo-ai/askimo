@@ -18,14 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -107,10 +103,9 @@ fun navigationSidebar(
         SidebarNavItem(
             id = "projects",
             labelRes = "project.title",
-            icon = Icons.Default.Workspaces,
+            type = AppColors.ContentType.PROJECT,
             isSelected = isProjectsSelected,
             isVisible = showProjectsInSidebar,
-            selectionHue = AppColors.CategoricalHue.BLUE,
             onClick = onToggleProjects,
             badge = { isHovered ->
                 val bfs = LocalFontScale.current
@@ -136,28 +131,25 @@ fun navigationSidebar(
         SidebarNavItem(
             id = "resourcecollections",
             labelRes = "resourcecollections.title",
-            icon = Icons.AutoMirrored.Filled.LibraryBooks,
+            type = AppColors.ContentType.RESOURCE_COLLECTION,
             isSelected = currentView == View.RESOURCE_COLLECTIONS,
             isVisible = showResourceCollectionsInSidebar,
-            selectionHue = AppColors.CategoricalHue.AMBER,
             onClick = onNavigateToResourceCollections,
         ),
         SidebarNavItem(
             id = "plans",
             labelRes = "plans.nav.title",
-            icon = Icons.Default.PlayCircle,
+            type = AppColors.ContentType.PLAN,
             isSelected = currentView == View.PLANS || currentView == View.PLAN_DETAIL,
             isVisible = showPlansInSidebar,
-            selectionHue = AppColors.CategoricalHue.VIOLET,
             onClick = onNavigateToPlans,
         ),
         SidebarNavItem(
             id = "agents",
             labelRes = "agents.nav.title",
-            icon = Icons.Default.Extension,
+            type = AppColors.ContentType.AGENT,
             isSelected = currentView == View.AGENTS,
             isVisible = showSkillsInSidebar,
-            selectionHue = AppColors.CategoricalHue.GREEN,
             onClick = onNavigateToSkills,
         ),
     )

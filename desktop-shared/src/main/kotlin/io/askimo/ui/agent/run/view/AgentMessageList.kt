@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.askimo.core.agent.ExternalAgent
 import io.askimo.core.agent.dto.AgentTurnMessageDTO
 import io.askimo.core.chat.dto.ChatMessageDTO
 import io.askimo.core.chat.dto.FileAttachmentDTO
@@ -44,7 +45,8 @@ import kotlin.time.Clock
  * conversations don't support.
  *
  * Takes [AgentTurnMessageDTO] and adapts each one to a `ChatMessageDTO` via [toRenderableMessage]
- * so it can reuse the shared bubble/timeline composables.
+ * so it can reuse the shared bubble/timeline composables. [setupAgent], when set, gets a
+ * "Set up" button below the last reply.
  */
 @Composable
 internal fun agentMessageList(
@@ -55,6 +57,7 @@ internal fun agentMessageList(
     thinkingElapsedSeconds: Int = 0,
     liveTimelineGroups: List<TurnTimelineGroup> = emptyList(),
     completedGroupsByMessageId: Map<String, List<TurnTimelineGroup>> = emptyMap(),
+    setupAgent: ExternalAgent? = null,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -103,6 +106,8 @@ internal fun agentMessageList(
                 },
             )
         }
+
+        setupAgent?.let { agent -> agentSetupButton(agent) }
 
         if (isRunning) {
             Row(

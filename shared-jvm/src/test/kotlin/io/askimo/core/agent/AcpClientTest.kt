@@ -276,6 +276,86 @@ class AcpClientTest {
         assertTrue(probe.toolCalls.isEmpty())
     }
 
+    @Test
+    fun `goose agent mode asks for every call and remembers an approved command by program`() {
+        val cards = mutableListOf<AgentApprovalRequest>()
+        val probe = runScripted(
+            options = AgentRunOptions(mode = AgentMode.AGENT),
+            profile = GooseAgent.ACP_PROFILE,
+            onApprovalRequest = { card ->
+                cards += card
+                card.resolve(AgentPermissionGate.ACTION_ALLOW_SESSION)
+            },
+            sessionResult = """{"sessionId":"s1","configOptions":[{"id":"mode","currentValue":"smart_approve",""" +
+                """"options":[{"value":"auto"},{"value":"approve"},{"value":"smart_approve"}]}]}""",
+        ) { reader, writer ->
+            val setMode = readRequest(reader, "session/set_config_option")
+            assertEquals("mode", setMode.param("configId"))
+            assertEquals("approve", setMode.param("value"))
+            respond(writer, setMode["id"]!!, "{}")
+
+            val prompt = readRequest(reader, "session/prompt")
+            writer.write(
+                """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call",""" +
+                    """"toolCallId":"t1","title":"Updating the greeting","rawInput":{"path":"hello.txt","before":"hi","after":"hello"},""" +
+                    """"_meta":{"goose":{"toolCall":{"toolName":"developer__edit","extensionName":"developer"}}}}}}""",
+            )
+            writer.newLine()
+            writer.flush()
+            sendGoosePermissionRequest(writer, id = "p1", command = "npm test")
+            assertEquals("allow_once", selectedOption(readMessage(reader)))
+            sendGoosePermissionRequest(writer, id = "p2", command = "npm test -- --watch")
+            assertEquals("allow_once", selectedOption(readMessage(reader)))
+            respond(writer, prompt["id"]!!, """{"stopReason":"end_turn"}""")
+        }
+
+        assertTrue(probe.result.isSuccess, probe.result.exceptionOrNull()?.message)
+        assertEquals("developer: shell · npm test", cards.single().toolName)
+        assertEquals(ToolCallDisplay(ToolCallKind.EDIT, paths = listOf("hello.txt")), probe.toolCalls.single().display)
+    }
+
+    @Test
+    fun `goose ask mode lets read-only shell commands reach a card and denies everything else`() {
+        val cards = mutableListOf<AgentApprovalRequest>()
+        val probe = runScripted(
+            options = AgentRunOptions(mode = AgentMode.ASK),
+            profile = GooseAgent.ACP_PROFILE,
+            onApprovalRequest = { card ->
+                cards += card
+                card.resolve(AgentPermissionGate.ACTION_ALLOW)
+            },
+            sessionResult = """{"sessionId":"s1","configOptions":[{"id":"mode","currentValue":"auto",""" +
+                """"options":[{"value":"auto"},{"value":"approve"},{"value":"smart_approve"}]}]}""",
+        ) { reader, writer ->
+            val setMode = readRequest(reader, "session/set_config_option")
+            assertEquals("approve", setMode.param("value"))
+            respond(writer, setMode["id"]!!, "{}")
+
+            val prompt = readRequest(reader, "session/prompt")
+            sendGoosePermissionRequest(writer, id = "p1", command = "rg -n main src | head")
+            assertEquals("allow_once", selectedOption(readMessage(reader)))
+            sendGoosePermissionRequest(writer, id = "p2", command = "rm -rf build")
+            assertEquals("reject_once", selectedOption(readMessage(reader)))
+            respond(writer, prompt["id"]!!, """{"stopReason":"end_turn"}""")
+        }
+
+        assertTrue(probe.result.isSuccess, probe.result.exceptionOrNull()?.message)
+        assertEquals("developer: shell · rg -n main src | head", cards.single().toolName)
+    }
+
+    /** Permission request as Goose sends it: kind `other` and a `<extension>: <tool> · <detail>` title. */
+    private fun sendGoosePermissionRequest(writer: BufferedWriter, id: String, command: String) {
+        writer.write(
+            """{"jsonrpc":"2.0","id":"$id","method":"session/request_permission","params":{"sessionId":"s1",""" +
+                """"toolCall":{"toolCallId":"$id","title":"developer: shell · $command","kind":"other","status":"pending",""" +
+                """"rawInput":{"command":"$command"}},"options":[{"optionId":"allow_always","kind":"allow_always","name":"allow_always"},""" +
+                """{"optionId":"allow_once","kind":"allow_once","name":"allow_once"},{"optionId":"reject_once","kind":"reject_once","name":"reject_once"},""" +
+                """{"optionId":"reject_always","kind":"reject_always","name":"reject_always"}]}}""",
+        )
+        writer.newLine()
+        writer.flush()
+    }
+
     /**
      * Runs one turn against a scripted ACP server: `initialize`, optional [beforeSession] steps,
      * `session/new` answered with [sessionResult], then [script].
@@ -298,7 +378,7 @@ class AcpClientTest {
         val serverReader = BufferedReader(serverInput)
         val serverWriter = BufferedWriter(serverOutput)
         val statuses = java.util.concurrent.CopyOnWriteArrayList<String>()
-        val toolCalls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val toolCalls = java.util.concurrent.CopyOnWriteArrayList<AgentToolCall>()
         val errors = java.util.concurrent.CopyOnWriteArrayList<String>()
         val modeChanges = java.util.concurrent.CopyOnWriteArrayList<Pair<AgentMode, String?>>()
         val sessionId = AtomicReference<String?>()
@@ -310,7 +390,7 @@ class AcpClientTest {
             cwd = "/tmp/acp-test",
             profile = profile,
             onToken = {},
-            onToolCall = { toolCalls += it.name },
+            onToolCall = { toolCalls += it },
             onStatus = statuses::add,
             onThinking = {},
             onApprovalRequest = onApprovalRequest,
@@ -373,7 +453,7 @@ class AcpClientTest {
         val modeChanges: List<Pair<AgentMode, String?>>,
         val sessionId: String?,
         val promptSent: Boolean,
-        val toolCalls: List<String>,
+        val toolCalls: List<AgentToolCall>,
         val errors: List<String>,
     )
 

@@ -17,18 +17,31 @@ class AppShellNavigationStateTest {
     fun `Chat and Agent sidebars keep independent expansion state`() {
         val state = AppShellNavigationState()
 
-        assertTrue(state.isSidebarExpanded(isAgentView = false))
+        assertFalse(state.isSidebarExpanded(isAgentView = false))
         assertFalse(state.isSidebarExpanded(isAgentView = true))
 
         state.toggleSidebar(isAgentView = true)
 
-        assertTrue(state.isSidebarExpanded(isAgentView = false))
+        assertFalse(state.isSidebarExpanded(isAgentView = false))
         assertTrue(state.isSidebarExpanded(isAgentView = true))
     }
 
     @Test
+    fun `the Chat sidebar starts as remembered and every Chat toggle is saved, Agent toggles are not`() {
+        val saved = mutableListOf<Boolean>()
+        val state = AppShellNavigationState(isChatSidebarInitiallyExpanded = true, onChatSidebarToggled = { saved += it })
+        assertTrue(state.isSidebarExpanded(isAgentView = false))
+
+        state.toggleSidebar(isAgentView = false)
+        state.toggleSidebar(isAgentView = true)
+        state.toggleSidebar(isAgentView = false)
+
+        assertEquals(listOf(false, true), saved)
+    }
+
+    @Test
     fun `entering Agents collapses only the Agent sidebar`() {
-        val state = AppShellNavigationState()
+        val state = AppShellNavigationState(isChatSidebarInitiallyExpanded = true)
         state.toggleSidebar(isAgentView = true)
 
         state.collapseAgentSidebar()

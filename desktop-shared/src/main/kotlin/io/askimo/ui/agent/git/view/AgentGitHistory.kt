@@ -51,8 +51,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -87,6 +90,7 @@ import java.time.Instant
 
 internal const val GIT_HISTORY_LIST_TEST_TAG = "agentGitHistoryList"
 internal const val GIT_HISTORY_DETAILS_TEST_TAG = "agentGitHistoryDetails"
+internal const val GIT_HISTORY_DIVIDER_TEST_TAG = "agentGitHistoryDivider"
 internal const val GIT_COMMIT_UNPUSHED_TEST_TAG = "agentGitCommitUnpushed"
 
 private val HISTORY_LIST_MIN_WIDTH = 220.dp
@@ -94,6 +98,7 @@ private val HISTORY_DETAILS_MIN_WIDTH = 320.dp
 private val HISTORY_LIST_DEFAULT_WIDTH = 340.dp
 private val HISTORY_DIVIDER_WIDTH = 4.dp
 private val HISTORY_BODY_MAX_HEIGHT = 160.dp
+private val UNPUSHED_BAR_WIDTH = 3.dp
 private const val SHORT_HASH_LENGTH = 7
 private const val UNPUSHED_MARK = "↑"
 private const val DIMMED_ALPHA = 0.6f
@@ -112,6 +117,7 @@ internal fun gitHistoryPane(
 ) {
     gitSplitPane(
         modifier = modifier,
+        dividerTestTag = GIT_HISTORY_DIVIDER_TEST_TAG,
         list = { listModifier -> gitHistoryList(state, onOpenHistoryInTerminal, listModifier) },
         details = { detailsModifier -> gitCommitDetails(state, onOpenCommitInTerminal, detailsModifier) },
     )
@@ -119,7 +125,8 @@ internal fun gitHistoryPane(
 
 /**
  * [list] on the left and [details] on the right, split by a draggable divider. Each gets the modifier that sizes it. The
- * list starts at [listDefaultWidth] and stays between [listMinWidth] and the width that leaves [detailsMinWidth].
+ * list starts at [listDefaultWidth] and stays between [listMinWidth] and the width that leaves [detailsMinWidth]. The
+ * list has no margin, so its rows run to the divider and to the left edge; the details keep one on both sides.
  */
 @Composable
 internal fun gitSplitPane(
@@ -153,7 +160,7 @@ internal fun gitSplitPane(
                         }
                     },
             )
-            details(Modifier.weight(1f).fillMaxHeight().padding(start = Spacing.medium))
+            details(Modifier.weight(1f).fillMaxHeight().padding(horizontal = Spacing.medium))
         }
     }
 }
@@ -167,9 +174,9 @@ private fun gitHistoryList(
     modifier: Modifier,
 ) {
     val format = remember { NumberFormat.getIntegerInstance() }
-    Column(modifier = modifier.padding(end = Spacing.small)) {
+    Column(modifier = modifier) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.extraSmall),
+            modifier = Modifier.fillMaxWidth().padding(start = Spacing.small, end = Spacing.extraSmall, bottom = Spacing.extraSmall),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -359,7 +366,8 @@ internal suspend fun LazyListState.reveal(index: Int) {
 
 /**
  * A commit's row: its short id, a ↑ mark with [unpushedHint] as its tooltip when it is not pushed yet, the merge badge,
- * the subject, the author and time. [isDimmed] fades it, for a commit the listed branch does not have.
+ * the subject, the author and time. A commit not pushed yet also has a green bar on its left edge and, unless
+ * [selected], a green tint. [isDimmed] fades it, for a commit the listed branch does not have.
  */
 @Composable
 private fun gitCommitRow(
@@ -369,11 +377,18 @@ private fun gitCommitRow(
     unpushedHint: String? = null,
     isDimmed: Boolean = false,
 ) {
-    val background = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
+    val unpushed = AppColors.categoricalColors(AppColors.CategoricalHue.GREEN)
+    val isUnpushed = unpushedHint != null
+    val background = when {
+        selected -> MaterialTheme.colorScheme.secondaryContainer
+        isUnpushed -> unpushed.softContainer.compositeOver(MaterialTheme.colorScheme.surface)
+        else -> MaterialTheme.colorScheme.surface
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(background)
+            .then(if (isUnpushed) Modifier.drawBehind { drawRect(unpushed.fill, size = Size(UNPUSHED_BAR_WIDTH.toPx(), size.height)) } else Modifier)
             .clickable(onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand)
             .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall)
@@ -391,7 +406,7 @@ private fun gitCommitRow(
                         text = UNPUSHED_MARK,
                         style = AppTextStyles.caption,
                         fontWeight = FontWeight.Bold,
-                        color = AppColors.categoricalColors(AppColors.CategoricalHue.GREEN).fill,
+                        color = unpushed.fill,
                         modifier = Modifier.testTag(GIT_COMMIT_UNPUSHED_TEST_TAG),
                     )
                 }

@@ -16,7 +16,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.Commit
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Difference
 import androidx.compose.material.icons.filled.Download
@@ -88,9 +87,6 @@ internal fun workspaceGitMenuSection(
                     }
                     workspaceGitMenuItem("agents.workspace.git.menu.repository", Icons.Default.AccountTree) {
                         act { target.onOpenRepository(AgentGitRepoDialogRequest(root)) }
-                    }
-                    workspaceGitMenuItem("agents.workspace.git.menu.branchCommits", Icons.Default.Commit) {
-                        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, view = AgentGitRepoView.COMMITS)) }
                     }
                     workspaceGitMenuItem("agents.workspace.git.menu.compareWithBase", Icons.AutoMirrored.Filled.CompareArrows) {
                         act { target.onOpenRepository(AgentGitRepoDialogRequest(root, view = AgentGitRepoView.COMPARE)) }

@@ -26,13 +26,18 @@ class GitRepoRootsTest {
     }
 
     @Test
-    fun `the picker adds the dialog's own repository when it is not listed, and shows paths in the workspace`() {
+    fun `the picker adds the dialog's own repository when it is not listed`() {
         val submodule = workspace.resolve("app/modules/core")
 
         assertEquals(roots, gitRepoPickerRoots(roots, current = lib))
         assertEquals(listOf(app, submodule, vendored, lib), gitRepoPickerRoots(roots, current = submodule))
+    }
+
+    @Test
+    fun `the picker shows a path in the workspace, or the full path when not below it, but none that is just the name`() {
         assertEquals(Path.of("app", "vendor", "sdk").toString(), gitRepoPickerPath(vendored, workspace))
         assertEquals(workspace.toString(), gitRepoPickerPath(workspace, workspace))
         assertEquals(workspace.parent.toString(), gitRepoPickerPath(workspace.parent, workspace))
+        assertNull(gitRepoPickerPath(lib, workspace))
     }
 }

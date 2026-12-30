@@ -112,8 +112,8 @@ object AgentModeInstructions {
     }
 
     /** Appends the instruction for [mode] to [systemPrompt]. */
-    fun appendTo(systemPrompt: String, mode: AgentMode): String {
-        val instruction = forMode(mode)
-        return if (systemPrompt.isBlank()) instruction else "${systemPrompt.trimEnd()}\n\n$instruction"
-    }
+    fun appendTo(systemPrompt: String, mode: AgentMode): String = appendTo(systemPrompt, forMode(mode))
+
+    /** Appends [instruction] to [systemPrompt]. */
+    fun appendTo(systemPrompt: String, instruction: String): String = if (systemPrompt.isBlank()) instruction else "${systemPrompt.trimEnd()}\n\n$instruction"
 }

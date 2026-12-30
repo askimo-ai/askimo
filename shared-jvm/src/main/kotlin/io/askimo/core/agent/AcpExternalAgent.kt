@@ -32,7 +32,7 @@ abstract class AcpExternalAgent : ExternalAgentTemplate() {
     protected open fun configureAcpProcess(builder: ProcessBuilder, workDir: File) = Unit
 
     /** Validates the turn before the process starts (e.g. slash-command allow lists). */
-    protected open fun beforeRun(userInput: String, workDir: File) = Unit
+    protected open fun beforeRun(userInput: String, workDir: File, options: AgentRunOptions) = Unit
 
     /** Receives the agent's `available_commands_update` notifications. */
     internal open fun onAvailableCommands(workDir: File, commands: List<CopilotAvailableCommand>) = Unit
@@ -66,7 +66,7 @@ abstract class AcpExternalAgent : ExternalAgentTemplate() {
         }
         require(effectiveWorkDir.isDirectory) { "$name working directory is not a directory: $effectiveWorkDir" }
         if (cancelRequested.getAndSet(false)) throw AgentCancelledException()
-        beforeRun(userInput, effectiveWorkDir)
+        beforeRun(userInput, effectiveWorkDir, options)
 
         val process = startProcess(agentPath, options, effectiveWorkDir)
         currentProcess = process

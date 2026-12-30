@@ -505,11 +505,7 @@ internal class GitRepoWriter(
      * Empty when the user chose their own SSH command: `GIT_SSH_COMMAND` or `GIT_SSH` in the environment (the first
      * would override the second), or `core.sshCommand` in git's config. For the commands that reach a remote.
      */
-    fun remoteEnvironment(repoRoot: Path): Map<String, String> {
-        if (SSH_VARIABLES.any { environment(it) != null }) return emptyMap()
-        val configured = runner.output(repoRoot, SSH_COMMAND_CONFIG, CHECK_TIMEOUT_MILLIS, failureExpected = true)
-        return if (configured is GitOutcome.Success && configured.output.isNotBlank()) emptyMap() else BATCH_SSH
-    }
+    fun remoteEnvironment(repoRoot: Path): Map<String, String> = remoteEnvironment(runner, repoRoot, environment)
 
     /** Runs [block] on the write thread, or returns [UNAVAILABLE] when the provider closed or git is missing. */
     private suspend fun onWriteThread(action: String, repoRoot: Path, block: (Path) -> VcsWriteResult): VcsWriteResult {
@@ -627,8 +623,18 @@ internal class GitRepoWriter(
             Regex("""^remote: Total \d+ \(delta \d+\)"""),
         )
 
+        /**
+         * [GitRepoWriter.remoteEnvironment] for a command that runs in [dir], which need not be a repository: a clone
+         * runs in the folder that will hold the new one.
+         */
+        fun remoteEnvironment(runner: GitCommandRunner, dir: Path, environment: (String) -> String? = System::getenv): Map<String, String> {
+            if (SSH_VARIABLES.any { environment(it) != null }) return emptyMap()
+            val configured = runner.output(dir, SSH_COMMAND_CONFIG, CHECK_TIMEOUT_MILLIS, failureExpected = true)
+            return if (configured is GitOutcome.Success && configured.output.isNotBlank()) emptyMap() else BATCH_SSH
+        }
+
         /** [timeoutMillis] is how long git may stay silent when [idle], else how long it may run. */
-        private fun resultOf(outcome: GitWriteOutcome, terminalCommand: String?, timeoutMillis: Long, idle: Boolean): VcsWriteResult = when (outcome) {
+        fun resultOf(outcome: GitWriteOutcome, terminalCommand: String?, timeoutMillis: Long, idle: Boolean): VcsWriteResult = when (outcome) {
             is GitWriteOutcome.Done -> VcsWriteResult.Done(cleanOutput(outcome.stderr).ifEmpty { null })
 
             is GitWriteOutcome.Failed -> if (outcome.failure.kind in UNAVAILABLE_KINDS) {

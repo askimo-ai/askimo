@@ -55,19 +55,6 @@ import kotlinx.coroutines.withContext
 import java.awt.Desktop
 import java.net.URI
 
-/**
- * Reasons that tend to be "how do I…" / "does Askimo support…" questions rather than
- * Askimo-specific bugs — these get a faster, more useful answer from the community forum
- * (other users + maintainers) than from a private feedback form, and the public thread
- * benefits future users hitting the same question.
- */
-private val FORUM_SUITABLE_REASONS = setOf(
-    FeedbackReason.MISSING_FEATURE,
-    FeedbackReason.INTEGRATION,
-    FeedbackReason.HARD_TO_USE,
-    FeedbackReason.OTHER,
-)
-
 private fun openAskimoForum(sentiment: String?, source: String) {
     Analytics.track(
         AnalyticsEvent.USER_FEEDBACK_FORUM_CLICKED,
@@ -214,12 +201,7 @@ fun feedbackPromptDialog(
     /** `"unhappy"`, `"neutral"`, or `null` (menu-opened). Controls copy and analytics gating. */
     pathSentiment: String? = null,
 ) {
-    val isUnhappyPath = pathSentiment == "unhappy"
-    val isNeutralPath = pathSentiment == "neutral"
-    val isWeakSentimentPath = isUnhappyPath || isNeutralPath
     var selectedReasons by remember { mutableStateOf(emptySet<FeedbackReason>()) }
-    var comment by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
     var wasSubmitted by remember { mutableStateOf(false) }
     var isReminderVisible by remember { mutableStateOf(false) }
 
@@ -234,248 +216,229 @@ fun feedbackPromptDialog(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             when {
-                wasSubmitted -> {
-                    // ── Thank-you screen ───────────────────────────────────
-                    Text(text = "🙏", style = AppTextStyles.emptyStateEmoji)
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                    ) {
-                        Text(
-                            text = stringResource("feedback.thanks.title"),
-                            style = AppTextStyles.sectionTitle,
-                            textAlign = TextAlign.Center,
-                        )
-                        Text(
-                            text = stringResource("feedback.thanks.message"),
-                            style = AppTextStyles.bodySecondary,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                    // ── Cross-post invite — only for question-like reasons where a public
-                    // thread actually benefits other users; skipped for pure bug reports ──
-                    if (selectedReasons.any { it in FORUM_SUITABLE_REASONS }) {
-                        forumNudgeCard(
-                            title = null,
-                            message = stringResource("feedback.thanks.forum.hint"),
-                            buttonLabel = stringResource("feedback.thanks.forum.button"),
-                            onClick = { openAskimoForum(pathSentiment, "thanks") },
-                        )
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = onClose, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                            Text(text = stringResource("feedback.thanks.close"), style = AppTextStyles.caption)
-                        }
-                    }
-                }
+                wasSubmitted -> feedbackThanksScreen(
+                    showForumNudge = selectedReasons.suggestsForum(),
+                    pathSentiment = pathSentiment,
+                    onClose = onClose,
+                )
 
-                isReminderVisible -> {
-                    // ── Skip reminder screen ───────────────────────────────
-                    Text(text = "💡", style = AppTextStyles.emptyStateEmoji)
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                    ) {
-                        Text(
-                            text = stringResource("feedback.remind.title"),
-                            style = AppTextStyles.sectionTitle,
-                            textAlign = TextAlign.Center,
-                        )
-                        Text(
-                            text = stringResource("feedback.remind.message"),
-                            style = AppTextStyles.bodySecondary,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = onSnooze, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                            Text(text = stringResource("feedback.remind.got.it"), style = AppTextStyles.caption)
-                        }
-                    }
-                }
+                isReminderVisible -> feedbackReminderScreen(onGotIt = onSnooze)
 
-                else -> {
-                    // ── Input screen ───────────────────────────────────────
-                    Text(text = "💬", style = AppTextStyles.emptyStateEmoji)
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                    ) {
-                        Text(
-                            text = stringResource(
-                                when {
-                                    isUnhappyPath -> "feedback.unhappy.dialog.title"
-                                    isNeutralPath -> "feedback.neutral.dialog.title"
-                                    else -> "feedback.dialog.title"
-                                },
-                            ),
-                            style = AppTextStyles.sectionTitle,
-                            textAlign = TextAlign.Center,
-                        )
-                        Text(
-                            text = stringResource(
-                                when {
-                                    isUnhappyPath -> "feedback.unhappy.dialog.subtitle"
-                                    isNeutralPath -> "feedback.neutral.dialog.subtitle"
-                                    else -> "feedback.dialog.subtitle"
-                                },
-                            ),
-                            style = AppTextStyles.bodySecondary,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                    // ── Reason chips (2-column grid) ───────────────────────
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                    ) {
-                        FeedbackReason.entries.chunked(2).forEach { row ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                            ) {
-                                row.forEach { reason ->
-                                    feedbackReasonChip(
-                                        reason = reason,
-                                        selected = reason in selectedReasons,
-                                        onToggle = {
-                                            selectedReasons = if (reason in selectedReasons) {
-                                                selectedReasons - reason
-                                            } else {
-                                                selectedReasons + reason
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                                if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                    // ── Forum nudge — shown when the selected reasons look like a question
-                    // rather than an Askimo-specific bug. Doesn't block the inline form; the
-                    // user can still send feedback below, this just offers a faster/public option ──
-                    if (selectedReasons.any { it in FORUM_SUITABLE_REASONS }) {
-                        forumNudgeCard(
-                            title = stringResource("feedback.forum.hint.title"),
-                            message = stringResource("feedback.forum.hint.message"),
-                            buttonLabel = stringResource("feedback.forum.hint.button"),
-                            onClick = { openAskimoForum(pathSentiment, "nudge") },
-                        )
-                    }
-                    // ── Comment field — encouraged on weak-sentiment paths, optional otherwise ──
-                    OutlinedTextField(
-                        value = comment,
-                        onValueChange = { comment = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = {
-                            Text(
-                                text = stringResource(
-                                    when {
-                                        isUnhappyPath -> "feedback.comment.label.unhappy"
-                                        isNeutralPath -> "feedback.comment.label.neutral"
-                                        else -> "feedback.comment.label"
-                                    },
-                                ),
-                                style = AppTextStyles.caption,
-                            )
-                        },
-                        placeholder = {
-                            Text(
-                                text = stringResource(
-                                    when {
-                                        isUnhappyPath -> "feedback.comment.placeholder.unhappy"
-                                        isNeutralPath -> "feedback.comment.placeholder.neutral"
-                                        else -> "feedback.comment.placeholder"
-                                    },
-                                ),
-                                style = AppTextStyles.caption,
-                            )
-                        },
-                        supportingText = if (isWeakSentimentPath) {
-                            {
-                                Text(
-                                    text = stringResource("feedback.comment.encourage.hint"),
-                                    style = AppTextStyles.caption,
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        minLines = if (isWeakSentimentPath) 4 else 3,
-                        maxLines = 5,
-                        shape = MaterialTheme.shapes.medium,
-                    )
-                    // ── Optional email — skipped on the neutral path to keep the ask lightweight;
-                    // it's the unhappy/direct paths where a follow-up actually matters ──
-                    if (!isNeutralPath) {
-                        OutlinedTextField(
-                            value = email,
-                            onValueChange = { email = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = {
-                                Text(text = stringResource("feedback.email.label"), style = AppTextStyles.caption)
-                            },
-                            placeholder = {
-                                Text(text = stringResource("feedback.email.placeholder"), style = AppTextStyles.caption)
-                            },
-                            supportingText = {
-                                Text(
-                                    text = stringResource("feedback.email.hint"),
-                                    style = AppTextStyles.caption,
-                                )
-                            },
-                            singleLine = true,
-                            shape = MaterialTheme.shapes.medium,
-                        )
-                    }
-                    // ── Action buttons ─────────────────────────────────────
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(
-                            onClick = {
-                                Analytics.track(
-                                    AnalyticsEvent.USER_FEEDBACK_SKIPPED,
-                                    mapOf("sentiment" to (pathSentiment ?: "menu")),
-                                )
-                                if (showReminderOnSkip) isReminderVisible = true else onSnooze()
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Text(
-                                text = stringResource("feedback.action.skip"),
-                                style = AppTextStyles.caption,
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                if (comment.isNotBlank()) {
-                                    when {
-                                        isUnhappyPath -> Analytics.track(AnalyticsEvent.USER_SENTIMENT_UNHAPPY)
-                                        isNeutralPath -> Analytics.track(AnalyticsEvent.USER_SENTIMENT_NEUTRAL)
-                                    }
-                                }
-                                onSubmit(selectedReasons, comment.trim(), email.trim())
-                                wasSubmitted = true
-                            },
-
-                            enabled = if (isNeutralPath) {
-                                selectedReasons.isNotEmpty() || comment.isNotBlank()
-                            } else {
-                                (selectedReasons.isNotEmpty() || comment.isNotBlank()) &&
-                                    (FeedbackReason.MISSING_FEATURE !in selectedReasons || comment.isNotBlank()) &&
-                                    (FeedbackReason.OTHER !in selectedReasons || comment.isNotBlank())
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Text(text = stringResource("feedback.action.send"))
-                        }
-                    }
-                }
+                else -> feedbackInputScreen(
+                    pathSentiment = pathSentiment,
+                    selectedReasons = selectedReasons,
+                    onToggleReason = { selectedReasons = selectedReasons.toggled(it) },
+                    onSkip = {
+                        trackFeedbackSkipped(pathSentiment)
+                        if (showReminderOnSkip) isReminderVisible = true else onSnooze()
+                    },
+                    onSend = { comment, email ->
+                        sentimentEventOnSubmit(pathSentiment, comment)?.let { Analytics.track(it) }
+                        onSubmit(selectedReasons, comment.trim(), email.trim())
+                        wasSubmitted = true
+                    },
+                )
             }
+        }
+    }
+}
+
+private fun trackFeedbackSkipped(pathSentiment: String?) {
+    Analytics.track(
+        AnalyticsEvent.USER_FEEDBACK_SKIPPED,
+        mapOf("sentiment" to feedbackAnalyticsSentiment(pathSentiment)),
+    )
+}
+
+/** Emoji, title and message shared by every screen of [feedbackPromptDialog]. */
+@Composable
+private fun feedbackScreenHeader(emoji: String, title: String, message: String) {
+    Text(text = emoji, style = AppTextStyles.emptyStateEmoji)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Spacing.small),
+    ) {
+        Text(text = title, style = AppTextStyles.sectionTitle, textAlign = TextAlign.Center)
+        Text(text = message, style = AppTextStyles.bodySecondary, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun feedbackEndButton(label: String, onClick: () -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        TextButton(onClick = onClick, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
+            Text(text = label, style = AppTextStyles.caption)
+        }
+    }
+}
+
+@Composable
+private fun feedbackThanksScreen(
+    showForumNudge: Boolean,
+    pathSentiment: String?,
+    onClose: () -> Unit,
+) {
+    feedbackScreenHeader(
+        emoji = "🙏",
+        title = stringResource("feedback.thanks.title"),
+        message = stringResource("feedback.thanks.message"),
+    )
+    // Cross-post invite — only for question-like reasons where a public thread actually
+    // benefits other users; skipped for pure bug reports
+    if (showForumNudge) {
+        forumNudgeCard(
+            title = null,
+            message = stringResource("feedback.thanks.forum.hint"),
+            buttonLabel = stringResource("feedback.thanks.forum.button"),
+            onClick = { openAskimoForum(pathSentiment, "thanks") },
+        )
+    }
+    feedbackEndButton(label = stringResource("feedback.thanks.close"), onClick = onClose)
+}
+
+@Composable
+private fun feedbackReminderScreen(onGotIt: () -> Unit) {
+    feedbackScreenHeader(
+        emoji = "💡",
+        title = stringResource("feedback.remind.title"),
+        message = stringResource("feedback.remind.message"),
+    )
+    feedbackEndButton(label = stringResource("feedback.remind.got.it"), onClick = onGotIt)
+}
+
+@Composable
+private fun feedbackInputScreen(
+    pathSentiment: String?,
+    selectedReasons: Set<FeedbackReason>,
+    onToggleReason: (FeedbackReason) -> Unit,
+    onSkip: () -> Unit,
+    onSend: (comment: String, email: String) -> Unit,
+) {
+    var comment by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    val copy = feedbackCopyFor(pathSentiment)
+
+    feedbackScreenHeader(
+        emoji = "💬",
+        title = stringResource(copy.titleKey),
+        message = stringResource(copy.subtitleKey),
+    )
+    feedbackReasonGrid(selectedReasons = selectedReasons, onToggle = onToggleReason)
+    // Forum nudge — shown when the selected reasons look like a question rather than an
+    // Askimo-specific bug. Doesn't block the inline form; the user can still send feedback
+    // below, this just offers a faster/public option
+    if (selectedReasons.suggestsForum()) {
+        forumNudgeCard(
+            title = stringResource("feedback.forum.hint.title"),
+            message = stringResource("feedback.forum.hint.message"),
+            buttonLabel = stringResource("feedback.forum.hint.button"),
+            onClick = { openAskimoForum(pathSentiment, "nudge") },
+        )
+    }
+    feedbackCommentField(
+        value = comment,
+        onValueChange = { comment = it },
+        copy = copy,
+        isEncouraged = isWeakSentimentPath(pathSentiment),
+    )
+    if (offersEmailField(pathSentiment)) {
+        feedbackEmailField(value = email, onValueChange = { email = it })
+    }
+    feedbackActionRow(
+        canSend = canSendFeedback(pathSentiment, selectedReasons, comment),
+        onSkip = onSkip,
+        onSend = { onSend(comment, email) },
+    )
+}
+
+/** The reason chips in a two-column grid. */
+@Composable
+private fun feedbackReasonGrid(
+    selectedReasons: Set<FeedbackReason>,
+    onToggle: (FeedbackReason) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(Spacing.small),
+    ) {
+        FeedbackReason.entries.chunked(2).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+            ) {
+                row.forEach { reason ->
+                    feedbackReasonChip(
+                        reason = reason,
+                        selected = reason in selectedReasons,
+                        onToggle = { onToggle(reason) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** The comment field — encouraged on weak-sentiment paths, optional otherwise. */
+@Composable
+private fun feedbackCommentField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    copy: FeedbackCopy,
+    isEncouraged: Boolean,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(text = stringResource(copy.commentLabelKey), style = AppTextStyles.caption) },
+        placeholder = { Text(text = stringResource(copy.commentPlaceholderKey), style = AppTextStyles.caption) },
+        supportingText = if (isEncouraged) {
+            { Text(text = stringResource("feedback.comment.encourage.hint"), style = AppTextStyles.caption) }
+        } else {
+            null
+        },
+        minLines = if (isEncouraged) 4 else 3,
+        maxLines = 5,
+        shape = MaterialTheme.shapes.medium,
+    )
+}
+
+@Composable
+private fun feedbackEmailField(value: String, onValueChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(text = stringResource("feedback.email.label"), style = AppTextStyles.caption) },
+        placeholder = { Text(text = stringResource("feedback.email.placeholder"), style = AppTextStyles.caption) },
+        supportingText = { Text(text = stringResource("feedback.email.hint"), style = AppTextStyles.caption) },
+        singleLine = true,
+        shape = MaterialTheme.shapes.medium,
+    )
+}
+
+@Composable
+private fun feedbackActionRow(
+    canSend: Boolean,
+    onSkip: () -> Unit,
+    onSend: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(onClick = onSkip, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
+            Text(text = stringResource("feedback.action.skip"), style = AppTextStyles.caption)
+        }
+        Button(
+            onClick = onSend,
+            enabled = canSend,
+            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+        ) {
+            Text(text = stringResource("feedback.action.send"))
         }
     }
 }

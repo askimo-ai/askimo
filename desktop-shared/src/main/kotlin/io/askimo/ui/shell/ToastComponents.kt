@@ -46,6 +46,7 @@ import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
+import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.common.window.LocalAskimoWindowId
 import io.askimo.ui.shell.state.LocalAgentWindowController
 import kotlinx.coroutines.delay
@@ -174,17 +175,19 @@ private fun toastCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
-                    TextButton(
-                        onClick = {
-                            EventBus.post(action.event.targeting(windowId))
-                            onDismiss()
-                        },
-                        contentPadding = PaddingValues(horizontal = Spacing.small, vertical = Spacing.extraSmall),
-                    ) {
-                        Text(
-                            text = localizedText(action.label),
-                            style = AppTextStyles.fieldLabel,
-                        )
+                    themedTooltip(text = action.tooltip.orEmpty()) {
+                        TextButton(
+                            onClick = {
+                                EventBus.post(action.event.targeting(windowId))
+                                onDismiss()
+                            },
+                            contentPadding = PaddingValues(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+                        ) {
+                            Text(
+                                text = localizedText(action.label),
+                                style = AppTextStyles.fieldLabel,
+                            )
+                        }
                     }
                 }
             }

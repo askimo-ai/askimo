@@ -317,7 +317,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
                     }
                 }
         }
-        // The agent's native discovery mechanism (Claude/Codex/Antigravity) requires a file
+        // The agent's native discovery mechanism (Claude/Copilot) requires a file
         // named `SKILL.md` (case-insensitive) directly inside the materialized folder — log a
         // warning if it's missing so a silent no-op discovery failure is easy to diagnose from
         // logs alone, without needing to inspect the filesystem by hand.
@@ -345,7 +345,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
 
     /**
      * Materializes [skill] into an agent's own native, workspace-scoped skill folder under
-     * [skillsRootDir] (e.g. `<workDir>/.agents/skills/` for Antigravity) by creating a single
+     * [skillsRootDir] (e.g. `<workDir>/.agents/skills/`) by creating a single
      * **symbolic link** pointing at the skill's own source folder, instead of copying files.
      * The destination link name is [SkillDefinition.slug] — a sanitized, category-qualified
      * identifier, not just the skill's leaf folder name — so two skills that happen to share

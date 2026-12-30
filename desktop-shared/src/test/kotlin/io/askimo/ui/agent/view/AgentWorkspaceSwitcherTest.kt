@@ -35,7 +35,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 @OptIn(ExperimentalTestApi::class)
 class AgentWorkspaceSwitcherTest {
 
@@ -164,6 +165,39 @@ class AgentWorkspaceSwitcherTest {
         }
 
         assertEquals(listOf("running"), selected)
+    }
+
+    @Test
+    fun `New opens a menu that adds a folder or clones a repository`() {
+        val calls = mutableListOf<String>()
+
+        runComposeUiTest {
+            setContent {
+                askimoTheme(lightColorScheme(), FontSettings()) {
+                    newWorkspaceButton(onAddFolder = { calls += "folder" }, onCloneRepository = { calls += "clone" })
+                }
+            }
+
+            onAllNodesWithTag(NEW_WORKSPACE_FOLDER_TAG).assertCountEquals(0)
+            onNodeWithTag(NEW_WORKSPACE_BUTTON_TAG).performClick()
+            onNodeWithText("Workspace from existing sources…").assertExists()
+            onNodeWithText("Clone a Git repository…").assertExists()
+            onNodeWithTag(NEW_WORKSPACE_FOLDER_TAG).performClick()
+            onAllNodesWithTag(NEW_WORKSPACE_FOLDER_TAG).assertCountEquals(0)
+
+            onNodeWithTag(NEW_WORKSPACE_BUTTON_TAG).performClick()
+            onNodeWithTag(NEW_WORKSPACE_CLONE_TAG).performClick()
+        }
+
+        assertEquals(listOf("folder", "clone"), calls)
+    }
+
+    @Test
+    fun `the clone dialog starts beside the current workspace, or at home when that folder is gone`(@TempDir tempDir: Path) {
+        val workspace = tempDir.resolve("project").also { it.toFile().mkdirs() }
+
+        assertEquals(tempDir.toString(), cloneStartFolder(workspace.toString()))
+        assertEquals(System.getProperty("user.home"), cloneStartFolder(tempDir.resolve("gone").resolve("project").toString()))
     }
 
     private fun textLayout(node: SemanticsNodeInteraction): TextLayoutResult {

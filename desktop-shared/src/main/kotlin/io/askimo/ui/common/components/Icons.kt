@@ -18,6 +18,34 @@ import androidx.compose.ui.unit.dp
 import io.askimo.ui.common.theme.AppColors
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Content type icons
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The icon of a kind of content, in the kind's own color. Draw a kind's icon with this, never with a hand-picked
+ * `Icons.*` and hue, so the kind looks the same on every screen (see [AppColors.ContentType]).
+ *
+ * @param type the kind of content.
+ * @param contentDescription Accessibility description, or null if decorative.
+ * @param size icon size.
+ * @param modifier Modifier applied to the icon.
+ */
+@Composable
+fun contentTypeIcon(
+    type: AppColors.ContentType,
+    contentDescription: String? = null,
+    size: Dp = 24.dp,
+    modifier: Modifier = Modifier,
+) {
+    Icon(
+        imageVector = type.icon,
+        contentDescription = contentDescription,
+        tint = AppColors.contentTypeColors(type).fill,
+        modifier = modifier.size(size),
+    )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Status icons
 // ─────────────────────────────────────────────────────────────────────────────
 

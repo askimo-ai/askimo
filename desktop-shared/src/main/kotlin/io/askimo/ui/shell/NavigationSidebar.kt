@@ -52,13 +52,11 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -83,6 +81,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -97,11 +96,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -119,6 +120,7 @@ import io.askimo.core.event.internal.ChatInProgressEvent
 import io.askimo.core.event.internal.ProjectsRefreshEvent
 import io.askimo.core.event.internal.SessionsRefreshEvent
 import io.askimo.core.user.domain.UserProfile
+import io.askimo.ui.common.components.contentTypeIcon
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
@@ -479,11 +481,7 @@ private fun expandedNavigationSidebar(
                         // Sessions header (collapsible)
                         sidebarItem(
                             icon = {
-                                Icon(
-                                    Icons.Default.History,
-                                    contentDescription = null,
-                                    modifier = Modifier.size((16 * fontScale).dp),
-                                )
+                                contentTypeIcon(AppColors.ContentType.CHAT, size = (16 * fontScale).dp)
                             },
                             label = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -500,8 +498,8 @@ private fun expandedNavigationSidebar(
                             },
                             selected = isSessionsSelected,
                             onClick = onToggleSessions,
-                            selectedContainerColor = AppColors.categoricalColors(AppColors.CategoricalHue.TEAL).softContainer,
-                            selectedContentColor = AppColors.categoricalColors(AppColors.CategoricalHue.TEAL).fill,
+                            selectedContainerColor = AppColors.contentTypeColors(AppColors.ContentType.CHAT).softContainer,
+                            selectedContentColor = AppColors.contentTypeColors(AppColors.ContentType.CHAT).fill,
                             badge = {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -625,8 +623,12 @@ private fun expandedNavigationSidebar(
 // Collapsed sidebar
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * The narrow rail shown while the sidebar is collapsed. Its right edge has a 1dp border, so the rail reads as a panel
+ * next to the content; the expanded sidebar has the drag handle there instead.
+ */
 @Composable
-private fun collapsedNavigationSidebar(
+internal fun collapsedNavigationSidebar(
     animatedWidth: Dp,
     navItems: List<SidebarNavItem>,
     isSessionsSelected: Boolean,
@@ -636,12 +638,19 @@ private fun collapsedNavigationSidebar(
     userProfileContent: @Composable () -> Unit,
 ) {
     val fontScale = LocalFontScale.current
+    val borderColor = AppColors.codeBlockBorderColor()
 
     Column(
         modifier = Modifier
             .width(animatedWidth)
             .fillMaxHeight()
-            .background(AppColors.sidebarSurfaceColor()),
+            .background(AppColors.sidebarSurfaceColor())
+            // Drawn over the content, since the header row paints its own background across the whole width.
+            .drawWithContent {
+                drawContent()
+                val thickness = 1.dp.toPx()
+                drawRect(borderColor, topLeft = Offset(size.width - thickness, 0f), size = Size(thickness, size.height))
+            },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val headerInteractionSource = remember { MutableInteractionSource() }
@@ -702,11 +711,9 @@ private fun collapsedNavigationSidebar(
 
             navItems.filter { it.isVisible }.forEach { item ->
                 themedTooltip(text = stringResource(item.labelRes)) {
-                    val selectionColors = AppColors.categoricalColors(
-                        sidebarNavSelectionHue(item),
-                    )
+                    val selectionColors = AppColors.contentTypeColors(item.type)
                     NavigationRailItem(
-                        icon = { Icon(item.icon, contentDescription = stringResource(item.labelRes)) },
+                        icon = { contentTypeIcon(item.type, contentDescription = stringResource(item.labelRes)) },
                         label = null,
                         selected = item.isSelected,
                         onClick = item.onClick,
@@ -720,9 +727,9 @@ private fun collapsedNavigationSidebar(
             }
 
             themedTooltip(text = stringResource("chat.sessions.tooltip")) {
-                val sessionsColors = AppColors.categoricalColors(AppColors.CategoricalHue.TEAL)
+                val sessionsColors = AppColors.contentTypeColors(AppColors.ContentType.CHAT)
                 NavigationRailItem(
-                    icon = { Icon(Icons.Default.History, contentDescription = stringResource("chat.sessions")) },
+                    icon = { contentTypeIcon(AppColors.ContentType.CHAT, contentDescription = stringResource("chat.sessions")) },
                     label = null,
                     selected = isSessionsSelected,
                     onClick = onNavigateToSessions,
@@ -744,15 +751,14 @@ private fun collapsedNavigationSidebar(
 // Nav item row (expanded sidebar)
 // ────────────────────────────────────────────────────────────────────────────
 
-internal fun sidebarNavSelectionHue(item: SidebarNavItem): AppColors.CategoricalHue = item.selectionHue ?: AppColors.CategoricalHue.forKey(item.id)
+/** Test tag of the type icon of [item]'s row in the expanded sidebar. */
+internal fun sidebarNavIconTag(item: SidebarNavItem) = "sidebar.nav.${item.id}.icon"
 
 @Composable
 internal fun sidebarNavItemRow(item: SidebarNavItem) {
     val interactionSource = remember(item.id) { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
-    val selectionColors = AppColors.categoricalColors(
-        sidebarNavSelectionHue(item),
-    )
+    val selectionColors = AppColors.contentTypeColors(item.type)
 
     Box(
         modifier = Modifier
@@ -760,7 +766,7 @@ internal fun sidebarNavItemRow(item: SidebarNavItem) {
             .hoverable(interactionSource),
     ) {
         sidebarItem(
-            icon = { Icon(item.icon, contentDescription = null) },
+            icon = { contentTypeIcon(item.type, modifier = Modifier.testTag(sidebarNavIconTag(item))) },
             label = {
                 Text(
                     stringResource(item.labelRes),
@@ -1089,7 +1095,7 @@ private fun pinnedProjectItem(
     ) {
         themedTooltip(text = project.name) {
             sidebarItem(
-                icon = { Icon(Icons.Default.Workspaces, contentDescription = null, modifier = Modifier.size((16 * fontScale).dp)) },
+                icon = { contentTypeIcon(AppColors.ContentType.PROJECT, size = (16 * fontScale).dp) },
                 label = {
                     navigationItemLabelWithMenu(
                         text = project.name,
@@ -1715,7 +1721,6 @@ private fun sessionsBulkActionBar(
     showMoveToProject: Boolean = true,
 ) {
     var isDeleteDialogVisible by remember { mutableStateOf(false) }
-    val fontScale = LocalFontScale.current
     val selectedCount = sessionsViewModel.selectedSessionIds.size
     val visibleIds = sessionsViewModel.sidebarVisibleSessions.filter { !it.isStarred }.map { it.id }
 
@@ -1745,81 +1750,94 @@ private fun sessionsBulkActionBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
         ) {
-            val areAllVisibleSelected = visibleIds.isNotEmpty() && visibleIds.all { it in sessionsViewModel.selectedSessionIds }
-            val selectAllLabel = if (areAllVisibleSelected) {
-                stringResource("sidebar.sessions.deselectAll")
-            } else {
-                stringResource("sidebar.sessions.selectAll")
-            }
-            themedTooltip(text = selectAllLabel) {
-                IconButton(
-                    onClick = {
-                        if (areAllVisibleSelected) {
-                            sessionsViewModel.clearSelection()
-                        } else {
-                            sessionsViewModel.selectAllVisible(visibleIds)
-                        }
-                    },
-                    modifier = Modifier.size((24 * fontScale).dp).pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(
-                        if (areAllVisibleSelected) Icons.Default.Deselect else Icons.Default.DoneAll,
-                        contentDescription = selectAllLabel,
-                    )
-                }
-            }
-
-            Box {
-                var isMoveMenuVisible by remember { mutableStateOf(false) }
-                if (showMoveToProject) {
-                    themedTooltip(text = stringResource("session.move.to.project")) {
-                        IconButton(
-                            onClick = { isMoveMenuVisible = true },
-                            enabled = selectedCount > 0,
-                            modifier = Modifier.size((24 * fontScale).dp).pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = stringResource("session.move.to.project"))
-                        }
-                    }
-                    dropdownMenu(expanded = isMoveMenuVisible, onDismissRequest = { isMoveMenuVisible = false }) {
-                        moveToProjectMenuItem(
-                            projects = availableProjects,
-                            onNewProject = {
-                                isMoveMenuVisible = false
-                                val firstSelected = sessionsViewModel.selectedSessionIds.firstOrNull()
-                                if (firstSelected != null) onMoveSessionToNewProject(firstSelected)
-                            },
-                            onSelectProject = { project ->
-                                isMoveMenuVisible = false
-                                sessionsViewModel.bulkMoveSelectedToProject(project.id)
-                            },
-                            onDismiss = { isMoveMenuVisible = false },
-                        )
-                    }
-                }
-            }
-
-            themedTooltip(text = stringResource("action.delete")) {
-                IconButton(
-                    onClick = { isDeleteDialogVisible = true },
-                    enabled = selectedCount > 0,
-                    modifier = Modifier.size((24 * fontScale).dp).pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(Icons.Default.Delete, contentDescription = stringResource("action.delete"), tint = MaterialTheme.colorScheme.error)
-                }
-            }
-
-            themedTooltip(text = stringResource("action.cancel")) {
-                IconButton(
-                    onClick = { sessionsViewModel.toggleSelectionMode() },
-                    modifier = Modifier.size((24 * fontScale).dp).pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = stringResource("action.cancel"))
-                }
-            }
+            bulkSelectAllButton(sessionsViewModel, visibleIds)
+            bulkMoveToProjectButton(sessionsViewModel, availableProjects, onMoveSessionToNewProject, showMoveToProject)
+            bulkActionIconButton(
+                label = stringResource("action.delete"),
+                icon = Icons.Default.Delete,
+                onClick = { isDeleteDialogVisible = true },
+                enabled = selectedCount > 0,
+                tint = MaterialTheme.colorScheme.error,
+            )
+            bulkActionIconButton(
+                label = stringResource("action.cancel"),
+                icon = Icons.Default.Close,
+                onClick = { sessionsViewModel.toggleSelectionMode() },
+            )
         }
     }
     HorizontalDivider(modifier = Modifier.padding(horizontal = Spacing.small))
+}
+
+@Composable
+private fun bulkSelectAllButton(sessionsViewModel: SessionsViewModel, visibleIds: List<String>) {
+    val areAllVisibleSelected = visibleIds.isNotEmpty() && visibleIds.all { it in sessionsViewModel.selectedSessionIds }
+    bulkActionIconButton(
+        label = stringResource(if (areAllVisibleSelected) "sidebar.sessions.deselectAll" else "sidebar.sessions.selectAll"),
+        icon = if (areAllVisibleSelected) Icons.Default.Deselect else Icons.Default.DoneAll,
+        onClick = {
+            if (areAllVisibleSelected) {
+                sessionsViewModel.clearSelection()
+            } else {
+                sessionsViewModel.selectAllVisible(visibleIds)
+            }
+        },
+    )
+}
+
+@Composable
+private fun bulkMoveToProjectButton(
+    sessionsViewModel: SessionsViewModel,
+    availableProjects: List<Project>,
+    onMoveSessionToNewProject: (sessionId: String) -> Unit,
+    showMoveToProject: Boolean,
+) {
+    var isMoveMenuVisible by remember { mutableStateOf(false) }
+    Box {
+        if (showMoveToProject) {
+            bulkActionIconButton(
+                label = stringResource("session.move.to.project"),
+                icon = Icons.AutoMirrored.Filled.DriveFileMove,
+                onClick = { isMoveMenuVisible = true },
+                enabled = sessionsViewModel.selectedSessionIds.isNotEmpty(),
+            )
+            dropdownMenu(expanded = isMoveMenuVisible, onDismissRequest = { isMoveMenuVisible = false }) {
+                moveToProjectMenuItem(
+                    projects = availableProjects,
+                    onNewProject = {
+                        isMoveMenuVisible = false
+                        sessionsViewModel.selectedSessionIds.firstOrNull()?.let(onMoveSessionToNewProject)
+                    },
+                    onSelectProject = { project ->
+                        isMoveMenuVisible = false
+                        sessionsViewModel.bulkMoveSelectedToProject(project.id)
+                    },
+                    onDismiss = { isMoveMenuVisible = false },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun bulkActionIconButton(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    tint: Color? = null,
+) {
+    val fontScale = LocalFontScale.current
+    themedTooltip(text = label) {
+        IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = Modifier.size((24 * fontScale).dp).pointerHoverIcon(PointerIcon.Hand),
+        ) {
+            // Read inside the button so the default follows its enabled and disabled content color.
+            Icon(icon, contentDescription = label, tint = tint ?: LocalContentColor.current)
+        }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2106,41 +2124,35 @@ fun rememberAvatarImage(profile: UserProfile?, serverBaseUrl: String? = null): I
     val avatarPath = profile?.run { preferences["serverAvatarUrl"] }
         ?: profile?.run { preferences["avatarPath"] }
 
-    return remember(avatarPath, serverBaseUrl) {
-        if (avatarPath == null) {
-            null
-        } else {
-            try {
-                when {
-                    (avatarPath.startsWith("/") && serverBaseUrl != null) ||
-                        avatarPath.startsWith("http://") || avatarPath.startsWith("https://") -> {
-                        val url = if (avatarPath.startsWith("/")) "${serverBaseUrl.orEmpty()}$avatarPath" else avatarPath
-                        val cleanUrl = url.substringBefore("?")
-                        val http = HttpClient.newBuilder()
-                            .connectTimeout(Duration.ofSeconds(10))
-                            .version(HttpClient.Version.HTTP_1_1)
-                            .build()
-                        val request = HttpRequest.newBuilder()
-                            .uri(URI.create(cleanUrl))
-                            .timeout(Duration.ofSeconds(15))
-                            .GET()
-                            .build()
-                        val response = http.send(request, BodyHandlers.ofByteArray())
-                        if (response.statusCode() in 200..299) {
-                            SkiaImage.makeFromEncoded(response.body()).toComposeImageBitmap()
-                        } else {
-                            null
-                        }
-                    }
+    return remember(avatarPath, serverBaseUrl) { avatarPath?.let { loadAvatarImage(it, serverBaseUrl) } }
+}
 
-                    else -> {
-                        val file = File(avatarPath)
-                        if (file.exists()) SkiaImage.makeFromEncoded(file.readBytes()).toComposeImageBitmap() else null
-                    }
-                }
-            } catch (_: Exception) {
-                null
-            }
-        }
-    }
+internal fun loadAvatarImage(path: String, serverBaseUrl: String?): ImageBitmap? = try {
+    val url = avatarRemoteUrl(path, serverBaseUrl)
+    val bytes = if (url != null) downloadAvatar(url) else File(path).takeIf { it.exists() }?.readBytes()
+    bytes?.let { SkiaImage.makeFromEncoded(it).toComposeImageBitmap() }
+} catch (_: Exception) {
+    null
+}
+
+/** The query-less URL for a remote avatar, or null when [path] is a local file. */
+internal fun avatarRemoteUrl(path: String, serverBaseUrl: String?): String? = when {
+    path.startsWith("http://") || path.startsWith("https://") -> path
+    path.startsWith("/") && serverBaseUrl != null -> serverBaseUrl + path
+    else -> null
+}?.substringBefore("?")
+
+/** The avatar bytes, or null when the server doesn't answer with a 2xx status. */
+private fun downloadAvatar(url: String): ByteArray? {
+    val http = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(10))
+        .version(HttpClient.Version.HTTP_1_1)
+        .build()
+    val request = HttpRequest.newBuilder()
+        .uri(URI.create(url))
+        .timeout(Duration.ofSeconds(15))
+        .GET()
+        .build()
+    val response = http.send(request, BodyHandlers.ofByteArray())
+    return response.body().takeIf { response.statusCode() in 200..299 }
 }

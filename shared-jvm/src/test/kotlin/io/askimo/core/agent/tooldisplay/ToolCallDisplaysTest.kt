@@ -16,7 +16,7 @@ class ToolCallDisplaysTest {
 
     private fun obj(json: String): JsonObject = Json.parseToJsonElement(json) as JsonObject
 
-    // ── ACP (Copilot, Antigravity) ───────────────────────────────────────────
+    // ── ACP (Copilot) ────────────────────────────────────────────────────────
 
     @Test
     fun `copilot view with a range reads those lines`() {
@@ -97,25 +97,6 @@ class ToolCallDisplaysTest {
             ToolCallDisplay(ToolCallKind.SEARCH, subject = "fun main", scope = "*.kt"),
             ClaudeToolCallDisplays.from("Grep", obj("""{"pattern":"fun main","glob":"*.kt"}""")),
         )
-    }
-
-    // ── Codex ────────────────────────────────────────────────────────────────
-
-    @Test
-    fun `codex command keeps its exit code`() {
-        val display = CodexToolCallDisplays.from(
-            obj("""{"id":"item_1","type":"command_execution","command":"bash -lc ls","aggregated_output":"","exit_code":1,"status":"completed"}"""),
-        )
-
-        assertEquals(ToolCallDisplay(ToolCallKind.EXECUTE, subject = "bash -lc ls", exitCode = 1), display)
-    }
-
-    @Test
-    fun `codex mcp call reads arguments encoded as a JSON string`() {
-        val item = obj("""{"type":"mcp_tool_call","server":"fs","tool":"read_file","arguments":"{\"path\":\"/w/c.kt\"}"}""")
-
-        assertEquals(ToolCallDisplay(ToolCallKind.READ, paths = listOf("/w/c.kt")), CodexToolCallDisplays.from(item))
-        assertEquals(obj("""{"path":"/w/c.kt"}"""), CodexToolCallDisplays.mcpArguments(item))
     }
 
     // ── Generic fallback ─────────────────────────────────────────────────────
