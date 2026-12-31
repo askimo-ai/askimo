@@ -87,7 +87,7 @@ class GitWorkspaceRepositoryTest {
         commit(seed, "initial")
         base = head(seed)
         git(root, "clone", "-q", "--bare", "seed", "remote.git")
-        git(root, "clone", "-q", "remote.git", "work")
+        git(root, "clone", "-q", "-c", "core.autocrlf=false", "remote.git", "work")
         work = root.resolve("work")
     }
 

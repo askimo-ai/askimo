@@ -192,7 +192,9 @@ internal fun workspaceFilesPanel(
                 workspaceHeader(state, callbacks, canReveal = canRevealWorkspaceFile(state.normalizedWorkDirPath, openFileNioPath))
             }
             HorizontalDivider(color = AppColors.codeBlockBorderColor())
-            if (state.isLoading) {
+            // Watcher reloads are frequent (Windows reports a folder as modified when it is merely listed), so
+            // only the first load replaces the tree; replacing it later would dispose the rows and their open menus.
+            if (!state.hasLoaded) {
                 workspaceLoadingIndicator()
             } else {
                 workspaceTreeList(state, vcs, listState, openFilePath, callbacks)

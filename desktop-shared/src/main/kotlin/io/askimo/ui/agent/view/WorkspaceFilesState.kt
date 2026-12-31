@@ -55,6 +55,10 @@ internal class WorkspaceFilesState(
     var isLoading by mutableStateOf(true)
         private set
 
+    /** Whether a listing has arrived. Later reloads keep the rows on screen, so an open menu or rename survives them. */
+    var hasLoaded by mutableStateOf(false)
+        private set
+
     /** Bumped by every reload request, so the tree is rebuilt even when the root listing is unchanged. */
     var reloadCount by mutableIntStateOf(0)
         private set
@@ -88,6 +92,7 @@ internal class WorkspaceFilesState(
         isLoading = true
         rootChildren = withContext(Dispatchers.IO) { loadWorkspaceChildren(workDir) }
         isLoading = false
+        hasLoaded = true
     }
 
     /**
