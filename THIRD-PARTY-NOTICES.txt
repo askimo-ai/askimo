@@ -13,7 +13,7 @@ Total unique dependencies: 326
   License(s): Apache License, Version 2.0
 
 * androidx.annotation:annotation:1.11.0
-  URL: https://developer.android.com/jetpack/androidx/releases/annotation#1.11.0O
+  URL: https://developer.android.com/jetpack/androidx/releases/annotation#1.11.0
   License(s): Apache License, Version 2.0
 
 * androidx.annotation:annotation:1.9.1

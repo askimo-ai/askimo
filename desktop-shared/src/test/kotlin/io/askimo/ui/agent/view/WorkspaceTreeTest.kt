@@ -191,12 +191,12 @@ class WorkspaceTreeTest {
 
     @Test
     fun `a path is inside itself and its folders but not a sibling that shares a prefix`() {
-        val dir = "/ws/a"
+        val dir = root.resolve("a").absolutePath
 
-        assertTrue("/ws/a".isSameOrInside(dir))
-        assertTrue("/ws/a/b/c.txt".isSameOrInside(dir))
-        assertFalse("/ws/ab/c.txt".isSameOrInside(dir))
-        assertFalse("/ws".isSameOrInside(dir))
+        assertTrue(dir.isSameOrInside(dir))
+        assertTrue(root.resolve("a/b/c.txt").absolutePath.isSameOrInside(dir))
+        assertFalse(root.resolve("ab/c.txt").absolutePath.isSameOrInside(dir))
+        assertFalse(root.absolutePath.isSameOrInside(dir))
         assertFalse(null.isSameOrInside(dir))
     }
 

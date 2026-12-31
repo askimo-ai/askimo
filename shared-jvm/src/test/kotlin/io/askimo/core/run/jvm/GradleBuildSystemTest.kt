@@ -17,6 +17,7 @@ import io.askimo.core.run.jvm.JvmRunFixtures.target
 import io.askimo.core.run.jvm.JvmRunFixtures.write
 import io.askimo.core.run.jvm.gradle.GradleBuildSystem
 import io.askimo.core.run.jvm.gradle.GradleInitScript
+import io.askimo.core.util.ProcessBuilderExt
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -91,9 +92,17 @@ class GradleBuildSystemTest {
         write(root, "settings.gradle", "")
         write(root, "build.gradle", "")
         val file = write(root, "src/integrationTest/java/FooIT.java")
-        assertEquals(listOf("gradle", "-I", initScript.toString(), "-Paskimo.run.testLogging=true", ":cleanIntegrationTest", ":integrationTest", "--tests", "FooIT"), steps(file, RunTargetKind.TEST_CLASS, "FooIT"))
+        val isWindows = ProcessBuilderExt.isWindows()
+        val gradle = gradle(isWindows)
+        val project = requireNotNull(gradle.locate(file))
+        val test = target(file, RunTargetKind.TEST_CLASS, "FooIT")
+        val arguments = listOf("-I", initScript.toString(), "-Paskimo.run.testLogging=true", ":cleanIntegrationTest", ":integrationTest", "--tests", "FooIT")
+        fun command() = gradle.plan(test, project).ready().steps.single()
+
+        assertEquals(listOf("gradle") + arguments, command())
         write(root, "gradlew", "")
-        assertEquals(listOf("sh", "./gradlew"), steps(file, RunTargetKind.TEST_CLASS, "FooIT").take(2))
+        val launcher = if (isWindows) listOf("gradle") else listOf("sh", "./gradlew")
+        assertEquals(launcher + arguments, command())
     }
 
     @Test
