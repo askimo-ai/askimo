@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,12 +36,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.askimo.core.AppConstants.DOMAIN
 import io.askimo.core.config.AppConfig
 import io.askimo.core.config.ProxyType
 import io.askimo.ui.common.components.linkButton
+import io.askimo.ui.common.components.rememberSyncedTextFieldState
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
@@ -304,17 +306,15 @@ private fun proxyConfigurationCard() {
                     )
 
                     // Password (Optional)
-                    OutlinedTextField(
-                        value = proxyPassword,
-                        onValueChange = { newValue ->
+                    OutlinedSecureTextField(
+                        state = rememberSyncedTextFieldState(proxyPassword) { newValue ->
                             proxyPassword = newValue
                             AppConfig.updateField("proxy.password", newValue)
                         },
                         label = { Text(stringResource("settings.proxy.password")) },
                         placeholder = { Text(stringResource("settings.proxy.password.placeholder")) },
-                        visualTransformation = PasswordVisualTransformation(),
+                        textObfuscationMode = TextObfuscationMode.Hidden,
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
                     )
                 } else if (proxyType == ProxyType.SOCKS5) {
                     // Show info that SOCKS5 authentication is not supported

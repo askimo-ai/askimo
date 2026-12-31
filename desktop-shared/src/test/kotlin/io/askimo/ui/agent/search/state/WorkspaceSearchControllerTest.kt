@@ -4,7 +4,7 @@
  */
 package io.askimo.ui.agent.search.state
 
-import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
 import io.askimo.core.search.workspace.OpenBufferSnapshot
 import io.askimo.core.search.workspace.SearchBackend
 import io.askimo.core.search.workspace.SearchMatch
@@ -55,13 +55,29 @@ class WorkspaceSearchControllerTest {
             emit(WorkspaceSearchEvent.Completed(filesScanned = 10, matchCount = 8, isTruncated = false))
         },
     ) { controller, _ ->
-        controller.onQueryChange(TextFieldValue("needle"))
+        controller.onQueryChange("needle")
         awaitStatus(controller, WorkspaceSearchStatus.COMPLETED)
 
         assertEquals(listOf("a/b/y.kt", "a/x.kt", "a.kt", "B.kt"), controller.results.map { it.relativePath })
         assertEquals(root.resolve("a/x.kt").toString(), controller.results[1].path)
         assertEquals(8, controller.matchCount)
         assertEquals(10, controller.filesScanned)
+    }
+
+    @Test
+    fun `a prefill replaces the query, selects it and searches once`() = withController(
+        searcher = FakeSearcher { _, _ ->
+            emit(WorkspaceSearchEvent.Completed(filesScanned = 0, matchCount = 0, isTruncated = false))
+        },
+    ) { controller, searcher ->
+        controller.show(prefill = "needle")
+        awaitStatus(controller, WorkspaceSearchStatus.COMPLETED)
+
+        assertEquals("needle", controller.queryField.text.toString())
+        assertEquals(TextRange(0, 6), controller.queryField.selection)
+        controller.onQueryChange("needle")
+        delay(50)
+        assertEquals(listOf("needle"), searcher.requests.map { it.query })
     }
 
     @Test
@@ -82,10 +98,10 @@ class WorkspaceSearchControllerTest {
                 emit(WorkspaceSearchEvent.Completed(filesScanned = 1, matchCount = 1, isTruncated = false))
             },
         ) { controller, searcher ->
-            controller.onQueryChange(TextFieldValue("slow"))
+            controller.onQueryChange("slow")
             withTimeout(TIMEOUT_MILLIS) { while (searcher.requests.isEmpty()) delay(POLL_MILLIS) }
 
-            controller.onQueryChange(TextFieldValue("fast"))
+            controller.onQueryChange("fast")
             withTimeout(TIMEOUT_MILLIS) { cancelled.await() }
             awaitStatus(controller, WorkspaceSearchStatus.COMPLETED)
 
@@ -250,7 +266,7 @@ class WorkspaceSearchControllerTest {
     }
 
     private fun WorkspaceSearchController.searchNowWith(query: String) {
-        onQueryChange(TextFieldValue(query))
+        onQueryChange(query)
         searchNow()
     }
 

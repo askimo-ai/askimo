@@ -132,17 +132,19 @@ internal class IndexProgressTrackerTest {
 
     @Test
     fun `an already indexed container is reported as ready with its totals`() {
-        whenever(projects.getProject("a")).thenReturn(Project(id = "a", name = "Alpha", knowledgeSources = emptyList()))
+        // A unique id: other tests post IndexingCompletedEvents for "a" asynchronously on the shared EventBus, and a late
+        // one would otherwise be picked up here.
+        whenever(projects.getProject("ready-a")).thenReturn(Project(id = "ready-a", name = "Alpha", knowledgeSources = emptyList()))
         observeEvents()
         val ready = coordinator("/x", IndexProgress(status = IndexStatus.READY, processedFiles = 3, skippedFileNames = listOf("x.bin")))
 
-        tracker.reportAlreadyIndexed("a", project, listOf(ready))
+        tracker.reportAlreadyIndexed("ready-a", project, listOf(ready))
 
-        val progress = tracker.flow("a", project).value
+        val progress = tracker.flow("ready-a", project).value
         assertEquals(IndexStatus.READY, progress.status)
         assertEquals(3, progress.processedFiles)
         assertEquals(3, progress.totalFiles)
-        val event = awaitEvent<IndexingCompletedEvent> { it.containerId == "a" }
+        val event = awaitEvent<IndexingCompletedEvent> { it.containerId == "ready-a" }
         assertEquals("Alpha", event.containerName)
         assertEquals(3, event.filesIndexed)
         assertEquals(listOf("x.bin"), event.skippedFileNames)

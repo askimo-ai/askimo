@@ -25,7 +25,8 @@ import androidx.compose.ui.text.TextRange
  * .onImeAwarePreviewKeyEvent(textFieldValue.composition) { keyEvent -> ... }
  * ```
  *
- * @param composition Pass [androidx.compose.ui.text.input.TextFieldValue.composition].
+ * @param composition Pass [androidx.compose.ui.text.input.TextFieldValue.composition] or
+ *   [androidx.compose.foundation.text.input.TextFieldState.composition].
  *   When non-null the IME has an active composition in progress and all key events are
  *   passed through unconsumed to let the IME handle them natively.
  * @param onKeyEvent The shortcut handler — identical contract to [onPreviewKeyEvent].

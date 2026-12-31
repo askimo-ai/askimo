@@ -12,6 +12,7 @@ import io.askimo.ui.service.markdown.MarkdownInlineParser
 import io.askimo.ui.service.markdown.MermaidPngRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.apache.poi.common.usermodel.PictureType
 import org.apache.poi.util.Units
 import org.apache.poi.wp.usermodel.HeaderFooterType
 import org.apache.poi.xwpf.usermodel.ParagraphAlignment
@@ -205,7 +206,7 @@ internal object WordExporter {
         p.alignment = ParagraphAlignment.CENTER
         p.createRun().addPicture(
             ByteArrayInputStream(png),
-            XWPFDocument.PICTURE_TYPE_PNG,
+            PictureType.PNG,
             "mermaid.png",
             Units.toEMU(image.width * scale),
             Units.toEMU(image.height * scale),

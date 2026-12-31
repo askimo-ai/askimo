@@ -643,7 +643,7 @@ private fun workspaceRowModel(
         isMultiSelected = state.selectedPaths[path] == true,
         selectedCount = selectedCount,
         isRenaming = isRenaming,
-        renameText = if (isRenaming) state.renameText else "",
+        renameField = state.renameField.takeIf { isRenaming },
         gitDecoration = snapshot.decorationFor(node, isWorkspaceRoot),
         gitMenu = gitMenu,
     )
@@ -676,7 +676,6 @@ private fun workspaceRowActions(
     onToggleExpand = state::toggleExpand,
     onPress = state::pressNode,
     onSelect = { node, kind -> state.selectNode(node, kind, renderItems, callbacks.onOpenFile) },
-    onRenameTextChange = { state.renameText = it },
     onStartRename = state::startRename,
     onConfirmRename = { node -> state.confirmRename(node, callbacks.onFileRenamed) },
     onCancelRename = state::cancelRename,

@@ -5,6 +5,7 @@
 package io.askimo.ui.mcp
 
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
 import dev.langchain4j.agent.tool.ToolSpecification
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.mcp.HttpConfig
@@ -183,6 +185,13 @@ class AddMcpInstanceDialogUiTest {
 
     private fun SemanticsNodeInteraction.value(): String = fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty()
 
+    /** The text the field draws: a secure field keeps its real value in the semantics and masks only what it shows. */
+    private fun SemanticsNodeInteraction.shownText(): String {
+        val layouts = mutableListOf<TextLayoutResult>()
+        fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        return layouts.joinToString("") { it.layoutInput.text.text }
+    }
+
     private fun ComposeUiTest.button(label: String) = onNode(hasClickAction() and hasText(label))
 
     private fun ComposeUiTest.exists(text: String) = onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
@@ -337,15 +346,17 @@ class AddMcpInstanceDialogUiTest {
         show(templateDefinition = template)
 
         field("Access token").performTextInput("s3cret")
-        assertTrue(field("Access token").value() != "s3cret", "the secret must not be shown in clear text")
+        waitForIdle()
+        assertEquals("s3cret", field("Access token").value())
+        assertEquals("••••••", field("Access token").shownText(), "the secret must not be shown in clear text")
 
         onNodeWithContentDescription("Show").performClick()
         waitForIdle()
-        assertEquals("s3cret", field("Access token").value())
+        assertEquals("s3cret", field("Access token").shownText())
 
         onNodeWithContentDescription("Hide").performClick()
         waitForIdle()
-        assertTrue(field("Access token").value() != "s3cret")
+        assertEquals("••••••", field("Access token").shownText())
     }
 
     @Test

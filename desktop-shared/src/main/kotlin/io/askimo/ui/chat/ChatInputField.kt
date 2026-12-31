@@ -26,6 +26,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -92,14 +96,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -183,8 +181,8 @@ private val log = currentFileLogger()
 /**
  * Reusable chat input field component with attachment support.
  *
- * @param inputText Current input text value
- * @param onInputTextChange Callback when input text changes
+ * @param inputState The input's text, selection and IME composition; the field edits it, and the caller reads and
+ *   clears it
  * @param attachments List of file attachments
  * @param onAttachmentsChange Callback when attachments list changes
  * @param onSendMessage Callback when send button is clicked, receives the current CreationMode
@@ -218,8 +216,7 @@ private val log = currentFileLogger()
  */
 @Composable
 fun chatInputField(
-    inputText: TextFieldValue,
-    onInputTextChange: (TextFieldValue) -> Unit,
+    inputState: TextFieldState,
     attachments: List<FileAttachmentDTO>,
     onAttachmentsChange: (List<FileAttachmentDTO>) -> Unit,
     onSendMessage: (CreationMode) -> Unit,
@@ -406,6 +403,11 @@ fun chatInputField(
         defaultDirectiveId = directiveService.getGlobalDefaultDirectiveId()
     }
 
+    // Read during composition, so that typing recomposes what depends on the text. Event handlers read
+    // inputState itself, which already holds the keystroke that came just before them.
+    val inputText = inputState.text.toString()
+    val inputSelection = inputState.selection
+
     // ── Inline autocomplete (ghost text) ────────────────────────────────────────
     // Suggests the remainder of a previously-sent message, like shell history
     // autocomplete. Accept with Tab, dismiss with Escape (see key handler below).
@@ -413,9 +415,9 @@ fun chatInputField(
         KoinJavaComponent.get<SuggestionService>(SuggestionService::class.java)
     }
     var inlineSuggestion by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(inputText.text, inputText.selection, sessionId) {
-        val text = inputText.text
-        val isCursorAtEnd = inputText.selection.start == text.length
+    LaunchedEffect(inputText, inputSelection, sessionId) {
+        val text = inputText
+        val isCursorAtEnd = inputSelection.start == text.length
         inlineSuggestion = null // clear stale suggestion immediately; avoid accepting a suffix for old text
         if (text.isNotBlank() && isCursorAtEnd) {
             delay(150.milliseconds) // debounce — avoid recompute on every keystroke
@@ -465,16 +467,16 @@ fun chatInputField(
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
     val measurementTextStyle = AppTextStyles.input
-    val measuredTextHeight = remember(inputText.text, textFieldWidthPx, measurementTextStyle) {
+    val measuredTextHeight = remember(inputText, textFieldWidthPx, measurementTextStyle) {
         // Subtract OutlinedTextField's default horizontal content padding (M3 spec) so the
         // measured width matches the actual space available for text.
         val horizontalPaddingPx = with(density) { 32.dp.toPx() }
         val availableWidthPx = (textFieldWidthPx - horizontalPaddingPx).coerceAtLeast(0f).toInt()
-        if (inputText.text.isEmpty() || availableWidthPx <= 0) {
+        if (inputText.isEmpty() || availableWidthPx <= 0) {
             lineHeight
         } else {
             val layoutResult = textMeasurer.measure(
-                text = AnnotatedString(inputText.text),
+                text = AnnotatedString(inputText),
                 style = measurementTextStyle,
                 constraints = Constraints(maxWidth = availableWidthPx),
                 softWrap = true,
@@ -490,8 +492,8 @@ fun chatInputField(
         .coerceAtLeast(1)
 
     // Reset height and creation mode to default when message is sent (detected by empty input text)
-    LaunchedEffect(inputText.text) {
-        if (inputText.text.isEmpty()) {
+    LaunchedEffect(inputText) {
+        if (inputText.isEmpty()) {
             textFieldHeight = defaultTextFieldHeight
             isManuallyResized = false
             creationMode = CreationMode.Chat
@@ -508,17 +510,13 @@ fun chatInputField(
     val selectFileTitle = stringResource("chat.select.file")
     val scope = rememberCoroutineScope()
 
-    // Always reflects the latest inputText (via rememberUpdatedState) so edits made while
-    // transcription is in flight aren't overwritten by a stale snapshot.
-    val latestInputText by rememberUpdatedState(inputText)
-
-    // Snapshot of inputText.text taken the moment live dictation first starts overwriting the
+    // Snapshot of the input's text taken the moment live dictation first starts overwriting the
     // field (see the liveTranscript LaunchedEffect below) — null whenever we're not currently
     // live-overwriting it. Needed because once live updates start replacing the field's content
-    // with "<base> <liveTranscript>", `latestInputText` itself is no longer a reliable "what did
+    // with "<base> <liveTranscript>", the field's current text is no longer a reliable "what did
     // the user have typed before dictation" snapshot — only matters for providers that implement
     // StreamingSpeechToTextService (currently whisper.cpp); for everything else this just stays
-    // null and onTranscript falls back to its original latestInputText-based behavior.
+    // null and onTranscript falls back to its original behavior based on the field's current text, which also keeps edits made while transcription is in flight.
     var voiceLiveBaseText by remember { mutableStateOf<String?>(null) }
 
     // Shared voice-recording lifecycle (mic capture, waveform, auto-stop timer, STT) — see
@@ -527,15 +525,13 @@ fun chatInputField(
     val voiceRecordingController = rememberVoiceRecordingController(
         busy = isLoading,
         onTranscript = { transcript ->
-            val currentText = voiceLiveBaseText ?: latestInputText.text
+            val currentText = voiceLiveBaseText ?: inputState.text.toString()
             val newText = if (currentText.isBlank()) {
                 transcript
             } else {
                 "$currentText $transcript"
             }
-            onInputTextChange(
-                TextFieldValue(text = newText, selection = TextRange(newText.length)),
-            )
+            inputState.setTextAndPlaceCursorAtEnd(newText)
             voiceLiveBaseText = null
 
             // Hands-free mode: auto-send instead of waiting for the user to press Send.
@@ -559,9 +555,9 @@ fun chatInputField(
     LaunchedEffect(voiceRecordingController.liveTranscript) {
         val transcript = voiceRecordingController.liveTranscript
         if (voiceRecordingController.voiceRecordingState == VoiceRecordingState.RECORDING && transcript.isNotBlank()) {
-            val base = voiceLiveBaseText ?: latestInputText.text.also { voiceLiveBaseText = it }
+            val base = voiceLiveBaseText ?: inputState.text.toString().also { voiceLiveBaseText = it }
             val combined = if (base.isBlank()) transcript else "$base $transcript"
-            onInputTextChange(TextFieldValue(text = combined, selection = TextRange(combined.length)))
+            inputState.setTextAndPlaceCursorAtEnd(combined)
         }
     }
 
@@ -597,13 +593,13 @@ fun chatInputField(
         }
     }
     var placeholderIndex by remember { mutableStateOf(0) }
-    val activePlaceholder = if (inputText.text.isEmpty() && !isLoading && !isThinking) {
+    val activePlaceholder = if (inputText.isEmpty() && !isLoading && !isThinking) {
         placeholderHints[placeholderIndex % placeholderHints.size]
     } else {
         placeholder
     }
-    LaunchedEffect(inputText.text, isLoading, isThinking) {
-        if (inputText.text.isEmpty() && !isLoading && !isThinking) {
+    LaunchedEffect(inputText, isLoading, isThinking) {
+        if (inputText.isEmpty() && !isLoading && !isThinking) {
             while (true) {
                 delay(5_000L.milliseconds)
                 placeholderIndex = (placeholderIndex + 1) % placeholderHints.size
@@ -654,7 +650,7 @@ fun chatInputField(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .onImeAwarePreviewKeyEvent(inputText.composition) { keyEvent ->
+            .onImeAwarePreviewKeyEvent(inputState.composition) { keyEvent ->
                 val shortcut = KeyMapManager.handleKeyEvent(keyEvent)
                 when {
                     shortcut == KeyMapManager.AppShortcut.ATTACH_FILE -> {
@@ -809,7 +805,7 @@ fun chatInputField(
                 }
                 val containerBorderWidth = if (isFocused || errorMessage != null) 2.dp else 1.dp
                 // Resolved in composable scope — AppColors.tertiaryIconColor() is @Composable
-                // and can't be called from the VisualTransformation lambda below (runs outside
+                // and can't be called from the OutputTransformation below (runs outside
                 // composition).
                 val ghostTextColor = AppColors.tertiaryIconColor()
 
@@ -822,8 +818,7 @@ fun chatInputField(
                 ) {
                     // ── Text area ──────────────────────────────────────────────────
                     OutlinedTextField(
-                        value = inputText,
-                        onValueChange = onInputTextChange,
+                        state = inputState,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -831,17 +826,17 @@ fun chatInputField(
                             .onGloballyPositioned { coordinates ->
                                 textFieldWidthPx = coordinates.size.width.toFloat()
                             }
-                            .onImeAwarePreviewKeyEvent(inputText.composition) { keyEvent ->
+                            .onImeAwarePreviewKeyEvent(inputState.composition) { keyEvent ->
                                 val isKeyDown = keyEvent.type == KeyEventType.KeyDown
                                 val suggestion = inlineSuggestion
                                 val shortcut = KeyMapManager.handleKeyEvent(keyEvent)
                                 when {
                                     // Accept inline suggestion with Tab.
                                     keyEvent.key == Key.Tab && isKeyDown && suggestion != null -> {
-                                        val newText = inputText.text + suggestion
-                                        onInputTextChange(
-                                            TextFieldValue(text = newText, selection = TextRange(newText.length)),
-                                        )
+                                        inputState.edit {
+                                            append(suggestion)
+                                            selection = TextRange(length)
+                                        }
                                         inlineSuggestion = null
                                         true
                                     }
@@ -855,22 +850,16 @@ fun chatInputField(
 
                                     shortcut == KeyMapManager.AppShortcut.NEW_LINE -> {
                                         inlineSuggestion = null
-                                        val cursorPosition = inputText.selection.start
-                                        val textBeforeCursor = inputText.text.substring(0, cursorPosition)
-                                        val textAfterCursor = inputText.text.substring(cursorPosition)
-                                        val newText = textBeforeCursor + "\n" + textAfterCursor
-                                        val newCursorPosition = cursorPosition + 1
-                                        onInputTextChange(
-                                            TextFieldValue(
-                                                text = newText,
-                                                selection = TextRange(newCursorPosition),
-                                            ),
-                                        )
+                                        inputState.edit {
+                                            val cursorPosition = selection.start
+                                            replace(cursorPosition, cursorPosition, "\n")
+                                            selection = TextRange(cursorPosition + 1)
+                                        }
                                         true
                                     }
 
                                     shortcut == KeyMapManager.AppShortcut.SEND_MESSAGE -> {
-                                        if (inputText.text.isNotBlank() && !isLoading && !isThinking) {
+                                        if (inputState.text.isNotBlank() && !isLoading && !isThinking) {
                                             inlineSuggestion = null
                                             onSendMessage(creationMode)
                                         }
@@ -882,34 +871,10 @@ fun chatInputField(
                             },
                         textStyle = AppTextStyles.input,
                         placeholder = { Text(activePlaceholder, style = AppTextStyles.input) },
-                        maxLines = maxVisibleInputLines,
+                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = maxVisibleInputLines),
                         interactionSource = interactionSource,
-                        visualTransformation = remember(inlineSuggestion, ghostTextColor) {
-                            val suffix = inlineSuggestion
-                            if (suffix.isNullOrEmpty()) {
-                                VisualTransformation.None
-                            } else {
-                                VisualTransformation { text ->
-                                    val originalLength = text.length
-                                    val annotated = buildAnnotatedString {
-                                        append(text)
-                                        withStyle(SpanStyle(color = ghostTextColor)) {
-                                            append(suffix)
-                                        }
-                                    }
-                                    // The suggestion is appended past the real text's length,
-                                    // so forward mapping is 1:1, but reverse mapping must clamp
-                                    // any offset within the ghost suffix back to the end of the
-                                    // real text — OffsetMapping.Identity assumes transformed and
-                                    // original lengths match, which isn't true here and crashes
-                                    // (transformedToOriginal returned invalid mapping).
-                                    val offsetMapping = object : OffsetMapping {
-                                        override fun originalToTransformed(offset: Int): Int = offset
-                                        override fun transformedToOriginal(offset: Int): Int = offset.coerceAtMost(originalLength)
-                                    }
-                                    TransformedText(annotated, offsetMapping)
-                                }
-                            }
+                        outputTransformation = remember(inlineSuggestion, ghostTextColor) {
+                            inlineSuggestion?.takeIf { it.isNotEmpty() }?.let { ghostSuggestion(it, ghostTextColor) }
                         },
                         // Border is provided by the outer container; keep OutlinedTextField's own border transparent.
                         colors = OutlinedTextFieldDefaults.colors(
@@ -1239,7 +1204,7 @@ fun chatInputField(
                             ) {
                                 IconButton(
                                     onClick = { onSendMessage(creationMode) },
-                                    enabled = inputText.text.isNotBlank(),
+                                    enabled = inputText.isNotBlank(),
                                     colors = IconButtonDefaults.filledIconButtonColors(),
                                     interactionSource = sendInteractionSource,
                                     modifier = Modifier
@@ -2850,4 +2815,14 @@ private fun memoryUsageChip(
             }
         }
     }
+}
+
+/**
+ * Shows [suggestion] after the input's text in [color], without adding it to the text. The cursor can't go into it:
+ * a click on it puts the cursor at the end of the text.
+ */
+internal fun ghostSuggestion(suggestion: String, color: Color): OutputTransformation = OutputTransformation {
+    val start = length
+    append(suggestion)
+    addStyle(SpanStyle(color = color), start, length)
 }
