@@ -205,7 +205,7 @@ class GitWorkspaceRepositoryTest {
         val lightweightTarget = head(work)
         commit(work, "tagged release")
         val annotatedTarget = head(work)
-        git(work, "tag", "-a", "release/v2.0", "-m", "release")
+        git(work, "tag", "-a", "release/v2.0", "-m", "release", env = identity())
         val blob = git(work, "rev-parse", "HEAD:a.txt").trim()
         git(work, "tag", "blob-tag", blob)
 
