@@ -26,7 +26,7 @@ internal class Debuggee(val process: Process, val port: Int) {
     /** Everything the program and its JVM printed so far. */
     val output: String get() = captured.toString()
 
-    /** The exit code, once the program ends on its own. */
+    /** Waits for the JVM to exit and its output reader to finish, then returns the exit code. */
     fun awaitExit(): Int {
         if (!process.waitFor(EXIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) fail("The program didn't end.\n$output")
         reader.join(JOIN_MILLIS)
@@ -35,6 +35,8 @@ internal class Debuggee(val process: Process, val port: Int) {
 
     fun destroy() {
         process.destroyForcibly()
+        // Windows can keep the temporary classes locked until the JVM actually exits.
+        awaitExit()
     }
 
     private companion object {

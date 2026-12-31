@@ -5,6 +5,7 @@
 package io.askimo.tools.fs
 
 import io.askimo.core.util.JsonUtils.json
+import io.askimo.test.extensions.AskimoTestHome
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -27,7 +28,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
+@AskimoTestHome
 class LocalFsToolsTest {
 
     // Helper to parse JSON tool responses
@@ -372,21 +376,21 @@ class LocalFsToolsTest {
         LocalFsTools.setTestRoot(tmp)
 
         // Start a background process
-        val bgResult = parseToolResponse(LocalFsTools.runCommand("echo 'background output'", background = true))
+        val bgResult = parseToolResponse(LocalFsTools.runCommand("echo background output", background = true))
         assertEquals(true, bgResult["success"])
         val pid = bgResult["pid"] as Long
 
-        // Wait a moment for command to complete
-        Thread.sleep(200)
-
-        // Get output from background process
-        val outputResult = parseToolResponse(LocalFsTools.getCommandOutput(pid))
-        assertEquals(true, outputResult["success"])
-        // Check output in metadata
-        val outputStr = outputResult["output"] as? String ?: ""
-        assertTrue(outputStr.contains("background") || outputStr.isNotEmpty())
-        // Process should be finished by now
-        assertNotNull(outputResult["exitCode"])
+        // The first completed response consumes the output and removes the process.
+        val deadline = TimeSource.Monotonic.markNow() + 10.seconds
+        var outputResult = parseToolResponse(LocalFsTools.getCommandOutput(pid))
+        while (outputResult["running"] == true && deadline.hasNotPassedNow()) {
+            Thread.sleep(20)
+            outputResult = parseToolResponse(LocalFsTools.getCommandOutput(pid))
+        }
+        assertEquals(true, outputResult["success"], outputResult.toString())
+        assertEquals(false, outputResult["running"], "Background process $pid did not finish within 10 seconds")
+        assertEquals(0L, outputResult["exitCode"])
+        assertEquals("background output", (outputResult["output"] as? String)?.trimEnd())
 
         // Test getting output from non-existent process
         val invalidResult = parseToolResponse(LocalFsTools.getCommandOutput(99999L))
