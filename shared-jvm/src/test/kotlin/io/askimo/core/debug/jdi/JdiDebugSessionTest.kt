@@ -307,7 +307,7 @@ class JdiDebugSessionTest {
         val port = DebugPort.free()
         val session = attach(port)
         // Collected on Dispatchers.Unconfined, this runs on the thread that publishes Running and then reads the
-        // program's events, and holds it back while the program loads its main class, as a busy machine can.
+        // program's events, and holds it back before it reads them, as a busy machine can.
         CoroutineScope(Dispatchers.Unconfined).launch {
             session.state.first { it == DebugState.Running }
             Thread.sleep(READER_STALL_MILLIS)
@@ -317,6 +317,21 @@ class JdiDebugSessionTest {
         assertEquals(lineOf(first, "first"), awaitStop(session).frames.first().line)
         session.resume()
         assertNull(awaitEnd(session).reason)
+        assertEquals(0, debuggee.awaitExit())
+        assertTrue("answer=42" in debuggee.output, debuggee.output)
+    }
+
+    @Test
+    fun `starts the program even when it suspends for its start only after the debugger set its breakpoints`() {
+        breakAt("call")
+        workspace.compile()
+        val debuggee = workspace.launch("com.acme.Main").apply { awaitListening() }
+        LateStartRelay(debuggee.port, START_EVENT_DELAY_MILLIS).use { relay ->
+            val session = attach(relay.port)
+            assertEquals(line("call"), awaitStop(session).frames.first().line)
+            session.resume()
+            assertNull(awaitEnd(session).reason)
+        }
         assertEquals(0, debuggee.awaitExit())
         assertTrue("answer=42" in debuggee.output, debuggee.output)
     }
@@ -447,6 +462,7 @@ class JdiDebugSessionTest {
 
     private companion object {
         const val READER_STALL_MILLIS = 1_000L
+        const val START_EVENT_DELAY_MILLIS = 1_000L
 
         val FIRST = """
             package com.acme;

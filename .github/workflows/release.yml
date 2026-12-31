@@ -41,6 +41,14 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
+      # desktop:build runs the Compose UI tests, which load libskiko-linux-*.so. It links
+      # against libGL/libEGL/libX11/libfontconfig, which the slim ubuntu-*-arm images lack.
+      - name: Install Skiko native dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends libgl1 libegl1 libx11-6 libfontconfig1
+
       - name: Build desktop application (Linux/macOS)
         if: runner.os != 'Windows'
         run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx4g" desktop:build

@@ -216,8 +216,7 @@ internal class JdiDebugSession(
         requested = breakpoints.value
         guarded {
             updateBreakpoints()
-            // The program was held back by suspend=y until its breakpoints are set.
-            machine.resume()
+            // suspend=y holds the program back until handle() reads its start event, after this, and resumes it.
             mutableState.value = DebugState.Running
         }
         true
@@ -281,9 +280,10 @@ internal class JdiDebugSession(
 
             step != null -> afterStep(machine, step)
 
-            // attached() already ended the start's hold. Resuming its set again would also release a thread that a
-            // later event holds, such as main while its class gets its breakpoints, and main would run past them.
-            isStart -> Unit
+            // Only this ends the hold of suspend=y. The program suspends itself for its start only after the debugger
+            // has connected, so a resume sent before this event can reach it first and change nothing, leaving it
+            // suspended for good. Nothing in the program could run before this, so no later event holds a thread yet.
+            isStart -> events.resume()
 
             else -> events.resume()
         }
