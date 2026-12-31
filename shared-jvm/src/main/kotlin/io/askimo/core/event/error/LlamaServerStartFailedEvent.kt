@@ -14,7 +14,7 @@ import kotlin.time.Instant
  * Emitted when the built-in local LLM's `llama-server` child process fails to start or become
  * healthy (e.g. a missing/incompatible system library such as an outdated glibc, a corrupted
  * binary, or an unsupported model file) — see
- * [io.askimo.core.providers.llama.LlamaServerProcessManager]'s `startSlotLocked`/`waitForHealthy`.
+ * [io.askimo.core.providers.llama.LlamaBackend]'s `startServer`/`waitForHealthy`.
  *
  * Carries the raw [cause] (rather than just its message) so the UI can show the full stack
  * trace/output as expandable technical details — [reason] is usually the most actionable part

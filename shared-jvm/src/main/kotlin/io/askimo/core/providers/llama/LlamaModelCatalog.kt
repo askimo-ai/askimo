@@ -10,13 +10,13 @@ import kotlinx.serialization.Serializable
  * A downloadable `.gguf` model weight file for the built-in local LLM provider.
  *
  * [fileName] is also what's sent as the OpenAI `"model"` field by langchain4j's OpenAI client —
- * [LlamaServerProcessManager]'s reverse proxy reads that same field back out of each incoming
+ * [io.askimo.core.providers.local.LocalAIProcessManager]'s reverse proxy reads that same field back out of each incoming
  * request to decide which GGUF file to load, so this value must round-trip exactly.
  *
  * Not every entry comes from the curated [LlamaModelCatalog] — see
  * [io.askimo.core.providers.llama.HuggingFaceGgufBrowser] for entries discovered dynamically by
  * searching Hugging Face (the *default*, un-curated way chat models are now offered — see
- * [LlamaModelCatalog]'s class doc). [LlamaServerProcessManager]'s proxy and [LlamaModelDownloader]
+ * [LlamaModelCatalog]'s class doc). [io.askimo.core.providers.local.LocalAIProcessManager]'s proxy and [LlamaModelDownloader]
  * both resolve purely by [fileName] under [io.askimo.core.util.AskimoHome.llamaModelsDir], so
  * dynamically-discovered entries work identically to curated ones without needing to be
  * registered anywhere.

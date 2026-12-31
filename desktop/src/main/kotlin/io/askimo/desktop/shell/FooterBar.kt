@@ -56,7 +56,7 @@ import io.askimo.core.providers.ProviderInstanceService
 import io.askimo.core.providers.ProviderRegistry
 import io.askimo.core.providers.llama.LlamaServerCatalog
 import io.askimo.core.providers.llama.LlamaServerDownloader
-import io.askimo.core.providers.llama.LlamaServerProcessManager
+import io.askimo.core.providers.local.LocalAIProcessManager
 import io.askimo.core.providers.openaicompatible.OpenAiCompatibleSettings
 import io.askimo.core.providers.openaicompatible.OpenAiCompatibleTemplate
 import io.askimo.core.util.suspendRunCatching
@@ -81,7 +81,7 @@ import org.koin.java.KoinJavaComponent.get
  * instance is the built-in Local LLM provider ([OpenAiCompatibleTemplate.ASKIMO_LOCAL_LLM])
  * **and** the engine binary is installed (gated by the caller via
  * [LlamaServerDownloader.binaryEnabled] — see [aiConfigInfo]) — surfaces whether
- * [LlamaServerProcessManager]'s reverse proxy/child process is actually reachable *before* the
+ * [LocalAIProcessManager]'s reverse proxy/child process is actually reachable *before* the
  * user sends a message and hits a proxy error (e.g. after manually stopping the engine in
  * Settings or the footer pill).
  */
@@ -132,8 +132,8 @@ private fun localLlmEngineStatusPill() {
     if (!isBinaryDownloaded) return
 
     val scope = rememberCoroutineScope()
-    val proxyStatus by LlamaServerProcessManager.proxyStatus.collectAsState()
-    val llmStatus by LlamaServerProcessManager.status.collectAsState()
+    val proxyStatus by LocalAIProcessManager.proxyStatus.collectAsState()
+    val llmStatus by LocalAIProcessManager.status.collectAsState()
 
     // Color indicates engine state; the icon indicates the available action.
     val activePort = llmStatus.port ?: proxyStatus.port ?: 0
@@ -159,9 +159,9 @@ private fun localLlmEngineStatusPill() {
                     scope.launch {
                         val _ = suspendRunCatching {
                             if (proxyStatus.isRunning) {
-                                LlamaServerProcessManager.stopProxy()
+                                LocalAIProcessManager.stopProxy()
                             } else {
-                                LlamaServerProcessManager.startProxy()
+                                LocalAIProcessManager.startProxy()
                             }
                         }
                     }
@@ -206,8 +206,8 @@ private fun aiConfigInfo(
         (appContext.getActiveInstance()?.settings as? OpenAiCompatibleSettings)
             ?.let { it.isTemplate && it.templateName == OpenAiCompatibleTemplate.ASKIMO_LOCAL_LLM.name } == true
     }
-    val proxyStatus by LlamaServerProcessManager.proxyStatus.collectAsState()
-    val llmStatus by LlamaServerProcessManager.status.collectAsState()
+    val proxyStatus by LocalAIProcessManager.proxyStatus.collectAsState()
+    val llmStatus by LocalAIProcessManager.status.collectAsState()
 
     // Badge visibility is gated on whether the llama-server binary is installed (same signal as
     // localLlmEngineStatusPill) — not on whether the proxy is currently enabled/disabled, which
@@ -311,7 +311,7 @@ private fun aiConfigInfo(
                                     proxyRunning = proxyStatus.isRunning,
                                     modelLoaded = llmStatus.isRunning,
                                     port = llmStatus.port ?: proxyStatus.port,
-                                    onClick = { scope.launch { val _ = runCatching { LlamaServerProcessManager.startProxy() } } },
+                                    onClick = { scope.launch { val _ = runCatching { LocalAIProcessManager.startProxy() } } },
                                 )
                             }
                         }

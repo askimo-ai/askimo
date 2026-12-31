@@ -6,7 +6,7 @@ package io.askimo.core.providers.openaicompatible
 
 import io.askimo.core.providers.HttpVersion
 import io.askimo.core.providers.ProviderModelUtils
-import io.askimo.core.providers.llama.LlamaServerProcessManager
+import io.askimo.core.providers.local.LocalAIProcessManager
 import io.askimo.core.util.appJson
 import io.askimo.core.util.httpGet
 import kotlinx.serialization.json.contentOrNull
@@ -285,8 +285,8 @@ enum class OpenAiCompatibleTemplate(
      * Askimo's built-in local LLM — no external server (Ollama, LM Studio) required.
      *
      * Unlike every other entry here, [baseUrl] is a placeholder, not a connectable address.
-     * [LlamaServerProcessManager] binds its reverse proxy to a fresh free port each app launch,
-     * so the real connection always resolves the *live* [LlamaServerProcessManager.proxyBaseUrl]
+     * [LocalAIProcessManager] binds its reverse proxy to a fresh free port each app launch,
+     * so the real connection always resolves the *live* [LocalAIProcessManager.proxyBaseUrl]
      * lazily in [OpenAiCompatibleModelFactory.effectiveBaseUrl] instead. Reading `proxyBaseUrl`
      * here directly would start the local HTTP listener just from touching
      * [OpenAiCompatibleTemplate.entries] (e.g. opening the provider picker), since every enum
