@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -66,6 +67,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -99,6 +101,7 @@ import io.askimo.core.util.AskimoHome
 import io.askimo.ui.common.components.dangerButton
 import io.askimo.ui.common.components.inlineErrorMessage
 import io.askimo.ui.common.components.primaryButton
+import io.askimo.ui.common.components.rememberSyncedTextFieldState
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.preferences.ApplicationPreferences
@@ -984,22 +987,24 @@ private fun systemPromptEditor(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
-                    BasicTextField(
-                        value = body,
-                        onValueChange = onBodyChange,
-                        modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) onFocusLost() },
-                        textStyle = AppTextStyles.editor.copy(color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        decorationBox = { innerTextField ->
-                            if (body.isEmpty()) {
-                                Text(
-                                    text = stringResource("settings.agents.editor.system.prompt.placeholder"),
-                                    style = AppTextStyles.editor.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
-                                )
-                            }
-                            innerTextField()
-                        },
-                    )
+                    key(stateKey) {
+                        val state = rememberSyncedTextFieldState(body, onBodyChange)
+                        BasicTextField(
+                            state = state,
+                            modifier = Modifier.fillMaxWidth().onFocusLost(state, onBodyChange, onFocusLost),
+                            textStyle = AppTextStyles.editor.copy(color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            decorator = { innerTextField ->
+                                if (state.text.isEmpty()) {
+                                    Text(
+                                        text = stringResource("settings.agents.editor.system.prompt.placeholder"),
+                                        style = AppTextStyles.editor.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
+                                    )
+                                }
+                                innerTextField()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -1075,6 +1080,7 @@ internal fun fileEditorContent(
         )
 
         fileEditorSurface(
+            stateKey = leaf.path,
             body = body,
             onBodyChange = { body = it },
             showPreview = isMarkdown && isPreviewMode,
@@ -1169,9 +1175,24 @@ private fun renameIconButton(icon: ImageVector, description: String, tint: Color
     }
 }
 
-/** The file body as rendered markdown when [showPreview] is set, otherwise as an editable text field. */
+/**
+ * Reports the field's text to [onTextChange] and then calls [onFocusLost] when the field loses focus. Edits reach
+ * [onTextChange] asynchronously, so a keystroke right before the focus moves would otherwise be left out of the save.
+ */
+private fun Modifier.onFocusLost(state: TextFieldState, onTextChange: (String) -> Unit, onFocusLost: () -> Unit): Modifier = onFocusChanged { focus ->
+    if (!focus.isFocused) {
+        onTextChange(state.text.toString())
+        onFocusLost()
+    }
+}
+
+/**
+ * The file body as rendered markdown when [showPreview] is set, otherwise as an editable text field. [stateKey]
+ * identifies the file, so that another file gets a fresh field.
+ */
 @Composable
 private fun fileEditorSurface(
+    stateKey: String,
     body: String,
     onBodyChange: (String) -> Unit,
     showPreview: Boolean,
@@ -1193,13 +1214,15 @@ private fun fileEditorSurface(
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
-                BasicTextField(
-                    value = body,
-                    onValueChange = onBodyChange,
-                    modifier = Modifier.fillMaxSize().onFocusChanged { if (!it.isFocused) onFocusLost() },
-                    textStyle = AppTextStyles.editor.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                )
+                key(stateKey) {
+                    val state = rememberSyncedTextFieldState(body, onBodyChange)
+                    BasicTextField(
+                        state = state,
+                        modifier = Modifier.fillMaxSize().onFocusLost(state, onBodyChange, onFocusLost),
+                        textStyle = AppTextStyles.editor.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    )
+                }
             }
         }
     }

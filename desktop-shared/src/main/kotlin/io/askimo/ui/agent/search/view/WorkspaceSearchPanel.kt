@@ -27,6 +27,8 @@ import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -49,6 +51,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,7 +71,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,7 +79,6 @@ import io.askimo.core.search.workspace.SearchMatch
 import io.askimo.core.search.workspace.WorkspaceSearchFailure
 import io.askimo.ui.agent.common.model.SearchNoticeKind
 import io.askimo.ui.agent.common.model.WorkspaceSearchFileResult
-import io.askimo.ui.agent.common.model.singleLine
 import io.askimo.ui.agent.common.view.FileReplaceState
 import io.askimo.ui.agent.common.view.searchFileRow
 import io.askimo.ui.agent.common.view.searchIconAction
@@ -89,6 +91,7 @@ import io.askimo.ui.agent.search.model.WorkspaceReplacePreviewStatus
 import io.askimo.ui.agent.search.model.WorkspaceReplaceProblem
 import io.askimo.ui.agent.search.model.WorkspaceSearchStatus
 import io.askimo.ui.agent.search.state.WorkspaceSearchController
+import io.askimo.ui.common.components.rememberSyncedTextFieldState
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
@@ -169,8 +172,8 @@ private fun searchQueryRow(controller: WorkspaceSearchController) {
             modifier = Modifier.testTag("workspace-search-replace-toggle"),
         )
         searchTextField(
-            value = controller.queryField,
-            onValueChange = controller::onQueryChange,
+            state = controller.queryField,
+            onTextChange = controller::onQueryChange,
             placeholder = stringResource("agents.search.query.placeholder"),
             modifier = Modifier
                 .weight(1f)
@@ -595,39 +598,42 @@ private fun searchTextField(
     modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val state = rememberSyncedTextFieldState(value, onValueChange)
     BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = true,
+        state = state,
+        lineLimits = TextFieldLineLimits.SingleLine,
         textStyle = AppTextStyles.caption.copy(color = MaterialTheme.colorScheme.onSurface),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         interactionSource = interactionSource,
         modifier = modifier,
-        decorationBox = { inner ->
-            searchFieldDecoration(value.isEmpty(), placeholder, interactionSource, inner) {}
+        decorator = { inner ->
+            searchFieldDecoration(state.text.isEmpty(), placeholder, interactionSource, inner) {}
         },
     )
 }
 
 @Composable
 private fun searchTextField(
-    value: TextFieldValue,
-    onValueChange: (TextFieldValue) -> Unit,
+    state: TextFieldState,
+    onTextChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
     trailing: @Composable RowScope.() -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val currentOnTextChange by rememberUpdatedState(onTextChange)
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }.collect { currentOnTextChange(it) }
+    }
     BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = true,
+        state = state,
+        lineLimits = TextFieldLineLimits.SingleLine,
         textStyle = AppTextStyles.caption.copy(color = MaterialTheme.colorScheme.onSurface),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         interactionSource = interactionSource,
         modifier = modifier,
-        decorationBox = { inner ->
-            searchFieldDecoration(value.text.isEmpty(), placeholder, interactionSource, inner, trailing)
+        decorator = { inner ->
+            searchFieldDecoration(state.text.isEmpty(), placeholder, interactionSource, inner, trailing)
         },
     )
 }

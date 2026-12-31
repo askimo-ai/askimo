@@ -18,6 +18,7 @@ import com.sun.jdi.event.EventSet
 import com.sun.jdi.event.StepEvent
 import com.sun.jdi.event.VMDeathEvent
 import com.sun.jdi.event.VMDisconnectEvent
+import com.sun.jdi.event.VMStartEvent
 import com.sun.jdi.request.EventRequest
 import com.sun.jdi.request.InvalidRequestStateException
 import com.sun.jdi.request.StepRequest
@@ -215,8 +216,7 @@ internal class JdiDebugSession(
         requested = breakpoints.value
         guarded {
             updateBreakpoints()
-            // The program was held back by suspend=y until its breakpoints are set.
-            machine.resume()
+            // suspend=y holds the program back until handle() reads its start event, after this, and resumes it.
             mutableState.value = DebugState.Running
         }
         true
@@ -250,8 +250,11 @@ internal class JdiDebugSession(
     private fun handle(machine: VirtualMachine, events: EventSet): Boolean {
         var hitBy: ThreadReference? = null
         var stepped: StepEvent? = null
+        var isStart = false
         for (event in events) {
             when (event) {
+                is VMStartEvent -> isStart = true
+
                 is ClassPrepareEvent -> prepared(event)
 
                 is BreakpointEvent -> hitBy = event.thread()
@@ -276,6 +279,11 @@ internal class JdiDebugSession(
             }
 
             step != null -> afterStep(machine, step)
+
+            // Only this ends the hold of suspend=y. The program suspends itself for its start only after the debugger
+            // has connected, so a resume sent before this event can reach it first and change nothing, leaving it
+            // suspended for good. Nothing in the program could run before this, so no later event holds a thread yet.
+            isStart -> events.resume()
 
             else -> events.resume()
         }

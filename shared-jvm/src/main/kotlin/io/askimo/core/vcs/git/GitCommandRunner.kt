@@ -389,12 +389,23 @@ internal class GitCommandRunner(
      */
     private class GracefulStop(private val process: Process) : () -> Unit {
         private val isStopping = AtomicBoolean(false)
+        private val isWindows = ProcessBuilderExt.isWindows()
 
         override fun invoke() {
             if (!isStopping.compareAndSet(false, true)) return
-            val _ = runCatching { process.descendants().forEach { it.destroyForcibly() } }
-            timeoutScheduler.schedule({ if (process.isAlive) process.destroy() }, GRACEFUL_TERM_MILLIS, TimeUnit.MILLISECONDS)
+            val _ = runCatching { process.descendants().filter { !it.isGitForWindowsWorker() }.forEach { it.destroyForcibly() } }
+            timeoutScheduler.schedule(::terminate, GRACEFUL_TERM_MILLIS, TimeUnit.MILLISECONDS)
             timeoutScheduler.schedule({ if (process.isAlive) process.destroyForcibly() }, GRACEFUL_KILL_MILLIS, TimeUnit.MILLISECONDS)
+        }
+
+        // Git for Windows launches a second git.exe that owns the locks and needs time to remove them.
+        private fun ProcessHandle.isGitForWindowsWorker(): Boolean = isWindows &&
+            parent().orElse(null) == process.toHandle() &&
+            File(info().command().orElse("")).name.equals("git.exe", ignoreCase = true)
+
+        private fun terminate() {
+            if (!process.isAlive) return
+            if (isWindows) process.destroyTree() else process.destroy()
         }
     }
 

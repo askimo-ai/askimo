@@ -63,6 +63,7 @@ internal fun quickRunControl(
     DisposableEffect(state) {
         onDispose {
             state.dismissQuickRunDialog()
+            state.dismissManageQuickRuns()
             state.dismissStartRequest()
         }
     }
@@ -70,6 +71,7 @@ internal fun quickRunControl(
     val isReady by state.quickRunsReady.collectAsState()
     val readyCursor = if (isReady) PointerIcon.Hand else PointerIcon.Default
     val dialogRequest = state.dialogRequest
+    val isManageDialogRequested = state.isManageDialogRequested
     val sessions = state.sessions
     val quickRuns = state.recentQuickRuns()
     val runQuickRun = quickRuns.firstOrNull()
@@ -220,6 +222,12 @@ internal fun quickRunControl(
 
     if (dialogRequest != null && isReady) {
         quickRunDialog(state, dialogRequest, onShowQuickRuns)
+    }
+    if (isManageDialogRequested && dialogRequest == null && isReady) {
+        quickRunManagerDialog(
+            state = state,
+            onDismiss = state::dismissManageQuickRuns,
+        )
     }
 }
 

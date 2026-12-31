@@ -27,7 +27,7 @@ import io.askimo.ui.common.window.LocalAskimoWindowId
 
 /** Runs [agent]'s setup [command] in a new tab of this window's terminal. */
 internal fun runAgentSetup(agent: ExternalAgent, command: String, windowId: String) {
-    EventBus.post(agentSetupRunEvent(agent.name, command, windowId))
+    EventBus.post(agentSetupRunEvent(agent.id, agent.name, command, windowId))
 }
 
 /** "Set up {agent}": runs the agent's setup command in the terminal; the command shows on hover. Nothing when the agent offers no setup. */

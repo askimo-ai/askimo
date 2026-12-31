@@ -47,6 +47,7 @@ class GitClonerTest {
         root = tempDir.toRealPath()
         val seed = root.resolve("seed").createDirectories()
         git(seed, "init", "-q", "-b", "main")
+        seed.resolve(".gitattributes").writeText("a.txt text eol=lf\n")
         seed.resolve("a.txt").writeText("one\n")
         git(seed, "add", "-A")
         git(seed, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "initial")

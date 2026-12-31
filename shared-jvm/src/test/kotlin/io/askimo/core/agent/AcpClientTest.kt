@@ -4,6 +4,9 @@
  */
 package io.askimo.core.agent
 
+import co.touchlab.kermit.LogWriter
+import co.touchlab.kermit.Logger
+import co.touchlab.kermit.Severity
 import io.askimo.core.chat.dto.ToolCallDisplay
 import io.askimo.core.chat.dto.ToolCallKind
 import kotlinx.serialization.json.Json
@@ -22,6 +25,7 @@ import java.io.BufferedWriter
 import java.io.PipedReader
 import java.io.PipedWriter
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -78,6 +82,33 @@ class AcpClientTest {
 
         assertEquals("prior-session", result.sessionId)
         assertTrue(result.loadedSession)
+    }
+
+    @Test
+    fun `approval diagnostics distinguish tool notifications from permission decisions without exposing their contents`() {
+        val messages = CopyOnWriteArrayList<String>()
+        val writers = Logger.config.logWriterList
+        Logger.addLogWriter(object : LogWriter() {
+            override fun log(severity: Severity, message: String, tag: String, throwable: Throwable?) {
+                if (severity == Severity.Debug && (tag == "AcpClient" || tag == "AgentPermissionGate")) messages += message
+            }
+        })
+        try {
+            exercisePrompt(approve = true, resumeSessionId = "private-session")
+        } finally {
+            Logger.setLogWriters(writers)
+        }
+
+        assertTrue(messages.any { "session/load" in it })
+        assertTrue(messages.any { "mode=AGENT" in it && "allow_all=off" in it })
+        assertTrue(messages.any { "tool_call" in it && "category=EXECUTE" in it })
+        assertTrue(messages.any { "session/request_permission" in it })
+        assertTrue(messages.any { "decision=ask" in it })
+        assertTrue(messages.any { it.endsWith("action=allow") })
+        assertTrue(messages.any { "allow_once=true" in it })
+        for (privateValue in listOf("private-session", "/tmp/acp-test", "system context", "user goal", "git push", "permission-1", "call-1")) {
+            assertFalse(messages.any { privateValue in it })
+        }
     }
 
     @Test

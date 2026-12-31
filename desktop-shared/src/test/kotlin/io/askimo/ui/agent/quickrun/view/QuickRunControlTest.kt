@@ -22,6 +22,7 @@ import io.askimo.ui.agent.quickrun.state.QuickRunStatus
 import io.askimo.ui.agent.quickrun.state.writeJavaApp
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
+import io.askimo.ui.shell.menu.quickRunMenuActions
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
@@ -135,6 +136,38 @@ class QuickRunControlTest {
                 onNodeWithTag("quick-run-confirm-delete").performClick()
                 waitUntil(timeoutMillis = 20_000) { harness.quickRunStore.state.value.items.isEmpty() }
                 assertEquals(null, harness.panel.dialogRequest)
+            }
+        } finally {
+            closeQuickRunHarness(harness)
+        }
+    }
+
+    @Test
+    fun `Run menu manager lists quick runs and resumes after editing one`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newQuickRunHarness(tempDir, this@QuickRunControlTest)
+        try {
+            awaitCondition { harness.quickRunStore.isReady.value && harness.panel.activeWorkspaceContext != null }
+            val quickRun = QuickRun("build", "Build", "make")
+            harness.quickRunStore.save(listOf(quickRun))
+            awaitCondition { harness.quickRunStore.state.value.items == listOf(quickRun) }
+            quickRunMenuActions(harness.panel).onManage()
+
+            runComposeUiTest {
+                setContent {
+                    askimoTheme(lightColorScheme(), FontSettings()) {
+                        quickRunControl(harness.panel, onShowQuickRuns = {})
+                    }
+                }
+
+                onNodeWithTag("quick-run-manager").assertExists()
+                onNodeWithText("Build").assertExists()
+                onNodeWithTag("quick-run-manager-edit-build").performClick()
+                onNodeWithTag("quick-run-name").assertExists()
+                onNodeWithTag("quick-run-cancel").performClick()
+                onNodeWithTag("quick-run-manager").assertExists()
+                onNodeWithTag("quick-run-manager-add").performClick()
+                onNodeWithTag("quick-run-name").assertExists()
+                assertEquals(QuickRunDialogRequest.Add, harness.panel.dialogRequest)
             }
         } finally {
             closeQuickRunHarness(harness)

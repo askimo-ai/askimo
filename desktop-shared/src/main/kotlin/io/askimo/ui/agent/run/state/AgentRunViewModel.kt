@@ -6,6 +6,7 @@ package io.askimo.ui.agent.run.state
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.TextFieldValue
 import io.askimo.core.agent.AgentApprovalEffect
@@ -42,6 +43,7 @@ import io.askimo.core.context.AppContext
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.AgentRunTitleUpdatedEvent
+import io.askimo.core.event.internal.RunCodeEvent
 import io.askimo.core.event.user.AgentFailureOperation
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.currentFileLogger
@@ -58,6 +60,7 @@ import io.askimo.ui.common.OrderedEventQueue
 import io.askimo.ui.common.preferences.ApplicationPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -166,9 +169,18 @@ internal class AgentRunViewModel(
         private set
 
     // ── Agent selection ──────────────────────────────────────────────────────
-    var agentStateMap by mutableStateOf<Map<String, AgentReadiness>>(emptyMap())
-        private set
-    private val authRequiredAgentIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private var probedAgentStates by mutableStateOf<Map<String, AgentReadiness>>(emptyMap())
+    private val authRequiredAgentIds = mutableStateSetOf<String>()
+
+    // The background probe can finish before the creating composition applies its snapshot.
+    // Read the underlying state directly rather than a derivedStateOf created in that snapshot.
+    val agentStateMap: Map<String, AgentReadiness>
+        get() {
+            if (authRequiredAgentIds.isEmpty()) return probedAgentStates
+            return probedAgentStates.mapValues { (agentId, readiness) ->
+                if (readiness == AgentReadiness.READY && agentId in authRequiredAgentIds) AgentReadiness.NEEDS_SETUP else readiness
+            }
+        }
 
     var selectedAgentId by mutableStateOf(ApplicationPreferences.getSelectedAgentId())
         private set
@@ -197,20 +209,13 @@ internal class AgentRunViewModel(
         get() = agentStateMap[selectedAgent?.id] == AgentReadiness.READY
 
     /** Re-checks binary availability / auth for every known agent (off the UI thread). */
-    fun refreshAgentStates(recheckAgentId: String? = null) {
+    fun refreshAgentStates(recheckAgentId: String? = null, discoverSlashEntries: Boolean = true) {
         recheckAgentId?.let(authRequiredAgentIds::remove)
         scope.launch {
-            val probedStates = withContext(Dispatchers.IO) {
+            probedAgentStates = withContext(Dispatchers.IO) {
                 allAgents.associate { agent -> agent.id to agent.readiness }
             }
-            agentStateMap = probedStates.mapValues { (agentId, readiness) ->
-                if (readiness == AgentReadiness.READY && agentId in authRequiredAgentIds) {
-                    AgentReadiness.NEEDS_SETUP
-                } else {
-                    readiness
-                }
-            }
-            if (areSkillsLoaded) refreshSlashEntries(force = true)
+            if (discoverSlashEntries && areSkillsLoaded) refreshSlashEntries(force = true)
             val warningAgentId = selectedAgentId
             val warning = withContext(Dispatchers.IO) {
                 allAgents.firstOrNull { it.id == warningAgentId }?.nonBlockingWarning
@@ -300,8 +305,9 @@ internal class AgentRunViewModel(
 
     private fun modeLabel(mode: AgentMode): String = LocalizationManager.getString(agentModeLabelKey(mode))
 
-    private fun resetConversationPermissions() {
+    private fun resetConversationPermissions(reason: String) {
         permissionGate = AgentPermissionGate(workDir)
+        log.debug("Agent approval: reset={} gate={}", reason, permissionGate.logId)
         isAutopilotConfirmed = false
         lastSuccessfulTurnMode = null
         modeNotice = null
@@ -384,7 +390,6 @@ internal class AgentRunViewModel(
                             slashEntriesSkillsSignature = signature
                             slashEntriesUpdatedAtMillis = System.currentTimeMillis()
                             slashDiscoveryError = null
-                            markAgentReady(agent)
                         }
                     },
                     onFailure = { error ->
@@ -413,17 +418,8 @@ internal class AgentRunViewModel(
         }
     }
 
-    private fun markAgentReady(agent: ExternalAgent) {
-        authRequiredAgentIds.remove(agent.id)
-        agentStateMap = agentStateMap + (agent.id to AgentReadiness.READY)
-    }
-
     private fun notifyAgentFailure(agent: ExternalAgent, operation: AgentFailureOperation, error: Throwable) {
-        val isAuthRequired = error.isAuthenticationRequired()
-        if (isAuthRequired) {
-            authRequiredAgentIds.add(agent.id)
-            agentStateMap = agentStateMap + (agent.id to AgentReadiness.NEEDS_SETUP)
-        }
+        if (error.isAuthenticationRequired()) authRequiredAgentIds.add(agent.id)
         EventBus.post(agentFailureEvent(agent, operation, error, workspace.id))
     }
 
@@ -633,6 +629,7 @@ internal class AgentRunViewModel(
                     else -> {
                         approvalTurnByRequestId[request.requestId] = turnId
                         pendingAgentApprovals = pendingAgentApprovals + request
+                        log.debug("Agent approval: queued turn={} gate={} request={}", turnId, permissionGate.logId, request.requestId.hashCode())
                         approvalTimeoutJobs[request.requestId] = scope.launch {
                             delay(approvalTimeout)
                             log.warn("Agent approval request {} timed out", request.requestId)
@@ -776,8 +773,25 @@ internal class AgentRunViewModel(
     }
 
     init {
+        observeAgentSetupEvents()
         refreshAgentStates()
         observeTitleEvents()
+    }
+
+    private fun observeAgentSetupEvents() {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            EventBus.internalEvents.filterIsInstance<RunCodeEvent>().collect { event ->
+                val agentId = event.setupAgentId
+                if (agentId != null && agentId in authRequiredAgentIds) {
+                    // Discovery can itself require sign-in. Defer it until the user requests commands.
+                    if (slashEntriesAgentId == agentId) {
+                        slashDiscoveryError = null
+                        slashEntriesSkillsSignature = null
+                    }
+                    refreshAgentStates(recheckAgentId = agentId, discoverSlashEntries = false)
+                }
+            }
+        }
     }
 
     /** Picks up AI-refined titles for the conversation currently active, wherever generated. */
@@ -813,7 +827,9 @@ internal class AgentRunViewModel(
         activeConversationId = UUID.randomUUID().toString()
         conversationTitle = null
         isAgentSelectionLocked = false
-        resetConversationPermissions()
+        resetConversationPermissions(reason = "new")
+        authRequiredAgentIds.clear()
+        refreshAgentStates()
         // Bumped synchronously (not suspend) so any callback still in flight from a
         // superseded turn is rejected by appendTimelineEntry's turnId check even before this
         // instance's own coroutine below actually clears the list.
@@ -872,7 +888,7 @@ internal class AgentRunViewModel(
             activeAgentSessionId = null
             isAgentSelectionLocked = false
         }
-        resetConversationPermissions()
+        resetConversationPermissions(reason = "preload")
         isRunning = false
         isWaitingForFirstEvent = false
     }
@@ -918,6 +934,15 @@ internal class AgentRunViewModel(
         // appendTimelineEntry's turnId check the moment it runs — even though the actual
         // `timeline` clear happens slightly later, inside the launched coroutine below.
         val turnId = bumpTurnId()
+        log.debug(
+            "Agent approval: agent={} turn={} gate={} newConversation={} resume={} requested={}",
+            agent.id,
+            turnId,
+            runOptions.permissionGate.logId,
+            isNewConversation,
+            !resumeSessionId.isNullOrBlank(),
+            requestedMode,
+        )
         if (isNewConversation) {
             messages = emptyList()
             activeAgentSessionId = null
@@ -1064,7 +1089,7 @@ internal class AgentRunViewModel(
             if (exception != null && !isCancelled) {
                 notifyAgentFailure(agent, AgentFailureOperation.RUN, exception)
             } else if (result.isSuccess) {
-                markAgentReady(agent)
+                authRequiredAgentIds.remove(agent.id)
             }
             if (result.isSuccess && turnId == currentTurnId.get()) lastSuccessfulTurnMode = turnMode
             // A cancellation is a deliberate user action, not a failure — never surface it via
@@ -1102,6 +1127,13 @@ internal class AgentRunViewModel(
                 // started) is no longer needed.
                 cancelTimeoutJob?.cancel()
                 cancelTimeoutJob = null
+            } else {
+                log.debug(
+                    "Agent approval: superseded turn={} finishing gate={} currentGate={}",
+                    turnId,
+                    runOptions.permissionGate.logId,
+                    permissionGate.logId,
+                )
             }
 
             // Capture (or keep) the session id so the next follow-up turn can resume this

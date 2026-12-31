@@ -68,6 +68,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.timeout
@@ -1138,26 +1139,16 @@ class PlanDetailViewUiTest {
 
     // ── export error ─────────────────────────────────────────────────────────
 
-    private fun failExport() {
-        viewModel.exportPlan(File("/askimo-missing-directory/out.md"), ExportMode.RESULT_ONLY, ExportFormat.MARKDOWN) {}
-        waitUntilBlocking { viewModel.exportError != null }
-    }
-
-    private fun waitUntilBlocking(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "Timed out" }
-            Thread.sleep(10)
-        }
-    }
-
     @Test
-    fun `a failed export is reported on the current result only`() = runComposeUiTest {
+    fun `a failed export is reported on the current result only`(@TempDir tempDir: File) = runComposeUiTest {
         show(shown = execution("new", output = "newer output"))
         viewModel.pinExecution(execution("old", output = "older output"))
         awaitShown(text("plans.result.pinned"))
 
-        failExport()
+        // Missing parents are created automatically, but a regular file cannot be a directory.
+        val parent = tempDir.resolve("not-a-folder").apply { writeText("") }
+        viewModel.exportPlan(parent.resolve("out.md"), ExportMode.RESULT_ONLY, ExportFormat.MARKDOWN) {}
+        waitUntil(timeoutMillis = 30_000) { viewModel.exportError != null }
 
         val error = viewModel.exportError.orEmpty()
         awaitShown(error)

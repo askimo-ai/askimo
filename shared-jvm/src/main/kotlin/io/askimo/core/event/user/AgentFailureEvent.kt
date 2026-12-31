@@ -68,7 +68,7 @@ data class AgentFailureEvent(
             action = configurationCommand?.let { command ->
                 EventToastAction(
                     label = EventText("agents.setup.action", listOf(agentName)),
-                    event = agentSetupRunEvent(agentName, command),
+                    event = agentSetupRunEvent(agentId, agentName, command),
                     tooltip = command,
                 )
             },
@@ -82,10 +82,11 @@ data class AgentFailureEvent(
  * so a program already running in the selected tab does not swallow it. The command comes from the
  * agent's own definition, never from the user or the model.
  */
-fun agentSetupRunEvent(agentName: String, command: String, windowId: String? = null): RunCodeEvent = RunCodeEvent(
+fun agentSetupRunEvent(agentId: String, agentName: String, command: String, windowId: String? = null): RunCodeEvent = RunCodeEvent(
     code = command,
     language = "bash",
     canExecute = true,
     windowId = windowId,
     terminalTitle = LocalizationManager.getString("agents.setup.terminal.title", agentName),
+    setupAgentId = agentId,
 )

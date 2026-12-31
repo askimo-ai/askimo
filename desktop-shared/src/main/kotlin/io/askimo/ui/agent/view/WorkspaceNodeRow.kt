@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.onClick
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -115,7 +117,8 @@ internal data class WorkspaceRowModel(
     val isMultiSelected: Boolean,
     val selectedCount: Int,
     val isRenaming: Boolean,
-    val renameText: String,
+    /** The rename field's text while [isRenaming], otherwise null. */
+    val renameField: TextFieldState?,
     val gitDecoration: WorkspaceGitDecoration,
     val gitMenu: WorkspaceGitMenuTarget?,
 )
@@ -126,7 +129,6 @@ internal class WorkspaceRowActions(
     val onToggleExpand: (String) -> Unit,
     val onPress: (WorkspaceNode) -> Unit,
     val onSelect: (WorkspaceNode, WorkspaceClickKind) -> Unit,
-    val onRenameTextChange: (String) -> Unit,
     val onStartRename: (WorkspaceNode) -> Unit,
     val onConfirmRename: (WorkspaceNode) -> Unit,
     val onCancelRename: () -> Unit,
@@ -174,8 +176,8 @@ internal fun workspaceNodeRow(model: WorkspaceRowModel, actions: WorkspaceRowAct
             verticalAlignment = Alignment.CenterVertically,
         ) {
             workspaceNodeIcons(model.node, model.isExpanded)
-            if (model.isRenaming) {
-                workspaceRenameField(model.node, model.renameText, actions, renameFocusRequester)
+            if (model.isRenaming && model.renameField != null) {
+                workspaceRenameField(model.node, model.renameField, actions, renameFocusRequester)
                 workspaceRenameButtons(model.node, actions)
             } else {
                 workspaceRowLabel(model.node, model.gitDecoration, actions.onBranchClick)
@@ -330,14 +332,13 @@ private fun RowScope.workspaceRowLabel(
 @Composable
 private fun RowScope.workspaceRenameField(
     node: WorkspaceNode,
-    text: String,
+    state: TextFieldState,
     actions: WorkspaceRowActions,
     focusRequester: FocusRequester,
 ) {
     BasicTextField(
-        value = text,
-        onValueChange = actions.onRenameTextChange,
-        singleLine = true,
+        state = state,
+        lineLimits = TextFieldLineLimits.SingleLine,
         textStyle = AppTextStyles.body.copy(
             color = MaterialTheme.colorScheme.onSurface,
             fontWeight = node.nameWeight(),

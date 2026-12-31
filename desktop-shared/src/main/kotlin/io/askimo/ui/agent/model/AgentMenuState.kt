@@ -21,7 +21,7 @@ data class AgentMenuWorkspace(
  * formatter. [runTargetLabel] names what Run at Caret runs in the text editor, such as `Run "App"`, and is null when
  * there is nothing to run there. [debugTargetLabel] does the same for Debug at Caret, and is null when the target's
  * language can't be debugged. [canViewBreakpoints] when the workspace's breakpoints have loaded, so the breakpoints
- * dialog can open. [quickRuns] fills the Run menu; it stays empty in hosts without Quick Runs, which have no Run menu.
+ * dialog can open. [quickRuns] enables Run-menu actions; hosts without Quick Runs have no Run menu.
  */
 data class AgentMenuState(
     val hasWorkspace: Boolean = false,

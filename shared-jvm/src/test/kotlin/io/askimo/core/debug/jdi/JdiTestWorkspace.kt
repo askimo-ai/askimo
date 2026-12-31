@@ -26,7 +26,16 @@ internal class Debuggee(val process: Process, val port: Int) {
     /** Everything the program and its JVM printed so far. */
     val output: String get() = captured.toString()
 
-    /** The exit code, once the program ends on its own. */
+    /** Waits for the JVM's debug agent to listen, for a client that connects only once, unlike the debugger. */
+    fun awaitListening() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(LISTEN_TIMEOUT_SECONDS)
+        while (LISTENING !in output) {
+            if (!process.isAlive || System.nanoTime() > deadline) fail("The program doesn't listen for a debugger.\n$output")
+            Thread.sleep(POLL_MILLIS)
+        }
+    }
+
+    /** Waits for the JVM to exit and its output reader to finish, then returns the exit code. */
     fun awaitExit(): Int {
         if (!process.waitFor(EXIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) fail("The program didn't end.\n$output")
         reader.join(JOIN_MILLIS)
@@ -35,9 +44,14 @@ internal class Debuggee(val process: Process, val port: Int) {
 
     fun destroy() {
         process.destroyForcibly()
+        // Windows can keep the temporary classes locked until the JVM actually exits.
+        awaitExit()
     }
 
     private companion object {
+        const val LISTENING = "Listening for transport dt_socket"
+        const val LISTEN_TIMEOUT_SECONDS = 60L
+        const val POLL_MILLIS = 20L
         const val EXIT_TIMEOUT_SECONDS = 60L
         const val JOIN_MILLIS = 5_000L
     }
