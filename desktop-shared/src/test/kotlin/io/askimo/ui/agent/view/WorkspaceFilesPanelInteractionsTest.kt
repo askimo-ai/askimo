@@ -678,6 +678,30 @@ class WorkspaceFilesPanelInteractionsTest {
         }
     }
 
+    // Windows reports a folder as modified when it is merely listed, so reloads land while menus are open.
+    // A reload that spans a frame used to swap the rows for a spinner, so repeat it to catch that reliably.
+    @Test
+    fun `a reload keeps the rows on screen, so an open context menu stays open`(@TempDir tempDir: Path) {
+        val a = file(tempDir, "a.txt")
+        val refreshKey = mutableIntStateOf(0)
+
+        runComposeUiTest {
+            setContent { panel(tempDir.toFile(), refreshKey = refreshKey.intValue) }
+            waitUntil(timeoutMillis = 5_000) { exists(a) }
+            onNodeWithTag(tag(a)).performMouseInput { rightClick() }
+            onNodeWithText("Rename").assertExists()
+
+            repeat(3) { i ->
+                val late = file(tempDir, "late$i.txt")
+                refreshKey.intValue++
+                waitUntil(timeoutMillis = 5_000) { exists(late) }
+                onNodeWithText("Rename").assertExists()
+            }
+            onNodeWithText("Rename").performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        }
+    }
+
     @Composable
     private fun panel(
         workDir: File,

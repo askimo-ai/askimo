@@ -751,7 +751,7 @@ private fun expandableErrorDetail(detail: String, contentColor: Color) {
 private fun agentSetupButton(event: AgentFailureEvent, command: String, onDismissPopup: () -> Unit) {
     val windowId = LocalAskimoWindowId.current.value
     val onClick = {
-        EventBus.post(agentSetupRunEvent(event.agentName, command, windowId))
+        EventBus.post(agentSetupRunEvent(event.agentId, event.agentName, command, windowId))
         onDismissPopup()
     }
     val label = stringResource("agents.setup.action", event.agentName)

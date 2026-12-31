@@ -7,7 +7,6 @@ package io.askimo.ui.shell.menu
 import io.askimo.ui.agent.model.AgentMenuState
 import io.askimo.ui.agent.model.AgentMenuWorkspace
 import io.askimo.ui.agent.model.AgentShellCommand
-import io.askimo.ui.agent.quickrun.model.QuickRunMenuItem
 import io.askimo.ui.agent.quickrun.model.QuickRunMenuState
 import io.askimo.ui.common.keymap.KeyMapManager.AppShortcut
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -147,36 +146,34 @@ class AgentMenusTest {
     }
 
     @Test
-    fun `run menu lists quick runs, marks running ones, and enables actions once ready`() {
+    fun `run menu hides quick run names and opens their manager once ready`() {
         val calls = mutableListOf<String>()
-        val runActions = QuickRunMenuActions(onRun = { calls += "run:$it" }, onStopAll = { calls += "stop" }, onAdd = { calls += "add" })
-        val items = listOf(QuickRunMenuItem("a", "Build", isRunning = false), QuickRunMenuItem("b", "Serve", isRunning = true))
+        val runActions = QuickRunMenuActions(onManage = { calls += "manage" }, onStopAll = { calls += "stop" })
 
         // The first four entries are Run at Caret, Debug at Caret, View Breakpoints and their divider.
         fun runMenu(quickRuns: QuickRunMenuState) = agentRunMenuEntries(AgentMenuState(quickRuns = quickRuns), actions, runActions) { it }.drop(4)
 
-        val entries = runMenu(QuickRunMenuState(isReady = true, items = items))
+        val entries = runMenu(QuickRunMenuState(isReady = true, hasRunning = true))
         entries.filterIsInstance<MenuEntry.Action>().forEach { it.onClick() }
-        val idle = runMenu(QuickRunMenuState(isReady = true, items = items.map { it.copy(isRunning = false) }))
-        val loading = runMenu(QuickRunMenuState(items = items))
+        val idle = runMenu(QuickRunMenuState(isReady = true))
+        val loading = runMenu(QuickRunMenuState(hasRunning = true))
         val empty = runMenu(QuickRunMenuState(isReady = true))
 
         assertEquals(
-            listOf("Build", "● Serve", MenuEntry.Separator, "menu.run.stop.all", "menu.run.add"),
+            listOf("menu.run.stop.all", "menu.run.manage"),
             entries.map { (it as? MenuEntry.Action)?.label ?: it },
         )
         assertTrue(entries.filterIsInstance<MenuEntry.Action>().all { it.isEnabled })
-        assertEquals(listOf("run:a", "run:b", "stop", "add"), calls)
+        assertEquals(listOf("stop", "manage"), calls)
         assertFalse(idle.action("menu.run.stop.all").isEnabled)
         assertTrue(loading.filterIsInstance<MenuEntry.Action>().none { it.isEnabled })
-        assertEquals(listOf("menu.run.empty", MenuEntry.Separator, "menu.run.stop.all", "menu.run.add"), empty.map { (it as? MenuEntry.Action)?.label ?: it })
-        assertFalse(empty.action("menu.run.empty").isEnabled)
-        assertTrue(empty.action("menu.run.add").isEnabled)
+        assertEquals(listOf("menu.run.stop.all", "menu.run.manage"), empty.map { (it as? MenuEntry.Action)?.label ?: it })
+        assertTrue(empty.action("menu.run.manage").isEnabled)
     }
 
     @Test
     fun `run menu starts with Run at Caret for the target at the caret, else a disabled Run Current File`() {
-        val runActions = QuickRunMenuActions(onRun = {}, onStopAll = {}, onAdd = {})
+        val runActions = QuickRunMenuActions(onManage = {}, onStopAll = {})
         val ready = QuickRunMenuState(isReady = true)
         fun runMenu(state: AgentMenuState) = agentRunMenuEntries(state, actions, runActions) { it }
 
@@ -198,7 +195,7 @@ class AgentMenusTest {
 
     @Test
     fun `run menu has Debug at Caret under Run at Caret only for a target that can debug`() {
-        val runActions = QuickRunMenuActions(onRun = {}, onStopAll = {}, onAdd = {})
+        val runActions = QuickRunMenuActions(onManage = {}, onStopAll = {})
         val ready = QuickRunMenuState(isReady = true)
         fun debugEntry(state: AgentMenuState) = agentRunMenuEntries(state, actions, runActions) { it }[1] as MenuEntry.Action
 
@@ -217,7 +214,7 @@ class AgentMenusTest {
 
     @Test
     fun `run menu has View Breakpoints under Debug at Caret once the breakpoints have loaded`() {
-        val runActions = QuickRunMenuActions(onRun = {}, onStopAll = {}, onAdd = {})
+        val runActions = QuickRunMenuActions(onManage = {}, onStopAll = {})
         fun viewEntry(state: AgentMenuState) = agentRunMenuEntries(state, actions, runActions) { it }[2] as MenuEntry.Action
 
         val ready = viewEntry(AgentMenuState(canViewBreakpoints = true))

@@ -41,6 +41,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.sun.net.httpserver.HttpServer
 import io.askimo.core.chat.domain.KnowledgeSourceConfig
 import io.askimo.core.chat.domain.LocalFilesKnowledgeSourceConfig
@@ -114,6 +115,10 @@ class ProjectSidePanelUiTest {
 
     @BeforeEach
     fun setUp() {
+        // The panel writes through the singleton. Migrate a fresh in-memory database before Compose starts.
+        DatabaseManager.reset()
+        DatabaseManager.initializeWithDriver(JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY))
+
         // undispatched, so the subscription exists before the first event is posted
         collector.launch(start = CoroutineStart.UNDISPATCHED) {
             EventBus.internalEvents.collect { events += it }
@@ -577,6 +582,7 @@ class ProjectSidePanelUiTest {
         waitUntil(timeoutMillis = 15_000) { !exists(text("knowledgesource.dialog.url.title")) }
         waitForIdle()
         onNodeWithText(text("projects.sources.add.dialog.button.add")).performClick()
+        awaitEvent { eventsOf<ProjectRefreshEvent>().isNotEmpty() && eventsOf<IndexingRequestedEvent>().isNotEmpty() }
         waitForIdle()
     }
 
@@ -602,7 +608,6 @@ class ProjectSidePanelUiTest {
             chooseMenuItem("panel.context.add.material")
 
             addUrlThroughDialog(url)
-            awaitEvent { eventsOf<ProjectRefreshEvent>().isNotEmpty() && eventsOf<IndexingRequestedEvent>().isNotEmpty() }
 
             assertEquals(listOf(url), storedSources(project).map { it.resourceIdentifier })
             val requested = eventsOf<IndexingRequestedEvent>().single()
@@ -626,7 +631,6 @@ class ProjectSidePanelUiTest {
             chooseMenuItem("panel.context.add.material")
 
             addUrlThroughDialog(url)
-            awaitEvent { eventsOf<ProjectRefreshEvent>().isNotEmpty() }
 
             assertEquals(
                 listOf("https://example.com/existing", url).sorted(),
@@ -834,10 +838,10 @@ class ProjectSidePanelUiTest {
     fun `a preview request for a missing file or a folder is ignored`() = runComposeUiTest {
         show(createProject(listOf(fileSource("other.txt"))))
 
-        EventBus.post(FilePreviewRequestEvent(filePath = File(tmp.toFile(), "gone.txt").absolutePath))
-        EventBus.post(FilePreviewRequestEvent(filePath = tmp.toFile().absolutePath))
+        EventBus.emit(FilePreviewRequestEvent(filePath = File(tmp.toFile(), "gone.txt").absolutePath))
+        EventBus.emit(FilePreviewRequestEvent(filePath = tmp.toFile().absolutePath))
         awaitEvent { eventsOf<FilePreviewRequestEvent>().size == 2 }
-        Thread.sleep(300)
+        mainClock.advanceTimeByFrame()
         waitForIdle()
 
         assertFalse(isViewerShowing())

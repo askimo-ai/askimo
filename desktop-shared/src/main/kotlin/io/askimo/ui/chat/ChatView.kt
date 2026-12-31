@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -58,6 +60,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -209,7 +212,7 @@ fun chatView(
 
     // Internal state management for ChatView
     val scope = rememberCoroutineScope()
-    var inputText by remember(sessionId) { mutableStateOf(TextFieldValue("")) }
+    val inputState = remember(sessionId) { TextFieldState() }
     var attachments by remember(sessionId) { mutableStateOf(emptyList<FileAttachmentDTO>()) }
     // Session-scoped on ChatViewModel (see ChatState.editingMessage) rather than local Compose
     // state — survives view navigation and is reliably reset by clearChat()/session switches,
@@ -316,8 +319,9 @@ fun chatView(
     }
 
     // Notify parent of state changes
-    LaunchedEffect(inputText, attachments, editingMessage) {
-        onStateChange(inputText, attachments, editingMessage)
+    LaunchedEffect(inputState, attachments, editingMessage) {
+        snapshotFlow { TextFieldValue(inputState.text.toString(), inputState.selection, inputState.composition) }
+            .collect { onStateChange(it, attachments, editingMessage) }
     }
 
     // Session memory dialog state
@@ -1135,20 +1139,19 @@ fun chatView(
                 // of bugs.
                 val inputField: @Composable (Modifier) -> Unit = { fieldModifier ->
                     chatInputField(
-                        inputText = inputText,
-                        onInputTextChange = { inputText = it },
+                        inputState = inputState,
                         attachments = attachments,
                         onAttachmentsChange = { attachments = it },
                         onSendMessage = { mode ->
-                            if (inputText.text.isNotBlank() && !isLoading && !isThinking) {
+                            if (inputState.text.isNotBlank() && !isLoading && !isThinking) {
                                 actions.sendOrEditMessage(
                                     mode,
-                                    inputText.text,
+                                    inputState.text.toString(),
                                     attachments,
                                     editingMessage,
                                     enabledMcpServerIds,
                                 )
-                                inputText = TextFieldValue("")
+                                inputState.clearText()
                                 attachments = emptyList()
                                 actions.cancelEditingMessage()
                             }
@@ -1160,7 +1163,7 @@ fun chatView(
                         editingMessage = editingMessage,
                         onCancelEdit = {
                             actions.cancelEditingMessage()
-                            inputText = TextFieldValue("")
+                            inputState.clearText()
                             attachments = emptyList()
                         },
                         sessionId = sessionId,
@@ -1348,7 +1351,7 @@ fun chatView(
                                                 onEditMessage = { message ->
                                                     if (message.isUser) {
                                                         actions.startEditingMessage(message)
-                                                        inputText = TextFieldValue(text = message.content, selection = TextRange(0))
+                                                        inputState.setTextAndPlaceCursorAtStart(message.content)
                                                         attachments = message.attachments
                                                     } else {
                                                         editingAIMessage = message
@@ -1376,7 +1379,7 @@ fun chatView(
                                                 onEditMessage = { message ->
                                                     if (message.isUser) {
                                                         actions.startEditingMessage(message)
-                                                        inputText = TextFieldValue(text = message.content, selection = TextRange(0))
+                                                        inputState.setTextAndPlaceCursorAtStart(message.content)
                                                         attachments = message.attachments
                                                     } else {
                                                         editingAIMessage = message
@@ -1674,4 +1677,9 @@ internal fun chatWelcomeLinks(
             }
         }
     }
+}
+
+private fun TextFieldState.setTextAndPlaceCursorAtStart(text: String) = edit {
+    replace(0, length, text)
+    selection = TextRange(0)
 }

@@ -4,6 +4,8 @@
  */
 package io.askimo.ui.agent.view
 
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,6 +57,10 @@ internal class WorkspaceFilesState(
     var isLoading by mutableStateOf(true)
         private set
 
+    /** Whether a listing has arrived. Later reloads keep the rows on screen, so an open menu or rename survives them. */
+    var hasLoaded by mutableStateOf(false)
+        private set
+
     /** Bumped by every reload request, so the tree is rebuilt even when the root listing is unchanged. */
     var reloadCount by mutableIntStateOf(0)
         private set
@@ -72,7 +78,12 @@ internal class WorkspaceFilesState(
 
     var renamingPath by mutableStateOf<String?>(null)
         private set
-    var renameText by mutableStateOf("")
+
+    /** The inline rename field's text, held here so that confirming reads every keystroke typed before it. */
+    val renameField = TextFieldState()
+    var renameText: String
+        get() = renameField.text.toString()
+        set(value) = renameField.setTextAndPlaceCursorAtEnd(value)
     var deleteConfirmNodes by mutableStateOf<List<WorkspaceNode>?>(null)
     var newItemTarget by mutableStateOf<WorkspaceNewItemTarget?>(null)
         private set
@@ -88,6 +99,7 @@ internal class WorkspaceFilesState(
         isLoading = true
         rootChildren = withContext(Dispatchers.IO) { loadWorkspaceChildren(workDir) }
         isLoading = false
+        hasLoaded = true
     }
 
     /**
@@ -180,7 +192,10 @@ internal class WorkspaceFilesState(
 
     fun startRename(node: WorkspaceNode) {
         renamingPath = node.file.absolutePath
-        renameText = node.displayName
+        renameField.edit {
+            replace(0, length, node.displayName)
+            placeCursorBeforeCharAt(0)
+        }
     }
 
     fun confirmRename(node: WorkspaceNode, onFileRenamed: ((File, File) -> Unit)?) {

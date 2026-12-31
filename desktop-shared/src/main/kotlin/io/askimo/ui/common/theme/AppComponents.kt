@@ -51,6 +51,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -76,6 +77,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.MenuItemColors
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
@@ -107,8 +109,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
@@ -126,6 +126,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.util.NumberFormatUtil
+import io.askimo.ui.common.components.rememberSyncedTextFieldState
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.terminal.freezeTerminalWhileShown
 import kotlinx.coroutines.delay
@@ -394,10 +395,10 @@ object AppComponents {
     }
 
     /**
-     * A themed [OutlinedTextField] for secret values (API keys, passwords).
+     * A themed [OutlinedSecureTextField] for secret values (API keys, passwords).
      *
-     * Renders as a password field by default, with an inline eye-icon toggle to reveal the
-     * value. Visibility state is local to each call site and resets when it leaves composition.
+     * Fully masked by default, with an inline eye-icon toggle to reveal the value. Visibility state is local to
+     * each call site and resets when it leaves composition. Secure fields are always single-line.
      */
     @Composable
     fun appSecretTextField(
@@ -409,22 +410,19 @@ object AppComponents {
         supportingText: (@Composable () -> Unit)? = null,
         isError: Boolean = false,
         enabled: Boolean = true,
-        singleLine: Boolean = true,
         colors: TextFieldColors = AppColors.outlinedTextFieldColors(),
     ) {
         var isSecretVisible by remember { mutableStateOf(false) }
 
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
+        OutlinedSecureTextField(
+            state = rememberSyncedTextFieldState(value, onValueChange),
             modifier = modifier,
-            label = label,
+            label = label?.let { content -> { content() } },
             placeholder = placeholder,
             supportingText = supportingText,
             isError = isError,
             enabled = enabled,
-            singleLine = singleLine,
-            visualTransformation = if (isSecretVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            textObfuscationMode = if (isSecretVisible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
             trailingIcon = {
                 IconButton(
                     onClick = { isSecretVisible = !isSecretVisible },

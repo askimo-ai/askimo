@@ -108,6 +108,7 @@ internal class AcpClient(
     private var modeSwitchError: String? = null
 
     private val log = logger<AcpClient>()
+    private val approvalContext = "agent=${profile.agentName} gate=${options.permissionGate.logId}"
 
     /** The mode this turn runs in; drops from Autopilot to Agent when Autopilot is unavailable. */
     @Volatile
@@ -124,6 +125,7 @@ internal class AcpClient(
         onSessionId(session)
         updateSessionState(sessionResult)
         applyMode(session)
+        logPermissionState()
         verifyPermissionMode(sessionResult)
 
         val prompt = if (userInput.trimStart().startsWith("/")) userInput.trim() else buildPrompt(systemPrompt, userInput)
@@ -267,11 +269,13 @@ internal class AcpClient(
 
     private fun openSession(resumeSessionId: String?): Pair<String, JsonObject> {
         if (resumeSessionId.isNullOrBlank()) {
+            log.debug("Agent approval: {} session/new", approvalContext)
             val result = newSession()
             val id = result["sessionId"].stringValue()
                 ?: error("$agentName ACP session/new response did not contain a sessionId")
             return id to result
         }
+        log.debug("Agent approval: {} session/load", approvalContext)
         val loaded = try {
             loadSession(resumeSessionId)
         } catch (e: AgentAuthenticationRequiredException) {
@@ -405,6 +409,15 @@ internal class AcpClient(
         }
     }
 
+    private fun logPermissionState() {
+        val nativeMode = currentModeId?.let { id -> profile.nativeModes.values.firstOrNull { matchesMode(id, it) } ?: "other" }
+        val allowAll = when (allowAllValue) {
+            null, "off", "on" -> allowAllValue
+            else -> "other"
+        }
+        log.debug("Agent approval: {} requested={} mode={} native={} allow_all={}", approvalContext, options.mode, turnMode, nativeMode, allowAll)
+    }
+
     private fun verifyPermissionMode(sessionResult: JsonObject) {
         if (!profile.areManualPermissionsRequired || turnMode == AgentMode.AUTOPILOT) return
         if (sessionResult["configOptions"] !is JsonArray && allowAllValue == null) {
@@ -507,11 +520,18 @@ internal class AcpClient(
             }
 
             "config_option_update" -> {
+                val previousMode = currentModeId
+                val previousAllowAll = allowAllValue
                 (update["configOptions"] as? JsonArray)?.let(::updateConfigOptions)
+                if (currentModeId != previousMode || allowAllValue != previousAllowAll) logPermissionState()
             }
 
             "current_mode_update" -> {
-                (update["currentModeId"] ?: update["modeId"]).stringValue()?.let { currentModeId = it }
+                val mode = (update["currentModeId"] ?: update["modeId"]).stringValue()
+                if (mode != null && mode != currentModeId) {
+                    currentModeId = mode
+                    logPermissionState()
+                }
             }
 
             "agent_message_chunk" -> contentText(update["content"])?.let { token ->
@@ -529,6 +549,12 @@ internal class AcpClient(
                 val described = profile.toolIdentity(update)
                     ?.let { JsonObject(update + ("kind" to JsonPrimitive(it.kind))) }
                     ?: update
+                log.debug(
+                    "Agent approval: {} tool_call call={} category={}",
+                    approvalContext,
+                    update["toolCallId"].stringValue()?.hashCode(),
+                    ToolCategory.fromAcpKind(described["kind"].stringValue()),
+                )
                 onToolCall(
                     AgentToolCall(
                         name = update["title"].stringValue() ?: update["kind"].stringValue() ?: "tool",
@@ -554,6 +580,12 @@ internal class AcpClient(
         val requestKey = requestId.toString()
         val toolCall = params["toolCall"] as? JsonObject
             ?: error("$agentName ACP permission request did not include a toolCall")
+        log.debug(
+            "Agent approval: {} session/request_permission call={} request={}",
+            approvalContext,
+            toolCall["toolCallId"].stringValue()?.hashCode(),
+            requestKey.hashCode(),
+        )
         val options = (params["options"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
         fun optionId(kind: String) = options.firstOrNull { it["kind"].stringValue() == kind }?.get("optionId").stringValue()
         val allowOnce = optionId("allow_once")
@@ -578,8 +610,9 @@ internal class AcpClient(
                         put("result", buildJsonObject { put("outcome", outcome) })
                     },
                 )
+                log.debug("Agent approval: {} request={} sent allow_once={}", approvalContext, requestKey.hashCode(), allowed && selected != null)
             } catch (_: IOException) {
-                // The agent process is gone; nothing is waiting for this answer anymore.
+                log.debug("Agent approval: {} request={} reply failed (I/O)", approvalContext, requestKey.hashCode())
             }
         }
 

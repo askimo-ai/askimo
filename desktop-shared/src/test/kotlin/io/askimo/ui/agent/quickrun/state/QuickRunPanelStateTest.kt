@@ -86,6 +86,8 @@ class QuickRunPanelStateTest {
             await { harness.panel.sessions.singleOrNull()?.let { it.status == QuickRunStatus.Running && it.processId != null } == true }
             val processId = requireNotNull(harness.panel.sessions.single().processId)
             harness.panel.requestStart("workspace-a")
+            harness.panel.requestManageQuickRuns()
+            assertTrue(harness.panel.isManageDialogRequested)
 
             val rootB = Files.createDirectories(tempDir.resolve("workspace-b")).toFile().canonicalFile
             val workspaceB = harness.databaseManager.getWorkspaceRepository().upsertByPath(rootB)
@@ -94,6 +96,7 @@ class QuickRunPanelStateTest {
             await {
                 harness.panel.activeWorkspaceContext == contextB &&
                     harness.panel.sessions.isEmpty() &&
+                    !harness.panel.isManageDialogRequested &&
                     !isProcessAlive(processId)
             }
             await { harness.quickRunStore.loadedWorkspaceContext.value == contextB && harness.quickRunStore.isReady.value }

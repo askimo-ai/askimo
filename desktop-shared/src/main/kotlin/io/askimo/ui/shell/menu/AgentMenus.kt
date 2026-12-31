@@ -47,21 +47,19 @@ class AgentMenuActions(
     val quickRuns: QuickRunMenuActions? = null,
 )
 
-/** Callbacks behind the Run menu. [onRun] takes a Quick Run id. */
+/** Callbacks behind the Run menu's Quick Run management actions. */
 class QuickRunMenuActions(
-    val onRun: (String) -> Unit,
     val onStopAll: () -> Unit,
-    val onAdd: () -> Unit,
+    val onManage: () -> Unit,
 )
 
 /**
- * The Run menu's callbacks for one host's Quick Runs. Starting and adding go through the Agent view's header, which
- * holds the terminal colors and the Quick Run dialog.
+ * The Run menu's callbacks for one host's Quick Runs. Managing runs goes through the Agent view's header, which hosts
+ * the Quick Run dialogs.
  */
 fun quickRunMenuActions(quickRuns: QuickRunPanelState): QuickRunMenuActions = QuickRunMenuActions(
-    onRun = quickRuns::requestStart,
     onStopAll = { quickRuns.stopRunning() },
-    onAdd = quickRuns::requestAddQuickRun,
+    onManage = quickRuns::requestManageQuickRuns,
 )
 
 /** File menu: Open Workspace…, Clone Git Repository…, Switch Workspace ▸, Close Tab, Reopen Closed Tab. */
@@ -187,9 +185,9 @@ internal fun agentGitMenuEntries(
 
 /**
  * The whole Run menu, which exists only where there are Quick Runs: Run at Caret for the target at the editor caret (or
- * a disabled Run Current File), Debug at Caret under it and View Breakpoints, then one item per Quick Run, most
- * recently run first and marked ● while running, then Stop All and Add. Everything but View Breakpoints waits until the
- * workspace's Quick Runs have loaded; View Breakpoints waits for its breakpoints.
+ * a disabled Run Current File), Debug at Caret under it and View Breakpoints, then Stop All and Manage Quick Runs.
+ * Everything but View Breakpoints waits until the workspace's Quick Runs have loaded; View Breakpoints waits for its
+ * breakpoints.
  */
 internal fun agentRunMenuEntries(
     state: AgentMenuState,
@@ -210,22 +208,17 @@ internal fun agentRunMenuEntries(
     val viewBreakpoints = MenuEntry.Action(label("menu.breakpoints.view"), isEnabled = state.canViewBreakpoints) {
         actions.onCommand(AgentShellCommand.VIEW_BREAKPOINTS)
     }
-    val items = quickRuns.items.map { item ->
-        val name = if (item.isRunning) "$RUNNING_MARK ${item.name}" else item.name
-        MenuEntry.Action(name, isEnabled = quickRuns.isReady) { quickRunActions.onRun(item.id) }
-    }.ifEmpty {
-        listOf(MenuEntry.Action(label("menu.run.empty"), isEnabled = false) {})
-    }
-    return listOf(runAtCaret, debugAtCaret, viewBreakpoints, MenuEntry.Separator) + items + listOf(
+    return listOf(
+        runAtCaret,
+        debugAtCaret,
+        viewBreakpoints,
         MenuEntry.Separator,
         MenuEntry.Action(label("menu.run.stop.all"), isEnabled = quickRuns.isReady && quickRuns.hasRunning) {
             quickRunActions.onStopAll()
         },
-        MenuEntry.Action(label("menu.run.add"), isEnabled = quickRuns.isReady) { quickRunActions.onAdd() },
+        MenuEntry.Action(label("menu.run.manage"), isEnabled = quickRuns.isReady) { quickRunActions.onManage() },
     )
 }
-
-private const val RUNNING_MARK = "●"
 
 /**
  * The native menu accelerator for this shortcut. AWT menu shortcuts always include the menu modifier (⌘ on macOS)

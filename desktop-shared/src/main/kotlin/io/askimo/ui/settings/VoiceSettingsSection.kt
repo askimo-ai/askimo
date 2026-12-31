@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
@@ -344,7 +345,7 @@ fun voiceConfigCard(
                                     color = AppTextStyles.secondaryContent,
                                 )
                             }
-                            Slider(
+                            valueSlider(
                                 value = autoStopSilenceDurationMs.toFloat(),
                                 onValueChange = { autoStopSilenceDurationMs = it.toLong() },
                                 valueRange = 1_000f..6_000f,
@@ -508,7 +509,7 @@ fun voiceConfigCard(
                                 color = AppTextStyles.secondaryContent,
                             )
                         }
-                        Slider(
+                        valueSlider(
                             value = ttsSpeed.toFloat(),
                             onValueChange = { ttsSpeed = it.toDouble() },
                             valueRange = 0.25f..4.0f,
@@ -866,4 +867,17 @@ private fun voiceToggleRow(
             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
         )
     }
+}
+
+/** A [Slider] driven by [value]: a drag reports the new value through [onValueChange]. */
+@Composable
+private fun valueSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>,
+    modifier: Modifier = Modifier,
+) {
+    val state = remember(valueRange) { SliderState(value = value, trackRange = valueRange) }
+    state.value = value
+    Slider(state = state, onValueChange = onValueChange, modifier = modifier)
 }

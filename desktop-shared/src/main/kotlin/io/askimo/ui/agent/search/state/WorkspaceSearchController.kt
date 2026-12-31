@@ -5,6 +5,7 @@
 package io.askimo.ui.agent.search.state
 
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -12,7 +13,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import io.askimo.core.config.AppConfig
 import io.askimo.core.logging.currentFileLogger
 import io.askimo.core.search.workspace.DefaultWorkspaceSearcher
@@ -102,9 +102,13 @@ internal class WorkspaceSearchController(
 
     var isVisible by mutableStateOf(initial.isVisible)
         private set
-    var queryField by mutableStateOf(TextFieldValue(initial.query))
-        private set
-    val query: String get() = queryField.text
+
+    /** The query field's text and selection; the panel reports the user's edits through [onQueryChange]. */
+    val queryField = TextFieldState(initial.query)
+    val query: String get() = queryField.text.toString()
+
+    /** The query last persisted and searched for, so that [onQueryChange] ignores edits that keep the text. */
+    private var lastQuery = initial.query
     var isCaseSensitive by mutableStateOf(initial.isCaseSensitive)
         private set
     var isWholeWord by mutableStateOf(initial.isWholeWord)
@@ -241,11 +245,11 @@ internal class WorkspaceSearchController(
         }
         val text = prefill?.takeIf { it.isNotBlank() && '\n' !in it && '\r' !in it }
         if (text != null) {
-            queryField = TextFieldValue(text, TextRange(0, text.length))
+            setQuerySelected(text)
             persist()
             searchNow()
         } else {
-            queryField = queryField.copy(selection = TextRange(0, query.length))
+            queryField.edit { selection = TextRange(0, length) }
             ensureSearched()
         }
         focusRequestKey++
@@ -258,7 +262,7 @@ internal class WorkspaceSearchController(
         val path = folder.toPath().toAbsolutePath().normalize()
         scopeFolder = path.takeIf { it.startsWith(root) && it != root }
         updateVisibility(true)
-        queryField = queryField.copy(selection = TextRange(0, query.length))
+        queryField.edit { selection = TextRange(0, length) }
         persist()
         searchNow()
         focusRequestKey++
@@ -276,12 +280,24 @@ internal class WorkspaceSearchController(
         if (status == WorkspaceSearchStatus.IDLE && query.isNotEmpty()) searchNow()
     }
 
-    fun onQueryChange(value: TextFieldValue) {
-        val hasChanged = value.text != queryField.text
-        queryField = value
-        if (hasChanged) {
-            persist()
-            scheduleSearch()
+    fun onQueryChange(text: String) {
+        if (query != text) replaceQuery(text, isSelected = false)
+        if (text == lastQuery) return
+        lastQuery = text
+        persist()
+        scheduleSearch()
+    }
+
+    private fun setQuerySelected(text: String) {
+        replaceQuery(text, isSelected = true)
+        lastQuery = text
+    }
+
+    /** Uses [TextFieldState.edit] only: the state layer may not import the text field extensions such as `clearText`. */
+    private fun replaceQuery(text: String, isSelected: Boolean) {
+        queryField.edit {
+            replace(0, length, text)
+            selection = if (isSelected) TextRange(0, length) else TextRange(length)
         }
     }
 
@@ -453,7 +469,8 @@ internal class WorkspaceSearchController(
 
     /** Clears the query and the results. */
     fun clear() {
-        queryField = TextFieldValue("")
+        replaceQuery("", isSelected = false)
+        lastQuery = ""
         persist()
         searchNow()
         focusRequestKey++

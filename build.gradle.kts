@@ -68,6 +68,8 @@ val refreshLicenseReport = providers.gradleProperty("refreshLicenseReport")
     .map { it.isBlank() || it.toBoolean() }
     .getOrElse(false)
 
+val licenseCheckReportPath = "reports/dependency-license/project-licenses-for-check-license-task.json"
+
 subprojects {
     plugins.apply("com.github.jk1.dependency-license-report")
 
@@ -87,8 +89,7 @@ subprojects {
         if (refreshLicenseReport) outputs.upToDateWhen { false }
 
         val checkPreparationTaskPath = "${project.path}:checkLicensePreparation"
-        val checkReportFile = project.layout.buildDirectory
-            .file("reports/dependency-license/project-licenses-for-check-license-task.json")
+        val checkReportFile = project.layout.buildDirectory.file(licenseCheckReportPath)
         val allowedLicensesFile = rootProject.file("gradle/allowed-licenses.json")
 
         doLast {
@@ -186,8 +187,8 @@ val manualThirdPartyNotices = listOf(
     ),
 )
 
-// `compose.desktop.currentOs` resolves only the host's skiko-awt-runtime-<os>-<arch> jar, so the
-// notices file would otherwise differ by build machine. Strip the suffix to keep it deterministic.
+// Merge host-specific Compose artifacts (e.g. desktop-jvm-windows-x64 and desktop-jvm-macos-arm64)
+// under the same name, retaining all reported licenses for each version.
 val platformSpecificArtifactSuffix = Regex("-(macos|windows|linux)-(x64|arm64|x86)$")
 
 fun canonicalDependencyName(rawName: String): String = rawName.replace(platformSpecificArtifactSuffix, "")
@@ -199,7 +200,12 @@ tasks.register("collectThirdPartyNotices") {
         "THIRD-PARTY-NOTICES.txt at the repo root."
     dependsOn(subprojects.mapNotNull { it.tasks.findByName("generateLicenseReport") })
     dependsOn(subprojects.mapNotNull { it.tasks.findByName("checkLicense") })
-    outputs.upToDateWhen { false }
+
+    val reports = files(subprojects.map { it.layout.buildDirectory.file(licenseCheckReportPath) })
+    val noticesFile = rootDir.resolve("THIRD-PARTY-NOTICES.txt")
+    inputs.files(reports)
+    inputs.file(buildFile) // Includes manualThirdPartyNotices.
+    outputs.file(noticesFile)
 
     doLast {
         data class Dep(val name: String, val version: String, val licenses: Set<String>, val urls: List<String>)
@@ -210,10 +216,7 @@ tasks.register("collectThirdPartyNotices") {
             merged["${manual.name}:${manual.version}"] = Dep(manual.name, manual.version, manual.licenses, manual.urls)
         }
 
-        subprojects.forEach { sub ->
-            val jsonFile = sub.layout.buildDirectory
-                .file("reports/dependency-license/project-licenses-for-check-license-task.json")
-                .get().asFile
+        reports.forEach { jsonFile ->
             if (!jsonFile.exists()) return@forEach
 
             @Suppress("UNCHECKED_CAST")
@@ -234,7 +237,7 @@ tasks.register("collectThirdPartyNotices") {
                 merged[key] = if (existing == null) {
                     Dep(name, version, licenses, urls)
                 } else {
-                    existing.copy(licenses = existing.licenses + licenses, urls = (existing.urls + urls).distinct())
+                    existing.copy(licenses = existing.licenses + licenses, urls = existing.urls + urls)
                 }
             }
         }
@@ -252,13 +255,16 @@ tasks.register("collectThirdPartyNotices") {
 
         merged.values.forEach { dep ->
             out.appendLine("* ${dep.name}:${dep.version}")
-            if (dep.urls.isNotEmpty()) out.appendLine("  URL: ${dep.urls.joinToString(", ")}")
+            if (dep.urls.isNotEmpty()) out.appendLine("  URL: ${dep.urls.toSortedSet().joinToString(", ")}")
             out.appendLine("  License(s): ${dep.licenses.sorted().joinToString(" OR ")}")
             out.appendLine()
         }
 
-        rootDir.resolve("THIRD-PARTY-NOTICES.txt").writeText(out.toString())
-        println("Wrote ${rootDir.resolve("THIRD-PARTY-NOTICES.txt")} (${merged.size} unique dependencies)")
+        val content = out.toString()
+        if (!noticesFile.isFile || noticesFile.readText() != content) {
+            noticesFile.writeText(content)
+            println("Wrote $noticesFile (${merged.size} unique dependencies)")
+        }
     }
 }
 

@@ -6,6 +6,7 @@ package io.askimo.core.agent
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
@@ -59,12 +60,16 @@ class GooseAgentTest {
     }
 
     @Test
-    fun `finds goose's config directory like goose does`() {
-        val home = "/home/me"
-        assertEquals(Path.of("/opt/goose/config"), GooseAgent.configDir(mapOf("GOOSE_PATH_ROOT" to "/opt/goose"), home, isWindows = false))
-        assertEquals(Path.of("/home/me/.config/goose"), GooseAgent.configDir(mapOf("GOOSE_PATH_ROOT" to "relative"), home, isWindows = false))
-        assertEquals(Path.of("/xdg/goose"), GooseAgent.configDir(mapOf("XDG_CONFIG_HOME" to "/xdg"), home, isWindows = false))
-        assertEquals(Path.of("C:/Users/me/AppData/Roaming", "Block", "goose", "config"), GooseAgent.configDir(mapOf("APPDATA" to "C:/Users/me/AppData/Roaming"), home, isWindows = true))
+    fun `finds goose's config directory like goose does`(@TempDir tempDir: Path) {
+        val home = tempDir.resolve("home").toString()
+        val root = tempDir.resolve("goose")
+        val xdg = tempDir.resolve("xdg")
+        val appData = tempDir.resolve("Roaming").toString()
+
+        assertEquals(root.resolve("config"), GooseAgent.configDir(mapOf("GOOSE_PATH_ROOT" to root.toString()), home, isWindows = false))
+        assertEquals(Path.of(home, ".config", "goose"), GooseAgent.configDir(mapOf("GOOSE_PATH_ROOT" to "relative"), home, isWindows = false))
+        assertEquals(xdg.resolve("goose"), GooseAgent.configDir(mapOf("XDG_CONFIG_HOME" to xdg.toString()), home, isWindows = false))
+        assertEquals(Path.of(appData, "Block", "goose", "config"), GooseAgent.configDir(mapOf("APPDATA" to appData), home, isWindows = true))
     }
 
     @Test

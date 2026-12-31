@@ -26,6 +26,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -55,7 +57,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.askimo.core.chat.domain.ChatSession
@@ -723,7 +724,7 @@ private fun projectChatInputFooter(
     onStartChat: (projectId: String, mode: CreationMode, message: String, attachments: List<FileAttachmentDTO>, enabledServerIds: Set<String>, directiveId: String?, useWebSearch: Boolean) -> Unit,
     onNavigateToMcpSettings: (() -> Unit)? = null,
 ) {
-    var inputText by remember { mutableStateOf(TextFieldValue("")) }
+    val inputState = remember { TextFieldState() }
     var attachments by remember { mutableStateOf<List<FileAttachmentDTO>>(emptyList()) }
     var currentEnabledServerIds by remember { mutableStateOf(emptySet<String>()) }
     // Pre-select this project's default directive (falling back to the global default)
@@ -746,14 +747,13 @@ private fun projectChatInputFooter(
                 .padding(start = Spacing.extraLarge, end = Spacing.scrollbarGutter, bottom = Spacing.extraLarge),
         ) {
             chatInputField(
-                inputText = inputText,
-                onInputTextChange = { inputText = it },
+                inputState = inputState,
                 attachments = attachments,
                 onAttachmentsChange = { attachments = it },
                 onSendMessage = { mode ->
-                    if (inputText.text.isNotBlank()) {
-                        onStartChat(projectId, mode, inputText.text, attachments, currentEnabledServerIds, selectedDirective, useWebSearchInRag)
-                        inputText = TextFieldValue("")
+                    if (inputState.text.isNotBlank()) {
+                        onStartChat(projectId, mode, inputState.text.toString(), attachments, currentEnabledServerIds, selectedDirective, useWebSearchInRag)
+                        inputState.clearText()
                         attachments = emptyList()
                     }
                 },

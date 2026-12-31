@@ -68,7 +68,10 @@ class ClaudeAgent : ExternalAgentTemplate() {
         ),
     )
 
-    override val configurationHint = "Run 'claude login' in a terminal to authenticate with your Anthropic account, then return here."
+    override val configurationCommand = "claude auth login"
+
+    override val configurationHint: String
+        get() = LocalizationManager.getString("agents.setup.claude.hint", configurationCommand)
 
     override val isNativeSkillDiscoverySupported = true
 

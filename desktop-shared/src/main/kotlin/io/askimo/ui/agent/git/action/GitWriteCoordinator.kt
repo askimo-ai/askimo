@@ -836,7 +836,7 @@ internal class GitWriteCoordinator(
      * [job] supervises it so that it stays active then: a write that throws rethrows here, as it did without [job].
      */
     private suspend fun cancellable(job: Job, write: suspend () -> VcsWriteResult): VcsWriteResult? {
-        val run = scope.async(job) { write() }
+        val run = CoroutineScope(scope.coroutineContext + job).async { write() }
         run.join()
         return if (run.isCancelled && job.isCancelled) null else run.await()
     }

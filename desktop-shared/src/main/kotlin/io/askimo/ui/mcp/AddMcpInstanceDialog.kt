@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -26,6 +27,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Tab
@@ -40,8 +42,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import dev.langchain4j.agent.tool.ToolSpecification
@@ -53,6 +53,7 @@ import io.askimo.core.mcp.config.McpServersConfig
 import io.askimo.ui.common.components.inlineErrorMessage
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.rememberDialogState
+import io.askimo.ui.common.components.rememberSyncedTextFieldState
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
@@ -447,25 +448,35 @@ private fun templateParameterField(
     onValueChange: (String) -> Unit,
 ) {
     val isSecret = param.type == ParameterType.SECRET
-    var isSecretVisible by remember { mutableStateOf(false) }
     val optionalSuffix = if (param.isRequired) "" else stringResource("mcp.instance.template.param.optional")
+    val labelText = param.label + optionalSuffix
+    val placeholder: (@Composable () -> Unit)? = param.placeholder?.let { { Text(it) } }
+    val supportingText: (@Composable () -> Unit)? = param.description?.let { desc -> { Text(desc) } }
 
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text(param.label + optionalSuffix) },
-        placeholder = param.placeholder?.let { { Text(it) } },
-        supportingText = param.description?.let { desc -> { Text(desc) } },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = isSecret || param.type != ParameterType.PATH,
-        visualTransformation = if (isSecret && !isSecretVisible) PasswordVisualTransformation() else VisualTransformation.None,
-        trailingIcon = if (isSecret) {
-            { secretVisibilityToggle(isSecretVisible) { isSecretVisible = !isSecretVisible } }
-        } else {
-            null
-        },
-        colors = AppColors.outlinedTextFieldColors(),
-    )
+    if (isSecret) {
+        var isSecretVisible by remember { mutableStateOf(false) }
+        OutlinedSecureTextField(
+            state = rememberSyncedTextFieldState(value, onValueChange),
+            label = { Text(labelText) },
+            placeholder = placeholder,
+            supportingText = supportingText,
+            modifier = Modifier.fillMaxWidth(),
+            textObfuscationMode = if (isSecretVisible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+            trailingIcon = { secretVisibilityToggle(isSecretVisible) { isSecretVisible = !isSecretVisible } },
+            colors = AppColors.outlinedTextFieldColors(),
+        )
+    } else {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            label = { Text(labelText) },
+            placeholder = placeholder,
+            supportingText = supportingText,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = param.type != ParameterType.PATH,
+            colors = AppColors.outlinedTextFieldColors(),
+        )
+    }
 }
 
 @Composable

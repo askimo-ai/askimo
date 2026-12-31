@@ -32,6 +32,9 @@ jobs:
       - name: Check formatting
         run: ./gradlew --no-daemon spotlessCheck -PspotlessRatchetFrom=origin/${{ github.base_ref }}
 
+      - name: Check Detekt rules
+        run: ./gradlew --no-daemon detekt
+
       - name: Check i18n keys
         run: ./gradlew --no-daemon desktop:checkI18nKeys
 
