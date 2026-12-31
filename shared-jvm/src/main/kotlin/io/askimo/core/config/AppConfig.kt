@@ -599,6 +599,22 @@ data class LocalLlmConfig(
     /** RoPE frequency scale override (`--rope-freq-scale`) — paired with [ropeFreqBase] for the same self-extend use case; `0.0` means not passed. */
     val ropeFreqScale: Double = 0.0,
     /**
+     * Which engine runs chat models: `auto` (the default) or `llama.cpp`. With `auto`, Apple
+     * Silicon Macs also run MLX models through `mlx_lm.server`, and Settings > Local LLM offers
+     * MLX models once `mlx-lm` is installed; `.gguf` models keep running on llama.cpp. `llama.cpp`
+     * turns MLX off. Other platforms always use llama.cpp. Embedding models always run on
+     * llama.cpp, since `mlx_lm.server` has no embeddings endpoint. Hand-editable in `askimo.yml`
+     * only (`local_llm.engine`) — see [io.askimo.core.providers.local.LocalAIBackendSelector].
+     */
+    val engine: String = "auto",
+    /**
+     * Python interpreter that has (or gets) the `mlx-lm` package — the user's own environment,
+     * e.g. a virtualenv's `bin/python`. Resolved on the login shell's `PATH` when not absolute.
+     * Hand-editable in `askimo.yml` only (`local_llm.mlx_python`) — see
+     * [io.askimo.core.providers.mlx.MlxRuntime].
+     */
+    val mlxPython: String = "python3",
+    /**
      * llama.cpp GitHub release tag the default download URLs below were mirrored from. **Not**
      * exposed in Settings UI — this (and every `*DownloadUrl` field below) is here purely so an
      * advanced user can see/hand-edit it directly in `askimo.yml` (`local_llm.release_tag`) if

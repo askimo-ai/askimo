@@ -70,7 +70,11 @@ import io.askimo.core.providers.llama.LlamaServerCatalog
 import io.askimo.core.providers.llama.LlamaServerDownloader
 import io.askimo.core.providers.llama.LlamaServerPlatform
 import io.askimo.core.providers.llama.ModelRamFit
+import io.askimo.core.providers.local.LocalAIBackendSelector
 import io.askimo.core.providers.local.LocalAIProcessManager
+import io.askimo.core.providers.mlx.HuggingFaceMlxBrowser
+import io.askimo.core.providers.mlx.MlxModelDownloader
+import io.askimo.core.providers.mlx.MlxRuntime
 import io.askimo.core.providers.openaicompatible.OpenAiCompatibleSettings
 import io.askimo.core.providers.openaicompatible.OpenAiCompatibleTemplate
 import io.askimo.core.util.AskimoHome
@@ -120,6 +124,15 @@ import java.time.format.DateTimeFormatter
 fun localLlmSettingsSection() {
     val scrollState = rememberScrollState()
 
+    // MLX state, shared by the cards below: null until checked, "" if mlx-lm wasn't found.
+    val isMlxEnabled = remember { LocalAIBackendSelector.isMlxEnabled() }
+    var mlxVersion by remember { mutableStateOf<String?>(null) }
+    var mlxCheckCount by remember { mutableStateOf(0) }
+    LaunchedEffect(mlxCheckCount) {
+        if (isMlxEnabled) mlxVersion = withContext(Dispatchers.IO) { MlxRuntime.installedVersion().orEmpty() }
+    }
+    val isMlxReady = !mlxVersion.isNullOrEmpty()
+
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -145,8 +158,9 @@ fun localLlmSettingsSection() {
                     color = AppTextStyles.secondaryContent,
                 )
 
-                localLlmBinaryCard()
-                localLlmModelsCard()
+                localLlmBinaryCard(isMlxReady)
+                if (isMlxEnabled) localLlmMlxCard(mlxVersion, onInstalled = { mlxCheckCount++ })
+                localLlmModelsCard(isMlxEnabled, isMlxReady, isMlxChecking = isMlxEnabled && mlxVersion == null)
             }
         }
 
@@ -167,7 +181,7 @@ fun localLlmSettingsSection() {
  * running) and deletes the binary.
  */
 @Composable
-private fun localLlmBinaryCard() {
+private fun localLlmBinaryCard(isMlxReady: Boolean) {
     val scope = rememberCoroutineScope()
     val platform: LlamaServerPlatform? = remember { LlamaServerCatalog.detectCurrentPlatform() }
 
@@ -228,8 +242,9 @@ private fun localLlmBinaryCard() {
                         approxSizeBytes = 0,
                         downloadUrl = "",
                         isEmbedding = AppConfig.localLlm.isLastSelectedModelEmbedding,
+                        isMlx = MlxModelDownloader.isDownloaded(lastFileName),
                     )
-                if (LlamaModelDownloader.isDownloaded(entry)) {
+                if (isModelDownloaded(entry)) {
                     val _ = suspendRunCatching { LocalAIProcessManager.loadModel(entry) }
                 }
             }
@@ -322,6 +337,13 @@ private fun localLlmBinaryCard() {
                                     color = AppTextStyles.secondaryContent,
                                 )
                             }
+                            // The engine running chat, or, with no chat model loaded, the engines available.
+                            val chatEngine = LocalAIProcessManager.status.collectAsState().value.engineName
+                            Text(
+                                text = engineLabel(chatEngine, isMlxReady),
+                                style = AppTextStyles.caption,
+                                color = AppTextStyles.secondaryContent,
+                            )
                         }
                         // Explicit delete, separate from the Switch above — lets users force a clean
                         // reinstall without the Switch's combined "disable AND delete" semantics.
@@ -500,6 +522,97 @@ private fun localLlmBinaryCard() {
     }
 }
 
+/** User-facing name of a [io.askimo.core.providers.local.LocalAIBackend.engineName]. */
+private fun engineLabel(chatEngine: String?, isMlxReady: Boolean): String = if (chatEngine != null) {
+    LocalizationManager.getString("settings.local_llm.engine.active", if (chatEngine == "mlx") "MLX" else chatEngine)
+} else {
+    LocalizationManager.getString("settings.local_llm.engine.available", if (isMlxReady) "MLX, llama.cpp" else "llama.cpp")
+}
+
+private fun isModelDownloaded(entry: LlamaModelEntry): Boolean = if (entry.isMlx) MlxModelDownloader.isDownloaded(entry) else LlamaModelDownloader.isDownloaded(entry)
+
+/** Number of installer output lines shown while `mlx-lm` installs, or after it failed. */
+private const val MLX_INSTALL_OUTPUT_LINES = 8
+
+/**
+ * MLX on Apple Silicon: whether `mlx-lm` is installed in the user's Python (see [MlxRuntime]), with
+ * a button that installs it there. [mlxVersion] is null while checking and empty if not found.
+ */
+@Composable
+private fun localLlmMlxCard(mlxVersion: String?, onInstalled: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var isInstalling by remember { mutableStateOf(false) }
+    var hasInstallFailed by remember { mutableStateOf(false) }
+    var installOutput by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = AppColors.cardColors(AppColors.Elevation.RAISED),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(Spacing.large),
+            verticalArrangement = Arrangement.spacedBy(Spacing.medium),
+        ) {
+            Text(text = stringResource("settings.local_llm.mlx.title"), style = AppTextStyles.sectionTitle)
+            when {
+                mlxVersion == null -> Text(
+                    text = stringResource("settings.local_llm.mlx.checking"),
+                    style = AppTextStyles.caption,
+                    color = AppTextStyles.secondaryContent,
+                )
+
+                mlxVersion.isNotEmpty() -> Text(
+                    text = LocalizationManager.getString("settings.local_llm.mlx.installed", mlxVersion, MlxRuntime.python()),
+                    style = AppTextStyles.caption,
+                    color = AppTextStyles.secondaryContent,
+                )
+
+                else -> {
+                    Text(
+                        text = LocalizationManager.getString("settings.local_llm.mlx.missing", MlxRuntime.python()),
+                        style = AppTextStyles.caption,
+                        color = AppTextStyles.secondaryContent,
+                    )
+                    Button(
+                        enabled = !isInstalling,
+                        onClick = {
+                            isInstalling = true
+                            hasInstallFailed = false
+                            installOutput = emptyList()
+                            scope.launch {
+                                val isSuccess = MlxRuntime.install { line -> installOutput = (installOutput + line).takeLast(MLX_INSTALL_OUTPUT_LINES) }
+                                isInstalling = false
+                                hasInstallFailed = !isSuccess
+                                if (isSuccess) onInstalled()
+                            }
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    ) {
+                        Text(stringResource("settings.local_llm.mlx.install"))
+                    }
+                }
+            }
+            if (isInstalling) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            if (hasInstallFailed) {
+                Text(
+                    text = stringResource("settings.local_llm.mlx.install_failed"),
+                    style = AppTextStyles.caption,
+                    color = AppColors.warningColor(),
+                )
+            }
+            if ((isInstalling || hasInstallFailed) && installOutput.isNotEmpty()) {
+                Text(
+                    text = installOutput.joinToString("\n"),
+                    style = AppTextStyles.caption,
+                    color = AppTextStyles.secondaryContent,
+                )
+            }
+        }
+    }
+}
+
 /**
  * Context-window size (`--ctx-size`) field — see [io.askimo.core.config.LocalLlmConfig.ctxSize]
  * for why it's bounded. Takes effect on the next (re)started `llama-server` process, not an
@@ -559,7 +672,7 @@ private fun localLlmCacheTypeField(
  * (`--pooling`, child-process slot — see [LocalAIProcessManager]), shown as a small badge.
  */
 @Composable
-private fun localLlmModelsCard() {
+private fun localLlmModelsCard(isMlxEnabled: Boolean, isMlxReady: Boolean, isMlxChecking: Boolean) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     // Off by default: HuggingFaceGgufBrowser.search's restrictToChatModels filters to Hugging
@@ -587,7 +700,10 @@ private fun localLlmModelsCard() {
                 // Blank query = Hugging Face's most-downloaded GGUF repos overall (see
                 // popularModels) — also what's auto-loaded on first composition below.
                 val shouldRestrictToChatModels = !isShowingAllModels
-                val results = if (query.isBlank()) {
+                val results = if (isMlxReady) {
+                    // MLX ready: browse MLX models instead (blank query = most downloaded).
+                    HuggingFaceMlxBrowser.search(query.trim(), restrictToChatModels = shouldRestrictToChatModels)
+                } else if (query.isBlank()) {
                     HuggingFaceGgufBrowser.popularModels(restrictToChatModels = shouldRestrictToChatModels)
                 } else {
                     HuggingFaceGgufBrowser.search(query.trim(), restrictToChatModels = shouldRestrictToChatModels)
@@ -612,7 +728,8 @@ private fun localLlmModelsCard() {
     // (see LlamaModelCatalog), so otherwise only the curated embedding entries would show.
     // Re-keyed on showAllModels so flipping the toggle re-runs the current query/popular list
     // immediately, without needing a manual re-search.
-    LaunchedEffect(isShowingAllModels) { runSearch() }
+    // Wait for the mlx-lm check, so the GGUF list doesn't show first and then switch to MLX.
+    LaunchedEffect(isShowingAllModels, isMlxReady, isMlxChecking) { if (!isMlxChecking) runSearch() }
 
     // Rescans disk for every downloaded model (see listDownloadedEntries) — keeps a model
     // manageable even after it's no longer in the current search/popular results. Keyed by the
@@ -621,7 +738,9 @@ private fun localLlmModelsCard() {
     val modelDownloads by LlamaDownloadManager.modelDownloads.collectAsState()
     val downloadKeys = remember(modelDownloads) { modelDownloads.keys.toSet() }
     LaunchedEffect(downloadKeys, diskScanTrigger) {
-        downloadedEntries = withContext(Dispatchers.IO) { LlamaModelDownloader.listDownloadedEntries() }
+        downloadedEntries = withContext(Dispatchers.IO) {
+            LlamaModelDownloader.listDownloadedEntries() + if (isMlxEnabled) MlxModelDownloader.listDownloadedEntries() else emptyList()
+        }
     }
 
     // On disk, regardless of search/popular results — shown above the search box.
@@ -744,7 +863,7 @@ private fun localLlmModelsCard() {
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                 )
                 Text(
-                    text = stringResource("settings.local_llm.hf_browser.show_all"),
+                    text = stringResource(if (isMlxReady) "settings.local_llm.hf_browser.show_all_mlx" else "settings.local_llm.hf_browser.show_all"),
                     style = AppTextStyles.caption,
                     color = AppTextStyles.secondaryContent,
                     modifier = Modifier
@@ -863,7 +982,7 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
     val downloadsByFileName by LlamaDownloadManager.modelDownloads.collectAsState()
     val downloadState = downloadsByFileName[entry.fileName]
     val isDownloading = downloadState != null && downloadState.error == null
-    var isDownloaded by remember(entry.fileName) { mutableStateOf(LlamaModelDownloader.isDownloaded(entry)) }
+    var isDownloaded by remember(entry.fileName) { mutableStateOf(isModelDownloaded(entry)) }
     var isDeleting by remember(entry.fileName) { mutableStateOf(false) }
     var deleteError by remember(entry.fileName) { mutableStateOf<String?>(null) }
 
@@ -871,7 +990,7 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
     // since downloads run app-scoped rather than tied to this row's lifecycle. Listens for the
     // completion event rather than downloadState going back to null (see localLlmBinaryCard).
     LaunchedEffect(entry) {
-        val refresh = { isDownloaded = LlamaModelDownloader.isDownloaded(entry) }
+        val refresh = { isDownloaded = isModelDownloaded(entry) }
         EventBus.internalEvents
             .onSubscription { refresh() }
             .filterIsInstance<LlamaModelDownloadCompletedEvent>()
@@ -914,6 +1033,17 @@ internal fun localLlmModelRow(entry: LlamaModelEntry, onModelDeleted: () -> Unit
                             } ?: Modifier
                             ).align(Alignment.CenterVertically),
                     )
+                    if (entry.isMlx) {
+                        Text(
+                            text = stringResource("settings.local_llm.models.mlx_badge"),
+                            style = AppTextStyles.caption,
+                            color = AppTextStyles.secondaryContent,
+                            modifier = Modifier
+                                .align(Alignment.CenterVertically)
+                                .background(AppColors.surfaceColor(AppColors.Elevation.RECESSED), shape = MaterialTheme.shapes.small)
+                                .padding(horizontal = Spacing.extraSmall, vertical = 2.dp),
+                        )
+                    }
                     if (entry.isEmbedding) {
                         Text(
                             text = stringResource("settings.local_llm.models.embedding_badge"),

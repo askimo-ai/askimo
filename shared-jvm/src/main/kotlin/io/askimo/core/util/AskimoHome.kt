@@ -101,6 +101,12 @@ object AskimoHome {
      */
     fun llamaModelsDir(): Path = modelsDir().resolve("llama")
 
+    /**
+     * Directory for downloaded MLX models (one sub-directory per Hugging Face repo) used by the
+     * built-in local LLM provider on Apple Silicon. See `io.askimo.core.providers.mlx.MlxModelDownloader`.
+     */
+    fun mlxModelsDir(): Path = modelsDir().resolve("mlx")
+
     fun userHome(): Path = Paths.get(System.getProperty("user.home")).toAbsolutePath().normalize()
 
     fun expandTilde(raw: String): Path = get().expandTilde(raw)

@@ -5,7 +5,6 @@
 package io.askimo.core.providers.local
 
 import com.sun.net.httpserver.HttpServer
-import io.askimo.core.providers.llama.LlamaBackend
 import io.askimo.core.providers.llama.LlamaModelEntry
 import io.askimo.core.util.httpGet
 import io.askimo.core.util.httpPost
@@ -40,7 +39,7 @@ class LocalAIProcessManagerTest {
 
     @BeforeEach
     fun startProxy() {
-        LocalAIProcessManager.backend = backend
+        LocalAIProcessManager.backendsOverride = listOf(backend)
         baseUrl = LocalAIProcessManager.run {
             startProxy()
             proxyBaseUrl
@@ -51,7 +50,7 @@ class LocalAIProcessManagerTest {
     fun stopProxy() {
         backend.releaseResponses.countDown()
         runBlocking { LocalAIProcessManager.stopProxy() }
-        LocalAIProcessManager.backend = LlamaBackend
+        LocalAIProcessManager.backendsOverride = null
     }
 
     private fun chat(model: String) = httpPost(url = "$baseUrl/chat/completions", body = """{"model":"$model"}""")
@@ -156,10 +155,32 @@ class LocalAIProcessManagerTest {
         assertEquals("Model \"missing\" is not downloaded.", error.message)
     }
 
+    @Test
+    fun `runs each model on the engine that has it`() {
+        val other = FakeBackend(engineName = "other-engine", models = listOf("model-c"))
+        LocalAIProcessManager.backendsOverride = listOf(other, backend)
+
+        val (_, models) = httpGet(url = "$baseUrl/models")
+        assertTrue(models.contains(""""id":"model-c","object":"model","created":0,"owned_by":"other-engine""""), models)
+        assertTrue(models.contains(""""id":"model-a","object":"model","created":0,"owned_by":"fake-engine""""), models)
+
+        assertEquals(200 to "served by model-c", chat("model-c"))
+        assertEquals("other-engine", LocalAIProcessManager.status.value.engineName)
+        assertEquals(200 to "served by model-a", chat("model-a"))
+        assertEquals("fake-engine", LocalAIProcessManager.status.value.engineName)
+
+        assertEquals(listOf("start model-c", "stop model-c"), other.events)
+        assertEquals(listOf("start model-a"), backend.events)
+        assertEquals(404, chat("model-d").first)
+    }
+
     private fun entry(name: String) = LlamaModelEntry(fileName = name, labelKey = "", approxSizeBytes = 0, downloadUrl = "")
 
     /** Engine whose "servers" are plain in-process HTTP servers answering `served by <model>`. */
-    private class FakeBackend : LocalAIBackend {
+    private class FakeBackend(
+        override val engineName: String = "fake-engine",
+        private val models: List<String> = listOf("model-a", "model-b"),
+    ) : LocalAIBackend {
         val events: MutableList<String> = CopyOnWriteArrayList()
         val servers: MutableList<FakeServer> = CopyOnWriteArrayList()
         val requestHeld = CountDownLatch(1)
@@ -171,10 +192,9 @@ class LocalAIProcessManagerTest {
 
         @Volatile var launchVariant: String? = null
 
-        override val serverName = "fake-server"
-        override val engineName = "fake-engine"
+        override val serverName = "$engineName-server"
 
-        override fun listDownloadedModelNames() = listOf("model-a", "model-b")
+        override fun listDownloadedModelNames() = models
 
         override fun findModel(entry: LlamaModelEntry) = findModel(entry.fileName, entry.isEmbedding)
 

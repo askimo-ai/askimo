@@ -76,6 +76,13 @@ data class LlamaModelEntry(
      * filter. Null for curated entries and for any repo Hugging Face didn't tag.
      */
     val pipelineTag: String? = null,
+    /**
+     * `true` for an MLX model: a whole Hugging Face repo kept as a directory named [fileName]
+     * under [io.askimo.core.util.AskimoHome.mlxModelsDir], run by
+     * [io.askimo.core.providers.mlx.MlxBackend] instead of llama.cpp. See
+     * [io.askimo.core.providers.mlx.HuggingFaceMlxBrowser].
+     */
+    val isMlx: Boolean = false,
 )
 
 /**
