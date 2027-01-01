@@ -9,8 +9,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.askimo.core.chat.domain.ChatSession
 import io.askimo.core.chat.domain.Label
-import io.askimo.core.chat.domain.toggledLabelIds
-import io.askimo.core.chat.service.ChatSessionExporterService
 import io.askimo.core.chat.service.ChatSessionService
 import io.askimo.core.db.Pageable
 import io.askimo.core.event.EventBus
@@ -24,9 +22,9 @@ import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.logger
 import io.askimo.ui.common.export.ExportFormat
 import io.askimo.ui.common.preferences.ApplicationPreferences
-import io.askimo.ui.service.MarkdownExportService
 import io.askimo.ui.shell.PinnedSidebarState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,10 +32,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileNotFoundException
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -48,9 +42,11 @@ class SessionsViewModel(
     private val sessionService: ChatSessionService,
     private val sessionManager: SessionManager,
     private val onCreateNewSession: () -> String,
-    private val onRenameComplete: () -> Unit = {}, // Callback when rename completes
+    onRenameComplete: () -> Unit = {}, // Callback when rename completes
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : PinnedSidebarState {
     private val log = logger<SessionsViewModel>()
+
     companion object {
         const val MAX_SIDEBAR_SESSIONS = 50
 
@@ -68,6 +64,30 @@ class SessionsViewModel(
 
     var recentSessions by mutableStateOf<List<ChatSession>>(emptyList())
         private set
+
+    private val labels = SessionLabelsState(
+        scope = scope,
+        sessionService = sessionService,
+        ioDispatcher = ioDispatcher,
+        recentSessionIds = { recentSessions.map { it.id } },
+        onError = { errorMessage = it },
+    )
+
+    private val export = SessionExportState(
+        scope = scope,
+        sessionService = sessionService,
+        ioDispatcher = ioDispatcher,
+        onError = { errorMessage = it },
+    )
+
+    private val rename = SessionRenameState(
+        scope = scope,
+        sessionService = sessionService,
+        ioDispatcher = ioDispatcher,
+        onRenamed = { refresh() },
+        onRenameComplete = onRenameComplete,
+        onError = { errorMessage = it },
+    )
 
     /** Current sort option for [recentSessions] in the sidebar, persisted across restarts. */
     var sortOption by mutableStateOf(SessionSortOption.fromPrefValue(ApplicationPreferences.getSidebarSessionsSortOption()))
@@ -143,7 +163,7 @@ class SessionsViewModel(
         if (ids.isEmpty()) return
         scope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     sessionService.deleteSessions(ids.toList())
                 }
                 isSelectionMode = false
@@ -170,7 +190,7 @@ class SessionsViewModel(
         if (ids.isEmpty()) return
         scope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     sessionService.updateSessionProjectForIds(ids.toList(), projectId)
                 }
                 EventBus.post(
@@ -210,24 +230,20 @@ class SessionsViewModel(
         private set
 
     /** All labels the user has defined, ordered by name — loaded alongside [recentSessions]. */
-    var allLabels by mutableStateOf<List<Label>>(emptyList())
-        private set
+    val allLabels: List<Label> get() = labels.allLabels
 
     /** sessionId → assigned labels, bulk-loaded for the sessions currently visible in the sidebar. */
-    var labelsBySessionId by mutableStateOf<Map<String, List<Label>>>(emptyMap())
-        private set
+    val labelsBySessionId: Map<String, List<Label>> get() = labels.labelsBySessionId
 
     /**
      * labelId → total number of sessions carrying that label (across *all* sessions, not just
      * those currently loaded in the sidebar) — used by [manageLabelsDialog] to warn before
      * deleting a label that's still in use.
      */
-    var labelUsageCounts by mutableStateOf<Map<String, Int>>(emptyMap())
-        private set
+    val labelUsageCounts: Map<String, Int> get() = labels.labelUsageCounts
 
     /** Label ids currently selected in the sidebar's filter-by-label chip row ("any of" semantics). */
-    var selectedLabelFilterIds by mutableStateOf<Set<String>>(emptySet())
-        private set
+    val selectedLabelFilterIds: Set<String> get() = labels.selectedLabelFilterIds
 
     /** [filteredSortedRecentSessions] further filtered by [selectedLabelFilterIds], for sidebar display. */
     val sidebarVisibleSessions: List<ChatSession>
@@ -235,145 +251,43 @@ class SessionsViewModel(
 
     /** Toggles whether [labelId] is part of the active sidebar label filter. */
     fun toggleLabelFilter(labelId: String) {
-        selectedLabelFilterIds = if (labelId in selectedLabelFilterIds) {
-            selectedLabelFilterIds - labelId
-        } else {
-            selectedLabelFilterIds + labelId
-        }
+        labels.toggleLabelFilter(labelId)
     }
 
     /** Clears the active label filter. */
     fun clearLabelFilter() {
-        selectedLabelFilterIds = emptySet()
+        labels.clearLabelFilter()
     }
 
     /** Whether the "Manage labels" dialog is currently shown. */
-    var isManageLabelsDialogVisible by mutableStateOf(false)
-        private set
+    val isManageLabelsDialogVisible: Boolean get() = labels.isManageLabelsDialogVisible
 
     fun openManageLabelsDialog() {
-        isManageLabelsDialogVisible = true
+        labels.openManageLabelsDialog()
     }
 
     fun closeManageLabelsDialog() {
-        isManageLabelsDialogVisible = false
-    }
-
-    /**
-     * Loads [allLabels] and [labelUsageCounts] (across all sessions), and rebuilds
-     * [labelsBySessionId]: cached entries are reconciled against the fresh catalog (dropping
-     * deleted labels, refreshing renamed/recolored ones), then every id in [sessionIds] is
-     * overwritten with its current labels — including an empty list — since [bySession] omits
-     * unlabeled sessions and would otherwise leave stale entries behind.
-     */
-    private fun loadLabels(sessionIds: List<String>) {
-        scope.launch {
-            try {
-                val (labels, bySession, usageCounts) = withContext(Dispatchers.IO) {
-                    val labels = sessionService.listLabels()
-                    val bySession = sessionService.labelsForSessions(sessionIds)
-                    val usageCounts = labels.associate { it.id to sessionService.sessionIdsForLabel(it.id).size }
-                    Triple(labels, bySession, usageCounts)
-                }
-                allLabels = labels
-
-                val freshById = labels.associateBy { it.id }
-                // Drop deleted labels, refresh renamed/recolored ones in cached entries.
-                val reconciled = labelsBySessionId.mapValues { (_, sessionLabels) ->
-                    sessionLabels.mapNotNull { freshById[it.id] }
-                }
-                // Overwrite every queried session (even to empty) so removed labels disappear.
-                val queried = sessionIds.associateWith { id -> bySession[id].orEmpty() }
-                labelsBySessionId = reconciled + queried
-
-                labelUsageCounts = usageCounts
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                log.error("Failed to load labels: ${e.message ?: e.javaClass.simpleName}", e)
-            }
-        }
+        labels.closeManageLabelsDialog()
     }
 
     /** Creates a new label, then refreshes [allLabels]. */
     fun createLabel(name: String, color: String) {
-        scope.launch {
-            try {
-                withContext(Dispatchers.IO) { sessionService.createLabel(name, color) }
-                loadLabels(recentSessions.map { it.id })
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                errorMessage = ExceptionHandler.handle(e, "creating label", LocalizationManager.getString("label.error.saving"))
-            }
-        }
+        labels.createLabel(name, color)
     }
 
     /** Renames/recolors an existing label, then refreshes [allLabels] and [labelsBySessionId]. */
     fun updateLabel(label: Label) {
-        scope.launch {
-            try {
-                withContext(Dispatchers.IO) { sessionService.updateLabel(label) }
-                loadLabels(recentSessions.map { it.id })
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                errorMessage = ExceptionHandler.handle(e, "updating label", LocalizationManager.getString("label.error.saving"))
-            }
-        }
+        labels.updateLabel(label)
     }
 
     /** Deletes a label definition (cascades its assignment off every session), then refreshes state. */
     fun deleteLabel(labelId: String) {
-        scope.launch {
-            try {
-                withContext(Dispatchers.IO) { sessionService.deleteLabel(labelId) }
-                selectedLabelFilterIds = selectedLabelFilterIds - labelId
-                loadLabels(recentSessions.map { it.id })
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                errorMessage = ExceptionHandler.handle(e, "deleting label", LocalizationManager.getString("label.error.deleting"))
-            }
-        }
+        labels.deleteLabel(labelId)
     }
-
-    /** Per-session chain of in-flight label-assignment writes — each new write joins the previous
-     *  one before running, so persisted snapshots land in the same order the user toggled them
-     *  instead of racing on Dispatchers.IO and letting an older snapshot overwrite a newer one. */
-    private val labelWriteJobs = mutableMapOf<String, Job>()
 
     /** Toggles whether [labelId] is assigned to [sessionId], applied optimistically then persisted. */
     fun toggleSessionLabel(sessionId: String, labelId: String) {
-        val current = labelsBySessionId[sessionId].orEmpty()
-        val isAssigned = current.any { it.id == labelId }
-        val newIds = current.toggledLabelIds(labelId)
-
-        // Optimistic local update so the chip/menu reflects the change instantly.
-        val label = allLabels.find { it.id == labelId }
-        labelsBySessionId = if (isAssigned || label == null) {
-            labelsBySessionId + (sessionId to current.filterNot { it.id == labelId })
-        } else {
-            labelsBySessionId + (sessionId to current + label)
-        }
-
-        // Captured synchronously (before any suspension), so the chain preserves call order.
-        val previousWrite = labelWriteJobs[sessionId]
-        val write = scope.launch {
-            previousWrite?.join()
-            try {
-                withContext(Dispatchers.IO) { sessionService.setSessionLabels(sessionId, newIds) }
-                val delta = if (isAssigned) -1 else 1
-                labelUsageCounts = labelUsageCounts +
-                    (labelId to ((labelUsageCounts[labelId] ?: 0) + delta).coerceAtLeast(0))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                log.error("Failed to toggle label {} on session {}: {}", labelId, sessionId, e.message)
-                loadLabels(recentSessions.map { it.id })
-            }
-        }
-        labelWriteJobs[sessionId] = write
+        labels.toggleSessionLabel(sessionId, labelId)
     }
 
     var searchQuery by mutableStateOf("")
@@ -382,40 +296,29 @@ class SessionsViewModel(
     private var searchDebounceJob: Job? = null
 
     // Export dialog state
-    var isExportDialogVisible by mutableStateOf(false)
-        private set
+    val isExportDialogVisible: Boolean get() = export.isExportDialogVisible
 
-    var exportSessionId by mutableStateOf<String?>(null)
-        private set
+    val exportSessionId: String? get() = export.exportSessionId
 
-    var exportSessionTitle by mutableStateOf("")
-        private set
+    val exportSessionTitle: String get() = export.exportSessionTitle
 
-    var exportDefaultFilename by mutableStateOf("")
-        private set
+    val exportDefaultFilename: String get() = export.exportDefaultFilename
 
-    var exportFormat by mutableStateOf(ExportFormat.MARKDOWN)
-        private set
+    val exportFormat: ExportFormat get() = export.exportFormat
 
-    var successMessage by mutableStateOf<String?>(null)
-        private set
+    val successMessage: String? get() = export.successMessage
 
     // File overwrite confirmation state
-    var isOverwriteConfirmationVisible by mutableStateOf(false)
-        private set
+    val isOverwriteConfirmationVisible: Boolean get() = export.isOverwriteConfirmationVisible
 
-    var pendingExportPath by mutableStateOf<String?>(null)
-        private set
+    val pendingExportPath: String? get() = export.pendingExportPath
 
     // Rename dialog state
-    var isRenameDialogVisible by mutableStateOf(false)
-        private set
+    val isRenameDialogVisible: Boolean get() = rename.isRenameDialogVisible
 
-    var renameSessionId by mutableStateOf<String?>(null)
-        private set
+    val renameSessionId: String? get() = rename.renameSessionId
 
-    var renameCurrentTitle by mutableStateOf("")
-        private set
+    val renameCurrentTitle: String get() = rename.renameCurrentTitle
 
     private var sessionsPerPage = 10
 
@@ -513,7 +416,7 @@ class SessionsViewModel(
     fun loadRecentSessions() {
         scope.launch {
             try {
-                val (sessions, total, bookmarkCounts) = withContext(Dispatchers.IO) {
+                val (sessions, total, bookmarkCounts) = withContext(ioDispatcher) {
                     val sessions = sessionService.getSessionsWithoutProject(MAX_SIDEBAR_SESSIONS)
                     val total = sessionService.countSessionsWithoutProject()
                     val bookmarkCounts = sessionService.getBookmarkCountsBySession()
@@ -522,7 +425,7 @@ class SessionsViewModel(
                 recentSessions = sessions
                 totalSessionCount = total
                 bookmarkCountsBySession = bookmarkCounts
-                loadLabels(sessions.map { it.id })
+                labels.loadLabels(sessions.map { it.id })
 
                 log.debug("Loaded ${sessions.size} sessions without projects (showing ${sessions.size} in sidebar, total: $total)")
             } catch (e: CancellationException) {
@@ -539,11 +442,11 @@ class SessionsViewModel(
     fun loadStarredSessions() {
         scope.launch {
             try {
-                val sessions = withContext(Dispatchers.IO) {
+                val sessions = withContext(ioDispatcher) {
                     sessionService.getStarredSessions()
                 }
                 starredSessions = sessions
-                loadLabels(sessions.map { it.id })
+                labels.loadLabels(sessions.map { it.id })
                 log.debug("Loaded ${sessions.size} starred sessions for pinned section")
             } catch (e: CancellationException) {
                 throw e
@@ -562,7 +465,7 @@ class SessionsViewModel(
 
         scope.launch {
             try {
-                val result = withContext(Dispatchers.IO) {
+                val result = withContext(ioDispatcher) {
                     if (searchQuery.isBlank()) {
                         sessionService.getSessionsPagedWithoutProject(page, sessionsPerPage)
                     } else {
@@ -570,7 +473,7 @@ class SessionsViewModel(
                     }
                 }
                 pagedSessions = result
-                loadLabels(result.items.map { it.id })
+                labels.loadLabels(result.items.map { it.id })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -660,7 +563,7 @@ class SessionsViewModel(
                 sessionManager.closeSession(sessionId)
 
                 // 2. Delete from database
-                val wasDeleted = withContext(Dispatchers.IO) {
+                val wasDeleted = withContext(ioDispatcher) {
                     sessionService.deleteSession(sessionId)
                 }
 
@@ -668,7 +571,7 @@ class SessionsViewModel(
                     // 3. If deleted active session, switch to another or create new
                     if (sessionManager.activeSessionId == null) {
                         // Refresh to get updated list first
-                        val updatedSessions = withContext(Dispatchers.IO) {
+                        val updatedSessions = withContext(ioDispatcher) {
                             sessionService.getSessions(MAX_SIDEBAR_SESSIONS)
                         }
 
@@ -706,7 +609,7 @@ class SessionsViewModel(
     fun deleteSession(sessionId: String) {
         scope.launch {
             try {
-                val wasDeleted = withContext(Dispatchers.IO) {
+                val wasDeleted = withContext(ioDispatcher) {
                     sessionService.deleteSession(sessionId)
                 }
                 if (wasDeleted) {
@@ -732,7 +635,7 @@ class SessionsViewModel(
     fun updateSessionStarred(sessionId: String, isStarred: Boolean) {
         scope.launch {
             try {
-                val wasUpdated = withContext(Dispatchers.IO) {
+                val wasUpdated = withContext(ioDispatcher) {
                     sessionService.updateSessionStarred(sessionId, isStarred)
                 }
                 if (wasUpdated) {
@@ -752,73 +655,19 @@ class SessionsViewModel(
         }
     }
 
-    /**
-     * Show the rename dialog for a session.
-     */
+    /** Show the rename dialog for a session. */
     fun showRenameDialog(sessionId: String) {
-        scope.launch {
-            try {
-                // Find the session to get the current title
-                val session = withContext(Dispatchers.IO) {
-                    sessionService.getSessionById(sessionId)
-                }
-                if (session == null) {
-                    errorMessage = LocalizationManager.getString("sessions.error.not.found")
-                } else {
-                    // Set state to show dialog
-                    renameSessionId = sessionId
-                    renameCurrentTitle = session.title
-                    isRenameDialogVisible = true
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                errorMessage = ExceptionHandler.handle(
-                    e,
-                    "preparing rename",
-                    "Failed to prepare rename: ${e.message ?: e.javaClass.simpleName}",
-                )
-            }
-        }
+        rename.showRenameDialog(sessionId)
     }
 
-    /**
-     * Dismiss the rename dialog.
-     */
+    /** Dismiss the rename dialog. */
     fun dismissRenameDialog() {
-        isRenameDialogVisible = false
-        renameSessionId = null
-        renameCurrentTitle = ""
+        rename.dismissRenameDialog()
     }
 
-    /**
-     * Execute the actual rename after user confirms new title.
-     */
+    /** Execute the actual rename after user confirms new title. */
     fun executeRename(newTitle: String) {
-        val sessionId = renameSessionId ?: return
-
-        scope.launch {
-            try {
-                val wasUpdated = withContext(Dispatchers.IO) {
-                    sessionService.renameTitle(sessionId, newTitle)
-                }
-                if (wasUpdated) {
-                    refresh()
-                    dismissRenameDialog()
-                    onRenameComplete()
-                } else {
-                    errorMessage = LocalizationManager.getString("sessions.error.rename.failed")
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                errorMessage = ExceptionHandler.handle(
-                    e,
-                    "renaming session",
-                    LocalizationManager.getString("sessions.error.renaming"),
-                )
-            }
-        }
+        rename.executeRename(newTitle)
     }
 
     /**
@@ -826,185 +675,36 @@ class SessionsViewModel(
      * Shows a styled export dialog to choose format and location.
      */
     fun exportSession(sessionId: String) {
-        scope.launch {
-            try {
-                // Find the session to get the title for display in dialog
-                val session = withContext(Dispatchers.IO) {
-                    sessionService.getSessionById(sessionId)
-                }
-                if (session == null) {
-                    errorMessage = LocalizationManager.getString("sessions.error.not.found")
-                } else {
-                    // Use simple default filename pattern instead of session title
-                    // to avoid long filenames that cause errors
-                    val timestamp = LocalDateTime.now().format(
-                        DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"),
-                    )
-                    val defaultFilename = "chat_export_$timestamp"
-
-                    // Set state to show dialog (will update filename when format changes)
-                    exportSessionId = sessionId
-                    exportSessionTitle = session.title
-                    exportFormat = ExportFormat.MARKDOWN // Default format
-                    exportDefaultFilename = "$defaultFilename.${exportFormat.extension}"
-                    isExportDialogVisible = true
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                errorMessage = ExceptionHandler.handle(
-                    e,
-                    "preparing export",
-                    "Failed to prepare export: ${e.message ?: e.javaClass.simpleName}",
-                )
-            }
-        }
+        export.exportSession(sessionId)
     }
 
-    /**
-     * Update the export format and refresh the default filename.
-     */
+    /** Update the export format and refresh the default filename. */
     fun updateExportFormat(format: ExportFormat) {
-        exportFormat = format
-        // Update filename extension
-        val baseFilename = exportDefaultFilename.substringBeforeLast('.')
-        exportDefaultFilename = "$baseFilename.${format.extension}"
+        export.updateExportFormat(format)
     }
 
-    /**
-     * Dismiss the export dialog.
-     */
+    /** Dismiss the export dialog. */
     fun dismissExportDialog() {
-        isExportDialogVisible = false
-        exportSessionId = null
-        exportSessionTitle = ""
-        exportDefaultFilename = ""
-        exportFormat = ExportFormat.MARKDOWN // Reset to default
+        export.dismissExportDialog()
     }
 
-    /**
-     * Execute the actual export after user confirms file location.
-     */
+    /** Execute the actual export after user confirms file location. */
     fun executeExport(fullPath: String) {
-        scope.launch {
-            try {
-                // Validate filename length (most filesystems have 255 character limit for filename)
-                val file = File(fullPath)
-                val filename = file.name
-
-                if (filename.length > MAX_FILENAME_LENGTH) {
-                    errorMessage = LocalizationManager.getString("file.name.too.long")
-                } else {
-                    // Check if file exists
-                    val isFilePresent = withContext(Dispatchers.IO) {
-                        file.exists()
-                    }
-
-                    if (isFilePresent) {
-                        // Show overwrite confirmation
-                        pendingExportPath = fullPath
-                        isOverwriteConfirmationVisible = true
-                    } else {
-                        // File doesn't exist, proceed with export
-                        performExport(fullPath)
-                    }
-                }
-            } catch (e: FileNotFoundException) {
-                // Handle filename too long error specifically
-                if (e.message?.contains("File name too long") == true) {
-                    errorMessage = LocalizationManager.getString("file.name.too.long")
-                } else {
-                    errorMessage = ExceptionHandler.handle(
-                        e,
-                        "exporting session",
-                        "Failed to export session: ${e.message ?: e.javaClass.simpleName}",
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                errorMessage = ExceptionHandler.handle(
-                    e,
-                    "exporting session",
-                    "Failed to export session: ${e.message ?: e.javaClass.simpleName}",
-                )
-            }
-        }
+        export.executeExport(fullPath)
     }
 
-    /**
-     * Confirm overwrite and proceed with export.
-     */
+    /** Confirm overwrite and proceed with export. */
     fun confirmOverwrite() {
-        val path = pendingExportPath
-        isOverwriteConfirmationVisible = false
-        pendingExportPath = null
-
-        if (path != null) {
-            scope.launch {
-                performExport(path)
-            }
-        }
+        export.confirmOverwrite()
     }
 
-    /**
-     * Cancel overwrite confirmation.
-     */
+    /** Cancel overwrite confirmation. */
     fun cancelOverwrite() {
-        isOverwriteConfirmationVisible = false
-        pendingExportPath = null
+        export.cancelOverwrite()
     }
 
-    /**
-     * Perform the actual export operation.
-     */
-    private suspend fun performExport(fullPath: String) {
-        try {
-            val sessionId = exportSessionId ?: run {
-                errorMessage = LocalizationManager.getString("sessions.error.not.found")
-                return
-            }
-            val format = exportFormat
-            val result = withContext(Dispatchers.IO) {
-                val exporterService = ChatSessionExporterService()
-                when (format) {
-                    ExportFormat.MARKDOWN -> exporterService.exportToMarkdown(sessionId, fullPath)
-
-                    ExportFormat.JSON -> exporterService.exportToJson(sessionId, fullPath)
-
-                    ExportFormat.PDF, ExportFormat.WORD -> exporterService.buildMarkdown(sessionId).mapCatching { markdown ->
-                        MarkdownExportService.export(markdown, format, File(fullPath))
-                    }
-                }
-            }
-
-            result.onSuccess {
-                successMessage = "${LocalizationManager.getString("session.export.success.message")} $fullPath"
-                dismissExportDialog()
-            }
-
-            result.onFailure { error ->
-                errorMessage = ExceptionHandler.handle(
-                    error,
-                    "exporting session",
-                    "Failed to export session: ${error.message ?: error.javaClass.simpleName}",
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            errorMessage = ExceptionHandler.handle(
-                e,
-                "exporting session",
-                "Failed to export session: ${e.message ?: e.javaClass.simpleName}",
-            )
-        }
-    }
-
-    /**
-     * Dismiss the success message.
-     */
+    /** Dismiss the success message. */
     fun dismissSuccessMessage() {
-        successMessage = null
+        export.dismissSuccessMessage()
     }
 }

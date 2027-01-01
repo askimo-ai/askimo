@@ -58,6 +58,7 @@ dependencies {
     testImplementation(kotlin("test"))
     testImplementation(libs.compose.ui.test)
     testImplementation(testFixtures(project(":shared-jvm")))
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.lincheck)
     testImplementation(libs.konsist)
     testImplementation(libs.mockito.kotlin)

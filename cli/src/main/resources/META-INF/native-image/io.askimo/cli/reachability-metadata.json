@@ -4520,6 +4520,15 @@
       "name": "stripTransientCredentials",
       "parameterTypes": [ "io.askimo.core.config.AppConfigData" ]
     }, {
+      "name": "writeEffectiveConfigSnapshot",
+      "parameterTypes": [ "io.askimo.core.config.AppConfigData" ]
+    } ]
+  }, {
+    "type": "io.askimo.core.config.AppConfigFieldUpdates",
+    "fields": [ {
+      "name": "INSTANCE"
+    } ],
+    "methods": [ {
       "name": "updateChatField",
       "parameterTypes": [ "io.askimo.core.config.ChatConfig", "java.lang.String", "java.lang.Object" ]
     }, {
@@ -4543,9 +4552,6 @@
     }, {
       "name": "updateVoiceField",
       "parameterTypes": [ "io.askimo.core.config.VoiceConfig", "java.lang.String", "java.lang.Object" ]
-    }, {
-      "name": "writeEffectiveConfigSnapshot",
-      "parameterTypes": [ "io.askimo.core.config.AppConfigData" ]
     } ]
   }, {
     "type": "io.askimo.core.config.AppConfigData",

@@ -6,6 +6,7 @@ package io.askimo.desktop.di
 
 import io.askimo.core.rag.RagIndexer
 import org.koin.dsl.module
+import org.koin.dsl.onClose
 
 /**
  * Koin module for RAG (Retrieval-Augmented Generation) components in the desktop application.
@@ -17,5 +18,5 @@ val desktopRagModule = module {
             projectRepository = get(),
             resourceCollectionRepository = get(),
         )
-    }
+    } onClose { it?.close() }
 }

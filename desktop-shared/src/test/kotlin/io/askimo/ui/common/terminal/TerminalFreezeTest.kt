@@ -49,6 +49,8 @@ class TerminalFreezeTest {
 
                         "scaffoldDialog" -> AppComponents.scaffoldDialog(onDismissRequest = {}) { Text("Body") }
 
+                        "scaffoldDialogFixedBody" -> AppComponents.scaffoldDialogFixedBody(onDismissRequest = {}) { Text("Body") }
+
                         "scaffoldDialogLazyColumn" -> AppComponents.scaffoldDialogLazyColumn(onDismissRequest = {}) {
                             item { Text("Row") }
                         }
@@ -63,7 +65,7 @@ class TerminalFreezeTest {
                 }
             }
 
-            for (kind in listOf("alertDialog", "scaffoldDialog", "scaffoldDialogLazyColumn", "anchoredPopup", "dropdownMenu")) {
+            for (kind in listOf("alertDialog", "scaffoldDialog", "scaffoldDialogFixedBody", "scaffoldDialogLazyColumn", "anchoredPopup", "dropdownMenu")) {
                 assertFalse(TerminalFreeze.isActive(AskimoWindowId.Main), kind)
                 shown = kind
                 waitForIdle()

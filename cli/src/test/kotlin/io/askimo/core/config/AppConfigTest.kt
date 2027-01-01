@@ -318,81 +318,85 @@ class AppConfigTest {
         assertTrue(updated.isActive)
     }
 
+    // AppConfigFieldUpdates is `internal` to shared-jvm, so it is reached by name from this module.
+    private val fieldUpdatesClass: Class<*> = Class.forName("io.askimo.core.config.AppConfigFieldUpdates")
+    private val fieldUpdatesInstance: Any = fieldUpdatesClass.getField("INSTANCE").get(null)
+
     private fun updateRagFieldHelper(config: RagConfig, field: String, value: Any): RagConfig {
-        val method = AppConfig::class.java.getDeclaredMethod(
+        val method = fieldUpdatesClass.getDeclaredMethod(
             "updateRagField",
             RagConfig::class.java,
             String::class.java,
             Any::class.java,
         )
         method.isAccessible = true
-        return method.invoke(AppConfig, config, field, value) as RagConfig
+        return method.invoke(fieldUpdatesInstance, config, field, value) as RagConfig
     }
 
     private fun updateModelsFieldHelper(config: ModelsConfig, field: String, value: Any): ModelsConfig {
-        val method = AppConfig::class.java.getDeclaredMethod(
+        val method = fieldUpdatesClass.getDeclaredMethod(
             "updateModelsField",
             ModelsConfig::class.java,
             String::class.java,
             Any::class.java,
         )
         method.isAccessible = true
-        return method.invoke(AppConfig, config, field, value) as ModelsConfig
+        return method.invoke(fieldUpdatesInstance, config, field, value) as ModelsConfig
     }
 
     private fun updateEmbeddingFieldHelper(config: EmbeddingConfig, field: String, value: Any): EmbeddingConfig {
-        val method = AppConfig::class.java.getDeclaredMethod(
+        val method = fieldUpdatesClass.getDeclaredMethod(
             "updateEmbeddingField",
             EmbeddingConfig::class.java,
             String::class.java,
             Any::class.java,
         )
         method.isAccessible = true
-        return method.invoke(AppConfig, config, field, value) as EmbeddingConfig
+        return method.invoke(fieldUpdatesInstance, config, field, value) as EmbeddingConfig
     }
 
     private fun updateChatFieldHelper(config: ChatConfig, field: String, value: Any): ChatConfig {
-        val method = AppConfig::class.java.getDeclaredMethod(
+        val method = fieldUpdatesClass.getDeclaredMethod(
             "updateChatField",
             ChatConfig::class.java,
             String::class.java,
             Any::class.java,
         )
         method.isAccessible = true
-        return method.invoke(AppConfig, config, field, value) as ChatConfig
+        return method.invoke(fieldUpdatesInstance, config, field, value) as ChatConfig
     }
 
     private fun updateMemoryFieldHelper(config: MemoryConfig, field: String, value: Any): MemoryConfig {
-        val method = AppConfig::class.java.getDeclaredMethod(
+        val method = fieldUpdatesClass.getDeclaredMethod(
             "updateMemoryField",
             MemoryConfig::class.java,
             String::class.java,
             Any::class.java,
         )
         method.isAccessible = true
-        return method.invoke(AppConfig, config, field, value) as MemoryConfig
+        return method.invoke(fieldUpdatesInstance, config, field, value) as MemoryConfig
     }
 
     private fun updateDeveloperFieldHelper(config: DeveloperConfig, field: String, value: Any): DeveloperConfig {
-        val method = AppConfig::class.java.getDeclaredMethod(
+        val method = fieldUpdatesClass.getDeclaredMethod(
             "updateDeveloperField",
             DeveloperConfig::class.java,
             String::class.java,
             Any::class.java,
         )
         method.isAccessible = true
-        return method.invoke(AppConfig, config, field, value) as DeveloperConfig
+        return method.invoke(fieldUpdatesInstance, config, field, value) as DeveloperConfig
     }
 
     private fun updateProxyFieldHelper(config: ProxyConfig, field: String, value: Any): ProxyConfig {
-        val method = AppConfig::class.java.getDeclaredMethod(
+        val method = fieldUpdatesClass.getDeclaredMethod(
             "updateProxyField",
             ProxyConfig::class.java,
             String::class.java,
             Any::class.java,
         )
         method.isAccessible = true
-        return method.invoke(AppConfig, config, field, value) as ProxyConfig
+        return method.invoke(fieldUpdatesInstance, config, field, value) as ProxyConfig
     }
 
     /**
@@ -413,14 +417,14 @@ class AppConfigTest {
     }
 
     private fun updateVoiceFieldHelper(config: VoiceConfig, field: String, value: Any): VoiceConfig {
-        val method = AppConfig::class.java.getDeclaredMethod(
+        val method = fieldUpdatesClass.getDeclaredMethod(
             "updateVoiceField",
             VoiceConfig::class.java,
             String::class.java,
             Any::class.java,
         )
         method.isAccessible = true
-        return method.invoke(AppConfig, config, field, value) as VoiceConfig
+        return method.invoke(fieldUpdatesInstance, config, field, value) as VoiceConfig
     }
 
     // Voice Configuration Tests

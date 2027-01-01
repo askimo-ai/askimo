@@ -68,6 +68,18 @@ internal class RagIndexerIndexingTest : RagIndexerFixture() {
     }
 
     @Test
+    fun `a closed indexer ignores indexing requests and never reads the project`() {
+        givenProject(folder("/a"))
+
+        indexer.close()
+        requestIndex()
+        settle()
+
+        assertTrue(lifecycle().isEmpty())
+        verify(projectRepository, never()).getProject(any())
+    }
+
+    @Test
     fun `first index records the embedding dimension, model and index format`() {
         givenProject(folder("/a"))
 

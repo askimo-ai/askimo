@@ -21,10 +21,14 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -91,6 +95,33 @@ class AppComponentsAlertDialogTest {
 
         onNodeWithTag(AppComponents.DIALOG_CLOSE_TEST_TAG).performClick()
         assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun `lazy scaffold keeps header and actions visible and routes close separately from dismiss`() = runComposeUiTest {
+        var dismissed = 0
+        var closed = 0
+        setContent {
+            themed {
+                AppComponents.scaffoldDialogLazyColumn(
+                    onDismissRequest = { dismissed++ },
+                    onCloseRequest = { closed++ },
+                    stickyHeader = { Text("Search") },
+                    actions = { Text("Done") },
+                ) {
+                    items(100) { index -> Text("Row $index") }
+                }
+            }
+        }
+
+        onNodeWithText("Row 0").assertIsDisplayed()
+        onNode(hasScrollToIndexAction()).performScrollToIndex(99)
+        onNodeWithText("Row 99").assertIsDisplayed()
+        onNodeWithText("Search").assertIsDisplayed()
+        onNodeWithText("Done").assertIsDisplayed()
+        onNodeWithTag(AppComponents.DIALOG_CLOSE_TEST_TAG).performClick()
+        assertEquals(1, closed)
+        assertEquals(0, dismissed)
     }
 
     @Test

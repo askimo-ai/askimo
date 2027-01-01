@@ -70,10 +70,17 @@ internal object EditorTabsSection : WorkspaceStateSection<AgentWorkspaceTabs> {
     }
 }
 
-internal object AgentWorkspaceTabSessions {
-    fun get(workspaceId: String, workspaceRoot: String): AgentWorkspaceTabs = WorkspaceStateStore.shared.get(EditorTabsSection, WorkspaceStateContext(workspaceId, File(workspaceRoot)))
+/** Keeps each workspace's editor tabs. */
+internal interface AgentWorkspaceTabStore {
+    fun get(workspaceId: String, workspaceRoot: String): AgentWorkspaceTabs
 
-    fun set(workspaceId: String, workspaceRoot: String, tabs: AgentWorkspaceTabs) {
+    fun set(workspaceId: String, workspaceRoot: String, tabs: AgentWorkspaceTabs)
+}
+
+internal object AgentWorkspaceTabSessions : AgentWorkspaceTabStore {
+    override fun get(workspaceId: String, workspaceRoot: String): AgentWorkspaceTabs = WorkspaceStateStore.shared.get(EditorTabsSection, WorkspaceStateContext(workspaceId, File(workspaceRoot)))
+
+    override fun set(workspaceId: String, workspaceRoot: String, tabs: AgentWorkspaceTabs) {
         WorkspaceStateStore.shared.set(EditorTabsSection, WorkspaceStateContext(workspaceId, File(workspaceRoot)), tabs)
     }
 }

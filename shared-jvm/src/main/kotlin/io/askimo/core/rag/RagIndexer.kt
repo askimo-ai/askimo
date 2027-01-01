@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterIsInstance
@@ -157,6 +158,11 @@ class RagIndexer(
                 runTask(task)
             }
         }
+    }
+
+    /** Stops handling events and cancels the running task by cancelling [scope]; the indexer can't be used afterwards. */
+    fun close() {
+        scope.cancel()
     }
 
     private inline fun <reified T : Event> listenFor(crossinline handler: suspend (T) -> Unit) {

@@ -4,30 +4,22 @@
  */
 package io.askimo.core.memory
 
-import dev.langchain4j.data.message.AiMessage
 import dev.langchain4j.data.message.ChatMessage
 import dev.langchain4j.data.message.ChatMessageType
 import dev.langchain4j.data.message.SystemMessage
-import dev.langchain4j.data.message.ToolExecutionResultMessage
 import dev.langchain4j.data.message.UserMessage
 import dev.langchain4j.memory.ChatMemory
-import io.askimo.core.chat.domain.SessionMemory
 import io.askimo.core.chat.repository.SessionMemoryRepository
 import io.askimo.core.chat.repository.UserMemoryRepository
 import io.askimo.core.config.AppConfig
 import io.askimo.core.config.MemoryConfig
 import io.askimo.core.context.AppContext
-import io.askimo.core.context.MessageRole
 import io.askimo.core.logging.logger
 import io.askimo.core.providers.ModelCapabilitiesCache
 import io.askimo.core.providers.getSummary
 import io.askimo.core.providers.getUserMemoryFacts
-import io.askimo.core.util.JsonUtils.json
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.Locale
@@ -37,7 +29,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.time.Clock
 
 /**
  * Memory pressure level — updated reactively after every add(), batch load, and post-summarization.
@@ -164,7 +155,7 @@ class TokenAwareSummarizingMemory(
     private val appContext: AppContext,
     private val sessionId: String,
     private val sessionMemoryRepository: SessionMemoryRepository,
-    private val userMemoryRepository: UserMemoryRepository? = null,
+    userMemoryRepository: UserMemoryRepository? = null,
     private val tokenEstimator: (ChatMessage) -> Int = defaultTokenEstimator(),
     asyncSummarization: Boolean = true,
     private val summarizationTimeoutSeconds: Long = 300,
@@ -172,6 +163,15 @@ class TokenAwareSummarizingMemory(
     AutoCloseable {
 
     private val chatClient = appContext.createUtilityClient()
+
+    private val userMemoryMerger = userMemoryRepository?.let { repository ->
+        UserMemoryMerger(
+            extractFacts = chatClient::getUserMemoryFacts,
+            loadMemoryJson = { repository.get()?.memoryJson },
+            saveMemoryJson = { repository.save(it) },
+            onMerged = appContext::invalidateUserMemoryCache,
+        )
+    }
 
     private val executorService: ExecutorService = if (asyncSummarization) {
         Executors.newSingleThreadExecutor { r ->
@@ -198,7 +198,7 @@ class TokenAwareSummarizingMemory(
      */
     private val messagesSinceLastSummary = AtomicInteger(0)
 
-    private val _pressureLevel = MutableStateFlow(MemoryPressureLevel.NORMAL)
+    private val pressure = MemoryPressureTracker()
 
     /**
      * Reactive memory pressure — updated after every [add], [loadFromFilteredMemory],
@@ -206,22 +206,15 @@ class TokenAwareSummarizingMemory(
      *
      * Collect this in the UI layer (e.g. ChatViewModel) to drive banners and chip colour.
      */
-    val pressureLevel: StateFlow<MemoryPressureLevel> = _pressureLevel.asStateFlow()
+    val pressureLevel: StateFlow<MemoryPressureLevel> = pressure.pressureLevel
 
-    private val _utilization = MutableStateFlow(0f)
-    val utilization: StateFlow<Float> = _utilization.asStateFlow()
-
-    private val _usedTokens = MutableStateFlow(0)
+    val utilization: StateFlow<Float> = pressure.utilization
 
     /** Reactive estimated token count currently held in memory. Updated on every mutation. */
-    val usedTokens: StateFlow<Int> = _usedTokens.asStateFlow()
-
-    private val _budgetTokens = MutableStateFlow(0)
+    val usedTokens: StateFlow<Int> = pressure.usedTokens
 
     /** Reactive effective token budget (maxTokens minus emergency reserve). Updated on every mutation. */
-    val budgetTokens: StateFlow<Int> = _budgetTokens.asStateFlow()
-
-    private val _isSummarizing = MutableStateFlow(false)
+    val budgetTokens: StateFlow<Int> = pressure.budgetTokens
 
     /**
      * Reactive flag reflecting whether a summarization cycle (normal threshold-triggered or
@@ -230,9 +223,7 @@ class TokenAwareSummarizingMemory(
      * Collect this in the UI layer to drive "Compressing…" spinners accurately — it stays
      * true for the entire duration of the async cycle, not just an arbitrary delay.
      */
-    val isSummarizing: StateFlow<Boolean> = _isSummarizing.asStateFlow()
-
-    private val _isContextSizeLearned = MutableStateFlow(false)
+    val isSummarizing: StateFlow<Boolean> = pressure.isSummarizing
 
     /**
      * Whether the context size used for memory budgeting has been verified at runtime
@@ -242,7 +233,7 @@ class TokenAwareSummarizingMemory(
      * different from the actual model limit — especially for small local models.
      * The UI should show an indeterminate "?" state instead of a potentially misleading %.
      */
-    val isContextSizeLearned: StateFlow<Boolean> = _isContextSizeLearned.asStateFlow()
+    val isContextSizeLearned: StateFlow<Boolean> = pressure.isContextSizeLearned
 
     private val log = logger<TokenAwareSummarizingMemory>()
 
@@ -332,86 +323,19 @@ class TokenAwareSummarizingMemory(
             // can be collapsed. Only the current turn is scanned — earlier turns were already
             // pruned when they finalized, so rescanning the whole history on every add() would
             // be wasted work.
-            if (message is AiMessage && !message.hasToolExecutionRequests()) {
+            if (isTerminalAnswer(message)) {
                 val turnStart = messages.indexOfLast { it is UserMessage }.coerceAtLeast(0)
-                hasPrunedToolCallUnits = pruneCurrentTurnIfFinalized(turnStart) > 0
+                val removed = pruneCurrentTurnIfFinalized(messages, turnStart)
+                if (removed > 0) {
+                    log.debug("Pruned {} finalized tool-call round-trip message(s) for session: {}", removed, sessionId)
+                    hasPrunedToolCallUnits = true
+                }
             }
         }
         messagesSinceLastSummary.incrementAndGet()
+        // A pruned round-trip changed the in-memory state even when the terminal answer itself
+        // has blank text (e.g. an image-only response), so it must still be persisted.
         addMessageToDb(message, forcePersist = hasPrunedToolCallUnits)
-    }
-
-    /** True if [message] is a turn's terminal [AiMessage] — a real answer, no pending tool calls. */
-    private fun isTerminalAnswer(message: ChatMessage): Boolean = message is AiMessage && !message.hasToolExecutionRequests()
-
-    /** True if [message] is part of a tool-call round-trip (tool-call [AiMessage] or [ToolExecutionResultMessage]). */
-    private fun isToolCallUnitMember(message: ChatMessage): Boolean = message is ToolExecutionResultMessage || (message is AiMessage && message.hasToolExecutionRequests())
-
-    /**
-     * Returns [source] with every *finalized* tool-call round-trip collapsed away.
-     *
-     * A turn's tool-call [AiMessage]s/[ToolExecutionResultMessage]s become redundant once it
-     * has a terminal [AiMessage] (the answer already captures what the model needed). A turn
-     * still mid tool-call loop is left untouched — a `tool_use`/`tool_result` pair must never be
-     * split (see [groupIntoToolCallUnits]). The audit `ChatMessage` table is unaffected either way.
-     *
-     * Turns are delimited by [dev.langchain4j.data.message.UserMessage] and pruned independently.
-     * Pure and idempotent. Used for the one-time whole-history sweep in [importState]; [add] uses
-     * the cheaper tail-anchored [pruneCurrentTurnIfFinalized] instead.
-     */
-    private fun pruneFinalizedToolCallUnits(source: List<ChatMessage>): List<ChatMessage> {
-        if (source.isEmpty()) return source
-
-        val result = ArrayList<ChatMessage>(source.size)
-        var turnStart = 0
-
-        fun flushTurn(endExclusive: Int) {
-            val turn = source.subList(turnStart, endExclusive)
-            if (turn.any(::isTerminalAnswer)) {
-                turn.filterNotTo(result, ::isToolCallUnitMember)
-            } else {
-                result.addAll(turn)
-            }
-        }
-
-        for (index in source.indices) {
-            if (index != turnStart && source[index] is UserMessage) {
-                flushTurn(index)
-                turnStart = index
-            }
-        }
-        flushTurn(source.size)
-
-        return result
-    }
-
-    /**
-     * Tail-anchored counterpart to [pruneFinalizedToolCallUnits], used by [add]. Prunes only
-     * the current turn — [messages] from [turnStart] to the end — in place, instead of
-     * rescanning the whole history. Caller must already hold the [messages] lock.
-     *
-     * @return the number of messages removed, so [add] can tell its caller that the in-memory
-     *   state changed even when the triggering terminal [AiMessage] itself has blank text (e.g.
-     *   an image-only response) and would otherwise be skipped by [addMessageToDb]'s blank-text
-     *   short-circuit — without this, the pruned round-trip would never be flushed to the
-     *   database or reflected in [pressureLevel].
-     */
-    private fun pruneCurrentTurnIfFinalized(turnStart: Int): Int {
-        if (turnStart !in messages.indices) return 0
-        val hasTerminalAnswer = (turnStart until messages.size).any { isTerminalAnswer(messages[it]) }
-        if (!hasTerminalAnswer) return 0
-
-        var removed = 0
-        for (idx in messages.size - 1 downTo turnStart) {
-            if (isToolCallUnitMember(messages[idx])) {
-                messages.removeAt(idx)
-                removed++
-            }
-        }
-        if (removed > 0) {
-            log.debug("Pruned {} finalized tool-call round-trip message(s) for session: {}", removed, sessionId)
-        }
-        return removed
     }
 
     /**
@@ -437,37 +361,38 @@ class TokenAwareSummarizingMemory(
             return
         }
         log.debug("Added message {}, type {}. Total messages: {}", message.getTextContent().take(100), message.type(), messages.size)
-        // Persist to database after adding message
         persistToDatabase()
+        summarizeIfOverThreshold(trigger = "after add")
+        updatePressure()
+    }
 
+    /**
+     * Starts an async summarization cycle when the in-memory token estimate exceeds
+     * `effectiveMaxTokens × summarizationThreshold` and no cycle is already running.
+     */
+    private fun summarizeIfOverThreshold(trigger: String) {
         val totalTokens = estimateTotalTokens()
         val threshold = (effectiveMaxTokens * AppConfig.memory.summarizationThreshold).toInt()
 
-        log.debug("Current tokens: $totalTokens, Threshold: $threshold, EffectiveMax: $effectiveMaxTokens")
+        log.debug("Tokens {}: {}, Threshold: {}, EffectiveMax: {}", trigger, totalTokens, threshold, effectiveMaxTokens)
 
         if (totalTokens > threshold && !summarizationInProgress.get()) {
-            log.info("Token count ($totalTokens) exceeded threshold ($threshold). Triggering async summarization.")
+            log.info(
+                "Token count ({}) exceeded threshold ({}) {}. Triggering async summarization.",
+                totalTokens,
+                threshold,
+                trigger,
+            )
             triggerAsyncSummarization()
         }
-
-        updatePressure()
     }
 
     override fun messages(): List<ChatMessage> = buildList {
         // Add session conversation summary (if any)
-        structuredSummary?.let { summary ->
-            add(SystemMessage.from(buildStructuredSummaryMessage(summary)))
-        } ?: basicSummary?.let { summary ->
-            add(
-                SystemMessage.from(
-                    """
-                    |Previous conversation summary:
-                    |$summary
-                    |
-                    |Continue the conversation below with this context in mind.
-                    """.trimMargin(),
-                ),
-            )
+        val summaryText = structuredSummary?.let(::buildStructuredSummaryMessage)
+            ?: basicSummary?.let(::buildBasicSummaryMessage)
+        if (summaryText != null) {
+            add(SystemMessage.from(summaryText))
         }
 
         // Add user memory prefix dynamically (always fresh, updated in real-time)
@@ -498,6 +423,10 @@ class TokenAwareSummarizingMemory(
 
     override fun clear() {
         log.info("Clearing memory. Removing ${messages.size} messages and summary.")
+        resetState()
+    }
+
+    private fun resetState() {
         messages.clear()
         structuredSummary = null
         basicSummary = null
@@ -513,9 +442,7 @@ class TokenAwareSummarizingMemory(
     fun loadFromFilteredMemory(filteredMessages: List<MemoryMessage>) {
         log.debug("Loading {} filtered memory messages for session: {}", filteredMessages.size, sessionId)
 
-        messages.clear()
-        structuredSummary = null
-        basicSummary = null
+        resetState()
 
         // Keep only rows that toChatMessage() can actually reconstruct: plain text messages,
         // assistant tool-call messages, and TOOL_EXECUTION_RESULT_MESSAGE rows that have both a
@@ -539,30 +466,12 @@ class TokenAwareSummarizingMemory(
             filteredMessages.size - validMessages.size,
         )
 
-        val totalTokens = estimateTotalTokens()
-        val threshold = (effectiveMaxTokens * AppConfig.memory.summarizationThreshold).toInt()
-
-        log.debug(
-            "After batch load - Total tokens: {}, Threshold: {}, EffectiveMax: {}",
-            totalTokens,
-            threshold,
-            effectiveMaxTokens,
-        )
-
         persistToDatabase()
 
         // Reset dirty counter — reloaded from DB/filtered state, nothing unsummarized yet.
         messagesSinceLastSummary.set(0)
 
-        if (totalTokens > threshold && !summarizationInProgress.get()) {
-            log.info(
-                "Token count ({}) exceeded threshold ({}) after batch load. Triggering async summarization.",
-                totalTokens,
-                threshold,
-            )
-            triggerAsyncSummarization()
-        }
-
+        summarizeIfOverThreshold(trigger = "after batch load")
         updatePressure()
     }
 
@@ -582,32 +491,6 @@ class TokenAwareSummarizingMemory(
             Thread.currentThread().interrupt()
             log.warn("Interrupted during shutdown, forced shutdown of summarization executor", e)
         }
-    }
-
-    /**
-     * Groups [messages] into atomic "tool-call units": a [ToolExecutionResultMessage] always
-     * stays attached to the immediately preceding unit. Mirrors
-     * [io.askimo.core.providers.ChatRequestTransformers]'s private `groupIntoToolCallUnits` —
-     * duplicated here (rather than shared) since the two live in different packages and this
-     * copy only needs to protect summarization pruning, not request-time truncation.
-     *
-     * Without this, slicing conversation history by a raw message count (as summarization
-     * pruning used to do) can cut between an assistant `tool_use` AiMessage and its matching
-     * ToolExecutionResultMessage — pruning the AiMessage while leaving the
-     * ToolExecutionResultMessage behind as the new oldest message. Anthropic then rejects the
-     * next request with "unexpected tool_use_id found in tool_result blocks ... must have a
-     * corresponding tool_use block in the previous message."
-     */
-    private fun groupIntoToolCallUnits(messages: List<ChatMessage>): List<List<ChatMessage>> {
-        val groups = mutableListOf<MutableList<ChatMessage>>()
-        for (msg in messages) {
-            if (msg is ToolExecutionResultMessage && groups.isNotEmpty()) {
-                groups.last().add(msg)
-            } else {
-                groups.add(mutableListOf(msg))
-            }
-        }
-        return groups
     }
 
     /**
@@ -637,59 +520,38 @@ class TokenAwareSummarizingMemory(
             }
     }
 
+    /** Snapshot of the user and AI messages, without system messages (which are instructions). */
+    private fun conversationSnapshot(): List<ChatMessage> = synchronized(messages) {
+        messages.filterNot { it.type() == ChatMessageType.SYSTEM }
+    }
+
     /**
      * Trigger async summarization without blocking caller.
-     * Uses AtomicBoolean.compareAndSet as the entry guard — safe across threads.
+     * On failure, falls back to a basic summary so memory is still managed.
      */
     internal fun triggerAsyncSummarization() {
-        // Only one summarization at a time. compareAndSet(false, true) returns false if
-        // another task already set it to true, so we skip without touching the lock.
-        if (!summarizationInProgress.compareAndSet(false, true)) {
-            log.debug("Summarization already in progress, skipping")
-            return
-        }
-        _isSummarizing.value = true
-
-        CompletableFuture.runAsync({
+        launchSummarizationCycle(skipMessage = "Summarization already in progress, skipping") {
             val startTime = System.currentTimeMillis()
             try {
                 summarizeAndPruneWithParams(
                     protectedTurns = AppConfig.memory.protectedRecentTurns,
                     pruneFraction = AppConfig.memory.summarizationPruneFraction,
                 )
-                val elapsedSec = (System.currentTimeMillis() - startTime) / 1000.0
-                log.debug("Summarization completed in {}s", String.format(Locale.ROOT, "%.1f", elapsedSec))
+                log.debug("Summarization completed in {}s", formatSeconds(System.currentTimeMillis() - startTime))
             } catch (e: Exception) {
                 log.error("Async summarization failed", e)
-                // On any error, fall back to basic summary to ensure memory is managed
-                try {
-                    val conversationMessages = synchronized(messages) {
-                        messages.filterNot { it.type() == ChatMessageType.SYSTEM }
-                    }
-                    if (conversationMessages.isNotEmpty()) {
-                        val units = groupIntoToolCallUnits(conversationMessages)
-                        val summarizableCandidateUnits = (units.size - AppConfig.memory.protectedRecentTurns).coerceAtLeast(0)
-                        val unitsToSummarizeCount = (summarizableCandidateUnits * AppConfig.memory.summarizationPruneFraction).toInt()
-                            .coerceAtLeast(if (summarizableCandidateUnits > 0) 1 else units.size)
-                        val messagesToSummarize = units.take(unitsToSummarizeCount).flatten()
-                        generateBasicSummary(messagesToSummarize)
-                        pruneMessages(messagesToSummarize)
-                        log.info("Fallback basic summarization complete. Remaining: ${messages.size}")
-                    }
-                } catch (fallbackError: Exception) {
-                    log.error("Fallback summarization also failed", fallbackError)
-                }
+                summarizeWithBasicFallback()
             } finally {
-                updatePressure()
-                _isSummarizing.value = false
-                summarizationInProgress.set(false)
-                val totalTime = (System.currentTimeMillis() - startTime) / 1000.0
-                if (totalTime > summarizationTimeoutSeconds) {
-                    log.warn("Summarization took {}s, exceeding timeout of {}s", String.format(Locale.ROOT, "%.1f", totalTime), summarizationTimeoutSeconds)
+                val elapsedMillis = System.currentTimeMillis() - startTime
+                if (elapsedMillis > TimeUnit.SECONDS.toMillis(summarizationTimeoutSeconds)) {
+                    log.warn(
+                        "Summarization took {}s, exceeding timeout of {}s",
+                        formatSeconds(elapsedMillis),
+                        summarizationTimeoutSeconds,
+                    )
                 }
             }
-        }, executorService)
-        // Fire-and-forget: no orTimeout. Task is daemon and will be cleaned up in close().
+        }
     }
 
     /**
@@ -704,14 +566,8 @@ class TokenAwareSummarizingMemory(
      * No-op if a summarization cycle is already in progress.
      */
     fun forceCompact() {
-        if (!summarizationInProgress.compareAndSet(false, true)) {
-            log.debug("forceCompact: summarization already in progress, skipping")
-            return
-        }
-        log.info("forceCompact: triggering aggressive (COMPACT) summarization for session $sessionId")
-        _isSummarizing.value = true
-
-        CompletableFuture.runAsync({
+        launchSummarizationCycle(skipMessage = "forceCompact: summarization already in progress, skipping") {
+            log.info("forceCompact: triggering aggressive (COMPACT) summarization for session $sessionId")
             try {
                 summarizeAndPruneWithParams(
                     protectedTurns = MemoryConfig.COMPACT.protectedRecentTurns,
@@ -719,14 +575,54 @@ class TokenAwareSummarizingMemory(
                 )
             } catch (e: Exception) {
                 log.error("forceCompact summarization failed", e)
+            }
+        }
+    }
+
+    /**
+     * Runs [work] on the summarizer thread unless a cycle is already running.
+     * Uses AtomicBoolean.compareAndSet as the entry guard — safe across threads.
+     * Fire-and-forget: no orTimeout. The task is cleaned up in [close].
+     */
+    private fun launchSummarizationCycle(skipMessage: String, work: () -> Unit) {
+        // Only one summarization at a time. compareAndSet(false, true) returns false if
+        // another task already set it to true, so we skip without touching the lock.
+        if (!summarizationInProgress.compareAndSet(false, true)) {
+            log.debug(skipMessage)
+            return
+        }
+        pressure.setSummarizing(true)
+
+        CompletableFuture.runAsync({
+            try {
+                work()
             } finally {
-                // Same ordering requirement as triggerAsyncSummarization()'s finally — see its
-                // comment for why the guard must be released last.
+                // Release the guard last: a new cycle must not start (and set isSummarizing
+                // back to true) before this one has published its final pressure and state.
                 updatePressure()
-                _isSummarizing.value = false
+                pressure.setSummarizing(false)
                 summarizationInProgress.set(false)
             }
         }, executorService)
+    }
+
+    /** Error fallback: summarize without AI, even when every message is protected. */
+    private fun summarizeWithBasicFallback() {
+        try {
+            val messagesToSummarize = selectMessagesToSummarize(
+                conversationMessages = conversationSnapshot(),
+                protectedUnits = AppConfig.memory.protectedRecentTurns,
+                pruneFraction = AppConfig.memory.summarizationPruneFraction,
+                summarizeAllWhenAllProtected = true,
+            )
+            if (messagesToSummarize.isNotEmpty()) {
+                generateBasicSummary(messagesToSummarize)
+                pruneMessages(messagesToSummarize)
+                log.info("Fallback basic summarization complete. Remaining: ${messages.size}")
+            }
+        } catch (fallbackError: Exception) {
+            log.error("Fallback summarization also failed", fallbackError)
+        }
     }
 
     /**
@@ -739,31 +635,18 @@ class TokenAwareSummarizingMemory(
      * not conversation content. They are preserved in the message list.
      */
     private fun summarizeAndPruneWithParams(protectedTurns: Int, pruneFraction: Double) {
-        // Get only user and AI messages (exclude system messages from conversation)
-        val conversationMessages = synchronized(messages) {
-            messages.filterNot { it.type() == ChatMessageType.SYSTEM }
-        }
-
+        // Snapshot the conversation so the lock is not held during the AI call.
+        val conversationMessages = conversationSnapshot()
         if (conversationMessages.isEmpty()) return
 
-        // Group into tool-call units first so a prune boundary can never split an assistant
-        // tool_use AiMessage from its ToolExecutionResultMessage (see groupIntoToolCallUnits'
-        // doc for why this matters). Always protect the most recent units verbatim. Summarize
-        // the configured fraction of the remaining candidate units (oldest first) so each cycle
-        // creates significant breathing room before the next trigger fires.
-        val units = groupIntoToolCallUnits(conversationMessages)
-        val summarizableCandidateUnits = (units.size - protectedTurns).coerceAtLeast(0)
-        val unitsToSummarizeCount = (summarizableCandidateUnits * pruneFraction).toInt().coerceAtLeast(
-            if (summarizableCandidateUnits > 0) 1 else 0,
-        )
-
-        if (unitsToSummarizeCount == 0) {
+        // Always protect the most recent tool-call units verbatim and summarize the configured
+        // fraction of the remaining ones (oldest first), so each cycle creates significant
+        // breathing room before the next trigger fires.
+        val messagesToSummarize = selectMessagesToSummarize(conversationMessages, protectedTurns, pruneFraction)
+        if (messagesToSummarize.isEmpty()) {
             log.debug("Not enough non-protected messages to summarize yet (total: ${conversationMessages.size}, protected: $protectedTurns)")
             return
         }
-
-        // Copy messages to avoid holding lock during AI call
-        val messagesToSummarize = units.take(unitsToSummarizeCount).flatten()
 
         log.info("Summarizing ${messagesToSummarize.size} out of ${conversationMessages.size} conversation messages (protected last $protectedTurns)")
 
@@ -785,78 +668,26 @@ class TokenAwareSummarizingMemory(
     }
 
     /**
-     * Generate structured summary using the provided summarizer function
+     * Generate a structured summary with the secondary model, merge it into the existing one,
+     * and merge stable user facts into the persistent user memory store.
      */
     private fun generateStructuredSummary(messagesToSummarize: List<ChatMessage>) {
         try {
             val conversationText = buildConversationText(messagesToSummarize)
-            val secondaryModel = appContext.createSecondaryModel()
-            val newSummary = secondaryModel.getSummary(conversationText)
+            val newSummary = appContext.createSecondaryModel().getSummary(conversationText)
 
-            structuredSummary = mergeWithExistingSummary(newSummary)
+            structuredSummary = mergeSessionSummaries(
+                existing = structuredSummary,
+                incoming = newSummary,
+                maxKeyFacts = AppConfig.memory.maxKeyFacts,
+                maxMainTopics = AppConfig.memory.maxMainTopics,
+            )
             log.info("Generated structured summary with ${newSummary.keyFacts.size} facts, ${newSummary.mainTopics.size} topics")
 
-            // Merge stable user facts into the persistent user memory store
-            mergeIntoUserMemory(conversationText)
+            userMemoryMerger?.merge(conversationText, sessionId)
         } catch (e: Exception) {
             log.error("Structured summarization failed for session $sessionId", e)
         }
-    }
-
-    /**
-     * Extract stable user facts from the conversation and merge them into
-     * the persistent [UserMemoryRepository]. No-op when repository is not configured.
-     */
-    private fun mergeIntoUserMemory(conversationText: String) {
-        val repo = userMemoryRepository ?: return
-        try {
-            val extracted = chatClient.getUserMemoryFacts(conversationText)
-            if (extracted.isEmpty()) return
-
-            val existing = repo.get()
-            val current = if (existing != null) {
-                json.decodeFromString(UserMemorySummary.serializer(), existing.memoryJson)
-            } else {
-                UserMemorySummary()
-            }
-
-            val merged = current.merge(extracted)
-            repo.save(json.encodeToString(UserMemorySummary.serializer(), merged))
-            // Invalidate cached user memory in AppContext so next call picks up the update
-            appContext.invalidateUserMemoryCache()
-            log.debug("Merged {} user memory facts for session {}", extracted.size, sessionId)
-        } catch (e: Exception) {
-            log.warn("Failed to merge user memory for session {}: {}", sessionId, e.message)
-        }
-    }
-
-    private fun mergeWithExistingSummary(newSummary: SessionConversationSummary): SessionConversationSummary {
-        val existing = structuredSummary ?: return newSummary
-
-        // Merge keyFacts using LRU-by-relevance
-        val mergedFacts = LinkedHashMap<String, String>(existing.keyFacts)
-        newSummary.keyFacts.forEach { (k, v) ->
-            mergedFacts.remove(k)
-            mergedFacts[k] = v
-        }
-        val cappedFacts = if (mergedFacts.size > AppConfig.memory.maxKeyFacts) {
-            mergedFacts.entries
-                .drop(mergedFacts.size - AppConfig.memory.maxKeyFacts)
-                .associate { it.toPair() }
-        } else {
-            mergedFacts.toMap()
-        }
-
-        // Cap mainTopics — takeLast keeps the most recently observed topics.
-        val mergedTopics = (existing.mainTopics + newSummary.mainTopics)
-            .distinct()
-            .takeLast(AppConfig.memory.maxMainTopics)
-
-        return SessionConversationSummary(
-            keyFacts = cappedFacts,
-            mainTopics = mergedTopics,
-            recentContext = newSummary.recentContext,
-        )
     }
 
     /**
@@ -864,66 +695,9 @@ class TokenAwareSummarizingMemory(
      * Replaces the previous basic summary entirely to avoid stale content accumulating.
      */
     private fun generateBasicSummary(messagesToSummarize: List<ChatMessage>) {
-        val newSummary = buildString {
-            append("Earlier conversation (${messagesToSummarize.size} messages):\n")
-
-            val keyMessages = if (messagesToSummarize.size <= 6) {
-                messagesToSummarize
-            } else {
-                messagesToSummarize.take(2) + messagesToSummarize.takeLast(2)
-            }
-
-            keyMessages.forEach { message ->
-                val text = message.getTextContent()
-                val truncated = if (text.length > 150) text.take(150) + "..." else text
-                appendLine("• ${message.type()}: $truncated")
-            }
-
-            if (messagesToSummarize.size > 6) {
-                appendLine("... (${messagesToSummarize.size - 4} more messages)")
-            }
-        }.take(AppConfig.memory.maxSummaryLength)
-
+        val newSummary = buildBasicSummary(messagesToSummarize, AppConfig.memory.maxSummaryLength)
         basicSummary = newSummary
         log.info("Generated basic summary (${newSummary.length} chars)")
-    }
-
-    /**
-     * Build conversation text from messages for AI summarization.
-     * Only includes User and AI messages, excluding system messages as they are instructions.
-     * Base64 image data is stripped and replaced with placeholders.
-     */
-    private fun buildConversationText(messages: List<ChatMessage>): String = buildString {
-        messages.filterNot { it.type() == ChatMessageType.SYSTEM }.forEach { message ->
-            appendLine("${message.type()}: ${MemoryMessage.stripBase64Images(message.getTextContent())}")
-            appendLine()
-        }
-    }
-
-    private fun buildStructuredSummaryMessage(summary: SessionConversationSummary): String = buildString {
-        appendLine("=== CONVERSATION CONTEXT ===")
-        appendLine()
-
-        if (summary.keyFacts.isNotEmpty()) {
-            appendLine("Key Facts:")
-            summary.keyFacts.forEach { (key, value) ->
-                appendLine("  • $key: $value")
-            }
-            appendLine()
-        }
-
-        if (summary.mainTopics.isNotEmpty()) {
-            appendLine("Main Topics: ${summary.mainTopics.joinToString(", ")}")
-            appendLine()
-        }
-
-        if (summary.recentContext.isNotBlank()) {
-            appendLine("Recent Context:")
-            appendLine(summary.recentContext)
-            appendLine()
-        }
-
-        appendLine("Continue the conversation below with this context in mind.")
     }
 
     /**
@@ -975,7 +749,7 @@ class TokenAwareSummarizingMemory(
         try {
             val savedMemory = sessionMemoryRepository.getBySessionId(sessionId)
             if (savedMemory != null) {
-                val state = deserializeMemoryState(savedMemory)
+                val state = SessionMemoryCodec.decode(savedMemory)
                 val sizeBeforeImport = state.messages.size
                 importState(state)
                 // importState() may have pruned legacy, now-finalized tool-call round-trips
@@ -1006,9 +780,7 @@ class TokenAwareSummarizingMemory(
      */
     private fun persistToDatabase() {
         try {
-            val state = exportState()
-            val sessionMemory = serializeMemoryState(sessionId, state)
-            sessionMemoryRepository.saveMemory(sessionMemory)
+            sessionMemoryRepository.saveMemory(SessionMemoryCodec.encode(sessionId, exportState()))
             log.debug("Persisted memory to database for session: $sessionId")
         } catch (e: Exception) {
             log.error("Failed to persist memory to database for session: $sessionId", e)
@@ -1016,77 +788,20 @@ class TokenAwareSummarizingMemory(
     }
 
     /**
-     * Serialize memory state to SessionMemory domain object for database storage.
-     * System messages are excluded as they are instructions, not conversation history.
-     */
-    private fun serializeMemoryState(
-        sessionId: String,
-        state: MemoryState,
-    ): SessionMemory {
-        val summaryJson = state.summary?.let { conversationSummary ->
-            json.encodeToString(
-                SessionConversationSummary.serializer(),
-                conversationSummary,
-            )
-        }
-
-        val conversationMessages = state.messages.filterNot { it.type == MessageRole.SYSTEM.value }
-
-        val messagesJson = json.encodeToString(
-            ListSerializer(MemoryMessage.serializer()),
-            conversationMessages,
-        )
-
-        return SessionMemory(
-            sessionId = sessionId,
-            memorySummary = summaryJson,
-            memoryMessages = messagesJson,
-            lastUpdated = Clock.System.now(),
-        )
-    }
-
-    /**
-     * Deserialize SessionMemory from database to MemoryState.
-     */
-    private fun deserializeMemoryState(
-        sessionMemory: SessionMemory,
-    ): MemoryState {
-        val summary = sessionMemory.memorySummary?.let { summaryJson ->
-            json.decodeFromString(
-                SessionConversationSummary.serializer(),
-                summaryJson,
-            )
-        }
-
-        val messages = json.decodeFromString(
-            ListSerializer(MemoryMessage.serializer()),
-            sessionMemory.memoryMessages,
-        )
-
-        return MemoryState(messages = messages, summary = summary)
-    }
-
-    /**
-     * Recomputes [pressureLevel] from the current token count relative to [effectiveMaxTokens].
-     * Must be called from the same thread that mutated [messages] (or any thread after the
-     * mutation is visible, since [estimateTotalTokens] is synchronized).
+     * Recomputes the reactive pressure state from the current token count relative to
+     * [effectiveMaxTokens]. Must be called from the same thread that mutated [messages] (or any
+     * thread after the mutation is visible, since [estimateTotalTokens] is synchronized).
      */
     private fun updatePressure() {
         val tokens = estimateTotalTokens()
-        val max = effectiveMaxTokens
-        val ratio = if (max > 0) tokens.toDouble() / max else 0.0
-        _pressureLevel.value = when {
-            ratio >= CRITICAL_FRACTION -> MemoryPressureLevel.CRITICAL
-            ratio >= WARNING_FRACTION -> MemoryPressureLevel.WARNING
-            else -> MemoryPressureLevel.NORMAL
-        }
-        log.debug("Pressure updated: {} ({}/{} {}%)", _pressureLevel.value, tokens, max, String.format(Locale.ROOT, "%.1f", ratio * 100))
-        _utilization.value = ratio.toFloat().coerceIn(0f, 1f)
-        _usedTokens.value = tokens
-        _budgetTokens.value = max
+        val budget = effectiveMaxTokens
         // Reflect whether the cache has a learned (non-default) context size for this model.
         val modelKey = ModelCapabilitiesCache.modelKey(appContext.getActiveProvider(), appContext.params.model)
-        _isContextSizeLearned.value = ModelCapabilitiesCache.isContextSizeLearned(modelKey)
+        pressure.update(
+            usedTokens = tokens,
+            budgetTokens = budget,
+            isContextSizeLearned = ModelCapabilitiesCache.isContextSizeLearned(modelKey),
+        )
     }
 
     /**
@@ -1129,3 +844,5 @@ class TokenAwareSummarizingMemory(
         }
     }
 }
+
+private fun formatSeconds(millis: Long): String = String.format(Locale.ROOT, "%.1f", millis / 1000.0)

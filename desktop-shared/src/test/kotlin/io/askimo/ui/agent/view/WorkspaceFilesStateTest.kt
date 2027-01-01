@@ -4,6 +4,7 @@
  */
 package io.askimo.ui.agent.view
 
+import androidx.compose.ui.text.input.TextFieldValue
 import io.askimo.core.agent.service.WorkspaceWatcher
 import io.askimo.core.vcs.NoOpWorkspaceVcsStatusProvider
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
@@ -500,7 +501,7 @@ class WorkspaceFilesStateTest {
     @Test
     fun `requesting a new item starts with an empty name`() {
         val state = newState()
-        state.newItemName = "left over"
+        state.newItemNameValue = TextFieldValue("left over")
 
         state.requestNewItem(root, isFolder = true)
 
@@ -513,7 +514,7 @@ class WorkspaceFilesStateTest {
         val dir = folder("src")
         val state = newState()
         state.requestNewItem(dir, isFolder = false)
-        state.newItemName = "  Main.kt "
+        state.newItemNameValue = TextFieldValue("  Main.kt ")
 
         state.submitNewItem(checkNotNull(state.newItemTarget))
 
@@ -527,7 +528,7 @@ class WorkspaceFilesStateTest {
     fun `submitting a new folder creates a directory`() {
         val state = newState()
         state.requestNewItem(root, isFolder = true)
-        state.newItemName = "docs"
+        state.newItemNameValue = TextFieldValue("docs")
 
         state.submitNewItem(checkNotNull(state.newItemTarget))
 
@@ -538,7 +539,7 @@ class WorkspaceFilesStateTest {
     fun `dismissing the new item dialog forgets the typed name`() {
         val state = newState()
         state.requestNewItem(root, isFolder = false)
-        state.newItemName = "draft"
+        state.newItemNameValue = TextFieldValue("draft")
 
         state.dismissNewItem()
 

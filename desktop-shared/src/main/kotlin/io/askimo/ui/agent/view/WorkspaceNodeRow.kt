@@ -61,8 +61,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -94,6 +95,7 @@ import io.askimo.ui.agent.git.view.workspaceGitMenuSection
 import io.askimo.ui.agent.git.view.workspaceGitRowLabel
 import io.askimo.ui.common.components.fileTypeIcon
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.keymap.onImeAwarePreviewKeyEvent
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppComponents.dropdownMenu
@@ -352,8 +354,8 @@ private fun RowScope.workspaceRenameField(
             )
             .padding(horizontal = Spacing.extraSmall, vertical = Spacing.micro)
             .focusRequester(focusRequester)
-            .onKeyEvent { event ->
-                when (event.key) {
+            .onImeAwarePreviewKeyEvent(state.composition) { event ->
+                event.type == KeyEventType.KeyDown && when (event.key) {
                     Key.Enter -> {
                         actions.onConfirmRename(node)
                         true

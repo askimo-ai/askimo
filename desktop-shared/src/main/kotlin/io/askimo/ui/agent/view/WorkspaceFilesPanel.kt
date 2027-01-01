@@ -55,8 +55,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -77,6 +78,7 @@ import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
+import io.askimo.ui.common.keymap.onImeAwarePreviewKeyEvent
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppComponents.dropdownMenu
@@ -371,13 +373,17 @@ private fun workspaceNewItemDialog(state: WorkspaceFilesState) {
         },
         text = {
             OutlinedTextField(
-                value = state.newItemName,
-                onValueChange = { state.newItemName = it },
+                value = state.newItemNameValue,
+                onValueChange = { state.newItemNameValue = it },
                 placeholder = { Text(stringResource("agents.view.workspace.name.placeholder")) },
                 singleLine = true,
                 colors = AppColors.outlinedTextFieldColors(),
-                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).onKeyEvent { event ->
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).onImeAwarePreviewKeyEvent(
+                    state.newItemNameValue.composition,
+                ) { event ->
                     when {
+                        event.type != KeyEventType.KeyDown -> false
+
                         event.key == Key.Enter && canCreate -> {
                             state.submitNewItem(target)
                             true
