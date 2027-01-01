@@ -6,16 +6,12 @@ package io.askimo.core.chat.service
 
 import dev.langchain4j.data.message.Content
 import dev.langchain4j.rag.content.retriever.ContentRetriever
-import dev.langchain4j.rag.content.retriever.EmbeddingStoreContentRetriever
-import io.askimo.core.cache.SynchronizedCache
 import io.askimo.core.chat.domain.ChatMessage
 import io.askimo.core.chat.domain.ChatSession
-import io.askimo.core.chat.domain.KnowledgeSourceConfig
 import io.askimo.core.chat.domain.Label
 import io.askimo.core.chat.domain.Project
 import io.askimo.core.chat.domain.SESSION_TITLE_MAX_LENGTH
 import io.askimo.core.chat.dto.ChatMessageDTO
-import io.askimo.core.chat.dto.FileAttachmentDTO
 import io.askimo.core.chat.dto.TurnTimelineEntry
 import io.askimo.core.chat.mapper.ChatMessageMapper.toDTO
 import io.askimo.core.chat.mapper.ChatMessageMapper.toDTOs
@@ -28,7 +24,6 @@ import io.askimo.core.chat.repository.ResourceCollectionRepository
 import io.askimo.core.chat.repository.SessionMemoryRepository
 import io.askimo.core.chat.util.AttachmentStorageException
 import io.askimo.core.chat.util.AttachmentStorageManager
-import io.askimo.core.chat.util.FileContentExtractor
 import io.askimo.core.chat.util.FileSizeExceededException
 import io.askimo.core.config.AppConfig
 import io.askimo.core.context.AppContext
@@ -38,42 +33,26 @@ import io.askimo.core.db.Pageable
 import io.askimo.core.db.PaginationDirection
 import io.askimo.core.db.SortOrder
 import io.askimo.core.event.EventBus
-import io.askimo.core.event.internal.ModelChangedEvent
 import io.askimo.core.event.internal.PushDataToServerEvent
-import io.askimo.core.event.internal.ReasoningEffortChangedEvent
 import io.askimo.core.event.internal.SessionCreatedEvent
 import io.askimo.core.event.internal.SessionDeletedEvent
 import io.askimo.core.event.internal.SessionTitleUpdatedEvent
 import io.askimo.core.logging.logger
-import io.askimo.core.memory.MemoryMessage
 import io.askimo.core.memory.TokenAwareSummarizingMemory
 import io.askimo.core.providers.ChatClient
 import io.askimo.core.providers.HasBaseUrl
 import io.askimo.core.providers.ModelProvider
 import io.askimo.core.providers.runAsBackgroundProbe
-import io.askimo.core.rag.KnowledgeSourceMinScoreResolver
-import io.askimo.core.rag.KnowledgeSourcePriorityResolver
-import io.askimo.core.rag.RagUtils
 import io.askimo.core.rag.container.IndexingContainer
-import io.askimo.core.rag.container.IndexingContainerType
-import io.askimo.core.rag.container.asIndexingContainer
-import io.askimo.core.util.formatFileSize
 import io.askimo.core.vision.toUserMessage
-import io.github.reactivecircus.cache4k.Cache
-import io.github.reactivecircus.cache4k.CacheEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
-import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
-import kotlin.time.toJavaInstant
 
 /**
  * Data class to hold both ChatClient and its associated memory for a session.
@@ -135,12 +114,16 @@ data class ResumeSessionPaginatedResult(
  * @param labelRepository The session label repository
  * @param appContext The application context
  */
+// Facade over the session/message/label/bookmark repositories used by CLI, desktop and
+// askimo-app; most public methods are one-line delegates. Splitting it would churn ~25
+// callers across repos for a count. Revisit if a caller group needs only one capability.
+@Suppress("TooManyFunctions")
 class ChatSessionService(
     private val sessionRepository: ChatSessionRepository = DatabaseManager.getInstance().getChatSessionRepository(),
     private val messageRepository: ChatMessageRepository = DatabaseManager.getInstance().getChatMessageRepository(),
     private val sessionMemoryRepository: SessionMemoryRepository = DatabaseManager.getInstance().getSessionMemoryRepository(),
     private val projectRepository: ProjectRepository = DatabaseManager.getInstance().getProjectRepository(),
-    private val resourceCollectionRepository: ResourceCollectionRepository = DatabaseManager.getInstance().getResourceCollectionRepository(),
+    resourceCollectionRepository: ResourceCollectionRepository = DatabaseManager.getInstance().getResourceCollectionRepository(),
     private val labelRepository: LabelRepository = DatabaseManager.getInstance().getLabelRepository(),
     private val appContext: AppContext,
 ) {
@@ -148,67 +131,14 @@ class ChatSessionService(
 
     private val eventScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /**
-     * Cache of session contexts (ChatClient + memory). Each session can have two
-     * contexts (regular + vision), keyed as "sessionId" / "sessionId_vision".
-     * See [SynchronizedCache] for why this isn't a raw cache4k `Cache`.
-     */
-    private val sessionContextCache = SynchronizedCache(
-        Cache.Builder<String, SessionChatContext>()
-            .maximumCacheSize(20) // regular + vision clients
-            .expireAfterAccess(30.minutes)
-            .eventListener { event ->
-                val context = event.evictedValueOrNull()
-                if (context != null) {
-                    log.debug("Evicting session context for session {} (event: {})", event.key, event::class.simpleName)
-                }
-            }
-            .build(),
+    private val contextManager = SessionContextManager(
+        appContext = appContext,
+        sessionRepository = sessionRepository,
+        projectRepository = projectRepository,
+        resourceCollectionRepository = resourceCollectionRepository,
+        sessionMemoryRepository = sessionMemoryRepository,
+        eventScope = eventScope,
     )
-
-    /**
-     * Shared memory instances — regular and vision clients use the same memory
-     * to keep conversation continuity. See [SynchronizedCache] for why this isn't
-     * a raw cache4k `Cache`.
-     */
-    private val memoryCache = SynchronizedCache(
-        Cache.Builder<String, TokenAwareSummarizingMemory>()
-            .maximumCacheSize(20) // matches sessionContextCache's size
-            .expireAfterAccess(30.minutes)
-            .eventListener { event ->
-                val memory = event.evictedValueOrNull()
-                val sessionId = event.key
-                // Skip summarization if nothing changed since the last cycle (avoids a
-                // wasteful AI call, e.g. user opened a session and left without sending).
-                if (memory != null) {
-                    if (memory.hasNewMessagesSinceLastSummary()) {
-                        log.debug("Memory evicted for session {}, triggering background summarization", sessionId)
-                        memory.triggerAsyncSummarization()
-                    } else {
-                        log.debug("Memory evicted for session {}, no new messages since last summary — skipping", sessionId)
-                    }
-                }
-            }
-            .build(),
-    )
-
-    /**
-     * Returns the value carried by this event if it represents an actual eviction
-     * (explicit removal, expiry, or size-based eviction) — mirrors Caffeine's
-     * `RemovalListener` semantics, which cache4k splits into separate event types.
-     */
-    private fun <K : Any, V : Any> CacheEvent<K, V>.evictedValueOrNull(): V? = when (this) {
-        is CacheEvent.Removed -> value
-        is CacheEvent.Expired -> value
-        is CacheEvent.Evicted -> value
-        is CacheEvent.Created, is CacheEvent.Updated -> null
-    }
-
-    /**
-     * Per-session web-search-in-RAG toggle. Absent = false. Changing the value
-     * invalidates the session context cache (memory cache is left untouched).
-     */
-    private val sessionWebSearchState = ConcurrentHashMap<String, Boolean>()
 
     /**
      * Enable/disable live web search in RAG for a session. Evicts the cached
@@ -218,64 +148,14 @@ class ChatSessionService(
      * @param enabled   true to include web results in RAG retrieval.
      */
     fun setWebSearchForSession(sessionId: String, enabled: Boolean) {
-        val wasEnabled = sessionWebSearchState.put(sessionId, enabled)
-        if (wasEnabled != enabled) {
-            sessionContextCache.invalidate(sessionId)
-            log.debug(
-                "Web search in RAG {} for session {}, context cache invalidated",
-                if (enabled) "enabled" else "disabled",
-                sessionId,
-            )
-        }
-    }
-
-    init {
-        eventScope.launch {
-            EventBus.internalEvents
-                .filterIsInstance<ModelChangedEvent>()
-                .collect { event ->
-                    handleModelChanged(event)
-                }
-        }
-        eventScope.launch {
-            EventBus.internalEvents
-                .filterIsInstance<ReasoningEffortChangedEvent>()
-                .collect { event ->
-                    handleReasoningEffortChanged(event)
-                }
-        }
-    }
-
-    /**
-     * Handle model change — clear all cached contexts since they use the old model.
-     */
-    private fun handleModelChanged(event: ModelChangedEvent) {
-        log.info("Model changed to ${event.newModel} for provider ${event.provider}, clearing cached contexts")
-        sessionContextCache.invalidateAll()
-    }
-
-    /**
-     * Handle reasoning effort change — clear cached contexts so the next send
-     * recreates the ChatClient with the updated reasoning level.
-     */
-    private fun handleReasoningEffortChanged(event: ReasoningEffortChangedEvent) {
-        log.info("Reasoning effort changed to ${event.newEffort} for ${event.model} (${event.provider}), clearing cached contexts")
-        sessionContextCache.invalidateAll()
+        contextManager.setWebSearch(sessionId, enabled)
     }
 
     /**
      * Get or create shared memory for a session, so regular and vision clients
      * share the same conversation history.
      */
-    internal fun getOrCreateSharedMemory(sessionId: String): TokenAwareSummarizingMemory = memoryCache.getOrPut(sessionId) {
-        TokenAwareSummarizingMemory(
-            appContext,
-            sessionId = sessionId,
-            sessionMemoryRepository = sessionMemoryRepository,
-            userMemoryRepository = DatabaseManager.getInstance().getUserMemoryRepository(),
-            summarizationTimeoutSeconds = AppConfig.models.requestTimeoutInSeconds,
-        )
-    }
+    internal fun getOrCreateSharedMemory(sessionId: String): TokenAwareSummarizingMemory = contextManager.getOrCreateMemory(sessionId)
 
     /**
      * Get or create a chat context (client + memory) for a session. Regular and
@@ -286,77 +166,21 @@ class ChatSessionService(
      * instead of a separate [getMemoryForSession] lookup, which could still return a
      * different/evicted instance despite the matching cache size.
      */
-    fun getOrCreateContextForSession(
-        sessionId: String,
-    ): SessionChatContext = sessionContextCache.getOrPut(sessionId) {
-        // Reuse shared memory across regular and vision clients
-        val sharedMemory = getOrCreateSharedMemory(sessionId)
-
-        val useWebSearch = sessionWebSearchState[sessionId] == true
-
-        val container = resolveActiveContainer(sessionId)
-
-        // Content retriever only if a container is active
-        val retriever = container?.let { indexingContainer ->
-            log.debug("Session {} using RAG container: {} {}, useWebSearch={}", sessionId, indexingContainer.type, indexingContainer.id, useWebSearch)
-            createRetrieverForContainer(appContext.createUtilityClient(), indexingContainer, useWebSearch)
-        }
-
-        val chatClient = appContext.createStatefulChatSession(
-            sessionId = sessionId,
-            retriever = retriever,
-            memory = sharedMemory,
-        )
-
-        SessionChatContext(chatClient, sharedMemory)
-    }
-
-    /**
-     * Resolves the single RAG container backing [sessionId]'s retriever: a project's
-     * sources take precedence; otherwise the session's chip-selected Resource
-     * Collection (at most one is ever active — local or server-managed, see
-     * [io.askimo.core.chat.domain.ResourceCollectionOrigin]). Only one container is
-     * active at a time — combining both is a possible future enhancement.
-     *
-     * Shared by [getOrCreateContextForSession] and [getActiveServerManagedCollectionIds] so the
-     * two never drift on what "the active container" means for a session.
-     */
-    private fun resolveActiveContainer(sessionId: String): IndexingContainer? {
-        val project = projectRepository.findProjectBySessionId(sessionId)
-        return when {
-            project != null -> project.asIndexingContainer()
-
-            else -> {
-                sessionRepository.getSession(sessionId)
-                    ?.activeResourceCollectionIds
-                    ?.firstOrNull()
-                    ?.let { resourceCollectionRepository.getCollection(it) }
-                    ?.asIndexingContainer()
-            }
-        }
-    }
+    fun getOrCreateContextForSession(sessionId: String): SessionChatContext = contextManager.getOrCreateContext(sessionId)
 
     /**
      * Returns the id(s) of the session's active Resource Collection, but only when
      * that collection is server-managed (see
      * [IndexingContainer.ServerResourceCollectionContainer]). Empty when a project
-     * is active (same precedence rule [resolveActiveContainer] already applies) or
+     * is active (a project takes precedence over the chip-selected collection) or
      * when the active collection, if any, is a local on-device one.
      *
      * Used to populate [io.askimo.core.providers.ProxyChatContext.Context.collectionIds]
      * right before a proxied streaming send, since retrieval for a server-managed
      * collection is performed entirely on the remote side — no local
-     * [dev.langchain4j.rag.content.retriever.ContentRetriever] is built for it
-     * (see [createRetrieverForContainer]).
+     * [dev.langchain4j.rag.content.retriever.ContentRetriever] is built for it.
      */
-    fun getActiveServerManagedCollectionIds(sessionId: String): List<String> {
-        val container = resolveActiveContainer(sessionId)
-        return if (container is IndexingContainer.ServerResourceCollectionContainer) {
-            listOf(container.id)
-        } else {
-            emptyList()
-        }
-    }
+    fun getActiveServerManagedCollectionIds(sessionId: String): List<String> = contextManager.activeServerManagedCollectionIds(sessionId)
 
     /**
      * Get or create a ChatClient for a session (vision-capable if requested).
@@ -365,76 +189,6 @@ class ChatSessionService(
     fun getOrCreateClientForSession(
         sessionId: String,
     ): ChatClient = getOrCreateContextForSession(sessionId).chatClient
-
-    /**
-     * Re-reads [container]'s knowledge sources so priority changes reach a session whose
-     * retriever is already cached. Falls back to the sources the retriever was built with.
-     */
-    private fun currentKnowledgeSources(container: IndexingContainer): List<KnowledgeSourceConfig> = runCatching {
-        when (container.type) {
-            IndexingContainerType.PROJECT -> projectRepository.getProject(container.id)?.knowledgeSources
-            IndexingContainerType.RESOURCE_COLLECTION -> resourceCollectionRepository.getCollection(container.id)?.knowledgeSources
-        }
-    }.getOrNull() ?: container.knowledgeSources
-
-    /**
-     * Build a [ContentRetriever] for any RAG-indexed [IndexingContainer] (a [Project] or a
-     * [io.askimo.core.chat.domain.ResourceCollection]). Same pipeline for both — hybrid
-     * vector (JVector) + keyword (Lucene) search with RRF fusion, optionally augmented
-     * with live web search. Only the container's id and knowledgeSources differ.
-     */
-    private fun createRetrieverForContainer(
-        classifierChatClient: ChatClient,
-        container: IndexingContainer,
-        useWebSearch: Boolean = false,
-    ): ContentRetriever? {
-        if (container is IndexingContainer.ServerResourceCollectionContainer) {
-            // Server-managed collections have no local embedding store or Lucene index —
-            // retrieval for these is performed entirely on the remote side. The active
-            // collection id is instead surfaced via getActiveServerManagedCollectionIds() and
-            // threaded through ProxyChatContext at send time (see SessionManager.kt).
-            log.debug("Session container {} is server-managed — no local retriever built, remote side handles retrieval", container.id)
-            return null
-        }
-
-        try {
-            val embeddingModel = appContext.getEmbeddingModel()
-
-            val embeddingStore = RagUtils.getEmbeddingStore(container.id, embeddingModel)
-
-            val ragConfig = AppConfig.rag
-
-            // The stock vector retriever must use the loosest configured cutoff (global default
-            // or any per-source override, whichever is lower), not the strict global default —
-            // otherwise a source configured to be more lenient than the global default would have
-            // its results dropped here before HybridContentRetriever ever sees them. The real
-            // per-source (or global) cutoff is enforced downstream in HybridContentRetriever via
-            // KnowledgeSourceMinScoreResolver.
-            val configuredOverrides = currentKnowledgeSources(container).mapNotNull { it.minScoreOverride }
-            val vectorRetrieverFloorMinScore = (configuredOverrides + ragConfig.vectorSearchMinScore).min()
-
-            val vectorRetriever = RagUtils.enrichContentRetrieverWithLucene(
-                classifierChatClient,
-                container.id,
-                EmbeddingStoreContentRetriever.builder()
-                    .embeddingStore(embeddingStore)
-                    .embeddingModel(embeddingModel)
-                    .maxResults(ragConfig.vectorSearchMaxResults)
-                    .minScore(vectorRetrieverFloorMinScore)
-                    .build(),
-                container.knowledgeSources.map { it.resourceIdentifier },
-                useWebSearch = useWebSearch,
-                priorityResolver = KnowledgeSourcePriorityResolver { currentKnowledgeSources(container) },
-                embeddingModel = embeddingModel,
-                minScoreResolver = KnowledgeSourceMinScoreResolver { currentKnowledgeSources(container) },
-            )
-
-            return vectorRetriever
-        } catch (e: Exception) {
-            log.error("Failed to create content retriever for ${container.type} ${container.id}", e)
-            return null
-        }
-    }
 
     /**
      * Get all sessions sorted by most recently updated first.
@@ -517,7 +271,7 @@ class ChatSessionService(
      * Returns the cached memory for [sessionId] if currently loaded, or null if never
      * accessed / evicted. Used by ChatViewModel to subscribe to pressureLevel and call forceCompact.
      */
-    fun getMemoryForSession(sessionId: String): TokenAwareSummarizingMemory? = memoryCache.get(sessionId)
+    fun getMemoryForSession(sessionId: String): TokenAwareSummarizingMemory? = contextManager.getMemory(sessionId)
 
     /**
      * Returns the memory for [sessionId], creating and caching it synchronously if
@@ -714,11 +468,7 @@ class ChatSessionService(
      * @return true if the session was deleted, false if it didn't exist
      */
     fun deleteSession(sessionId: String): Boolean {
-        // Invalidate both regular and vision clients
-        sessionContextCache.invalidate(sessionId)
-        sessionContextCache.invalidate("${sessionId}_vision")
-        memoryCache.invalidate(sessionId)
-        sessionWebSearchState.remove(sessionId)
+        contextManager.evictSession(sessionId)
 
         messageRepository.deleteMessagesBySession(sessionId)
         sessionMemoryRepository.deleteBySessionId(sessionId)
@@ -799,7 +549,7 @@ class ChatSessionService(
         if (wasUpdated) {
             // Invalidate the cached client/retriever so the next message rebuilds the
             // RAG pipeline against the newly selected collection (or none, if cleared).
-            sessionContextCache.invalidate(sessionId)
+            contextManager.invalidateContext(sessionId)
             log.debug("Active resource collections updated for session {}, context cache invalidated", sessionId)
         }
         return wasUpdated
@@ -890,7 +640,7 @@ class ChatSessionService(
         val count = messageRepository.markMessagesAsOutdatedAfter(sessionId, fromMessageId)
 
         // Get shared memory if session is active
-        val sharedMemory = memoryCache.get(sessionId)
+        val sharedMemory = contextManager.getMemory(sessionId)
 
         if (sharedMemory != null) {
             // Clear session memory and reload with the most recent 50 active messages
@@ -1174,7 +924,7 @@ class ChatSessionService(
 
         // Enrich with attachments/URL contents, then convert (handles text-only and
         // multi-modal images).
-        val enrichedContent = constructMessageWithAttachmentsAndUrls(userMessage)
+        val enrichedContent = AttachmentPromptFormatter.format(userMessage)
         val enrichedMessage = userMessage.copy(content = enrichedContent)
         return enrichedMessage.toUserMessage()
     }
@@ -1217,95 +967,4 @@ class ChatSessionService(
             .groupBy({ it.second }, { it.first })
             .map { (session, messages) -> BookmarkGroup(session, messages.map { it.toDTO() }) }
     }
-
-    /**
-     * Extract content from an attachment file, trying storagePath first (persisted),
-     * then falling back to filePath (temporary). Handles all error cases.
-     *
-     * @param attachment The attachment to extract content from
-     * @return The extracted file content, or null if not available/readable
-     * @throws FileSizeExceededException if the file exceeds the maximum allowed size
-     */
-    private fun extractAttachmentContent(attachment: FileAttachmentDTO): String? {
-        // Try storagePath first (for re-running saved messages)
-        val filePath = attachment.storagePath ?: attachment.filePath
-
-        if (filePath == null) {
-            log.error("Attachment has neither storagePath nor filePath: ${attachment.fileName}")
-            return null
-        }
-
-        return try {
-            val file = File(filePath)
-            when {
-                !file.exists() -> {
-                    log.error("File not found: $filePath")
-                    null
-                }
-
-                !FileContentExtractor.isSupported(file) -> {
-                    log.warn("Unsupported file type: ${attachment.fileName}")
-                    null
-                }
-
-                else -> FileContentExtractor.extractContent(file)
-            }
-        } catch (e: FileSizeExceededException) {
-            log.error("File too large: ${attachment.fileName} (${e.fileSize} bytes, max: ${e.maxAllowedSize} bytes)")
-            throw e // Re-throw to be handled by the UI
-        } catch (e: Exception) {
-            log.error("Failed to extract content from ${attachment.fileName}: ${e.message ?: e.javaClass.simpleName}", e)
-            null
-        }
-    }
-
-    private fun constructMessageWithAttachmentsAndUrls(
-        userMessage: ChatMessageDTO,
-    ): String = buildString {
-        userMessage.attachments.forEach { attachment ->
-            val content = when {
-                attachment.content != null -> attachment.content
-                else -> extractAttachmentContent(attachment)
-            }
-
-            // Only add file metadata and content if content is actually extractable
-            if (content != null) {
-                appendLine("---")
-                appendLine("Attached file: ${attachment.fileName}")
-                appendLine("File size: ${formatFileSize(attachment.size)}")
-                appendLine()
-                appendLine(content)
-                appendLine("---")
-                appendLine()
-            }
-        }
-
-        // Then include user's message/question at the end
-        appendLine(userMessage.content)
-    }
-
-    /**
-     * Convert a persisted [ChatMessage] (DB/display row) to a [MemoryMessage] for
-     * reconstructing a session's working memory (fork, or reload after an edit/retry
-     * via [markMessagesAsOutdatedAfter]).
-     *
-     * Tool-call metadata (toolCallId/toolName/toolExecutionRequests) is intentionally
-     * not carried over here. It only exists to pair tool_use/tool_result blocks for
-     * providers that validate that pairing — it doesn't affect future AI answers.
-     * loadFromFilteredMemory() silently drops any TOOL_EXECUTION_RESULT_MESSAGE row
-     * missing this metadata (see MemoryMessage.toChatMessage()), which is fine here:
-     * the conversational text content is preserved either way, and [ChatMessage] never
-     * carried this metadata in the first place — it only lives on a session's own
-     * persisted MemoryMessage rows.
-     */
-    private fun ChatMessage.toMemoryMessage(): MemoryMessage = MemoryMessage(
-        content = content,
-        type = when (role) {
-            MessageRole.USER -> MessageRole.USER.value
-            MessageRole.ASSISTANT -> MessageRole.ASSISTANT.value
-            MessageRole.SYSTEM -> MessageRole.SYSTEM.value
-            MessageRole.TOOL_EXECUTION_RESULT_MESSAGE -> MessageRole.TOOL_EXECUTION_RESULT_MESSAGE.value
-        },
-        createdAt = createdAt.toJavaInstant(),
-    )
 }

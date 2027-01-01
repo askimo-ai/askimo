@@ -4,43 +4,25 @@
  */
 package io.askimo.desktop.knowledgesource
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
-import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
-import kotlinx.coroutines.launch
-import java.util.UUID
 
 /**
  * Dialog for adding reference materials (folders/files/URLs) to a Project or Resource
@@ -53,30 +35,6 @@ fun addReferenceMaterialDialog(
     onAdd: (List<KnowledgeSourceItem>) -> Unit,
 ) {
     var knowledgeSources by remember { mutableStateOf<List<KnowledgeSourceItem>>(emptyList()) }
-    var isAddSourceMenuVisible by remember { mutableStateOf(false) }
-    var isUrlInputDialogVisible by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-
-    val browseFolderTitle = stringResource("project.new.dialog.folder.browse")
-    val browseFileTitle = stringResource("project.new.dialog.file.browse")
-
-    // Shared knowledge source browser helper
-    val sourceBrowser = remember(browseFolderTitle, browseFileTitle) {
-        KnowledgeSourceBrowser(
-            browseFolderTitle = browseFolderTitle,
-            browseFileTitle = browseFileTitle,
-        )
-    }
-
-    // Handle adding a source based on type
-    fun handleAddSource(typeInfo: KnowledgeSourceItem.TypeInfo) {
-        scope.launch {
-            val newSources = sourceBrowser.handleAddSource(typeInfo) {
-                isUrlInputDialogVisible = true
-            }
-            knowledgeSources = knowledgeSources + newSources
-        }
-    }
 
     AppComponents.scaffoldDialog(
         onDismissRequest = onDismiss,
@@ -93,51 +51,10 @@ fun addReferenceMaterialDialog(
                 style = AppTextStyles.bodySecondary,
             )
 
-            Box {
-                OutlinedButton(
-                    onClick = { isAddSourceMenuVisible = true },
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(Spacing.small))
-                    Text(stringResource("projects.sources.add.button"))
-                    Icon(Icons.Default.ArrowDropDown, contentDescription = null)
-                }
-
-                AppComponents.dropdownMenu(
-                    expanded = isAddSourceMenuVisible,
-                    onDismissRequest = { isAddSourceMenuVisible = false },
-                ) {
-                    KnowledgeSourceItem.availableTypes.forEachIndexed { index, typeInfo ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    isAddSourceMenuVisible = false
-                                    handleAddSource(typeInfo)
-                                }
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .padding(horizontal = Spacing.medium, vertical = Spacing.small),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                        ) {
-                            Icon(
-                                typeInfo.icon,
-                                contentDescription = null,
-                                tint = AppTextStyles.primaryContent,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Text(
-                                text = stringResource(typeInfo.typeLabelKey),
-                                style = AppTextStyles.body,
-                            )
-                        }
-                        if (index < KnowledgeSourceItem.availableTypes.lastIndex) {
-                            HorizontalDivider(color = AppColors.codeBlockBorderColor())
-                        }
-                    }
-                }
-            }
+            addKnowledgeSourceMenu(
+                label = stringResource("projects.sources.add.button"),
+                onAdd = { newSources -> knowledgeSources = knowledgeSources + newSources },
+            )
 
             if (knowledgeSources.isNotEmpty()) {
                 Column(
@@ -177,18 +94,4 @@ fun addReferenceMaterialDialog(
             }
         },
     )
-
-    // Show URL input dialog when requested
-    if (isUrlInputDialogVisible) {
-        urlInputDialog(
-            onDismiss = { isUrlInputDialogVisible = false },
-            onUrlAdded = { url ->
-                knowledgeSources = knowledgeSources + KnowledgeSourceItem.Url(
-                    id = UUID.randomUUID().toString(),
-                    url = url,
-                    isValid = validateUrl(url),
-                )
-            },
-        )
-    }
 }

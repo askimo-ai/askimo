@@ -303,7 +303,7 @@ private fun localLlmBinaryCard() {
                                 text = if (proxyStatus.isRunning) {
                                     LocalizationManager.getString(
                                         "settings.local_llm.server.running",
-                                        proxyStatus.port?.toString() ?: "-",
+                                        proxyStatus.port ?: "-",
                                     )
                                 } else {
                                     stringResource("settings.local_llm.server.stopped")

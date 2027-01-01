@@ -38,14 +38,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -59,6 +61,7 @@ import io.askimo.ui.common.components.clickableCard
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.keymap.onImeAwarePreviewKeyEvent
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
@@ -85,7 +88,8 @@ fun globalSearchDialog(
     onDismiss: () -> Unit,
     onNavigateToMessage: (sessionId: String, messageId: String) -> Unit = { _, _ -> },
 ) {
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQueryValue by remember { mutableStateOf(TextFieldValue()) }
+    val searchQuery = searchQueryValue.text
     var isDateFilterExpanded by remember { mutableStateOf(false) }
     var isSortByExpanded by remember { mutableStateOf(false) }
 
@@ -176,16 +180,17 @@ fun globalSearchDialog(
         stickyHeader = {
             // Search Query Input
             OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
+                value = searchQueryValue,
+                onValueChange = { searchQueryValue = it },
                 label = { Text(stringResource("global.search.query")) },
                 placeholder = { Text(stringResource("global.search.query.placeholder")) },
                 leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = null) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequesterAutoFocus(focusRequester)
-                    .onKeyEvent { keyEvent ->
-                        if (keyEvent.key == Key.Enter && searchQuery.isNotBlank() && !isSearching) {
+                    .onImeAwarePreviewKeyEvent(searchQueryValue.composition) { keyEvent ->
+                        val isEnter = keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Enter
+                        if (isEnter && searchQuery.isNotBlank() && !isSearching) {
                             performSearch()
                             true
                         } else {

@@ -523,6 +523,7 @@ tasks.register("detekt") {
             "ButtonLabelTypography",
             "DialogTitleTypography",
             "UnthemedMenuItems",
+            "SingleLineTextFieldKeyEvent",
             "RawDialogButton",
             "NullKeyTriggeredEffect",
             "DesignDocReference",
@@ -594,6 +595,7 @@ tasks.register("detekt") {
             "ReturnFromFinally", // (type resolution)
             // complexity
             "LabeledExpression",
+            "LargeClass",
             "LoopWithTooManyJumpStatements",
             "ReplaceSafeCallChainWithRun", // (type resolution)
             // potential bugs

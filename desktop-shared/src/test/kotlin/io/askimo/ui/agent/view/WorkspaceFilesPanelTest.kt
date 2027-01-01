@@ -10,6 +10,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotSelected
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -25,10 +27,14 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.vcs.NoOpWorkspaceVcsStatusProvider
 import io.askimo.core.vcs.VcsRepoInfo
 import io.askimo.core.vcs.VcsStatusSnapshot
@@ -520,6 +526,55 @@ class WorkspaceFilesPanelTest {
     }
 
     private fun ComposeUiTest.hasText(text: String) = onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    fun `Enter in the new file dialog creates the named file, and does nothing while the name is blank`(@TempDir tempDir: Path) {
+        val folder = Files.createDirectories(tempDir.resolve("src")).toFile()
+
+        runComposeUiTest {
+            showNewFileDialog(tempDir, folder)
+
+            nameField().performKeyInput { pressKey(Key.Enter) }
+            waitForIdle()
+            nameField().assertExists()
+
+            nameField().performTextInput("Main.kt")
+            nameField().performKeyInput { pressKey(Key.Enter) }
+            waitUntil(timeoutMillis = 5_000) { File(folder, "Main.kt").isFile }
+            waitForIdle()
+            assertTrue(onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty())
+        }
+    }
+
+    @Test
+    fun `Escape in the new file dialog closes it without creating anything`(@TempDir tempDir: Path) {
+        val folder = Files.createDirectories(tempDir.resolve("src")).toFile()
+
+        runComposeUiTest {
+            showNewFileDialog(tempDir, folder)
+
+            nameField().performTextInput("draft.kt")
+            nameField().performKeyInput { pressKey(Key.Escape) }
+            waitForIdle()
+
+            assertTrue(onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty())
+            assertFalse(File(folder, "draft.kt").exists())
+        }
+    }
+
+    private fun ComposeUiTest.showNewFileDialog(workDir: Path, folder: File) {
+        setContent {
+            themed {
+                workspaceFilesPanel(workDir = workDir.toFile(), vcs = NoOpWorkspaceVcsStatusProvider, onOpenFile = {})
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { exists(folder) }
+        onNodeWithTag(tag(folder)).performMouseInput { rightClick() }
+        onNodeWithText(LocalizationManager.getString("agents.view.workspace.new.file.here")).performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun ComposeUiTest.nameField() = onNode(hasSetTextAction())
 
     private fun ComposeUiTest.chip(row: File) = onNode(hasTestTag(GIT_BRANCH_CHIP_TEST_TAG) and hasAnyAncestor(hasTestTag(tag(row))))
 

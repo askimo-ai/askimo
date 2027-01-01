@@ -18,6 +18,10 @@ import dev.langchain4j.model.chat.request.json.JsonArraySchema
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema
 import dev.langchain4j.model.chat.request.json.JsonSchema
 import dev.langchain4j.model.chat.request.json.JsonStringSchema
+import dev.langchain4j.model.chat.response.ChatResponse
+import dev.langchain4j.model.chat.response.StreamingHandle
+import dev.langchain4j.model.output.TokenUsage
+import dev.langchain4j.service.tool.ToolExecution
 import io.askimo.core.config.AppConfig
 import io.askimo.core.context.AppContext
 import io.askimo.core.context.ChatContext
@@ -143,6 +147,60 @@ private fun notifyToolFinishedAndAwaitIfPossible(
     } catch (e: Exception) {
         log.warn("Tool completion callback failed or timed out for $toolName", e)
     }
+}
+
+/**
+ * Ends a tool call whose approval was denied or timed out, together with every sibling from the same model turn that
+ * hasn't finished yet, then throws [ToolExecutionException] for [current].
+ *
+ * Each of these requests gets a synthetic [ToolExecutionResultMessage] in [chatMemory] (when present) — otherwise its
+ * already-persisted `tool_use` has no matching `tool_result`, which Anthropic's API rejects on the next turn — and a
+ * failed completion notification. [pendingToolRequests] is cleared.
+ *
+ * @param current The request whose approval was denied or timed out.
+ * @param pendingToolRequests The turn's requests that haven't finished yet, by id.
+ * @param message The result given to every terminated request, and the exception's details.
+ * @param chatMemory The session memory that receives the synthetic results, if any.
+ * @param onTimedOut Non-null only for a timeout: neither `approve` nor `deny` ran, so the caller's pending-approval UI
+ *   state must be cleared here. It's called before the completions are awaited, which can block for up to [timeoutMs].
+ * @param onToolFinished Notified for each terminated request when [onToolFinishedAwaitable] is null.
+ * @param onToolFinishedAwaitable Notified and awaited for each terminated request.
+ * @param timeoutMs How long to await each completion.
+ */
+private fun finishUnapprovedToolRequests(
+    current: ToolExecutionRequest,
+    pendingToolRequests: MutableMap<String, ToolExecutionRequest>,
+    message: String,
+    chatMemory: ChatMemory?,
+    onTimedOut: (() -> Unit)?,
+    onToolFinished: ((String, String, String?, String?, Boolean) -> Unit)?,
+    onToolFinishedAwaitable: ((String, String, String?, String?, Boolean) -> CompletableFuture<Unit>?)?,
+    timeoutMs: Long,
+): Nothing {
+    // The current request is included in case chatMemory is null and the pending set was never seeded.
+    val terminatedRequests = (pendingToolRequests.values + current).distinctBy { it.id() }
+    terminatedRequests.forEach { req -> chatMemory?.add(ToolExecutionResultMessage.from(req, message)) }
+    pendingToolRequests.clear()
+    if (onTimedOut != null) {
+        try {
+            onTimedOut()
+        } catch (e: Exception) {
+            streamingLog.warn("onToolApprovalTimedOut callback threw", e)
+        }
+    }
+    terminatedRequests.forEach { req ->
+        notifyToolFinishedAndAwaitIfPossible(
+            onToolFinished ?: { _, _, _, _, _ -> },
+            onToolFinishedAwaitable,
+            req.id(),
+            req.name(),
+            req.arguments(),
+            message,
+            true,
+            timeoutMs,
+        )
+    }
+    throw ToolExecutionException(toolName = current.name(), errorDetails = message)
 }
 
 /**
@@ -272,378 +330,424 @@ fun ChatClient.sendStreamingMessageWithCallback(
     onToolFinishedAwaitable: ((id: String, toolName: String, arguments: String?, result: String?, hasFailed: Boolean) -> CompletableFuture<Unit>?)? = null,
     isCancelled: () -> Boolean = { false },
 ): String {
-    val log = logger<ChatClient>()
-
     try {
         // Set both projectId and enabledServers in ThreadLocal on this thread —
         // the same thread LangChain4j uses to call ToolProviderImpl.provideTools().
         ChatContext.setProjectId(projectId)
         ChatContext.setEnabledServers(enabledServerIds)
 
-        // Get provider and model from AppContext
         val appContext = AppContext.getInstance()
-        val provider = appContext.getActiveProvider()
-        val model = appContext.params.model
-        // User-visible instance name (e.g. "NVIDIA NIM", "OpenRouter") — more specific than
-        // the generic ModelProvider.OPENAI_COMPATIBLE label for error messages.
-        val providerDisplayName = appContext.getActiveInstance()?.displayName
-
-        var contextRetryCount = 0
-        val maxContextRetries = 20 // 20 immediate retries for context errors
-
-        while (contextRetryCount <= maxContextRetries) {
-            try {
-                if (contextRetryCount > 0) {
-                    log.debug("Retrying request with reduced context (attempt ${contextRetryCount + 1}/${maxContextRetries + 1})")
-                }
-
-                // Execute the streaming request with retry logic for transient errors
-                return RetryUtils.retry(RetryPresets.STREAMING_ERRORS) {
-                    val cancellation = StreamingCancellation(isCancelled)
-                    cancellation.check()
-                    val sb = StringBuilder()
-                    val done = CountDownLatch(1)
-                    var hasErrorOccurred = false
-                    // Non-null when the error is terminal: holds the rendered message already
-                    // sent to the UI via onToken. Causes ConfigurationErrorException after done.await().
-                    var terminalErrorMessage: String? = null
-                    var capturedError: Throwable? = null
-                    val streamStartTime = System.currentTimeMillis()
-
-                    // Tool-call ids requested by the current AiMessage that don't have a
-                    // ToolExecutionResultMessage yet. `onCompleteResponse` is the *terminal*
-                    // AiServices callback — LangChain4j only invokes it once, with the final
-                    // answer, *after* all tool rounds (beforeToolExecution → tool run →
-                    // onToolExecuted) have already completed. So it fires too late to seed this
-                    // map before an approval check. Instead it's lazily populated inside
-                    // `beforeToolExecution` (see below) from the latest tool-calling AiMessage
-                    // already persisted to [chatMemory] — LangChain4j appends that AiMessage
-                    // before invoking beforeToolExecution for its requests. Drained in
-                    // onToolExecuted. If an approval denial/timeout aborts the loop, whatever
-                    // remains here still needs a synthetic result — otherwise sibling tool_use
-                    // ids from the same parallel-tool-call turn are left dangling.
-                    val pendingToolRequests = mutableMapOf<String, ToolExecutionRequest>()
-
-                    sendMessageStreaming(userContents)
-                        .onPartialResponseWithContext { partial, context ->
-                            if (cancellation.register(context.streamingHandle())) {
-                                val chunk = partial.text()
-                                sb.append(chunk)
-                                try {
-                                    onToken(chunk)
-                                } catch (e: Exception) {
-                                    log.warn("onToken callback threw", e)
-                                }
-                            }
-                        }.onPartialThinkingWithContext { thinking, context ->
-                            if (cancellation.register(context.streamingHandle())) {
-                                val text = thinking.text()
-                                if (!text.isNullOrEmpty()) {
-                                    try {
-                                        onThinkingToken?.invoke(text)
-                                    } catch (e: Exception) {
-                                        log.warn("onThinkingToken callback threw", e)
-                                    }
-                                }
-                            }
-                        }
-                        .onPartialToolCallWithContext { _, context ->
-                            cancellation.register(context.streamingHandle())
-                        }
-                        .onCompleteResponse { response ->
-                            val aiMessage = response.aiMessage()
-                            val tokenUsage = response.tokenUsage()
-
-                            // Fire per-message token usage callback before counting down
-                            if (onTokenUsage != null && tokenUsage != null) {
-                                val duration = System.currentTimeMillis() - streamStartTime
-                                try {
-                                    onTokenUsage(
-                                        tokenUsage.inputTokenCount() ?: 0,
-                                        tokenUsage.outputTokenCount() ?: 0,
-                                        tokenUsage.totalTokenCount() ?: 0,
-                                        duration,
-                                    )
-                                } catch (e: Exception) {
-                                    log.warn("onTokenUsage callback threw", e)
-                                }
-                            }
-
-                            if (GeneratedImageHelper.hasGeneratedImages(aiMessage)) {
-                                val generatedImages = GeneratedImageHelper.getGeneratedImages(aiMessage)
-                                val nonNullImages = generatedImages.filterNotNull()
-                                // Newer Gemini image models emit a draft/"thought" image part
-                                // immediately before the final rendered image for each requested
-                                // image, so the AiMessage's image list alternates
-                                // [draft, final, draft, final, ...]. Keep only the final image of
-                                // each pair (1-based even / 0-based odd index) and drop the drafts.
-                                // When the count is odd (e.g. a single image with no preceding
-                                // draft), the pairing assumption doesn't hold, so keep everything
-                                // rather than risk dropping the only image. This quirk is
-                                // Gemini-specific, so only apply the filtering for that provider.
-                                val finalImages =
-                                    if (provider == ModelProvider.GEMINI &&
-                                        nonNullImages.isNotEmpty() &&
-                                        nonNullImages.size % 2 == 0
-                                    ) {
-                                        nonNullImages.filterIndexed { index, _ -> index % 2 == 1 }
-                                    } else {
-                                        nonNullImages
-                                    }
-                                finalImages.forEach { image ->
-                                    val base64Data = image.base64Data()
-                                    val mimeType = image.mimeType() ?: "image/png"
-                                    val markdownImage = "\n![Generated Image](data:$mimeType;base64,$base64Data)\n"
-                                    sb.append(markdownImage)
-                                    try {
-                                        onToken(markdownImage)
-                                    } catch (e: Exception) {
-                                        log.warn("onToken callback threw", e)
-                                    }
-                                }
-                            }
-                            done.countDown()
-                        }.beforeToolExecution { before ->
-                            val id = before.request().id()
-                            val toolName = before.request().name()
-                            val arguments = before.request().arguments()
-                            try {
-                                onToolStarted?.invoke(id, toolName, arguments)
-                            } catch (e: Exception) {
-                                log.warn("onToolStarted callback threw for $toolName", e)
-                            }
-
-                            // Lazily seed `pendingToolRequests` from the latest tool-calling
-                            // AiMessage already persisted to chatMemory — LangChain4j appends
-                            // that AiMessage before invoking beforeToolExecution for any of its
-                            // requests, so it's guaranteed to be present by the time we get here
-                            // (unlike onCompleteResponse, which fires only after all tool rounds
-                            // finish). Only runs once per turn: subsequent beforeToolExecution
-                            // calls for sibling requests in the same parallel-tool-call batch
-                            // find the map already populated.
-                            if (pendingToolRequests.isEmpty()) {
-                                chatMemory
-                                    ?.messages()
-                                    ?.asReversed()
-                                    ?.filterIsInstance<AiMessage>()
-                                    ?.firstOrNull { it.hasToolExecutionRequests() }
-                                    ?.toolExecutionRequests()
-                                    ?.forEach { req -> pendingToolRequests[req.id()] = req }
-                            }
-
-                            // ── Approval guardrail ─────────────────────────────────────────────
-                            if (onToolApprovalRequired != null) {
-                                val toolConfig = resolvedTools.find { it.specification.name() == toolName }
-
-                                if (toolConfig?.requiresApproval() == true) {
-                                    val latch = CountDownLatch(1)
-                                    var wasApproved = false
-                                    try {
-                                        onToolApprovalRequired.invoke(
-                                            toolName,
-                                            arguments,
-                                            {
-                                                wasApproved = true
-                                                latch.countDown()
-                                            },
-                                            { latch.countDown() },
-                                        )
-                                    } catch (e: Exception) {
-                                        // Treat a throwing callback as an implicit deny (fail-safe)
-                                        // rather than hanging for the full approval timeout.
-                                        log.warn("onToolApprovalRequired callback threw for $toolName — treating as denied", e)
-                                        latch.countDown()
-                                    }
-                                    if (!latch.await(toolApprovalTimeoutMs, TimeUnit.MILLISECONDS)) {
-                                        val msg = LocalizationManager.getString("chat.tool.approval.timed_out", toolName)
-                                        // Snapshot before clearing — every pending sibling needs its own
-                                        // completion notification, not just the current tool. Unioned with
-                                        // the current request in case chatMemory is null (unseeded map).
-                                        val terminatedRequests = (pendingToolRequests.values + before.request()).distinctBy { it.id() }
-                                        terminatedRequests.forEach { req ->
-                                            chatMemory?.add(ToolExecutionResultMessage.from(req, msg))
-                                        }
-                                        pendingToolRequests.clear()
-                                        // Neither approve() nor deny() fired, so the caller's pending-approval
-                                        // UI state was never cleared by either closure above. Fire this
-                                        // immediately — not after awaiting onToolFinishedAwaitable below,
-                                        // which can itself block for up to toolApprovalTimeoutMs and would
-                                        // otherwise leave the approval banner visible for twice as long.
-                                        try {
-                                            onToolApprovalTimedOut?.invoke()
-                                        } catch (e: Exception) {
-                                            log.warn("onToolApprovalTimedOut callback threw", e)
-                                        }
-                                        terminatedRequests.forEach { req ->
-                                            notifyToolFinishedAndAwaitIfPossible(onToolFinished ?: { _, _, _, _, _ -> }, onToolFinishedAwaitable, req.id(), req.name(), req.arguments(), msg, true, toolApprovalTimeoutMs)
-                                        }
-                                        throw ToolExecutionException(toolName = toolName, errorDetails = msg)
-                                    }
-                                    if (!wasApproved) {
-                                        val msg = LocalizationManager.getString("chat.tool.approval.denied", toolName)
-                                        // Same reasoning as the timeout branch above.
-                                        val terminatedRequests = (pendingToolRequests.values + before.request()).distinctBy { it.id() }
-                                        terminatedRequests.forEach { req ->
-                                            chatMemory?.add(ToolExecutionResultMessage.from(req, msg))
-                                        }
-                                        pendingToolRequests.clear()
-                                        terminatedRequests.forEach { req ->
-                                            notifyToolFinishedAndAwaitIfPossible(onToolFinished ?: { _, _, _, _, _ -> }, onToolFinishedAwaitable, req.id(), req.name(), req.arguments(), msg, true, toolApprovalTimeoutMs)
-                                        }
-                                        throw ToolExecutionException(toolName = toolName, errorDetails = msg)
-                                    }
-                                }
-                            }
-                        }.onToolExecuted { tool ->
-                            pendingToolRequests.remove(tool.request().id())
-                            val toolName = tool.request().name()
-                            val arguments = tool.request().arguments()
-                            val result = tool.result()
-                            val hasFailed = tool.hasFailed()
-                            try {
-                                onToolFinished?.invoke(tool.request().id(), toolName, arguments, result, hasFailed)
-                            } catch (e: Exception) {
-                                log.warn("onToolFinished callback threw for $toolName", e)
-                            }
-                        }
-                        .onError { e ->
-                            if (isCancelled()) {
-                                done.countDown()
-                            } else {
-                                hasErrorOccurred = true
-                                capturedError = e
-
-                                val result = classifyStreamingError(e, provider, model, providerDisplayName)
-                                // Only apply the retry side effect (and actually retry) if there's
-                                // budget left — otherwise mutating the cache / disabling sampling
-                                // buys nothing since the outer catch won't loop again anyway, and
-                                // the user would be left without any terminal message on this attempt.
-                                val hasRetriesRemaining = contextRetryCount < maxContextRetries
-
-                                if (result is StreamingErrorResult.Retryable && hasRetriesRemaining) {
-                                    // Apply the side effect specific to this retryable
-                                    // classification, then countDown so the outer catch can loop.
-                                    when (result.exception) {
-                                        is ContextLengthException -> {
-                                            val modelKey = ModelCapabilitiesCache.modelKey(provider, model)
-                                            val currentSize = ModelCapabilitiesCache.get(modelKey).contextSize
-                                            val newSize = ModelCapabilitiesCache.reduceContextSize(modelKey, currentSize)
-                                            log.warn("Context length exceeded for $modelKey (attempt $contextRetryCount/${maxContextRetries + 1}). Reducing context size: $currentSize → $newSize tokens. Retrying immediately...")
-                                        }
-
-                                        is UnsupportedSamplingException -> {
-                                            log.warn("Unsupported sampling parameters detected. Falling back to non-sampling settings.")
-                                            ModelCapabilitiesCache.setSamplingSupport(provider, model, false)
-                                        }
-
-                                        is MalformedToolCallException ->
-                                            log.warn("Model streamed a malformed tool call (${e.message ?: e.javaClass.simpleName}) — retrying immediately without penalty.")
-
-                                        is NetworkException,
-                                        is AuthenticationException,
-                                        is RateLimitException,
-                                        is TimeoutException,
-                                        is InvalidRequestException,
-                                        is MultimodalNotSupportedException,
-                                        is ToolExecutionException,
-                                        is InsufficientCreditsException,
-                                        is LocalServerException,
-                                        is AttachmentException,
-                                        is RemoteServerException,
-                                        is ModelNotFoundChatException,
-                                        is MaxToolCallingRoundTripsExceededException,
-                                        is ProviderNotConfiguredException,
-                                        is EmbeddingModelNotConfiguredException,
-                                        is SystemException,
-                                        ->
-                                            log.warn("Retrying after ${result.exception.javaClass.simpleName}: ${e.message ?: e.javaClass.simpleName}")
-                                    }
-                                    done.countDown()
-                                } else {
-                                    // Either genuinely Terminal, or Retryable but out of retry budget —
-                                    // render a proper terminal message either way so the caller/user
-                                    // sees feedback instead of a silent countDown followed by a bare
-                                    // IllegalStateException further down.
-                                    val message = when (result) {
-                                        is StreamingErrorResult.Terminal -> result.message
-
-                                        is StreamingErrorResult.Retryable -> {
-                                            log.warn("Retry budget exhausted for ${result.exception.javaClass.simpleName} (attempt $contextRetryCount/${maxContextRetries + 1}) — treating as terminal.")
-                                            ExceptionHandler.handle(result.exception)
-                                        }
-                                    }
-                                    terminalErrorMessage = message
-                                    sb.append(message)
-                                    try {
-                                        onToken(message)
-                                    } catch (e2: Exception) {
-                                        log.warn("onToken callback threw", e2)
-                                    }
-                                    done.countDown()
-                                }
-                            }
-                        }.start()
-
-                    cancellation.await(done)
-
-                    val result = sb.toString()
-
-                    if (terminalErrorMessage != null) {
-                        throw ConfigurationErrorException(result, cause = capturedError)
-                    }
-
-                    if (hasErrorOccurred) {
-                        val errorDetails = capturedError?.message ?: "Unknown streaming error"
-                        throw IllegalStateException("Streaming error occurred: $errorDetails", capturedError)
-                    }
-
-                    // === STAGE 2: Post-response - Detect follow-up opportunities ===
-                    if (onFollowUpSuggestion != null) {
-                        val followUpSuggestion = DetectAiResponseIntentCommand.execute(
-                            result,
-                            availableTools = ToolRegistry.getFollowUpOnly(),
-                        )
-
-                        if (followUpSuggestion != null) {
-                            log.debug("Detected follow-up opportunity (Stage 2): ${followUpSuggestion.question}")
-                            try {
-                                onFollowUpSuggestion(followUpSuggestion)
-                            } catch (e: Exception) {
-                                if (e is CancellationException) throw e
-                                log.warn("onFollowUpSuggestion callback threw", e)
-                            }
-                        }
-                    }
-
-                    result
-                }
-            } catch (e: ConfigurationErrorException) {
-                // ConfigurationErrorException is always terminal — never retry regardless of message content
-                throw e
-            } catch (e: Exception) {
-                // Same classification the streaming path uses (ExceptionMapper is the single
-                // source of truth for retry policy) — covers the case where an error is thrown
-                // synchronously (not via onError) or wrapped as IllegalStateException above.
-                if (ExceptionMapper.map(e).retryPolicy == RetryPolicy.IMMEDIATE && contextRetryCount < maxContextRetries) {
-                    contextRetryCount++
-
-                    // Retry immediately with reduced context size (no backoff)
-                    // ChatRequestTransformers.enforceTokenBudget() will automatically truncate
-                    // messages to fit the new smaller budget on the next attempt
-                    continue
-                }
-
-                // Not an immediately-retryable error, or out of retries - rethrow
-                throw e
-            }
-        }
-
-        // Should never reach here, but for completeness
-        error("Failed to send message after ${maxContextRetries + 1} context retries")
+        val request = StreamingRequest(
+            userContents = userContents,
+            provider = appContext.getActiveProvider(),
+            model = appContext.params.model,
+            // User-visible instance name (e.g. "NVIDIA NIM", "OpenRouter") — more specific than
+            // the generic ModelProvider.OPENAI_COMPATIBLE label for error messages.
+            providerDisplayName = appContext.getActiveInstance()?.displayName,
+            onToken = onToken,
+            onFollowUpSuggestion = onFollowUpSuggestion,
+            onTokenUsage = onTokenUsage,
+            onToolStarted = onToolStarted,
+            onToolFinished = onToolFinished,
+            onThinkingToken = onThinkingToken,
+            resolvedTools = resolvedTools,
+            onToolApprovalRequired = onToolApprovalRequired,
+            onToolApprovalTimedOut = onToolApprovalTimedOut,
+            toolApprovalTimeoutMs = toolApprovalTimeoutMs,
+            chatMemory = chatMemory,
+            onToolFinishedAwaitable = onToolFinishedAwaitable,
+            isCancelled = isCancelled,
+        )
+        return sendWithContextRetries(request)
     } finally {
         // Always clear ThreadLocal to prevent memory leaks
         ChatContext.clear()
     }
+}
+
+/** Immediate retries (e.g. with a reduced context) after the first attempt, separate from transient-error retries. */
+private const val MAX_CONTEXT_RETRIES = 20
+
+private val streamingLog = logger<ChatClient>()
+
+/** Everything one [sendStreamingMessageWithCallback] call needs for each of its attempts. */
+private class StreamingRequest(
+    val userContents: List<Content>,
+    val provider: ModelProvider,
+    val model: String,
+    val providerDisplayName: String?,
+    val onToken: (String) -> Unit,
+    val onFollowUpSuggestion: ((FollowUpSuggestion) -> Unit)?,
+    val onTokenUsage: ((Int, Int, Int, Long) -> Unit)?,
+    val onToolStarted: ((String, String, String?) -> Unit)?,
+    val onToolFinished: ((String, String, String?, String?, Boolean) -> Unit)?,
+    val onThinkingToken: ((String) -> Unit)?,
+    val resolvedTools: List<ToolConfig>,
+    val onToolApprovalRequired: ((String, String?, () -> Unit, () -> Unit) -> Unit)?,
+    val onToolApprovalTimedOut: (() -> Unit)?,
+    val toolApprovalTimeoutMs: Long,
+    val chatMemory: ChatMemory?,
+    val onToolFinishedAwaitable: ((String, String, String?, String?, Boolean) -> CompletableFuture<Unit>?)?,
+    val isCancelled: () -> Boolean,
+)
+
+/**
+ * Runs attempts until one succeeds: transient errors are retried by [RetryUtils], and errors that
+ * [ExceptionMapper] marks [RetryPolicy.IMMEDIATE] (e.g. a context that's too long) up to [MAX_CONTEXT_RETRIES] times.
+ */
+private fun ChatClient.sendWithContextRetries(request: StreamingRequest): String {
+    var contextRetryCount = 0
+    while (contextRetryCount <= MAX_CONTEXT_RETRIES) {
+        try {
+            if (contextRetryCount > 0) {
+                streamingLog.debug("Retrying request with reduced context (attempt ${contextRetryCount + 1}/${MAX_CONTEXT_RETRIES + 1})")
+            }
+            val attemptNumber = contextRetryCount
+            return RetryUtils.retry(RetryPresets.STREAMING_ERRORS) {
+                StreamingAttempt(request, attemptNumber).run(this)
+            }
+        } catch (e: ConfigurationErrorException) {
+            // ConfigurationErrorException is always terminal — never retry regardless of message content
+            throw e
+        } catch (e: Exception) {
+            // Same classification the streaming path uses (ExceptionMapper is the single
+            // source of truth for retry policy) — covers the case where an error is thrown
+            // synchronously (not via onError) or wrapped as IllegalStateException by the attempt.
+            if (ExceptionMapper.map(e).retryPolicy != RetryPolicy.IMMEDIATE || contextRetryCount >= MAX_CONTEXT_RETRIES) {
+                throw e
+            }
+            // Retry immediately with reduced context size (no backoff).
+            // ChatRequestTransformers.enforceTokenBudget() will automatically truncate
+            // messages to fit the new smaller budget on the next attempt.
+            contextRetryCount++
+        }
+    }
+
+    // Should never reach here, but for completeness
+    error("Failed to send message after ${MAX_CONTEXT_RETRIES + 1} context retries")
+}
+
+/**
+ * One streaming request: it owns a fresh response buffer, completion latch, cancellation handle and set of pending
+ * tool requests. [run] blocks until the stream completes, fails or is stopped.
+ *
+ * @param request The call's inputs and callbacks.
+ * @param contextRetryCount How many immediate retries came before this attempt; decides whether a retryable error
+ *   still has budget left.
+ */
+private class StreamingAttempt(
+    private val request: StreamingRequest,
+    private val contextRetryCount: Int,
+) {
+    private val cancellation = StreamingCancellation(request.isCancelled)
+    private val sb = StringBuilder()
+    private val done = CountDownLatch(1)
+    private var hasErrorOccurred = false
+
+    // Non-null when the error is terminal: holds the rendered message already
+    // sent to the UI via onToken. Causes ConfigurationErrorException after done.await().
+    private var terminalErrorMessage: String? = null
+    private var capturedError: Throwable? = null
+    private var streamStartTime = 0L
+
+    // Tool-call ids requested by the current AiMessage that don't have a
+    // ToolExecutionResultMessage yet. `onCompleteResponse` is the *terminal*
+    // AiServices callback — LangChain4j only invokes it once, with the final
+    // answer, *after* all tool rounds (beforeToolExecution → tool run →
+    // onToolExecuted) have already completed. So it fires too late to seed this
+    // map before an approval check. Instead it's lazily populated inside
+    // `beforeToolExecution` (see seedPendingToolRequests) from the latest tool-calling AiMessage
+    // already persisted to the chat memory — LangChain4j appends that AiMessage
+    // before invoking beforeToolExecution for its requests. Drained in
+    // onToolExecuted. If an approval denial/timeout aborts the loop, whatever
+    // remains here still needs a synthetic result — otherwise sibling tool_use
+    // ids from the same parallel-tool-call turn are left dangling.
+    private val pendingToolRequests = mutableMapOf<String, ToolExecutionRequest>()
+
+    fun run(client: ChatClient): String {
+        cancellation.check()
+        streamStartTime = System.currentTimeMillis()
+        client.sendMessageStreaming(request.userContents)
+            .onPartialResponseWithContext { partial, context -> onPartialResponse(partial.text(), context.streamingHandle()) }
+            .onPartialThinkingWithContext { thinking, context -> onPartialThinking(thinking.text(), context.streamingHandle()) }
+            .onPartialToolCallWithContext { _, context -> cancellation.register(context.streamingHandle()) }
+            .onCompleteResponse(::onCompleteResponse)
+            .beforeToolExecution { before -> beforeToolExecution(before.request()) }
+            .onToolExecuted(::onToolExecuted)
+            .onError(::onError)
+            .start()
+
+        cancellation.await(done)
+        return finish()
+    }
+
+    private fun onPartialResponse(chunk: String, handle: StreamingHandle) {
+        if (!cancellation.register(handle)) return
+        sb.append(chunk)
+        emitToken(chunk)
+    }
+
+    private fun onPartialThinking(text: String?, handle: StreamingHandle) {
+        if (!cancellation.register(handle) || text.isNullOrEmpty()) return
+        invokeSafely("onThinkingToken callback threw") { request.onThinkingToken?.invoke(text) }
+    }
+
+    private fun onCompleteResponse(response: ChatResponse) {
+        // Fire per-message token usage callback before counting down
+        response.tokenUsage()?.let(::reportTokenUsage)
+        val aiMessage = response.aiMessage()
+        if (GeneratedImageHelper.hasGeneratedImages(aiMessage)) {
+            val images = GeneratedImageHelper.getGeneratedImages(aiMessage).filterNotNull()
+            finalGeneratedImages(request.provider, images).forEach { image ->
+                val mimeType = image.mimeType() ?: "image/png"
+                val markdownImage = "\n![Generated Image](data:$mimeType;base64,${image.base64Data()})\n"
+                sb.append(markdownImage)
+                emitToken(markdownImage)
+            }
+        }
+        done.countDown()
+    }
+
+    private fun reportTokenUsage(tokenUsage: TokenUsage) {
+        val onTokenUsage = request.onTokenUsage ?: return
+        val duration = System.currentTimeMillis() - streamStartTime
+        invokeSafely("onTokenUsage callback threw") {
+            onTokenUsage(
+                tokenUsage.inputTokenCount() ?: 0,
+                tokenUsage.outputTokenCount() ?: 0,
+                tokenUsage.totalTokenCount() ?: 0,
+                duration,
+            )
+        }
+    }
+
+    private fun beforeToolExecution(toolRequest: ToolExecutionRequest) {
+        val toolName = toolRequest.name()
+        invokeSafely("onToolStarted callback threw for $toolName") {
+            request.onToolStarted?.invoke(toolRequest.id(), toolName, toolRequest.arguments())
+        }
+        seedPendingToolRequests()
+        requireApproval(toolRequest)
+    }
+
+    /**
+     * Lazily seeds [pendingToolRequests] from the latest tool-calling AiMessage already persisted to the chat
+     * memory — LangChain4j appends that AiMessage before invoking beforeToolExecution for any of its requests, so
+     * it's guaranteed to be present by the time we get here (unlike onCompleteResponse, which fires only after all
+     * tool rounds finish). Only runs once per turn: subsequent beforeToolExecution calls for sibling requests in the
+     * same parallel-tool-call batch find the map already populated.
+     */
+    private fun seedPendingToolRequests() {
+        if (pendingToolRequests.isNotEmpty()) return
+        request.chatMemory
+            ?.messages()
+            ?.asReversed()
+            ?.filterIsInstance<AiMessage>()
+            ?.firstOrNull { it.hasToolExecutionRequests() }
+            ?.toolExecutionRequests()
+            ?.forEach { req -> pendingToolRequests[req.id()] = req }
+    }
+
+    /** Returns when [toolRequest] may run; otherwise ends it and its pending siblings and throws. */
+    private fun requireApproval(toolRequest: ToolExecutionRequest) {
+        val onToolApprovalRequired = request.onToolApprovalRequired ?: return
+        val toolName = toolRequest.name()
+        val toolConfig = request.resolvedTools.find { it.specification.name() == toolName }
+        if (toolConfig?.requiresApproval() != true) return
+
+        when (awaitApproval(onToolApprovalRequired, toolName, toolRequest.arguments())) {
+            ApprovalOutcome.APPROVED -> Unit
+            ApprovalOutcome.TIMED_OUT -> finishUnapproved(toolRequest, "chat.tool.approval.timed_out", request.onToolApprovalTimedOut ?: {})
+            ApprovalOutcome.DENIED -> finishUnapproved(toolRequest, "chat.tool.approval.denied", onTimedOut = null)
+        }
+    }
+
+    private fun awaitApproval(
+        onToolApprovalRequired: (String, String?, () -> Unit, () -> Unit) -> Unit,
+        toolName: String,
+        arguments: String?,
+    ): ApprovalOutcome {
+        val latch = CountDownLatch(1)
+        var wasApproved = false
+        try {
+            onToolApprovalRequired(
+                toolName,
+                arguments,
+                {
+                    wasApproved = true
+                    latch.countDown()
+                },
+                { latch.countDown() },
+            )
+        } catch (e: Exception) {
+            // Treat a throwing callback as an implicit deny (fail-safe)
+            // rather than hanging for the full approval timeout.
+            streamingLog.warn("onToolApprovalRequired callback threw for $toolName — treating as denied", e)
+            latch.countDown()
+        }
+        return when {
+            !latch.await(request.toolApprovalTimeoutMs, TimeUnit.MILLISECONDS) -> ApprovalOutcome.TIMED_OUT
+            wasApproved -> ApprovalOutcome.APPROVED
+            else -> ApprovalOutcome.DENIED
+        }
+    }
+
+    private fun finishUnapproved(toolRequest: ToolExecutionRequest, messageKey: String, onTimedOut: (() -> Unit)?): Nothing = finishUnapprovedToolRequests(
+        current = toolRequest,
+        pendingToolRequests = pendingToolRequests,
+        message = LocalizationManager.getString(messageKey, toolRequest.name()),
+        chatMemory = request.chatMemory,
+        onTimedOut = onTimedOut,
+        onToolFinished = request.onToolFinished,
+        onToolFinishedAwaitable = request.onToolFinishedAwaitable,
+        timeoutMs = request.toolApprovalTimeoutMs,
+    )
+
+    private fun onToolExecuted(tool: ToolExecution) {
+        val toolRequest = tool.request()
+        pendingToolRequests.remove(toolRequest.id())
+        invokeSafely("onToolFinished callback threw for ${toolRequest.name()}") {
+            request.onToolFinished?.invoke(toolRequest.id(), toolRequest.name(), toolRequest.arguments(), tool.result(), tool.hasFailed())
+        }
+    }
+
+    private fun onError(e: Throwable) {
+        if (request.isCancelled()) {
+            done.countDown()
+            return
+        }
+        hasErrorOccurred = true
+        capturedError = e
+
+        val result = classifyStreamingError(e, request.provider, request.model, request.providerDisplayName)
+        // Only apply the retry side effect (and actually retry) if there's
+        // budget left — otherwise mutating the cache / disabling sampling
+        // buys nothing since the outer catch won't loop again anyway, and
+        // the user would be left without any terminal message on this attempt.
+        if (result is StreamingErrorResult.Retryable && contextRetryCount < MAX_CONTEXT_RETRIES) {
+            // Apply the side effect specific to this retryable classification,
+            // then countDown so the outer catch can loop.
+            prepareRetry(result.exception, e)
+        } else {
+            // Either genuinely Terminal, or Retryable but out of retry budget —
+            // render a proper terminal message either way so the caller/user
+            // sees feedback instead of a silent countDown followed by a bare
+            // IllegalStateException further down.
+            val message = terminalMessage(result)
+            terminalErrorMessage = message
+            sb.append(message)
+            emitToken(message)
+        }
+        done.countDown()
+    }
+
+    private fun prepareRetry(exception: AskimoException, e: Throwable) {
+        val provider = request.provider
+        val model = request.model
+        when (exception) {
+            is ContextLengthException -> {
+                val modelKey = ModelCapabilitiesCache.modelKey(provider, model)
+                val currentSize = ModelCapabilitiesCache.get(modelKey).contextSize
+                val newSize = ModelCapabilitiesCache.reduceContextSize(modelKey, currentSize)
+                streamingLog.warn("Context length exceeded for $modelKey (attempt $contextRetryCount/${MAX_CONTEXT_RETRIES + 1}). Reducing context size: $currentSize → $newSize tokens. Retrying immediately...")
+            }
+
+            is UnsupportedSamplingException -> {
+                streamingLog.warn("Unsupported sampling parameters detected. Falling back to non-sampling settings.")
+                ModelCapabilitiesCache.setSamplingSupport(provider, model, false)
+            }
+
+            is MalformedToolCallException ->
+                streamingLog.warn("Model streamed a malformed tool call (${e.message ?: e.javaClass.simpleName}) — retrying immediately without penalty.")
+
+            is NetworkException,
+            is AuthenticationException,
+            is RateLimitException,
+            is TimeoutException,
+            is InvalidRequestException,
+            is MultimodalNotSupportedException,
+            is ToolExecutionException,
+            is InsufficientCreditsException,
+            is LocalServerException,
+            is AttachmentException,
+            is RemoteServerException,
+            is ModelNotFoundChatException,
+            is MaxToolCallingRoundTripsExceededException,
+            is ProviderNotConfiguredException,
+            is EmbeddingModelNotConfiguredException,
+            is SystemException,
+            ->
+                streamingLog.warn("Retrying after ${exception.javaClass.simpleName}: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private fun terminalMessage(result: StreamingErrorResult): String = when (result) {
+        is StreamingErrorResult.Terminal -> result.message
+
+        is StreamingErrorResult.Retryable -> {
+            streamingLog.warn("Retry budget exhausted for ${result.exception.javaClass.simpleName} (attempt $contextRetryCount/${MAX_CONTEXT_RETRIES + 1}) — treating as terminal.")
+            ExceptionHandler.handle(result.exception)
+        }
+    }
+
+    /** Turns the outcome into the return value or an exception, after the stream has ended. */
+    private fun finish(): String {
+        val result = sb.toString()
+
+        if (terminalErrorMessage != null) {
+            throw ConfigurationErrorException(result, cause = capturedError)
+        }
+
+        if (hasErrorOccurred) {
+            val errorDetails = capturedError?.message ?: "Unknown streaming error"
+            throw IllegalStateException("Streaming error occurred: $errorDetails", capturedError)
+        }
+
+        // === STAGE 2: Post-response - Detect follow-up opportunities ===
+        request.onFollowUpSuggestion?.let { suggestFollowUp(result, it) }
+        return result
+    }
+
+    private fun suggestFollowUp(result: String, onFollowUpSuggestion: (FollowUpSuggestion) -> Unit) {
+        val followUpSuggestion = DetectAiResponseIntentCommand.execute(
+            result,
+            availableTools = ToolRegistry.getFollowUpOnly(),
+        ) ?: return
+
+        streamingLog.debug("Detected follow-up opportunity (Stage 2): ${followUpSuggestion.question}")
+        try {
+            onFollowUpSuggestion(followUpSuggestion)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            streamingLog.warn("onFollowUpSuggestion callback threw", e)
+        }
+    }
+
+    private fun emitToken(token: String) = invokeSafely("onToken callback threw") { request.onToken(token) }
+}
+
+private enum class ApprovalOutcome { APPROVED, DENIED, TIMED_OUT }
+
+/** Runs a caller's callback; an exception from it is logged as [warning] instead of failing the stream. */
+private inline fun invokeSafely(warning: String, callback: () -> Unit) {
+    try {
+        callback()
+    } catch (e: Exception) {
+        streamingLog.warn(warning, e)
+    }
+}
+
+/**
+ * Newer Gemini image models emit a draft/"thought" image part immediately before the final rendered image for each
+ * requested image, so the AiMessage's image list alternates [draft, final, draft, final, ...]. Keep only the final
+ * image of each pair (1-based even / 0-based odd index) and drop the drafts. When the count is odd (e.g. a single
+ * image with no preceding draft), the pairing assumption doesn't hold, so keep everything rather than risk dropping
+ * the only image. This quirk is Gemini-specific, so only apply the filtering for that provider.
+ */
+internal fun <T> finalGeneratedImages(provider: ModelProvider, images: List<T>): List<T> = if (provider == ModelProvider.GEMINI && images.isNotEmpty() && images.size % 2 == 0) {
+    images.filterIndexed { index, _ -> index % 2 == 1 }
+} else {
+    images
 }
 
 /**

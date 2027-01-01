@@ -18,6 +18,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import io.askimo.test.extensions.AskimoTestHome
 import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentSessions
+import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentState
 import io.askimo.ui.agent.model.AgentEditorCursor
 import io.askimo.ui.common.footer.LocalFooterSlot
 import io.askimo.ui.common.footer.footerContentLayout
@@ -28,7 +29,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -87,5 +90,68 @@ class AgentFooterStatusTest {
         } finally {
             AgentWorkspaceDocumentSessions.remove(activePath)
         }
+    }
+
+    @Test
+    fun `go to line opens on the current line, flags a line out of range and closes on a valid one`() {
+        val state = AgentGoToLineState()
+        val requested = mutableListOf<Int>()
+
+        state.open(currentLine = 7)
+        assertTrue(state.isVisible)
+        assertEquals("7", state.lineInput)
+
+        state.updateInput("0")
+        state.confirm(lineCount = 10, onGoToLine = { requested += it })
+        assertTrue(state.hasInvalidInput)
+        assertTrue(state.isVisible)
+
+        state.updateInput("abc")
+        assertFalse(state.hasInvalidInput)
+        state.confirm(lineCount = 10, onGoToLine = { requested += it })
+        assertTrue(state.hasInvalidInput)
+
+        state.updateInput("10")
+        state.confirm(lineCount = 10, onGoToLine = { requested += it })
+        assertFalse(state.isVisible)
+        assertEquals(listOf(10), requested)
+    }
+
+    @Test
+    fun `reopening go to line clears a rejected input, and dismissing closes it without going anywhere`() {
+        val state = AgentGoToLineState()
+        state.open(currentLine = 1)
+        state.updateInput("99")
+        state.confirm(lineCount = 3, onGoToLine = { error("must not go to $it") })
+        state.dismiss()
+        assertFalse(state.isVisible)
+
+        state.open(currentLine = 2)
+        assertEquals("2", state.lineInput)
+        assertFalse(state.hasInvalidInput)
+    }
+
+    @Test
+    fun `the save status follows saving, conflict, failure, unsaved and saved in that order`() {
+        val saved = AgentWorkspaceDocumentState(text = "a", savedText = "a", isLoaded = true)
+        val dirty = saved.copy(text = "b")
+
+        assertNull(agentFooterSaveStatusKey(saved.copy(isLoaded = false)))
+        assertEquals("agents.footer.saved", agentFooterSaveStatusKey(saved))
+        assertEquals("agents.editor.unsaved", agentFooterSaveStatusKey(dirty))
+        assertEquals("agents.footer.save.failed", agentFooterSaveStatusKey(dirty.copy(saveError = "disk full")))
+        assertEquals("agents.footer.conflict", agentFooterSaveStatusKey(dirty.copy(hasExternalChanges = true, saveError = "x")))
+        assertEquals("agents.footer.saving", agentFooterSaveStatusKey(dirty.copy(isSaving = true, hasExternalChanges = true)))
+    }
+
+    @Test
+    fun `the save status is an alert when unsaved, conflicting or failed, but not when saved or only saving`() {
+        val saved = AgentWorkspaceDocumentState(text = "a", savedText = "a", isLoaded = true)
+
+        assertFalse(isAgentFooterSaveStatusAlert(saved))
+        assertFalse(isAgentFooterSaveStatusAlert(saved.copy(isSaving = true)))
+        assertTrue(isAgentFooterSaveStatusAlert(saved.copy(text = "b")))
+        assertTrue(isAgentFooterSaveStatusAlert(saved.copy(hasExternalChanges = true)))
+        assertTrue(isAgentFooterSaveStatusAlert(saved.copy(saveError = "disk full")))
     }
 }

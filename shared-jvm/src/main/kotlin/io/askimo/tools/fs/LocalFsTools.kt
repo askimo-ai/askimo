@@ -5,74 +5,23 @@
 package io.askimo.tools.fs
 
 import dev.langchain4j.agent.tool.Tool
-import io.askimo.core.util.AskimoHome
-import io.askimo.core.util.ProcessBuilderExt
 import io.askimo.tools.ToolResponseBuilder
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
-import kotlin.io.normalize
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.io.use
 import kotlin.io.walk
-import kotlin.math.min
 import kotlin.sequences.filter
 import kotlin.sequences.forEach
 import kotlin.text.matches
 import kotlin.toString
 
 object LocalFsTools {
-    private var allowedRoot: Path = AskimoHome.userHome().toAbsolutePath().normalize()
-    private var cwd: Path = Paths.get("").toAbsolutePath().normalize()
-    private val backgroundProcesses = mutableMapOf<Long, BackgroundProcess>()
-
-    private data class BackgroundProcess(
-        val process: Process,
-        val command: String,
-        val cwd: String,
-        val startTime: Long = System.currentTimeMillis(),
-    )
-
-    private fun expandHome(raw: String): Path = AskimoHome.expandTilde(raw)
-
-    /**
-     * Resolve "~" and relative paths (relative to CWD), normalize, and ensure under allowedRoot.
-     * @param raw The user-supplied path; may start with `~` or be relative to the current working directory
-     * @param requireExists if true, validates that the path exists and is readable (for read operations)
-     */
-    private fun resolveAndGuard(raw: String, requireExists: Boolean = true): Path {
-        val p0 = expandHome(raw)
-        val abs = if (p0.isAbsolute) p0 else cwd.resolve(p0)
-        val norm = abs.normalize().toAbsolutePath()
-        require(norm.startsWith(allowedRoot)) { "Path escapes allowed root: $norm" }
-        if (requireExists) {
-            require(Files.exists(norm)) { "Path not found: $norm" }
-            require(Files.isReadable(norm)) { "Path not readable: $norm" }
-        }
-        return norm
-    }
-
-    private fun safeDir(raw: String): Path {
-        val dir = resolveAndGuard(raw)
-        require(dir.isDirectory()) { "Not a directory: $raw" }
-        return dir
-    }
-
-    private val categoryExts: Map<String, Set<String>> =
-        mapOf(
-            "video" to setOf("mp4", "mkv", "mov", "avi", "wmv", "flv", "webm", "m4v"),
-            "image" to setOf("jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "svg", "heic", "heif"),
-            "audio" to setOf("mp3", "wav", "flac", "aac", "m4a", "ogg", "wma", "aiff"),
-            "doc" to setOf("pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "txt", "md", "rtf"),
-            "archive" to setOf("zip", "tar", "gz", "tgz", "bz2", "7z", "rar"),
-        )
-
     /**
      * Counts files and directories in a folder with optional recursion and hidden file inclusion.
      *
@@ -104,7 +53,7 @@ object LocalFsTools {
         recursive: Boolean? = false,
         includeHidden: Boolean? = false,
     ): String = try {
-        val dir = safeDir(path)
+        val dir = FsPathGuard.safeDir(path)
         val isRecursive = recursive == true
         val shouldIncludeHidden = includeHidden == true
 
@@ -116,7 +65,7 @@ object LocalFsTools {
         } else {
             // Non-recursive: just list immediate children
             Files.list(dir).use { stream ->
-                stream.filter { p -> shouldIncludeHidden || !isHidden(p) }.forEach { p ->
+                stream.filter { p -> shouldIncludeHidden || !FsFormatting.isHidden(p) }.forEach { p ->
                     when {
                         p.isDirectory() -> counts.dirs++
                         p.isRegularFile() -> counts.addFile(p)
@@ -125,7 +74,7 @@ object LocalFsTools {
             }
         }
 
-        val human = humanReadable(counts.bytes)
+        val human = FsFormatting.humanReadable(counts.bytes)
         ToolResponseBuilder.successWithData(
             output = "Found ${counts.files} files and ${counts.dirs} directories ($human)",
             data =
@@ -186,19 +135,19 @@ object LocalFsTools {
         limit: Int? = 200,
         cursor: String? = null,
     ): String = try {
-        val dir = safeDir(path)
+        val dir = FsPathGuard.safeDir(path)
         val extSet: Set<String> =
             when {
-                extensions != null -> normalizeExtensions(extensions)
+                extensions != null -> FsFormatting.normalizeExtensions(extensions)
 
                 !category.isNullOrBlank() ->
-                    categoryExts[category.lowercase()] ?: error("Unknown category: $category")
+                    FsFormatting.categoryExts[category.lowercase()] ?: error("Unknown category: $category")
 
                 else -> error("Provide either 'category' or 'extensions'")
             }
 
         val max = limit?.coerceIn(1, 5_000) ?: 200
-        val start = parseCursor(cursor)
+        val start = FsFormatting.parseCursor(cursor)
 
         val allMatches = mutableListOf<String>()
         val stream = if (recursive == true) Files.walk(dir) else Files.list(dir)
@@ -273,13 +222,13 @@ object LocalFsTools {
         category: String? = null,
         recursive: Boolean? = false,
     ): String = try {
-        val dir = safeDir(path)
+        val dir = FsPathGuard.safeDir(path)
         val extSet: Set<String> =
             when {
-                extensions != null -> normalizeExtensions(extensions)
+                extensions != null -> FsFormatting.normalizeExtensions(extensions)
 
                 !category.isNullOrBlank() ->
-                    categoryExts[category.lowercase(Locale.ROOT)]
+                    FsFormatting.categoryExts[category.lowercase(Locale.ROOT)]
                         ?: error("Unknown category: $category")
 
                 else -> error("Provide either 'extensions' or 'category'")
@@ -298,7 +247,7 @@ object LocalFsTools {
                 }
             }
         }
-        val human = humanReadable(bytes)
+        val human = FsFormatting.humanReadable(bytes)
         val filterDesc = extensions ?: category ?: "custom"
         ToolResponseBuilder.successWithData(
             output = "Found $count files ($human) matching $filterDesc",
@@ -358,13 +307,13 @@ object LocalFsTools {
         includeHidden: Boolean? = false,
         smartMatch: Boolean? = true,
     ): String = try {
-        val dir = safeDir(path)
+        val dir = FsPathGuard.safeDir(path)
         val isRecursive = recursive != false
         val shouldIncludeHidden = includeHidden == true
         val isSmartMatch = smartMatch != false
 
         val patterns = if (isSmartMatch) {
-            generateIntelligentPatterns(glob)
+            FileNameMatching.generateIntelligentPatterns(glob)
         } else {
             listOf(glob)
         }
@@ -394,7 +343,7 @@ object LocalFsTools {
                                 val rel = dir.relativize(file)
                                 val fileName = file.fileName?.toString().orEmpty()
 
-                                val isCandidate = fileName.isNotEmpty() && (shouldIncludeHidden || !isHidden(file))
+                                val isCandidate = fileName.isNotEmpty() && (shouldIncludeHidden || !FsFormatting.isHidden(file))
 
                                 val isMatch = isCandidate && when {
                                     // Exact pattern match
@@ -410,7 +359,7 @@ object LocalFsTools {
                                 }
 
                                 if (isMatch) {
-                                    val relevanceScore = calculateRelevance(fileName, rel.toString(), glob, index)
+                                    val relevanceScore = FileNameMatching.calculateRelevance(fileName, rel.toString(), glob, index)
                                     val existing = allFiles[rel.toString()]
                                     if (existing == null || relevanceScore > existing) {
                                         allFiles[rel.toString()] = relevanceScore
@@ -490,109 +439,7 @@ object LocalFsTools {
         cwd: String? = null,
         env: Map<String, String>? = null,
         background: Boolean? = false,
-    ): String {
-        return try {
-            val workDir =
-                if (cwd != null) {
-                    val dir = expandHome(cwd)
-                    val abs = if (dir.isAbsolute) dir else this.cwd.resolve(dir)
-                    val norm = abs.normalize().toAbsolutePath()
-                    require(norm.startsWith(allowedRoot)) { "Path escapes allowed root: $norm" }
-                    require(Files.exists(norm) && norm.isDirectory()) { "Directory not found: $norm" }
-                    norm
-                } else {
-                    this.cwd
-                }
-
-            // Detect platform and use appropriate shell
-            val os = System.getProperty("os.name").lowercase()
-            val pb =
-                when {
-                    os.contains("windows") -> {
-                        // Windows: use cmd.exe or powershell
-                        ProcessBuilderExt("cmd.exe", "/c", command)
-                    }
-
-                    else -> {
-                        // Unix-like systems: try to find available shell
-                        val shell = findAvailableShell()
-                        ProcessBuilderExt(shell, "-c", command)
-                    }
-                }
-
-            pb.directory(workDir.toFile())
-
-            // Inherit current environment and add custom env vars if provided
-            if (env != null) {
-                pb.environment().putAll(env)
-            }
-
-            pb.redirectErrorStream(false)
-            val process = pb.start()
-
-            if (background == true) {
-                val pid = process.pid()
-                backgroundProcesses[pid] = BackgroundProcess(process, command, workDir.toString())
-                return ToolResponseBuilder.successWithData(
-                    output = "Started background process with PID $pid",
-                    data =
-                    mapOf(
-                        "background" to true,
-                        "pid" to pid,
-                        "cwd" to workDir.toString(),
-                        "command" to command,
-                    ),
-                )
-            }
-
-            // Read streams using 'use' to ensure they are closed properly (important for Windows)
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            val error = process.errorStream.bufferedReader().use { it.readText() }
-            val exitCode = process.waitFor()
-
-            // Explicitly close output stream to prevent Windows file handle leaks
-            try {
-                process.outputStream.close()
-            } catch (_: Exception) { /* ignore */ }
-
-            val isSuccess = exitCode == 0
-            if (isSuccess) {
-                ToolResponseBuilder.successWithData(
-                    output = "Command executed successfully" + if (output.isNotBlank()) ": $output" else "",
-                    data =
-                    mapOf(
-                        "output" to output,
-                        "error" to error,
-                        "exitCode" to exitCode,
-                        "cwd" to workDir.toString(),
-                        "command" to command,
-                    ),
-                )
-            } else {
-                ToolResponseBuilder.failure(
-                    error = "Command failed with exit code $exitCode" + if (error.isNotBlank()) ": $error" else "",
-                    metadata =
-                    mapOf(
-                        "output" to output,
-                        "error" to error,
-                        "exitCode" to exitCode,
-                        "cwd" to workDir.toString(),
-                        "command" to command,
-                    ),
-                )
-            }
-        } catch (e: Exception) {
-            ToolResponseBuilder.failure(
-                error = "Failed to run command: ${e.javaClass.simpleName}: ${e.message.orEmpty()}",
-                metadata =
-                ToolResponseBuilder.metadata(
-                    "command" to command,
-                    "cwd" to cwd.orEmpty(),
-                    "exception" to (e::class.simpleName ?: "Exception"),
-                ),
-            )
-        }
-    }
+    ): String = ShellCommandRunner.run(command, cwd, env, background)
 
     /**
      * Retrieves output from a background process started by runCommand.
@@ -616,72 +463,7 @@ object LocalFsTools {
             "Params: pid (long). " +
             "Returns: {ok: true, output, error, exitCode} or {ok: false, error, message}.",
     )
-    fun getCommandOutput(pid: Long): String {
-        return try {
-            val processInfo = backgroundProcesses[pid] ?: return ToolResponseBuilder.failure(
-                error = "not_found",
-                metadata = ToolResponseBuilder.metadata("pid" to pid, "message" to "No background process with PID $pid"),
-            )
-            val process = processInfo.process
-
-            // Check if the process is still running
-            val isAlive = process.isAlive
-
-            if (isAlive) {
-                // Process is still running, return empty output
-                ToolResponseBuilder.successWithData(
-                    output = "Process is still running",
-                    data = ToolResponseBuilder.metadata(
-                        "output" to "",
-                        "error" to "",
-                        "exitCode" to null,
-                        "running" to true,
-                    ),
-                )
-            } else {
-                // Process has finished, read output and clean up
-                backgroundProcesses.remove(pid)
-
-                val output = try {
-                    process.inputStream.bufferedReader().use { it.readText() }
-                } catch (_: Exception) {
-                    ""
-                }
-
-                val error = try {
-                    process.errorStream.bufferedReader().use { it.readText() }
-                } catch (_: Exception) {
-                    ""
-                }
-
-                val exitCode = try {
-                    process.waitFor()
-                } catch (_: Exception) {
-                    -1 // Default exit code if we can't get the real one
-                }
-
-                // Explicitly close output stream to release file handles
-                try {
-                    process.outputStream.close()
-                } catch (_: Exception) { /* ignore */ }
-
-                ToolResponseBuilder.successWithData(
-                    output = "Process finished with exit code $exitCode",
-                    data = ToolResponseBuilder.metadata(
-                        "output" to output,
-                        "error" to error,
-                        "exitCode" to exitCode,
-                        "running" to false,
-                    ),
-                )
-            }
-        } catch (e: Exception) {
-            ToolResponseBuilder.failure(
-                error = "Failed to get output: ${e.javaClass.simpleName}: ${e.message.orEmpty()}",
-                metadata = ToolResponseBuilder.metadata("pid" to pid, "exception" to (e::class.simpleName ?: "Exception")),
-            )
-        }
-    }
+    fun getCommandOutput(pid: Long): String = ShellCommandRunner.output(pid)
 
     /**
      * Lists all currently tracked background processes with their status and metadata.
@@ -703,37 +485,7 @@ object LocalFsTools {
         "List all background processes started by runCommand. " +
             "Returns: { success: true, output: string, metadata: {processes: [{pid, command, cwd, status, startTime}], count} }",
     )
-    fun listBackgroundProcesses(): String = try {
-        val processes =
-            backgroundProcesses.map { (pid, processInfo) ->
-                val isAlive = processInfo.process.isAlive
-                val runningTime = System.currentTimeMillis() - processInfo.startTime
-                mapOf(
-                    "pid" to pid,
-                    "command" to processInfo.command,
-                    "cwd" to processInfo.cwd,
-                    "status" to if (isAlive) "running" else "finished",
-                    "startTime" to processInfo.startTime,
-                    "runningTimeMs" to runningTime,
-                )
-            }
-
-        // Clean up finished processes
-        backgroundProcesses.entries.removeIf { !it.value.process.isAlive }
-
-        ToolResponseBuilder.successWithData(
-            output = "Found ${processes.size} background processes",
-            data = ToolResponseBuilder.metadata(
-                "processes" to processes,
-                "count" to processes.size,
-            ),
-        )
-    } catch (e: Exception) {
-        ToolResponseBuilder.failure(
-            error = "Failed to list processes: ${e.javaClass.simpleName}: ${e.message.orEmpty()}",
-            metadata = ToolResponseBuilder.metadata("exception" to (e::class.simpleName ?: "Exception")),
-        )
-    }
+    fun listBackgroundProcesses(): String = ShellCommandRunner.list()
 
     /**
      * Searches for text content within files across a directory tree.
@@ -779,7 +531,7 @@ object LocalFsTools {
         maxResults: Int? = 100,
         includeLineNumbers: Boolean? = true,
     ): String = try {
-        val dir = safeDir(path)
+        val dir = FsPathGuard.safeDir(path)
         val isRecursive = recursive != false
         val isCaseSensitive = caseSensitive == true
         val maxRes = maxResults?.coerceIn(1, 1000) ?: 100
@@ -844,7 +596,7 @@ object LocalFsTools {
         try {
             // Skip binary files
             val bytes = Files.readAllBytes(file)
-            if (looksBinary(bytes)) return
+            if (FsFormatting.looksBinary(bytes)) return
 
             val content = bytes.toString(Charsets.UTF_8)
             val lines = content.split('\n')
@@ -890,7 +642,7 @@ object LocalFsTools {
         path: String,
         content: String,
     ): String = try {
-        val p = resolveAndGuard(path, requireExists = false)
+        val p = FsPathGuard.resolveAndGuard(path, requireExists = false)
         p.parent?.let { Files.createDirectories(it) }
         p.writeText(content)
         ToolResponseBuilder.successWithData(
@@ -908,7 +660,7 @@ object LocalFsTools {
             metadata =
             ToolResponseBuilder.metadata(
                 "path" to path,
-                "cwd" to cwd.toString(),
+                "cwd" to FsPathGuard.cwd.toString(),
                 "exception" to (e::class.simpleName ?: "Exception"),
             ),
         )
@@ -917,7 +669,7 @@ object LocalFsTools {
     @Tool("Read text file from path")
     fun readFile(path: String): String {
         return try {
-            val p = resolveAndGuard(path)
+            val p = FsPathGuard.resolveAndGuard(path)
             if (!Files.isRegularFile(p)) {
                 return ToolResponseBuilder.failure(
                     error = "Path is not a regular file: $path",
@@ -952,8 +704,7 @@ object LocalFsTools {
      * TEST-ONLY: Set allowedRoot and cwd for test purposes.
      */
     fun setTestRoot(root: Path) {
-        allowedRoot = root.toAbsolutePath().normalize()
-        cwd = root.toAbsolutePath().normalize()
+        FsPathGuard.setRoot(root)
     }
 
     /**
@@ -961,67 +712,7 @@ object LocalFsTools {
      * This is important on Windows to prevent file handle leaks.
      */
     fun cleanupBackgroundProcesses() {
-        backgroundProcesses.values.forEach { processInfo ->
-            try {
-                val process = processInfo.process
-                if (process.isAlive) {
-                    // First try graceful termination
-                    process.destroy()
-                    // Wait longer for graceful shutdown (increased timeout for Windows)
-                    val wasTerminated = process.waitFor(3, TimeUnit.SECONDS)
-                    if (!wasTerminated) {
-                        // Force kill if it doesn't terminate gracefully
-                        process.destroyForcibly()
-                        // Wait for force kill to complete
-                        process.waitFor(2, TimeUnit.SECONDS)
-                    }
-                }
-
-                // Drain any remaining data from streams before closing (important for Windows)
-                // This prevents buffered data from keeping file handles open
-                try {
-                    process.inputStream.use { stream ->
-                        val buffer = ByteArray(8192)
-                        while (stream.available() > 0) {
-                            stream.read(buffer)
-                        }
-                    }
-                } catch (_: Exception) { /* ignore */ }
-
-                try {
-                    process.errorStream.use { stream ->
-                        val buffer = ByteArray(8192)
-                        while (stream.available() > 0) {
-                            stream.read(buffer)
-                        }
-                    }
-                } catch (_: Exception) { /* ignore */ }
-
-                try {
-                    process.outputStream.close()
-                } catch (_: Exception) { /* ignore */ }
-
-                // Give Windows a moment to release file handles
-                if (System.getProperty("os.name").lowercase().contains("windows")) {
-                    Thread.sleep(100)
-                }
-            } catch (_: Exception) {
-                // Ignore cleanup errors
-            }
-        }
-        backgroundProcesses.clear()
-    }
-
-    private fun findAvailableShell(): String {
-        // Check for available shells in order of preference
-        val shells = listOf("/bin/zsh", "/bin/bash", "/bin/sh")
-        for (shell in shells) {
-            if (Files.exists(Paths.get(shell))) {
-                return shell
-            }
-        }
-        // Fallback to system default
-        return "/bin/sh"
+        ShellCommandRunner.cleanup()
     }
 
     /** Running totals collected by [countEntries]. */
@@ -1040,7 +731,7 @@ object LocalFsTools {
     private fun countEntriesRecursively(current: Path, shouldIncludeHidden: Boolean, counts: EntryCounts) {
         try {
             Files.list(current).use { stream ->
-                stream.filter { p -> shouldIncludeHidden || !isHidden(p) }.forEach { p ->
+                stream.filter { p -> shouldIncludeHidden || !FsFormatting.isHidden(p) }.forEach { p ->
                     when {
                         p.isDirectory() -> {
                             counts.dirs++
@@ -1054,209 +745,5 @@ object LocalFsTools {
         } catch (_: Exception) {
             // Skip directories we can't read
         }
-    }
-
-    private fun parseCursor(cursor: String?): Int = cursor?.toIntOrNull()?.coerceAtLeast(0) ?: 0
-
-    private fun isHidden(p: Path): Boolean = try {
-        Files.isHidden(p) || p.fileName?.run { toString().startsWith(".") } == true
-    } catch (_: Exception) {
-        false
-    }
-
-    private fun looksBinary(
-        bytes: ByteArray,
-        sample: Int = 4096,
-    ): Boolean {
-        val n = min(bytes.size, sample)
-        var control = 0
-        for (i in 0 until n) {
-            val b = bytes[i].toInt() and 0xFF
-            if (b == 0x00) return true
-            if (b < 0x09 || b in 0x0E..0x1F) control++
-        }
-        return control > n / 10
-    }
-
-    private fun humanReadable(bytes: Long): String {
-        val units = arrayOf("B", "KB", "MB", "GB", "TB", "PB", "EB")
-        var b = bytes.toDouble()
-        var i = 0
-        while (b >= 1024 && i < units.lastIndex) {
-            b /= 1024.0
-            i++
-        }
-        val fmt = if (i == 0) "%.0f %s" else "%.2f %s"
-        return String.format(Locale.US, fmt, b, units[i])
-    }
-
-    private fun normalizeExtensions(raw: String?): Set<String> {
-        if (raw.isNullOrBlank()) return emptySet()
-        var s = raw.trim()
-
-        // Strip one layer of surrounding quotes if present
-        if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith('\'') && s.endsWith('\''))) {
-            s = s.substring(1, s.length - 1).trim()
-        }
-        // If bracketed like [pdf, "png"] or ['pdf'] or [pdf], strip the brackets
-        if (s.startsWith("[") && s.endsWith("]")) {
-            s = s.substring(1, s.length - 1).trim()
-        }
-
-        // Replace single quotes, then split by comma or whitespace
-        s = s.replace('\'', '"')
-
-        val tokens =
-            s
-                .split(Regex("[,\\s]+"))
-                .map { it.trim().trim('"') }
-                .filter { it.isNotBlank() }
-
-        return tokens.map { it.lowercase().removePrefix(".") }.toSet()
-    }
-
-    /**
-     * Generate intelligent search patterns for better file discovery
-     */
-    private fun generateIntelligentPatterns(searchTerm: String): List<String> {
-        val patterns = mutableListOf<String>()
-
-        // If it's already a glob pattern, use as-is
-        if (searchTerm.contains('*') || searchTerm.contains('?') || searchTerm.contains('[')) {
-            patterns.add(searchTerm)
-            return patterns
-        }
-
-        // Strategy 1: Exact filename with any extension
-        patterns.add(searchTerm) // Exact name (could be directory)
-        patterns.add("$searchTerm.*") // With any extension
-
-        // Strategy 2: Partial matches
-        patterns.add("*$searchTerm*") // Contains anywhere
-        patterns.add("$searchTerm*") // Starts with
-        patterns.add("*$searchTerm") // Ends with
-
-        // Strategy 3: Case variations and common separators
-        val variations = generateNameVariations(searchTerm)
-        variations.forEach { variation ->
-            patterns.add(variation)
-            patterns.add("$variation.*")
-            patterns.add("*$variation*")
-        }
-
-        // Strategy 4: Directory-based patterns
-        patterns.add("**/$searchTerm") // In any subdirectory
-        patterns.add("**/$searchTerm.*") // File in any subdirectory
-        patterns.add("**/*$searchTerm*") // Partial match in any subdirectory
-
-        return patterns.distinct()
-    }
-
-    /**
-     * Generate naming convention variations
-     */
-    private fun generateNameVariations(term: String): List<String> {
-        val variations = mutableListOf<String>()
-
-        // Original term
-        variations.add(term)
-
-        // Convert CamelCase to snake_case
-        if (term.matches(Regex(".*[A-Z].*"))) {
-            val snakeCase = term.replace(Regex("([a-z])([A-Z])")) { match ->
-                "${match.groupValues[1]}_${match.groupValues[2].lowercase()}"
-            }.lowercase()
-            variations.add(snakeCase)
-        }
-
-        // Convert snake_case to CamelCase
-        if (term.contains('_')) {
-            val camelCase = term.split('_')
-                .mapIndexed { index, part ->
-                    if (index == 0) {
-                        part.lowercase()
-                    } else {
-                        part.lowercase().replaceFirstChar { it.uppercase() }
-                    }
-                }
-                .joinToString("")
-            variations.add(camelCase)
-
-            // Also try PascalCase
-            val pascalCase = term.split('_')
-                .joinToString("") { part ->
-                    part.lowercase().replaceFirstChar { it.uppercase() }
-                }
-            variations.add(pascalCase)
-        }
-
-        // Convert kebab-case variations
-        if (term.contains('-')) {
-            val camelCase = term.split('-')
-                .mapIndexed { index, part ->
-                    if (index == 0) {
-                        part.lowercase()
-                    } else {
-                        part.lowercase().replaceFirstChar { it.uppercase() }
-                    }
-                }
-                .joinToString("")
-            variations.add(camelCase)
-
-            val snakeCase = term.replace('-', '_')
-            variations.add(snakeCase)
-        }
-
-        return variations.distinct()
-    }
-
-    /**
-     * Calculate relevance score for search results
-     */
-    private fun calculateRelevance(
-        fileName: String,
-        filePath: String,
-        searchTerm: String,
-        patternIndex: Int,
-    ): Double {
-        var score = 1.0
-
-        // Exact filename match gets highest score
-        if (fileName.equals(searchTerm, ignoreCase = true) ||
-            fileName.equals("$searchTerm.*".replace(".*", ""), ignoreCase = true)
-        ) {
-            score += 5.0
-        }
-
-        // Filename starts with search term
-        if (fileName.startsWith(searchTerm, ignoreCase = true)) {
-            score += 3.0
-        }
-
-        // Filename contains search term
-        if (fileName.contains(searchTerm, ignoreCase = true)) {
-            score += 2.0
-        }
-
-        // Earlier patterns get higher scores (more specific patterns first)
-        score += (10 - patternIndex) * 0.1
-
-        // Prefer files in root directory over deeply nested ones
-        val depth = filePath.count { it == '/' }
-        score += (10 - depth) * 0.05
-
-        // Prefer certain file extensions (customizable)
-        val extension = fileName.substringAfterLast('.', "").lowercase()
-        when (extension) {
-            "kt", "java", "py", "js", "ts", "rb" -> score += 0.5
-
-            // Source code
-            "md", "txt", "rst" -> score += 0.3
-
-            // Documentation
-            "json", "yml", "yaml", "xml" -> score += 0.2 // Config
-        }
-
-        return score
     }
 }

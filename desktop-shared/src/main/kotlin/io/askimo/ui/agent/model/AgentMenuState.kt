@@ -55,6 +55,7 @@ internal fun recentAgentMenuWorkspaces(
     isDirectory: (String) -> Boolean,
     limit: Int = MAX_RECENT_WORKSPACES,
 ): List<AgentMenuWorkspace> = workspaces
+    .asSequence()
     .filterNot { it.id == currentId }
     .sortedByDescending { it.lastUsedAt }
     .take(limit)
@@ -65,6 +66,7 @@ internal fun recentAgentMenuWorkspaces(
             isMissing = !isDirectory(workspace.path),
         )
     }
+    .toList()
 
 /** [workspace]'s name, with its parent folder appended when another of [others] has the same name. */
 internal fun workspaceDisplayName(workspace: Workspace, others: Collection<Workspace>): String {

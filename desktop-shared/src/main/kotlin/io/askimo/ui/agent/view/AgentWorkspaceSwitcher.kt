@@ -77,7 +77,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import io.askimo.core.agent.domain.Workspace
 import io.askimo.core.db.DatabaseManager
-import io.askimo.ui.agent.model.MAX_RECENT_WORKSPACES
 import io.askimo.ui.agent.model.WorkspaceEntry
 import io.askimo.ui.agent.run.state.AgentRunManager
 import io.askimo.ui.common.components.primaryButton
@@ -92,9 +91,7 @@ import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.TooltipPlacement
 import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.common.window.LocalAgentWindowLauncher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.awt.Desktop
 import java.io.File
 
@@ -114,67 +111,88 @@ internal fun agentWorkspaceSwitcher(
     val scope = rememberCoroutineScope()
     val workspaceRepository = remember { DatabaseManager.getInstance().getWorkspaceRepository() }
     val addWorkspaceDialogTitle = stringResource("agents.view.workspace.switcher.add")
-    var workspaces by remember { mutableStateOf<List<WorkspaceEntry>>(emptyList()) }
-    var refreshKey by remember { mutableStateOf(0) }
-    var isWorkspaceMenuVisible by remember { mutableStateOf(false) }
-    var isGalleryVisible by remember { mutableStateOf(false) }
-    var isCloneDialogVisible by remember { mutableStateOf(false) }
-    var renameTarget by remember { mutableStateOf<Workspace?>(null) }
-    var renameText by remember { mutableStateOf("") }
-    var removeTarget by remember { mutableStateOf<Workspace?>(null) }
-    var searchText by remember { mutableStateOf("") }
-    var isShowingPinnedOnly by remember { mutableStateOf(false) }
-    var isSortedByName by remember { mutableStateOf(false) }
-    var isSortMenuExpanded by remember { mutableStateOf(false) }
+    val state = remember { AgentWorkspaceSwitcherState() }
 
     val currentOnWorkspacesChanged by rememberUpdatedState(onWorkspacesChanged)
-    LaunchedEffect(refreshKey, currentWorkspace.id) {
-        workspaces = withContext(Dispatchers.IO) {
-            workspaceRepository.findAll().map { workspace ->
-                WorkspaceEntry(workspace, File(workspace.path).isDirectory)
-            }
-        }
-        if (refreshKey > 0) currentOnWorkspacesChanged()
+    LaunchedEffect(state.refreshKey, currentWorkspace.id) {
+        state.loadWorkspaces(workspaceRepository::findAll)
+        if (state.refreshKey > 0) currentOnWorkspacesChanged()
     }
-
-    fun selectWorkspace(workspace: Workspace) {
-        if (workspace.id != currentWorkspace.id) onSelectWorkspace(File(workspace.path))
-        isWorkspaceMenuVisible = false
-        isGalleryVisible = false
-    }
-
-    fun openGallery() {
-        isWorkspaceMenuVisible = false
-        searchText = ""
-        isShowingPinnedOnly = false
-        isGalleryVisible = true
-    }
-
     LaunchedEffect(showAllRequestKey) {
-        if (showAllRequestKey > 0) openGallery()
+        if (showAllRequestKey > 0) state.openGallery()
     }
 
-    fun addWorkspace() {
+    val selectWorkspace: (Workspace) -> Unit = { workspace ->
+        state.selectWorkspace(workspace, currentWorkspace.id, onSelectWorkspace)
+    }
+    val addWorkspace: () -> Unit = {
         chooseWorkspaceDirectory(currentWorkspace.path, addWorkspaceDialogTitle)?.let { directory ->
-            onSelectWorkspace(directory)
-            isGalleryVisible = false
-            refreshKey++
+            state.addWorkspace(directory, onSelectWorkspace)
         }
     }
+    val recentWorkspaces = remember(state.workspaces, currentWorkspace.id) {
+        recentWorkspaceEntries(state.workspaces, currentWorkspace.id)
+    }
+    workspaceSwitcherBar(
+        state = state,
+        currentWorkspace = currentWorkspace,
+        recentWorkspaces = recentWorkspaces,
+        onSelect = selectWorkspace,
+        onAddFolder = addWorkspace,
+        modifier = modifier,
+    )
 
-    fun openCloneDialog() {
-        isCloneDialogVisible = true
+    if (state.isGalleryVisible) {
+        allWorkspacesGallery(
+            state = state,
+            currentWorkspace = currentWorkspace,
+            onSelect = selectWorkspace,
+            onAddFolder = addWorkspace,
+            onPin = { workspace -> scope.launch { state.togglePin(workspace, workspaceRepository::setPinned) } },
+        )
     }
 
-    val recentWorkspaces = remember(workspaces, currentWorkspace.id) {
-        workspaces
-            .filterNot { it.workspace.id == currentWorkspace.id }
-            .sortedByDescending { it.workspace.lastUsedAt }
-            .take(MAX_RECENT_WORKSPACES)
+    if (state.isCloneDialogVisible) {
+        agentCloneRepositoryDialog(
+            workspacePath = currentWorkspace.path,
+            onCloned = { directory -> state.onCloned(directory, onSelectWorkspace) },
+            onDismiss = state::dismissCloneDialog,
+        )
     }
+
+    state.renameTarget?.let { target ->
+        renameWorkspaceDialog(
+            state = state,
+            onRename = {
+                val renamed = state.renameText.trim()
+                scope.launch { state.rename(target, renamed, workspaceRepository::rename) }
+            },
+        )
+    }
+
+    state.removeTarget?.let { target ->
+        removeWorkspaceDialog(
+            workspace = target,
+            onRemoved = state::onRemoved,
+            onDismiss = state::dismissRemove,
+        )
+    }
+}
+
+/** The header: the current workspace (opening the recent workspaces menu) and the New button. */
+@Composable
+private fun workspaceSwitcherBar(
+    state: AgentWorkspaceSwitcherState,
+    currentWorkspace: Workspace,
+    recentWorkspaces: List<WorkspaceEntry>,
+    onSelect: (Workspace) -> Unit,
+    onAddFolder: () -> Unit,
+    modifier: Modifier,
+) {
     BoxWithConstraints(modifier = modifier) {
         val isCompact = maxWidth < 580.dp
-        val currentWorkspaceWidth = minOf(maxWidth * if (isCompact) 0.58f else 0.38f, 300.dp)
+        val widthFraction = if (isCompact) 0.58f else 0.38f
+        val currentWorkspaceWidth = minOf(maxWidth * widthFraction, 300.dp)
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -186,22 +204,19 @@ internal fun agentWorkspaceSwitcher(
                     workspace = currentWorkspace,
                     isRunning = AgentRunManager.isWorkspaceRunning(currentWorkspace.id),
                     isDirectory = File(currentWorkspace.path).isDirectory,
-                    expanded = isWorkspaceMenuVisible,
-                    onClick = { isWorkspaceMenuVisible = true },
+                    expanded = state.isWorkspaceMenuVisible,
+                    onClick = state::showWorkspaceMenu,
                     modifier = Modifier.width(currentWorkspaceWidth),
                 )
                 workspaceMenu(
-                    expanded = isWorkspaceMenuVisible,
+                    expanded = state.isWorkspaceMenuVisible,
                     recentWorkspaces = recentWorkspaces,
-                    totalCount = workspaces.size,
+                    totalCount = state.workspaces.size,
                     width = currentWorkspaceWidth,
-                    onDismiss = { isWorkspaceMenuVisible = false },
-                    onSelect = ::selectWorkspace,
-                    onRemove = { workspace ->
-                        isWorkspaceMenuVisible = false
-                        removeTarget = workspace
-                    },
-                    onShowAll = ::openGallery,
+                    onDismiss = state::dismissWorkspaceMenu,
+                    onSelect = onSelect,
+                    onRemove = state::requestRemove,
+                    onShowAll = state::openGallery,
                 )
             }
             Row(
@@ -210,223 +225,189 @@ internal fun agentWorkspaceSwitcher(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
             ) {
                 newWorkspaceButton(
-                    onAddFolder = ::addWorkspace,
-                    onCloneRepository = ::openCloneDialog,
+                    onAddFolder = onAddFolder,
+                    onCloneRepository = state::openCloneDialog,
                     isCompact = isCompact,
                 )
                 Spacer(Modifier.weight(1f))
             }
         }
     }
+}
 
-    if (isGalleryVisible) {
-        val filteredWorkspaces = remember(workspaces, searchText, isShowingPinnedOnly, isSortedByName) {
-            val filtered = workspaces.filter { entry ->
-                (!isShowingPinnedOnly || entry.workspace.isPinned) &&
-                    (
-                        searchText.isBlank() ||
-                            entry.workspace.name.contains(searchText, ignoreCase = true) ||
-                            entry.workspace.path.contains(searchText, ignoreCase = true)
-                        )
-            }
-            if (isSortedByName) {
-                filtered.sortedWith(
-                    compareByDescending<WorkspaceEntry> { it.workspace.isPinned }
-                        .thenBy { it.workspace.name.lowercase() },
-                )
-            } else {
-                filtered
-            }
+/** All workspaces: a searchable, filterable list of every workspace, with actions on each row. */
+@Composable
+private fun allWorkspacesGallery(
+    state: AgentWorkspaceSwitcherState,
+    currentWorkspace: Workspace,
+    onSelect: (Workspace) -> Unit,
+    onAddFolder: () -> Unit,
+    onPin: (Workspace) -> Unit,
+) {
+    val entries = remember(state.workspaces, state.searchText, state.isShowingPinnedOnly, state.isSortedByName) {
+        state.galleryEntries
+    }
+    AppComponents.scaffoldDialogLazyColumn(
+        onDismissRequest = state::dismissGallery,
+        modifier = Modifier.allWorkspacesDialogSize(),
+        width = ALL_WORKSPACES_DIALOG_MAX_WIDTH,
+        properties = DialogProperties(),
+        itemSpacing = Spacing.extraSmall,
+        title = {
+            allWorkspacesGalleryTitle(
+                count = state.workspaces.size,
+                currentWorkspacePath = currentWorkspace.path,
+                onAddFolder = onAddFolder,
+                onCloneRepository = state::openCloneDialog,
+            )
+        },
+        stickyHeader = { allWorkspacesGalleryFilters(state) },
+    ) {
+        if (entries.isEmpty()) {
+            allWorkspacesEmptyMessage()
+        } else {
+            workspaceListItems(
+                entries = entries,
+                currentWorkspaceId = currentWorkspace.id,
+                onSelect = onSelect,
+                onPin = onPin,
+                onRename = state::startRename,
+                onReveal = { workspace -> Desktop.getDesktop().open(File(workspace.path)) },
+                onRemove = state::requestRemove,
+            )
         }
-        AppComponents.scaffoldDialogLazyColumn(
-            onDismissRequest = { isGalleryVisible = false },
-            modifier = Modifier.allWorkspacesDialogSize(),
-            width = ALL_WORKSPACES_DIALOG_MAX_WIDTH,
-            properties = DialogProperties(),
-            itemSpacing = Spacing.extraSmall,
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stringResource("agents.view.workspace.switcher.all", workspaces.size.toString()))
-                        Text(
-                            currentWorkspace.path,
-                            style = AppTextStyles.hint,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    newWorkspaceButton(
-                        onAddFolder = ::addWorkspace,
-                        onCloneRepository = ::openCloneDialog,
-                    )
-                }
-            },
-            stickyHeader = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                ) {
-                    OutlinedTextField(
-                        value = searchText,
-                        onValueChange = { searchText = it },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        placeholder = { Text(stringResource("agents.view.workspace.switcher.search")) },
-                        leadingIcon = { Icon(Icons.Default.Search, null) },
-                        colors = AppColors.outlinedTextFieldColors(),
-                    )
-                    AppComponents.filterChip(
-                        label = stringResource("agents.view.workspace.switcher.filter.all"),
-                        selected = !isShowingPinnedOnly,
-                        onClick = { isShowingPinnedOnly = false },
-                    )
-                    AppComponents.filterChip(
-                        label = stringResource("agents.view.workspace.switcher.section.pinned"),
-                        selected = isShowingPinnedOnly,
-                        onClick = { isShowingPinnedOnly = true },
-                    )
-                    Box {
-                        TextButton(
-                            onClick = { isSortMenuExpanded = true },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                            contentPadding = PaddingValues(horizontal = Spacing.small, vertical = Spacing.extraSmall),
-                        ) {
-                            Icon(Icons.Default.Sort, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(Spacing.extraSmall))
-                            Text(
-                                stringResource(
-                                    "agents.view.workspace.switcher.sort",
-                                    stringResource(
-                                        if (isSortedByName) {
-                                            "agents.view.workspace.switcher.sort.name"
-                                        } else {
-                                            "agents.view.workspace.switcher.sort.recent"
-                                        },
-                                    ),
-                                ),
-                            )
-                        }
-                        dropdownMenu(
-                            expanded = isSortMenuExpanded,
-                            onDismissRequest = { isSortMenuExpanded = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource("agents.view.workspace.switcher.sort.recent")) },
-                                onClick = {
-                                    isSortedByName = false
-                                    isSortMenuExpanded = false
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource("agents.view.workspace.switcher.sort.name")) },
-                                onClick = {
-                                    isSortedByName = true
-                                    isSortMenuExpanded = false
-                                },
-                            )
-                        }
-                    }
-                }
-            },
+    }
+}
+
+@Composable
+private fun allWorkspacesGalleryTitle(
+    count: Int,
+    currentWorkspacePath: String,
+    onAddFolder: () -> Unit,
+    onCloneRepository: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(stringResource("agents.view.workspace.switcher.all", count.toString()))
+            Text(
+                currentWorkspacePath,
+                style = AppTextStyles.hint,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        newWorkspaceButton(
+            onAddFolder = onAddFolder,
+            onCloneRepository = onCloneRepository,
+        )
+    }
+}
+
+@Composable
+private fun allWorkspacesGalleryFilters(state: AgentWorkspaceSwitcherState) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+    ) {
+        OutlinedTextField(
+            value = state.searchText,
+            onValueChange = { state.searchText = it },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+            placeholder = { Text(stringResource("agents.view.workspace.switcher.search")) },
+            leadingIcon = { Icon(Icons.Default.Search, null) },
+            colors = AppColors.outlinedTextFieldColors(),
+        )
+        AppComponents.filterChip(
+            label = stringResource("agents.view.workspace.switcher.filter.all"),
+            selected = !state.isShowingPinnedOnly,
+            onClick = { state.isShowingPinnedOnly = false },
+        )
+        AppComponents.filterChip(
+            label = stringResource("agents.view.workspace.switcher.section.pinned"),
+            selected = state.isShowingPinnedOnly,
+            onClick = { state.isShowingPinnedOnly = true },
+        )
+        workspaceSortButton(state)
+    }
+}
+
+@Composable
+private fun workspaceSortButton(state: AgentWorkspaceSwitcherState) {
+    val sortKey = if (state.isSortedByName) {
+        "agents.view.workspace.switcher.sort.name"
+    } else {
+        "agents.view.workspace.switcher.sort.recent"
+    }
+    Box {
+        TextButton(
+            onClick = { state.isSortMenuExpanded = true },
+            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            contentPadding = PaddingValues(horizontal = Spacing.small, vertical = Spacing.extraSmall),
         ) {
-            if (filteredWorkspaces.isEmpty()) {
-                item {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(160.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            stringResource("agents.view.workspace.switcher.empty"),
-                            style = AppTextStyles.body,
-                            color = AppColors.tertiaryIconColor(),
-                        )
-                    }
-                }
-            } else {
-                workspaceListItems(
-                    entries = filteredWorkspaces,
-                    currentWorkspaceId = currentWorkspace.id,
-                    onSelect = ::selectWorkspace,
-                    onPin = { workspace ->
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                workspaceRepository.setPinned(workspace.id, !workspace.isPinned)
-                            }
-                            refreshKey++
-                        }
-                    },
-                    onRename = { workspace ->
-                        renameText = workspace.name
-                        renameTarget = workspace
-                    },
-                    onReveal = { workspace -> Desktop.getDesktop().open(File(workspace.path)) },
-                    onRemove = { workspace -> removeTarget = workspace },
-                )
-            }
+            Icon(Icons.Default.Sort, null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(Spacing.extraSmall))
+            Text(stringResource("agents.view.workspace.switcher.sort", stringResource(sortKey)))
+        }
+        dropdownMenu(
+            expanded = state.isSortMenuExpanded,
+            onDismissRequest = { state.isSortMenuExpanded = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource("agents.view.workspace.switcher.sort.recent")) },
+                onClick = { state.selectSort(byName = false) },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource("agents.view.workspace.switcher.sort.name")) },
+                onClick = { state.selectSort(byName = true) },
+            )
         }
     }
+}
 
-    if (isCloneDialogVisible) {
-        agentCloneRepositoryDialog(
-            workspacePath = currentWorkspace.path,
-            onCloned = { directory ->
-                isCloneDialogVisible = false
-                isGalleryVisible = false
-                onSelectWorkspace(directory)
-                refreshKey++
-            },
-            onDismiss = { isCloneDialogVisible = false },
-        )
+private fun LazyListScope.allWorkspacesEmptyMessage() {
+    item {
+        Box(
+            modifier = Modifier.fillMaxWidth().height(160.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                stringResource("agents.view.workspace.switcher.empty"),
+                style = AppTextStyles.body,
+                color = AppColors.tertiaryIconColor(),
+            )
+        }
     }
+}
 
-    renameTarget?.let { target ->
-        val focusRequester = remember { FocusRequester() }
-        AppComponents.alertDialog(
-            onDismissRequest = { renameTarget = null },
-            confirmButton = {
-                primaryButton(
-                    enabled = renameText.isNotBlank(),
-                    onClick = {
-                        val renamed = renameText.trim()
-                        scope.launch {
-                            check(withContext(Dispatchers.IO) { workspaceRepository.rename(target.id, renamed) }) {
-                                "Workspace could not be renamed: ${target.id}"
-                            }
-                            renameTarget = null
-                            refreshKey++
-                        }
-                    },
-                ) { Text(stringResource("action.rename")) }
-            },
-            dismissButton = {
-                secondaryButton(onClick = { renameTarget = null }) { Text(stringResource("action.cancel")) }
-            },
-            title = { Text(stringResource("agents.view.workspace.switcher.rename")) },
-            text = {
-                OutlinedTextField(
-                    value = renameText,
-                    onValueChange = { renameText = it },
-                    singleLine = true,
-                    colors = AppColors.outlinedTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                )
-            },
-        )
-        LaunchedEffect(Unit) { focusRequester.requestFocus() }
-    }
-
-    removeTarget?.let { target ->
-        removeWorkspaceDialog(
-            workspace = target,
-            onRemoved = {
-                removeTarget = null
-                refreshKey++
-            },
-            onDismiss = { removeTarget = null },
-        )
-    }
+@Composable
+private fun renameWorkspaceDialog(state: AgentWorkspaceSwitcherState, onRename: () -> Unit) {
+    val focusRequester = remember { FocusRequester() }
+    AppComponents.alertDialog(
+        onDismissRequest = state::dismissRename,
+        confirmButton = {
+            primaryButton(
+                enabled = state.renameText.isNotBlank(),
+                onClick = onRename,
+            ) { Text(stringResource("action.rename")) }
+        },
+        dismissButton = {
+            secondaryButton(onClick = state::dismissRename) { Text(stringResource("action.cancel")) }
+        },
+        title = { Text(stringResource("agents.view.workspace.switcher.rename")) },
+        text = {
+            OutlinedTextField(
+                value = state.renameText,
+                onValueChange = { state.renameText = it },
+                singleLine = true,
+                colors = AppColors.outlinedTextFieldColors(),
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+            )
+        },
+    )
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
 }
 
 /** Test tags of the New button in [newWorkspaceButton] and of the two items of its menu. */
@@ -601,68 +582,12 @@ internal fun workspaceMenu(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             recentWorkspaces.forEach { entry ->
-                val isRunning = isWorkspaceRunning(entry.workspace.id)
-                val isMissing = !entry.isDirectory && !isRunning
-                val hoverSource = remember { MutableInteractionSource() }
-                val isHovered by hoverSource.collectIsHoveredAsState()
-                // Anchored to the whole row so the tooltip sits beside the menu, clear of the remove button.
-                // The path is cut off when long, and hidden while running or missing.
-                themedTooltip(text = entry.workspace.path, placement = TooltipPlacement.RIGHT) {
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(
-                                    entry.workspace.name,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    when {
-                                        isRunning -> stringResource("agents.view.workspace.switcher.running")
-                                        isMissing -> stringResource("agents.view.workspace.switcher.missing")
-                                        else -> entry.workspace.path
-                                    },
-                                    style = AppTextStyles.hint,
-                                    color = if (isMissing) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        },
-                        leadingIcon = {
-                            workspaceAvatarWithStatus(
-                                workspace = entry.workspace,
-                                isRunning = isRunning,
-                                isDirectory = entry.isDirectory,
-                                size = 24.dp,
-                            )
-                        },
-                        trailingIcon = {
-                            // Fixed size so the row doesn't reflow when the remove button appears.
-                            Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                                if (isHovered) {
-                                    workspaceRemoveButton(
-                                        tag = workspaceMenuRemoveTag(entry.workspace),
-                                        isRunning = isRunning,
-                                        onRemove = { onRemove(entry.workspace) },
-                                    )
-                                } else if (entry.workspace.isPinned) {
-                                    Icon(
-                                        Icons.Default.PushPin,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                }
-                            }
-                        },
-                        onClick = { onSelect(entry.workspace) },
-                        modifier = Modifier.hoverable(hoverSource).pointerHoverIcon(PointerIcon.Hand),
-                    )
-                }
+                workspaceMenuRecentRow(
+                    entry = entry,
+                    isRunning = isWorkspaceRunning(entry.workspace.id),
+                    onSelect = { onSelect(entry.workspace) },
+                    onRemove = { onRemove(entry.workspace) },
+                )
             }
             HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.extraSmall))
         }
@@ -676,6 +601,103 @@ internal fun workspaceMenu(
             onClick = onShowAll,
             modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
         )
+    }
+}
+
+/**
+ * A recent workspace in [workspaceMenu]. Anchored to the whole row so the tooltip sits beside the menu,
+ * clear of the remove button. The path is cut off when long, and hidden while running or missing.
+ */
+@Composable
+private fun workspaceMenuRecentRow(
+    entry: WorkspaceEntry,
+    isRunning: Boolean,
+    onSelect: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val hoverSource = remember { MutableInteractionSource() }
+    val isHovered by hoverSource.collectIsHoveredAsState()
+    themedTooltip(text = entry.workspace.path, placement = TooltipPlacement.RIGHT) {
+        DropdownMenuItem(
+            text = {
+                workspaceMenuRowText(
+                    workspace = entry.workspace,
+                    availability = workspaceAvailability(isRunning, entry.isDirectory),
+                )
+            },
+            leadingIcon = {
+                workspaceAvatarWithStatus(
+                    workspace = entry.workspace,
+                    isRunning = isRunning,
+                    isDirectory = entry.isDirectory,
+                    size = 24.dp,
+                )
+            },
+            trailingIcon = {
+                workspaceMenuRowTrailing(
+                    workspace = entry.workspace,
+                    isHovered = isHovered,
+                    isRunning = isRunning,
+                    onRemove = onRemove,
+                )
+            },
+            onClick = onSelect,
+            modifier = Modifier.hoverable(hoverSource).pointerHoverIcon(PointerIcon.Hand),
+        )
+    }
+}
+
+/** The workspace's name over its path, or over "running" / "missing" while its agent runs or its folder is gone. */
+@Composable
+private fun workspaceMenuRowText(workspace: Workspace, availability: WorkspaceAvailability) {
+    val detail = when (availability) {
+        WorkspaceAvailability.RUNNING -> stringResource("agents.view.workspace.switcher.running")
+        WorkspaceAvailability.MISSING -> stringResource("agents.view.workspace.switcher.missing")
+        WorkspaceAvailability.AVAILABLE -> workspace.path
+    }
+    val detailColor = if (availability == WorkspaceAvailability.MISSING) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Column {
+        Text(
+            workspace.name,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            detail,
+            style = AppTextStyles.hint,
+            color = detailColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** The remove button while hovered, else the pin of a pinned workspace; fixed size so the row doesn't reflow. */
+@Composable
+private fun workspaceMenuRowTrailing(
+    workspace: Workspace,
+    isHovered: Boolean,
+    isRunning: Boolean,
+    onRemove: () -> Unit,
+) {
+    Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+        if (isHovered) {
+            workspaceRemoveButton(
+                tag = workspaceMenuRemoveTag(workspace),
+                isRunning = isRunning,
+                onRemove = onRemove,
+            )
+        } else if (workspace.isPinned) {
+            Icon(
+                Icons.Default.PushPin,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+            )
+        }
     }
 }
 
@@ -779,12 +801,13 @@ private fun workspaceListRow(
     val hoverSource = remember { MutableInteractionSource() }
     val isHovered by hoverSource.collectIsHoveredAsState()
     val tier = if (selected) AppColors.Elevation.SELECTED else AppColors.Elevation.RAISED
+    val background = if (selected || isHovered) AppColors.surfaceColor(tier) else Color.Transparent
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(workspaceListRowTag(entry.workspace))
             .clip(MaterialTheme.shapes.medium)
-            .background(if (selected || isHovered) AppColors.surfaceColor(tier) else Color.Transparent)
+            .background(background)
             .hoverable(hoverSource)
             .clickable(onClick = onSelect)
             .pointerHoverIcon(PointerIcon.Hand)
@@ -793,41 +816,13 @@ private fun workspaceListRow(
         horizontalArrangement = Arrangement.spacedBy(Spacing.small),
     ) {
         workspaceAvatar(entry.workspace, size = 32.dp)
-        themedTooltip(text = entry.workspace.path, modifier = Modifier.weight(1f)) {
-            Column {
-                Text(
-                    entry.workspace.name,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (selected) AppColors.contentColorFor(tier) else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    entry.workspace.path,
-                    style = AppTextStyles.hint,
-                    color = if (selected) {
-                        AppColors.secondaryContentColorFor(tier)
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        if (isRunning) {
-            Text(
-                stringResource("agents.view.workspace.switcher.running"),
-                style = AppTextStyles.hint,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        } else if (!entry.isDirectory) {
-            Text(
-                stringResource("agents.view.workspace.switcher.missing"),
-                style = AppTextStyles.hint,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
+        workspaceListRowLabels(
+            workspace = entry.workspace,
+            selected = selected,
+            tier = tier,
+            modifier = Modifier.weight(1f),
+        )
+        workspaceAvailabilityLabel(workspaceAvailability(isRunning, entry.isDirectory))
         if (entry.workspace.isPinned) {
             Icon(
                 Icons.Default.PushPin,
@@ -845,6 +840,57 @@ private fun workspaceListRow(
             onRemove = onRemove,
             removeDisabledReason = removeDisabledReason,
         )
+    }
+}
+
+/** The workspace's name over its path, with the full path in a tooltip. */
+@Composable
+private fun workspaceListRowLabels(
+    workspace: Workspace,
+    selected: Boolean,
+    tier: AppColors.Elevation,
+    modifier: Modifier,
+) {
+    val nameWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+    val nameColor = if (selected) AppColors.contentColorFor(tier) else MaterialTheme.colorScheme.onSurface
+    val pathColor = if (selected) AppColors.secondaryContentColorFor(tier) else MaterialTheme.colorScheme.onSurfaceVariant
+    themedTooltip(text = workspace.path, modifier = modifier) {
+        Column {
+            Text(
+                workspace.name,
+                fontWeight = nameWeight,
+                color = nameColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                workspace.path,
+                style = AppTextStyles.hint,
+                color = pathColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** "Agent running" or "Folder not found" beside a workspace row; nothing while it is available. */
+@Composable
+private fun workspaceAvailabilityLabel(availability: WorkspaceAvailability) {
+    when (availability) {
+        WorkspaceAvailability.RUNNING -> Text(
+            stringResource("agents.view.workspace.switcher.running"),
+            style = AppTextStyles.hint,
+            color = MaterialTheme.colorScheme.primary,
+        )
+
+        WorkspaceAvailability.MISSING -> Text(
+            stringResource("agents.view.workspace.switcher.missing"),
+            style = AppTextStyles.hint,
+            color = MaterialTheme.colorScheme.error,
+        )
+
+        WorkspaceAvailability.AVAILABLE -> Unit
     }
 }
 

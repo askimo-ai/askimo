@@ -12,16 +12,24 @@ import io.askimo.core.chat.repository.ChatSessionRepository
 import io.askimo.core.chat.repository.ProjectRepository
 import io.askimo.core.chat.repository.ResourceCollectionRepository
 import io.askimo.core.context.AppContext
+import io.askimo.core.context.AppContextParams
 import io.askimo.core.db.DatabaseManager
+import io.askimo.core.providers.ChatClient
+import io.askimo.core.providers.ModelProvider
 import io.askimo.core.util.AskimoHome
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotSame
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import java.nio.file.Path
 
 /**
@@ -69,14 +77,44 @@ class ChatSessionServiceTeamCollectionTest {
         }
     }
 
-    private fun newService(): ChatSessionService = ChatSessionService(
+    private fun newService(appContext: AppContext = mock()): ChatSessionService = ChatSessionService(
         sessionRepository = sessionRepository,
         messageRepository = databaseManager.getChatMessageRepository(),
         sessionMemoryRepository = databaseManager.getSessionMemoryRepository(),
         projectRepository = projectRepository,
         resourceCollectionRepository = resourceCollectionRepository,
-        appContext = mock<AppContext>(),
+        appContext = appContext,
     )
+
+    /** An [AppContext] that can build sessions: a fresh client per call, plus what memory creation needs. */
+    private fun chatCapableAppContext(): AppContext {
+        val params = mock<AppContextParams>()
+        whenever(params.model).thenReturn("gpt-test")
+        return mock<AppContext>().also { appContext ->
+            whenever(appContext.createUtilityClient()).thenReturn(mock())
+            whenever(appContext.getActiveProvider()).thenReturn(ModelProvider.OPENAI)
+            whenever(appContext.params).thenReturn(params)
+            whenever(appContext.buildUserMemoryPrefix()).thenReturn("")
+            whenever(appContext.createStatefulChatSession(any(), anyOrNull(), any())).thenAnswer { mock<ChatClient>() }
+        }
+    }
+
+    @Test
+    fun `changing active collections rebuilds the cached context but keeps memory`() {
+        service = newService(chatCapableAppContext())
+        val teamManaged = resourceCollectionRepository.createCollection(
+            ResourceCollection(id = "", name = "HR", origin = ResourceCollectionOrigin.TEAM_MANAGED),
+        )
+        val session = sessionRepository.createSession(ChatSession(id = "", title = "Switching chips"))
+        val before = service.getOrCreateContextForSession(session.id)
+
+        service.updateSessionActiveResourceCollections(session.id, listOf(teamManaged.id))
+        val after = service.getOrCreateContextForSession(session.id)
+
+        assertNotSame(before, after)
+        assertSame(before.memory, after.memory)
+        after.memory.close()
+    }
 
     @Test
     fun `returns empty when no collection is active`() {

@@ -4,12 +4,7 @@
  */
 package io.askimo.desktop.project
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.VerticalScrollbar
-import androidx.compose.foundation.background
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,28 +19,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,47 +46,31 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.askimo.core.chat.domain.ChatSession
 import io.askimo.core.chat.domain.KnowledgeSourceConfig
 import io.askimo.core.chat.domain.KnowledgeSourcePriority
 import io.askimo.core.chat.domain.LocalFoldersKnowledgeSourceConfig
 import io.askimo.core.chat.domain.Project
 import io.askimo.core.chat.dto.FileAttachmentDTO
 import io.askimo.core.chat.service.ChatDirectiveService
-import io.askimo.core.db.DatabaseManager
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.IndexingRequestedEvent
-import io.askimo.core.event.internal.ProjectRefreshEvent
-import io.askimo.core.event.internal.ReIndexEvent
-import io.askimo.core.event.internal.SessionsRefreshEvent
 import io.askimo.core.rag.container.IndexingContainerType
-import io.askimo.core.rag.state.IndexStatus
-import io.askimo.core.util.TimeUtil
-import io.askimo.desktop.knowledgesource.addReferenceMaterialDialog
-import io.askimo.desktop.knowledgesource.buildKnowledgeSourceConfigs
 import io.askimo.desktop.knowledgesource.knowledgeSourcePrioritySelector
 import io.askimo.desktop.knowledgesource.knowledgeSourcesPanel
-import io.askimo.desktop.knowledgesource.mergeKnowledgeSourceConfigs
 import io.askimo.ui.chat.CreationMode
 import io.askimo.ui.chat.chatInputField
 import io.askimo.ui.common.components.embeddingModelNotConfiguredBanner
 import io.askimo.ui.common.i18n.stringResource
-import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppComponents.dropdownMenu
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
-import io.askimo.ui.common.ui.clickableCard
 import io.askimo.ui.common.ui.overflowTooltipText
 import io.askimo.ui.common.ui.themedTooltip
-import io.askimo.ui.session.SessionActionMenu
-import io.askimo.ui.session.SessionActionMenu.projectViewMenu
-import io.askimo.ui.session.sessionTooltip
 import org.koin.core.context.GlobalContext
 import org.koin.core.parameter.parametersOf
 import kotlin.collections.emptyList
-import kotlin.let
 
 /**
  * Project view showing project details and chat interface.
@@ -119,26 +90,12 @@ fun projectView(
     onNavigateToAiProviderSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    // Create ViewModel
     val scope = rememberCoroutineScope()
     val viewModel = remember(project.id) {
         GlobalContext.get().get<ProjectViewModel> { parametersOf(scope, project.id) }
     }
-
-    // Local UI state
-    var isProjectMenuVisible by remember { mutableStateOf(false) }
-    var isDeleteDialogVisible by remember { mutableStateOf(false) }
-    var isReIndexConfirmDialogVisible by remember { mutableStateOf(false) }
-    var isAddReferenceMaterialDialogVisible by remember { mutableStateOf(false) }
-
-    // Use ViewModel state
+    var openDialog by remember { mutableStateOf<ProjectViewDialog?>(null) }
     val currentProject = viewModel.currentProject ?: project
-    val projectSessions = viewModel.projectSessions
-    val allProjects = viewModel.allProjects
-    val indexProgress = viewModel.indexProgress
-
-    // Get repository
-    val projectRepository = remember { DatabaseManager.getInstance().getProjectRepository() }
 
     // Broadcast an indexing request on entry so sources are (re-)indexed/watched.
     // Gated on embeddingModelConfigured — otherwise RagIndexer would throw and surface
@@ -153,6 +110,14 @@ fun projectView(
                     shouldWatchForChanges = true,
                 ),
             )
+        }
+    }
+
+    val onReIndexProject = {
+        when (projectReIndex(viewModel.isEmbeddingModelConfigured, viewModel.indexProgress.status)) {
+            ProjectReIndex.IGNORED -> Unit
+            ProjectReIndex.CONFIRM -> openDialog = ProjectViewDialog.RE_INDEX_CONFIRM
+            ProjectReIndex.START -> requestProjectReIndex(currentProject.id, "Manual re-index requested by user from project menu")
         }
     }
 
@@ -181,199 +146,31 @@ fun projectView(
                         .fillMaxWidth()
                         .padding(start = Spacing.extraLarge, end = Spacing.scrollbarGutter, top = Spacing.extraLarge, bottom = Spacing.small),
                 ) {
-                    // ── Back navigation breadcrumb ─────────────────────────
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(bottom = Spacing.small),
-                    ) {
-                        val breadcrumbColor = AppTextStyles.secondaryContent
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource("action.back"),
-                                tint = breadcrumbColor,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        TextButton(
-                            onClick = onBack,
-                            colors = ButtonDefaults.textButtonColors(contentColor = breadcrumbColor),
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Text(text = stringResource("projects.title"))
-                        }
+                    projectBreadcrumb(onBack = onBack)
+                    projectHeroCard(
+                        project = currentProject,
+                        onEditProject = { onEditProject(currentProject.id) },
+                        onDeleteProject = { openDialog = ProjectViewDialog.DELETE },
+                        onReIndexProject = onReIndexProject,
+                    )
+                    onNavigateToAiProviderSettings?.let { onConfigureClick ->
+                        projectEmbeddingBanner(viewModel, onConfigureClick)
                     }
-
-                    // ── Project hero card ───────────────────────────────────
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = Spacing.large),
-                        colors = AppColors.cardColors(AppColors.Elevation.RAISED),
-                        shape = MaterialTheme.shapes.large,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(Spacing.large),
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.large),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            // Project avatar — colored circle with first letter
-                            Box(
-                                modifier = Modifier
-                                    .size(52.dp)
-                                    .background(
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        shape = CircleShape,
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = currentProject.name.firstOrNull()?.run { uppercaseChar().toString() } ?: "P",
-                                    style = AppTextStyles.pageTitle,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                )
-                            }
-
-                            // Title + description — full content, no truncation
-                            SelectionContainer(modifier = Modifier.weight(1f)) {
-                                Column {
-                                    Text(
-                                        text = currentProject.name,
-                                        style = AppTextStyles.pageTitle,
-                                    )
-                                    currentProject.description?.takeIf { it.isNotBlank() }?.let { desc ->
-                                        Text(
-                                            text = desc,
-                                            style = AppTextStyles.bodySecondary,
-                                            modifier = Modifier.padding(top = Spacing.extraSmall),
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Menu button
-                            Box {
-                                themedTooltip(text = stringResource("project.menu.tooltip")) {
-                                    IconButton(
-                                        onClick = { isProjectMenuVisible = true },
-                                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.MoreVert,
-                                            contentDescription = stringResource("project.menu.tooltip"),
-                                            tint = AppTextStyles.primaryContent,
-                                        )
-                                    }
-                                }
-                                dropdownMenu(
-                                    expanded = isProjectMenuVisible,
-                                    onDismissRequest = { isProjectMenuVisible = false },
-                                ) {
-                                    SessionActionMenu.projectActionMenu(
-                                        onEditProject = {
-                                            onEditProject(currentProject.id)
-                                            isProjectMenuVisible = false
-                                        },
-                                        onDeleteProject = {
-                                            isDeleteDialogVisible = true
-                                            isProjectMenuVisible = false
-                                        },
-                                        onReindexProject = {
-                                            isProjectMenuVisible = false
-                                            if (!viewModel.isEmbeddingModelConfigured) {
-                                                // No-op — banner above already prompts to configure an embedding model.
-                                            } else if (indexProgress.status == IndexStatus.INDEXING) {
-                                                isReIndexConfirmDialogVisible = true
-                                            } else {
-                                                EventBus.post(
-                                                    ReIndexEvent(
-                                                        containerId = currentProject.id,
-                                                        containerType = IndexingContainerType.PROJECT,
-                                                        reason = "Manual re-index requested by user from project menu",
-                                                    ),
-                                                )
-                                            }
-                                        },
-                                        onDismiss = { isProjectMenuVisible = false },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (!viewModel.isEmbeddingModelConfigured && onNavigateToAiProviderSettings != null) {
-                        embeddingModelNotConfiguredBanner(
-                            providerSupportsEmbedding = viewModel.isEmbeddingSupportedByProvider,
-                            onConfigureClick = onNavigateToAiProviderSettings,
-                        )
-                        Spacer(modifier = Modifier.height(Spacing.large))
-                    }
-
-                    // Shared collapsible component (see knowledgesource.knowledgeSourcesPanel),
-                    // also used by the Resource Collection detail view.
-                    knowledgeSourcesPanel(
-                        key = currentProject.id,
-                        knowledgeSources = currentProject.knowledgeSources,
-                        indexProgress = indexProgress,
-                        embeddingModelConfigured = viewModel.isEmbeddingModelConfigured,
-                        onShowAddDialog = { isAddReferenceMaterialDialogVisible = true },
-                        modifier = Modifier.padding(bottom = Spacing.extraLarge),
-                    ) { source ->
-                        knowledgeSourceItem(
-                            source = source,
-                            onDelete = { viewModel.deleteKnowledgeSource(source) },
-                            onRescan = { viewModel.rescanKnowledgeSource(source) },
-                            onWatchToggle = { watch ->
-                                if (source is LocalFoldersKnowledgeSourceConfig) {
-                                    viewModel.toggleWatchForChanges(source, watch)
-                                }
-                            },
-                            onPriorityChange = { priority -> viewModel.setPriority(source, priority) },
-                        )
-                    }
-
-                    // Sessions Section
-                    if (projectSessions.isNotEmpty()) {
-                        Text(
-                            text = stringResource("project.recent.chats"),
-                            style = AppTextStyles.sectionTitle,
-                            modifier = Modifier.padding(bottom = Spacing.medium),
-                        )
-                    }
-
-                    // Display sessions (no LazyColumn, just iterate)
-                    if (projectSessions.isEmpty()) {
-                        Text(
-                            text = stringResource("project.no.chats"),
-                            style = AppTextStyles.bodySecondary,
-                            modifier = Modifier.padding(vertical = Spacing.large),
-                        )
-                    } else {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                        ) {
-                            projectSessions.forEach { session ->
-                                sessionCard(
-                                    session = session,
-                                    onClick = { onResumeSession(session.id) },
-                                    onDeleteSession = { sessionId ->
-                                        onDeleteSession(sessionId, currentProject.id)
-                                    },
-                                    onRenameSession = onRenameSession,
-                                    onExportSession = onExportSession,
-                                    currentProject = currentProject,
-                                    allProjects = allProjects,
-                                    viewModel = viewModel,
-                                )
-                            }
-                        }
-                    }
+                    projectKnowledgeSources(
+                        project = currentProject,
+                        viewModel = viewModel,
+                        onShowAddDialog = { openDialog = ProjectViewDialog.ADD_REFERENCE_MATERIAL },
+                    )
+                    projectSessionsSection(
+                        project = currentProject,
+                        sessions = viewModel.projectSessions,
+                        allProjects = viewModel.allProjects,
+                        viewModel = viewModel,
+                        onResumeSession = onResumeSession,
+                        onDeleteSession = onDeleteSession,
+                        onRenameSession = onRenameSession,
+                        onExportSession = onExportSession,
+                    )
                 }
             } // end scrollable content column
 
@@ -395,219 +192,56 @@ fun projectView(
         )
     } // end outer Box
 
-    // Delete project confirmation dialog
-    if (isDeleteDialogVisible) {
-        deleteProjectDialog(
-            projectName = currentProject.name,
-            onConfirm = {
-                onDeleteProject(currentProject.id)
-                isDeleteDialogVisible = false
-            },
-            onDismiss = { isDeleteDialogVisible = false },
+    projectViewDialog(
+        dialog = openDialog,
+        project = currentProject,
+        isEmbeddingModelConfigured = viewModel.isEmbeddingModelConfigured,
+        onDeleteProject = onDeleteProject,
+        onDismiss = { openDialog = null },
+    )
+}
+
+/** Asks the user to set up an embedding model; without one the project's sources aren't indexed. */
+@Composable
+private fun projectEmbeddingBanner(
+    viewModel: ProjectViewModel,
+    onConfigureClick: () -> Unit,
+) {
+    if (!viewModel.isEmbeddingModelConfigured) {
+        embeddingModelNotConfiguredBanner(
+            providerSupportsEmbedding = viewModel.isEmbeddingSupportedByProvider,
+            onConfigureClick = onConfigureClick,
         )
-    }
-
-    // Re-index confirmation (shown when a re-index is requested while already indexing)
-    if (isReIndexConfirmDialogVisible) {
-        reIndexConfirmDialog(
-            projectName = currentProject.name,
-            onConfirm = {
-                isReIndexConfirmDialogVisible = false
-                EventBus.post(
-                    ReIndexEvent(
-                        containerId = currentProject.id,
-                        containerType = IndexingContainerType.PROJECT,
-                        reason = "Manual re-index confirmed by user from project menu",
-                    ),
-                )
-            },
-            onDismiss = { isReIndexConfirmDialogVisible = false },
-        )
-    }
-
-    // Add reference material dialog
-    if (isAddReferenceMaterialDialogVisible) {
-        addReferenceMaterialDialog(
-            onDismiss = { isAddReferenceMaterialDialogVisible = false },
-            onAdd = { newSources ->
-                // Build knowledge source configs from the new items
-                val newConfigs = buildKnowledgeSourceConfigs(newSources)
-
-                // Merge with existing knowledge sources
-                val mergedConfigs = mergeKnowledgeSourceConfigs(
-                    existing = currentProject.knowledgeSources,
-                    new = newConfigs,
-                )
-
-                // Update the project
-                projectRepository.updateProject(
-                    projectId = currentProject.id,
-                    name = currentProject.name,
-                    description = currentProject.description,
-                    knowledgeSources = mergedConfigs,
-                )
-
-                // Re-index the new sources only if embeddings are configured; otherwise
-                // they're saved but left un-indexed until the user configures a model
-                // (see banner above).
-                if (viewModel.isEmbeddingModelConfigured) {
-                    EventBus.post(
-                        IndexingRequestedEvent(
-                            containerId = currentProject.id,
-                            containerType = IndexingContainerType.PROJECT,
-                            knowledgeSources = newConfigs,
-                            shouldWatchForChanges = true,
-                        ),
-                    )
-                }
-
-                // The dialog is container-agnostic and doesn't post this itself — it's
-                // the caller's responsibility (see ResourceCollectionDetailView's equivalent).
-                EventBus.post(
-                    ProjectRefreshEvent(
-                        projectId = currentProject.id,
-                        reason = "Knowledge sources added via dialog",
-                    ),
-                )
-
-                isAddReferenceMaterialDialogVisible = false
-            },
-        )
+        Spacer(modifier = Modifier.height(Spacing.large))
     }
 }
 
 @Composable
-private fun sessionCard(
-    session: ChatSession,
-    onClick: () -> Unit,
-    onDeleteSession: (String) -> Unit,
-    onRenameSession: (String, String) -> Unit,
-    onExportSession: (String) -> Unit,
-    currentProject: Project,
-    allProjects: List<Project>,
+private fun projectKnowledgeSources(
+    project: Project,
     viewModel: ProjectViewModel,
+    onShowAddDialog: () -> Unit,
 ) {
-    var isMenuVisible by remember { mutableStateOf(false) }
-    var isNewProjectDialogVisible by remember { mutableStateOf(false) }
-    var sessionIdToMove by remember { mutableStateOf<String?>(null) }
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .hoverable(interactionSource)
-            .clickableCard(cornerRadius = 8.dp, onClick = onClick),
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(
-            width = 1.dp,
-            color = AppColors.codeBlockBorderColor(),
-        ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(Spacing.medium),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.Chat,
-                contentDescription = null,
-                tint = AppTextStyles.secondaryContent,
-            )
-
-            Column(
-                modifier = Modifier.weight(1f).padding(horizontal = Spacing.medium),
-            ) {
-                sessionTooltip(session = session) {
-                    Text(
-                        text = session.title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+    // Shared collapsible component (see knowledgesource.knowledgeSourcesPanel),
+    // also used by the Resource Collection detail view.
+    knowledgeSourcesPanel(
+        key = project.id,
+        knowledgeSources = project.knowledgeSources,
+        indexProgress = viewModel.indexProgress,
+        embeddingModelConfigured = viewModel.isEmbeddingModelConfigured,
+        onShowAddDialog = onShowAddDialog,
+        modifier = Modifier.padding(bottom = Spacing.extraLarge),
+    ) { source ->
+        knowledgeSourceItem(
+            source = source,
+            onDelete = { viewModel.deleteKnowledgeSource(source) },
+            onRescan = { viewModel.rescanKnowledgeSource(source) },
+            onWatchToggle = { watch ->
+                if (source is LocalFoldersKnowledgeSourceConfig) {
+                    viewModel.toggleWatchForChanges(source, watch)
                 }
-                Text(
-                    text = TimeUtil.formatDisplay(session.updatedAt),
-                    style = AppTextStyles.caption,
-                )
-            }
-
-            if (isHovered || isMenuVisible) {
-                Box {
-                    IconButton(
-                        onClick = { isMenuVisible = true },
-                        modifier = Modifier
-                            .size(24.dp)
-                            .pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            Icons.Default.MoreVert,
-                            contentDescription = "More options",
-                            tint = AppTextStyles.secondaryContent,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-
-                    dropdownMenu(
-                        expanded = isMenuVisible,
-                        onDismissRequest = { isMenuVisible = false },
-                    ) {
-                        projectViewMenu(
-                            currentProjectId = currentProject.id,
-                            currentProjectName = currentProject.name,
-                            availableProjects = allProjects,
-                            onExport = { onExportSession(session.id) },
-                            onRename = { onRenameSession(session.id, session.title) },
-                            onDelete = { onDeleteSession(session.id) },
-                            onMoveToNewProject = {
-                                sessionIdToMove = session.id
-                                isNewProjectDialogVisible = true
-                            },
-                            onMoveToExistingProject = { selectedProject ->
-                                viewModel.moveSessionToProject(session.id, selectedProject.id)
-                            },
-                            onRemoveFromProject = {
-                                viewModel.removeSessionFromProject(session.id)
-                                // Refresh global sessions list (session now appears in "All Sessions")
-                                EventBus.post(
-                                    SessionsRefreshEvent(
-                                        reason = "Session ${session.id} removed from project",
-                                    ),
-                                )
-                            },
-                            onDismiss = { isMenuVisible = false },
-                        )
-                    }
-                } // end Box
-            } // end if (isHovered || showMenu)
-        }
-    }
-
-    // New Project Dialog
-    if (isNewProjectDialogVisible && sessionIdToMove != null) {
-        val projectRepository = remember { DatabaseManager.getInstance().getProjectRepository() }
-        newProjectDialog(
-            onDismiss = {
-                isNewProjectDialogVisible = false
-                sessionIdToMove = null
             },
-            onCreateProject = { name, description ->
-                // Project is already created in the dialog with all knowledge sources
-                val createdProject = projectRepository.findProjectByName(name)
-
-                val sessionId = sessionIdToMove
-                if (createdProject != null && sessionId != null) {
-                    viewModel.moveSessionToProject(sessionId, createdProject.id)
-                }
-
-                isNewProjectDialogVisible = false
-                sessionIdToMove = null
-            },
+            onPriorityChange = { priority -> viewModel.setPriority(source, priority) },
         )
     }
 }

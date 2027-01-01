@@ -4,25 +4,18 @@
  */
 package io.askimo.desktop.project
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Error
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,31 +23,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
-import io.askimo.core.chat.domain.ChatDirective
 import io.askimo.core.chat.domain.KnowledgeSourceConfig
 import io.askimo.core.chat.domain.Project
-import io.askimo.core.chat.service.ChatDirectiveService
 import io.askimo.core.db.DatabaseManager
 import io.askimo.core.rag.container.IndexingContainerType
-import io.askimo.desktop.knowledgesource.KnowledgeSourceBrowser
-import io.askimo.desktop.knowledgesource.KnowledgeSourceItem
+import io.askimo.desktop.knowledgesource.addKnowledgeSourceMenu
 import io.askimo.desktop.knowledgesource.applyKnowledgeSourceDiff
 import io.askimo.desktop.knowledgesource.buildKnowledgeSourceConfigs
 import io.askimo.desktop.knowledgesource.knowledgeSourceRow
 import io.askimo.desktop.knowledgesource.parseKnowledgeSourceConfigs
-import io.askimo.desktop.knowledgesource.urlInputDialog
-import io.askimo.desktop.knowledgesource.validateUrl
 import io.askimo.ui.common.components.inlineErrorMessage
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.rememberDialogState
@@ -67,10 +51,7 @@ import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.focusRequesterAutoFocus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.UUID
-import kotlin.collections.plus
 
 /**
  * Dialog for editing an existing project.
@@ -179,51 +160,18 @@ private fun editProjectFormDialog(
 ) {
     var projectName by remember { mutableStateOf(project.name) }
     var projectDescription by remember { mutableStateOf(project.description.orEmpty()) }
-
-    val chatDirectiveService = remember { DatabaseManager.getInstance().let { ChatDirectiveService(repository = it.getChatDirectiveRepository()) } }
-    var availableDirectives by remember { mutableStateOf<List<ChatDirective>>(emptyList()) }
     var selectedDefaultDirectiveId by remember { mutableStateOf(project.defaultDirectiveId) }
-    var isDirectiveMenuVisible by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        availableDirectives = withContext(Dispatchers.IO) {
-            chatDirectiveService.listAllDirectives()
-        }
-    }
 
     // Parse existing knowledge sources into UI items
     val initialSources = remember {
         parseKnowledgeSourceConfigs(project.knowledgeSources)
     }
     var knowledgeSources by remember { mutableStateOf(initialSources) }
-    var isAddSourceMenuVisible by remember { mutableStateOf(false) }
-    var isUrlInputDialogVisible by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
     var nameError by remember { mutableStateOf<String?>(null) }
     val focusRequester = remember { FocusRequester() }
 
     val emptyNameError = stringResource("project.new.dialog.name.error.empty")
-    val browseFolderTitle = stringResource("project.new.dialog.folder.browse")
-    val browseFileTitle = stringResource("project.new.dialog.file.browse")
-
-    // Shared knowledge source browser helper
-    val sourceBrowser = remember(browseFolderTitle, browseFileTitle) {
-        KnowledgeSourceBrowser(
-            browseFolderTitle = browseFolderTitle,
-            browseFileTitle = browseFileTitle,
-        )
-    }
-
-    // Handle adding a source based on type
-    fun handleAddSource(typeInfo: KnowledgeSourceItem.TypeInfo) {
-        scope.launch {
-            val newSources = sourceBrowser.handleAddSource(typeInfo) {
-                isUrlInputDialogVisible = true
-            }
-            knowledgeSources = knowledgeSources + newSources
-        }
-    }
 
     // Extract save logic to reuse in button and Enter key handler
     fun performSave() {
@@ -311,108 +259,20 @@ private fun editProjectFormDialog(
                     )
                 }
 
-                Box {
-                    OutlinedButton(
-                        onClick = { isAddSourceMenuVisible = true },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(Spacing.small))
-                        Text(stringResource("project.new.dialog.sources.add"))
-                        Icon(Icons.Default.ArrowDropDown, contentDescription = null)
-                    }
-
-                    AppComponents.dropdownMenu(
-                        expanded = isAddSourceMenuVisible,
-                        onDismissRequest = { isAddSourceMenuVisible = false },
-                    ) {
-                        KnowledgeSourceItem.availableTypes.forEachIndexed { index, typeInfo ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        isAddSourceMenuVisible = false
-                                        handleAddSource(typeInfo)
-                                    }
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .padding(horizontal = Spacing.medium, vertical = Spacing.small),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                            ) {
-                                Icon(
-                                    typeInfo.icon,
-                                    contentDescription = null,
-                                    tint = AppTextStyles.primaryContent,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Text(
-                                    text = stringResource(typeInfo.typeLabelKey),
-                                    style = AppTextStyles.body,
-                                )
-                            }
-                            if (index < KnowledgeSourceItem.availableTypes.lastIndex) {
-                                HorizontalDivider(color = AppColors.codeBlockBorderColor())
-                            }
-                        }
-                    }
-                }
+                addKnowledgeSourceMenu(
+                    label = stringResource("project.new.dialog.sources.add"),
+                    onAdd = { newSources -> knowledgeSources = knowledgeSources + newSources },
+                )
 
                 Spacer(Modifier.width(Spacing.small))
 
-                Text(
-                    text = stringResource("project.dialog.defaultDirective.label"),
-                    style = AppTextStyles.body,
+                defaultDirectivePicker(
+                    selectedId = selectedDefaultDirectiveId,
+                    onSelect = { directiveId ->
+                        selectedDefaultDirectiveId = directiveId
+                        onSetDefaultDirective(project.id, directiveId)
+                    },
                 )
-
-                Box {
-                    val selectedDirectiveName = availableDirectives
-                        .find { it.id == selectedDefaultDirectiveId }
-                        ?.name
-                        ?: stringResource("project.dialog.defaultDirective.none")
-
-                    OutlinedButton(
-                        onClick = { isDirectiveMenuVisible = true },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Text(selectedDirectiveName, overflow = TextOverflow.Ellipsis, maxLines = 1)
-                        Icon(Icons.Default.ArrowDropDown, contentDescription = null)
-                    }
-
-                    AppComponents.dropdownMenu(
-                        expanded = isDirectiveMenuVisible,
-                        onDismissRequest = { isDirectiveMenuVisible = false },
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    isDirectiveMenuVisible = false
-                                    selectedDefaultDirectiveId = null
-                                    onSetDefaultDirective(project.id, null)
-                                }
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .padding(horizontal = Spacing.medium, vertical = Spacing.small),
-                        ) {
-                            Text(stringResource("project.dialog.defaultDirective.none"), style = AppTextStyles.body)
-                        }
-                        availableDirectives.forEach { directive ->
-                            HorizontalDivider(color = AppColors.codeBlockBorderColor())
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        isDirectiveMenuVisible = false
-                                        selectedDefaultDirectiveId = directive.id
-                                        onSetDefaultDirective(project.id, directive.id)
-                                    }
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                                    .padding(horizontal = Spacing.medium, vertical = Spacing.small),
-                            ) {
-                                Text(directive.name, style = AppTextStyles.body, overflow = TextOverflow.Ellipsis, maxLines = 1)
-                            }
-                        }
-                    }
-                }
             }
         },
         actions = {
@@ -432,18 +292,4 @@ private fun editProjectFormDialog(
             }
         },
     )
-
-    // Show URL input dialog when requested
-    if (isUrlInputDialogVisible) {
-        urlInputDialog(
-            onDismiss = { isUrlInputDialogVisible = false },
-            onUrlAdded = { url ->
-                knowledgeSources = knowledgeSources + KnowledgeSourceItem.Url(
-                    id = UUID.randomUUID().toString(),
-                    url = url,
-                    isValid = validateUrl(url),
-                )
-            },
-        )
-    }
 }

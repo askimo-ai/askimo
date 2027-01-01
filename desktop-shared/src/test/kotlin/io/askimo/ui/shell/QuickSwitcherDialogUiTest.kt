@@ -27,9 +27,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
 /**
- * Pins the quick switcher through its UI: the filtered list and what opens a session. The arrow keys never
- * reach the dialog in a UI test (the text field consumes them first), so the highlight is pinned in
- * [QuickSwitcherSelectionTest].
+ * Pins the quick switcher through its UI: the filtered list, the arrow keys and what opens a session. The
+ * selection bounds are pinned in [QuickSwitcherSelectionTest].
  */
 @AskimoTestHome
 @OptIn(ExperimentalTestApi::class)
@@ -105,6 +104,16 @@ class QuickSwitcherDialogUiTest {
         press(Key.Enter)
 
         assertEquals(listOf("a"), switcher.selected)
+    }
+
+    @Test
+    fun `Down then Enter opens the second session`() = runComposeUiTest {
+        val switcher = show()
+
+        press(Key.DirectionDown)
+        press(Key.Enter)
+
+        assertEquals(listOf("b"), switcher.selected)
     }
 
     @Test

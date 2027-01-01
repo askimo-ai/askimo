@@ -54,27 +54,45 @@ class AgentRunViewModelApprovalTest {
             options: AgentRunOptions,
             onModeChanged: (AgentMode, String?) -> Unit,
         ): Result<String> {
-            onApprovalRequest?.invoke(
-                AgentApprovalRequest(
-                    requestId = "edit-1",
-                    agentName = name,
-                    toolName = "edit",
-                    detail = null,
-                    actions = listOf(
-                        AgentApprovalAction("allow", "agents.approval.allow", AgentApprovalEffect.ALLOW),
-                        AgentApprovalAction("deny", "agents.approval.deny", AgentApprovalEffect.DENY),
-                    ),
-                    onResolve = { decision.complete(it) },
-                ),
-            )
+            onApprovalRequest?.invoke(approvalRequest("edit-1", name) { decision.complete(it) })
             decision.get(10, TimeUnit.SECONDS)
+            return Result.success("done")
+        }
+    }
+
+    /** Finishes at once and keeps its approval callback, so a test can call it after the turn. */
+    private class LateApprovalAgent : ExternalAgent {
+        override val kind = AgentKind.CLAUDE
+        override val name = "Late"
+        override val installUrl = ""
+        override val supportedModes: Set<AgentMode> = AgentMode.entries.toSet()
+
+        @Volatile
+        var approvalCallback: ((AgentApprovalRequest) -> Unit)? = null
+
+        override fun isBinaryAvailable(): Boolean = true
+
+        override fun run(
+            systemPrompt: String,
+            userInput: String,
+            workDir: File?,
+            resumeSessionId: String?,
+            onToken: (String) -> Unit,
+            onToolCall: (AgentToolCall) -> Unit,
+            onStatus: (String) -> Unit,
+            onThinking: (String) -> Unit,
+            onApprovalRequest: ((AgentApprovalRequest) -> Unit)?,
+            options: AgentRunOptions,
+            onModeChanged: (AgentMode, String?) -> Unit,
+        ): Result<String> {
+            approvalCallback = onApprovalRequest
             return Result.success("done")
         }
     }
 
     @Test
     fun `agent approval is denied after the agent timeout, not the chat setting`() {
-        withViewModel(approvalTimeout = 100.milliseconds) { viewModel, agent ->
+        withViewModel(ApprovingAgent(), approvalTimeout = 100.milliseconds) { viewModel, agent ->
             viewModel.sendMessage(agent, "edit something")
 
             // Chat's models.toolApprovalTimeoutMs is 120 s, far beyond this wait.
@@ -85,7 +103,7 @@ class AgentRunViewModelApprovalTest {
 
     @Test
     fun `stop still denies a pending approval`() {
-        withViewModel(approvalTimeout = AGENT_APPROVAL_TIMEOUT) { viewModel, agent ->
+        withViewModel(ApprovingAgent(), approvalTimeout = AGENT_APPROVAL_TIMEOUT) { viewModel, agent ->
             viewModel.sendMessage(agent, "edit something")
             waitUntil { viewModel.pendingAgentApprovals.isNotEmpty() }
 
@@ -97,9 +115,22 @@ class AgentRunViewModelApprovalTest {
         }
     }
 
-    private fun withViewModel(approvalTimeout: Duration, block: (AgentRunViewModel, ApprovingAgent) -> Unit) {
+    @Test
+    fun `an approval request after the turn ended is denied without a card`() {
+        withViewModel(LateApprovalAgent(), approvalTimeout = AGENT_APPROVAL_TIMEOUT) { viewModel, agent ->
+            viewModel.sendMessage(agent, "edit something")
+            waitUntil { !viewModel.isRunning && agent.approvalCallback != null }
+
+            val lateDecision = CompletableFuture<String>()
+            agent.approvalCallback?.invoke(approvalRequest("late-1", agent.name) { lateDecision.complete(it) })
+
+            assertEquals("deny", lateDecision.get(5, TimeUnit.SECONDS))
+            assertTrue(viewModel.pendingAgentApprovals.isEmpty())
+        }
+    }
+
+    private fun <A : ExternalAgent> withViewModel(agent: A, approvalTimeout: Duration, block: (AgentRunViewModel, A) -> Unit) {
         val root = Files.createTempDirectory("askimo-agent-approval")
-        val agent = ApprovingAgent()
         try {
             AskimoHome.withTestBase(root).use {
                 val database = DatabaseManager.getInMemoryTestInstance(this)
@@ -133,3 +164,15 @@ class AgentRunViewModelApprovalTest {
         }
     }
 }
+
+private fun approvalRequest(requestId: String, agentName: String, onResolve: (String) -> Unit) = AgentApprovalRequest(
+    requestId = requestId,
+    agentName = agentName,
+    toolName = "edit",
+    detail = null,
+    actions = listOf(
+        AgentApprovalAction("allow", "agents.approval.allow", AgentApprovalEffect.ALLOW),
+        AgentApprovalAction("deny", "agents.approval.deny", AgentApprovalEffect.DENY),
+    ),
+    onResolve = onResolve,
+)

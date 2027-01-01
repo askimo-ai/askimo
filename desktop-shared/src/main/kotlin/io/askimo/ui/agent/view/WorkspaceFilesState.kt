@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.TextFieldValue
 import io.askimo.core.agent.service.WorkspaceFileOperations
 import io.askimo.core.agent.service.WorkspaceWatcher
 import io.askimo.core.logging.currentFileLogger
@@ -87,7 +88,8 @@ internal class WorkspaceFilesState(
     var deleteConfirmNodes by mutableStateOf<List<WorkspaceNode>?>(null)
     var newItemTarget by mutableStateOf<WorkspaceNewItemTarget?>(null)
         private set
-    var newItemName by mutableStateOf("")
+    var newItemNameValue by mutableStateOf(TextFieldValue())
+    val newItemName: String get() = newItemNameValue.text
 
     private var lastRevealedRequestKey by mutableIntStateOf(0)
 
@@ -266,12 +268,12 @@ internal class WorkspaceFilesState(
 
     fun requestNewItem(parentDir: File, isFolder: Boolean) {
         newItemTarget = WorkspaceNewItemTarget(parentDir, isFolder)
-        newItemName = ""
+        newItemNameValue = TextFieldValue()
     }
 
     fun dismissNewItem() {
         newItemTarget = null
-        newItemName = ""
+        newItemNameValue = TextFieldValue()
     }
 
     fun submitNewItem(target: WorkspaceNewItemTarget) {

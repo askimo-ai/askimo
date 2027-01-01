@@ -15,6 +15,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.askimo.ui.agent.common.model.lineStartOffsets
 import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentSessions
+import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentState
 import io.askimo.ui.agent.model.AgentEditorCursor
 import io.askimo.ui.agent.model.agentEditorLineNumber
 import io.askimo.ui.common.components.primaryButton
@@ -72,6 +74,58 @@ internal fun agentFooterContent(
     )
 }
 
+/**
+ * The footer's Go to Line dialog: whether it shows, the typed line and whether that line was rejected.
+ */
+@Stable
+internal class AgentGoToLineState {
+    var isVisible by mutableStateOf(false)
+        private set
+    var lineInput by mutableStateOf("")
+        private set
+    var hasInvalidInput by mutableStateOf(false)
+        private set
+
+    fun open(currentLine: Int) {
+        lineInput = currentLine.toString()
+        hasInvalidInput = false
+        isVisible = true
+    }
+
+    fun updateInput(value: String) {
+        lineInput = value
+        hasInvalidInput = false
+    }
+
+    /** Goes to the typed line when it is within 1..[lineCount], otherwise keeps the dialog open and flags the input. */
+    fun confirm(lineCount: Int, onGoToLine: (Int) -> Unit) {
+        val requestedLine = agentEditorLineNumber(lineInput, lineCount)
+        if (requestedLine != null) {
+            onGoToLine(requestedLine)
+            isVisible = false
+        } else {
+            hasInvalidInput = true
+        }
+    }
+
+    fun dismiss() {
+        isVisible = false
+    }
+}
+
+/** The message key of the footer's save status, or null until the document has loaded. */
+internal fun agentFooterSaveStatusKey(document: AgentWorkspaceDocumentState): String? = when {
+    !document.isLoaded -> null
+    document.isSaving -> "agents.footer.saving"
+    document.hasExternalChanges -> "agents.footer.conflict"
+    document.saveError != null -> "agents.footer.save.failed"
+    document.isDirty -> "agents.editor.unsaved"
+    else -> "agents.footer.saved"
+}
+
+/** Whether the footer's save status needs attention (unsaved, conflicting or failed) and shows in the error color. */
+internal fun isAgentFooterSaveStatusAlert(document: AgentWorkspaceDocumentState): Boolean = document.isDirty || document.hasExternalChanges || document.saveError != null
+
 @Composable
 private fun agentEditorFooterStatus(
     activePath: String,
@@ -81,13 +135,11 @@ private fun agentEditorFooterStatus(
     val session = remember(activePath) { AgentWorkspaceDocumentSessions.get(activePath) }
     val document by session.state.collectAsState()
     val activeCursor = cursor?.takeIf { it.path == activePath }
-    var isGoToLineDialogVisible by remember(activePath) { mutableStateOf(false) }
-    var lineInput by remember(activePath) { mutableStateOf("") }
-    var hasInvalidLineInput by remember(activePath) { mutableStateOf(false) }
+    val goToLine = remember(activePath) { AgentGoToLineState() }
     val lineInputFocusRequester = remember(activePath) { FocusRequester() }
     val lineCount = remember(document.text) { lineStartOffsets(document.text).size }
-    LaunchedEffect(isGoToLineDialogVisible) {
-        if (isGoToLineDialogVisible) lineInputFocusRequester.requestFocus()
+    LaunchedEffect(goToLine.isVisible) {
+        if (goToLine.isVisible) lineInputFocusRequester.requestFocus()
     }
 
     Row(
@@ -95,96 +147,101 @@ private fun agentEditorFooterStatus(
         horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (activeCursor != null) {
-            Text(
-                text = stringResource("agents.footer.cursor", activeCursor.line, activeCursor.column),
-                style = AppTextStyles.caption,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                modifier = Modifier
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(role = Role.Button) {
-                        lineInput = activeCursor.line.toString()
-                        hasInvalidLineInput = false
-                        isGoToLineDialogVisible = true
-                    },
-            )
-        }
-
-        File(activePath).extension.takeIf(String::isNotEmpty)?.let { extension ->
-            Text(
-                text = extension.uppercase(),
-                style = AppTextStyles.caption,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-        }
-
-        val saveStatus = when {
-            !document.isLoaded -> null
-            document.isSaving -> stringResource("agents.footer.saving")
-            document.hasExternalChanges -> stringResource("agents.footer.conflict")
-            document.saveError != null -> stringResource("agents.footer.save.failed")
-            document.isDirty -> stringResource("agents.editor.unsaved")
-            else -> stringResource("agents.footer.saved")
-        }
-        saveStatus?.let { status ->
-            Text(
-                text = status,
-                style = AppTextStyles.caption,
-                color = if (document.isDirty || document.hasExternalChanges || document.saveError != null) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        if (activeCursor != null) agentFooterCursor(activeCursor, onClick = { goToLine.open(activeCursor.line) })
+        agentFooterExtension(activePath)
+        agentFooterSaveStatus(document)
     }
 
-    if (isGoToLineDialogVisible) {
-        AppComponents.alertDialog(
-            onDismissRequest = { isGoToLineDialogVisible = false },
-            title = { Text(stringResource("agents.footer.goToLine.title")) },
-            text = {
-                OutlinedTextField(
-                    value = lineInput,
-                    onValueChange = { newLineInput ->
-                        lineInput = newLineInput
-                        hasInvalidLineInput = false
-                    },
-                    modifier = Modifier.fillMaxWidth().focusRequester(lineInputFocusRequester),
-                    label = { Text(stringResource("agents.footer.goToLine.label")) },
-                    singleLine = true,
-                    isError = hasInvalidLineInput,
-                    supportingText = if (hasInvalidLineInput) {
-                        { Text(stringResource("agents.footer.goToLine.invalid", lineCount)) }
-                    } else {
-                        null
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    colors = AppColors.outlinedTextFieldColors(),
-                )
-            },
-            confirmButton = {
-                primaryButton(onClick = {
-                    val requestedLine = agentEditorLineNumber(lineInput, lineCount)
-                    if (requestedLine != null) {
-                        onGoToLine(requestedLine)
-                        isGoToLineDialogVisible = false
-                    } else {
-                        hasInvalidLineInput = true
-                    }
-                }) {
-                    Text(stringResource("agents.footer.goToLine.go"))
-                }
-            },
-            dismissButton = {
-                secondaryButton(onClick = { isGoToLineDialogVisible = false }) {
-                    Text(stringResource("action.cancel"))
-                }
-            },
+    if (goToLine.isVisible) agentGoToLineDialog(goToLine, lineCount, lineInputFocusRequester, onGoToLine)
+}
+
+@Composable
+private fun agentFooterCursor(cursor: AgentEditorCursor, onClick: () -> Unit) {
+    Text(
+        text = stringResource("agents.footer.cursor", cursor.line, cursor.column),
+        style = AppTextStyles.caption,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        modifier = Modifier
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(role = Role.Button, onClick = onClick),
+    )
+}
+
+@Composable
+private fun agentFooterExtension(activePath: String) {
+    val extension = File(activePath).extension
+    if (extension.isNotEmpty()) {
+        Text(
+            text = extension.uppercase(),
+            style = AppTextStyles.caption,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
         )
     }
+}
+
+@Composable
+private fun agentFooterSaveStatus(document: AgentWorkspaceDocumentState) {
+    val statusKey = agentFooterSaveStatusKey(document) ?: return
+    val color = if (isAgentFooterSaveStatusAlert(document)) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Text(
+        text = stringResource(statusKey),
+        style = AppTextStyles.caption,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun agentGoToLineDialog(
+    state: AgentGoToLineState,
+    lineCount: Int,
+    focusRequester: FocusRequester,
+    onGoToLine: (Int) -> Unit,
+) {
+    AppComponents.alertDialog(
+        onDismissRequest = state::dismiss,
+        title = { Text(stringResource("agents.footer.goToLine.title")) },
+        text = { agentGoToLineField(state, lineCount, focusRequester) },
+        confirmButton = {
+            primaryButton(onClick = { state.confirm(lineCount, onGoToLine) }) {
+                Text(stringResource("agents.footer.goToLine.go"))
+            }
+        },
+        dismissButton = {
+            secondaryButton(onClick = state::dismiss) {
+                Text(stringResource("action.cancel"))
+            }
+        },
+    )
+}
+
+@Composable
+private fun agentGoToLineField(
+    state: AgentGoToLineState,
+    lineCount: Int,
+    focusRequester: FocusRequester,
+) {
+    val supportingText: (@Composable () -> Unit)? = if (state.hasInvalidInput) {
+        { Text(stringResource("agents.footer.goToLine.invalid", lineCount)) }
+    } else {
+        null
+    }
+    OutlinedTextField(
+        value = state.lineInput,
+        onValueChange = state::updateInput,
+        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+        label = { Text(stringResource("agents.footer.goToLine.label")) },
+        singleLine = true,
+        isError = state.hasInvalidInput,
+        supportingText = supportingText,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        colors = AppColors.outlinedTextFieldColors(),
+    )
 }

@@ -227,4 +227,13 @@ class ChatClientExtensionsRetryTest {
         assertTrue(result.isFailure, "Expected the call to eventually fail once the retry budget is exhausted")
         assertEquals(21, chatClient.invocationCount.get(), "Expected 1 initial attempt + 20 retries = 21 total attempts")
     }
+
+    @Test
+    fun `Gemini drops the draft of each image pair but keeps an unpaired list whole`() {
+        assertEquals(listOf("final1", "final2"), finalGeneratedImages(ModelProvider.GEMINI, listOf("draft1", "final1", "draft2", "final2")))
+        assertEquals(listOf("only"), finalGeneratedImages(ModelProvider.GEMINI, listOf("only")))
+        assertEquals(listOf("a", "b", "c"), finalGeneratedImages(ModelProvider.GEMINI, listOf("a", "b", "c")))
+        assertEquals(emptyList(), finalGeneratedImages(ModelProvider.GEMINI, emptyList<String>()))
+        assertEquals(listOf("a", "b"), finalGeneratedImages(ModelProvider.OPENAI, listOf("a", "b")))
+    }
 }

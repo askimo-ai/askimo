@@ -88,6 +88,7 @@ dependencies {
     // Testing
     testImplementation(libs.mockito.kotlin)
     testImplementation(libs.kotlin.test)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.bundles.testcontainers)
     testImplementation(libs.bundles.koin.test)
 

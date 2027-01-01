@@ -33,6 +33,7 @@ import io.askimo.core.util.AskimoHome
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -486,6 +487,112 @@ class ChatClientExtensionsToolApprovalTest {
         assertEquals(1, toolFinishedCalls, "Expected onToolFinishedAwaitable to be invoked exactly once on denial, got $toolFinishedCalls")
         assertEquals(true, toolFinishedHasFailed, "Expected onToolFinishedAwaitable's hasFailed to be true on denial")
         assertEquals(0, timedOutCalls, "onToolApprovalTimedOut must never fire on explicit denial, got $timedOutCalls calls")
+    }
+
+    @Test
+    fun `denial after a sibling already finished terminates only the unfinished requests`() {
+        val chatMemory = FakeChatMemory()
+        val autoRequest = toolRequest("call_auto", "autoTool")
+        val deniedRequest = toolRequest("call_denied", "deniedTool")
+        val pendingRequest = toolRequest("call_pending", "pendingTool")
+        val finished = mutableListOf<Pair<String, Boolean>>()
+
+        val chatClient = object : ChatClient {
+            override fun sendMessageStreaming(userContents: List<Content>): TokenStream = FakeTokenStream {
+                chatMemory.add(AiMessage.from(listOf(autoRequest, deniedRequest, pendingRequest)))
+                beforeToolExecutionHandler?.accept(beforeToolExecution(autoRequest))
+                toolExecutedHandler?.accept(
+                    ToolExecution.builder().request(autoRequest).result("auto-result")
+                        .invocationContext(InvocationContext.builder().build()).build(),
+                )
+                beforeToolExecutionHandler?.accept(beforeToolExecution(deniedRequest))
+            }
+
+            override fun sendMessage(prompt: String): String = error("not used")
+        }
+
+        assertFailsWith<ToolExecutionException> {
+            chatClient.sendStreamingMessageWithCallback(
+                userContents = listOf(),
+                resolvedTools = listOf(requireApprovalConfig("deniedTool"), requireApprovalConfig("pendingTool")),
+                onToolApprovalRequired = { _, _, _, deny -> deny() },
+                onToolFinished = { id, _, _, _, hasFailed -> finished += id to hasFailed },
+                chatMemory = chatMemory,
+            )
+        }
+
+        val resultIds = chatMemory.added.filterIsInstance<ToolExecutionResultMessage>().map { it.id() }
+        assertEquals(listOf("call_denied", "call_pending"), resultIds.sorted())
+        assertEquals(
+            listOf("call_auto" to false, "call_denied" to true, "call_pending" to true),
+            finished.sortedBy { it.first },
+            "The finished sibling is reported once, by its own execution",
+        )
+    }
+
+    @Test
+    fun `without chat memory a denial still finishes the current request`() {
+        val request = toolRequest("call_no_memory", "toolNoMemory")
+        val finished = mutableListOf<Pair<String, String?>>()
+
+        val chatClient = object : ChatClient {
+            override fun sendMessageStreaming(userContents: List<Content>): TokenStream = FakeTokenStream {
+                beforeToolExecutionHandler?.accept(beforeToolExecution(request))
+            }
+
+            override fun sendMessage(prompt: String): String = error("not used")
+        }
+
+        val error = assertFailsWith<ToolExecutionException> {
+            chatClient.sendStreamingMessageWithCallback(
+                userContents = listOf(),
+                resolvedTools = listOf(requireApprovalConfig("toolNoMemory")),
+                onToolApprovalRequired = { _, _, _, deny -> deny() },
+                onToolFinished = { id, _, _, result, _ -> finished += id to result },
+            )
+        }
+
+        assertEquals(listOf("call_no_memory"), finished.map { it.first })
+        assertTrue(finished.single().second.orEmpty().isNotBlank(), "The denial message is reported as the result")
+        assertEquals("toolNoMemory", error.toolName)
+        assertEquals(finished.single().second, error.errorDetails)
+    }
+
+    @Test
+    @Timeout(10, unit = TimeUnit.SECONDS)
+    fun `a throwing approval callback is treated as a denial, not a timeout`() {
+        val chatMemory = FakeChatMemory()
+        val requestA = toolRequest("call_A", "toolA")
+        val requestB = toolRequest("call_B", "toolB")
+        val finishedIds = mutableListOf<String>()
+        var timedOutCalls = 0
+
+        val chatClient = object : ChatClient {
+            override fun sendMessageStreaming(userContents: List<Content>): TokenStream = FakeTokenStream {
+                chatMemory.add(AiMessage.from(listOf(requestA, requestB)))
+                beforeToolExecutionHandler?.accept(beforeToolExecution(requestA))
+            }
+
+            override fun sendMessage(prompt: String): String = error("not used")
+        }
+
+        assertFailsWith<ToolExecutionException> {
+            chatClient.sendStreamingMessageWithCallback(
+                userContents = listOf(),
+                resolvedTools = listOf(requireApprovalConfig("toolA"), requireApprovalConfig("toolB")),
+                onToolApprovalRequired = { _, _, _, _ -> error("approval UI failed") },
+                onToolApprovalTimedOut = { timedOutCalls++ },
+                onToolFinished = { id, _, _, _, _ -> finishedIds += id },
+                // A timeout would outlast the test's @Timeout.
+                toolApprovalTimeoutMs = 60_000L,
+                chatMemory = chatMemory,
+            )
+        }
+
+        val resultIds = chatMemory.added.filterIsInstance<ToolExecutionResultMessage>().map { it.id() }
+        assertEquals(listOf("call_A", "call_B"), resultIds.sorted())
+        assertEquals(listOf("call_A", "call_B"), finishedIds.sorted())
+        assertEquals(0, timedOutCalls)
     }
 
     // ── effectivePolicy resolution (ToolApprovalPolicy x ToolCategory) ──────────────────────

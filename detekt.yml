@@ -88,7 +88,7 @@ coroutines:
   GlobalCoroutineUsage:
     active: true           # ban GlobalScope — use structured concurrency
   InjectDispatcher:
-    active: false          # no virtual-time tests (kotlinx-coroutines-test) to benefit; inject per class when needed
+    active: false          # inject per class when a virtual-time test (kotlinx-coroutines-test) needs it, e.g. AgentSlashEntriesState
     dispatcherNames: ['IO', 'Default', 'Unconfined']
   RedundantSuspendModifier:
     active: true
@@ -622,6 +622,10 @@ askimo:
       - '**/src/test/**'
   RememberCoroutineScopeInConditionalComposable:
     active: true
+  SingleLineTextFieldKeyEvent:
+    active: true
+    excludes:
+      - '**/src/test/**'
   UnsafeLaunchInStreamingCallback:
     active: true
   UnthemedMenuItems:

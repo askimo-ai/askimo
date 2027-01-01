@@ -98,15 +98,11 @@ internal fun agenticWorkspacePanel(
     LaunchedEffect(workDirRefreshKey) {
         if (workDirRefreshKey > 0 && !isExpanded) onExpandedChange(true)
     }
-    val currentOnPanelWidthChange by rememberUpdatedState(onPanelWidthChange)
-    val currentOnPanelWidthChangeEnd by rememberUpdatedState(onPanelWidthChangeEnd)
-
-    val mode = when {
-        navigationController.isUsagesVisible && navigationController.hasUsages -> WorkspacePanelMode.USAGES
-        searchController.isVisible -> WorkspacePanelMode.SEARCH
-        else -> WorkspacePanelMode.FILES
-    }
-
+    val mode = workspacePanelMode(
+        isUsagesVisible = navigationController.isUsagesVisible,
+        hasUsages = navigationController.hasUsages,
+        isSearchVisible = searchController.isVisible,
+    )
     val targetWidth = if (isExpanded) panelWidth else 56.dp
     Card(
         modifier = Modifier.width(targetWidth).fillMaxHeight(),
@@ -116,158 +112,44 @@ internal fun agenticWorkspacePanel(
         Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
             if (isExpanded) {
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(AGENT_COLUMN_HEADER_HEIGHT)
-                            .background(AppColors.sidebarSurfaceColor())
-                            .padding(start = Spacing.small, end = Spacing.extraSmall),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.micro),
-                        ) {
-                            workspacePanelModeTab(
-                                label = stringResource("agents.search.mode.files"),
-                                isSelected = mode == WorkspacePanelMode.FILES,
-                                onClick = {
-                                    navigationController.hideUsages()
-                                    searchController.hide()
-                                },
-                            )
-                            themedTooltip(
-                                text = "${stringResource("shortcut.find.in.files")} · ${KeyMapManager.AppShortcut.FIND_IN_FILES.getDisplayString()}",
-                                placement = TooltipPlacement.BOTTOM,
-                            ) {
-                                workspacePanelModeTab(
-                                    label = stringResource("agents.search.mode.search"),
-                                    isSelected = mode == WorkspacePanelMode.SEARCH,
-                                    onClick = {
-                                        navigationController.hideUsages()
-                                        searchController.show()
-                                    },
-                                )
-                            }
-                            if (navigationController.hasUsages) {
-                                themedTooltip(
-                                    text = "${stringResource("shortcut.find.usages")} · ${KeyMapManager.AppShortcut.FIND_USAGES.getDisplayString()}",
-                                    placement = TooltipPlacement.BOTTOM,
-                                ) {
-                                    workspacePanelModeTab(
-                                        label = stringResource("agents.search.mode.usages"),
-                                        isSelected = mode == WorkspacePanelMode.USAGES,
-                                        onClick = navigationController::showUsages,
-                                    )
-                                }
-                            }
-                        }
-                        themedTooltip(
-                            text = stringResource("agents.view.panel.collapse"),
-                            placement = TooltipPlacement.RIGHT,
-                        ) {
-                            IconButton(
-                                onClick = { onExpandedChange(false) },
-                                modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
-                            ) {
-                                Icon(
-                                    Icons.Default.ChevronLeft,
-                                    contentDescription = stringResource("agents.view.panel.collapse"),
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
+                    workspacePanelHeader(
+                        mode = mode,
+                        searchController = searchController,
+                        navigationController = navigationController,
+                        onCollapse = { onExpandedChange(false) },
+                    )
                     HorizontalDivider(color = AppColors.codeBlockBorderColor())
-                    // The file tree stays composed while Search or Usages shows, so its expanded folders and scroll survive.
-                    Layout(
+                    workspacePanelBody(
+                        mode = mode,
+                        searchController = searchController,
+                        onOpenSearchMatch = onOpenSearchMatch,
+                        navigationController = navigationController,
+                        onOpenUsage = onOpenUsage,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                        content = {
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                workspaceFilesPanel(
-                                    workDir = workDir,
-                                    vcs = vcs,
-                                    refreshKey = workDirRefreshKey,
-                                    onOpenFile = onOpenFile,
-                                    onOpenTerminal = onOpenTerminal,
-                                    onQuickOpenFile = onQuickOpenFile,
-                                    openFilePath = activePath,
-                                    revealOpenFileRequestKey = revealOpenFileRequestKey,
-                                    onRevealOpenFile = onRevealOpenFile,
-                                    onFileRenamed = onFileRenamed,
-                                    onFileDeleted = onFileDeleted,
-                                    onFindInFolder = onFindInFolder,
-                                    onOpenGitRepository = onOpenGitRepository,
-                                    onShowGitBranchLog = onShowGitBranchLog,
-                                    onRunTarget = onRunTarget,
-                                    onDebugTarget = onDebugTarget,
-                                )
-                            }
-                            when (mode) {
-                                WorkspacePanelMode.FILES -> Unit
-
-                                WorkspacePanelMode.SEARCH -> workspaceSearchPanel(
-                                    controller = searchController,
-                                    onOpenMatch = onOpenSearchMatch,
-                                )
-
-                                WorkspacePanelMode.USAGES -> codeUsagesPanel(
-                                    controller = navigationController,
-                                    onOpenMatch = onOpenUsage,
-                                )
-                            }
-                        },
-                    ) { measurables, constraints ->
-                        val placeable = measurables.last().measure(constraints)
-                        layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(0, 0) }
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .width(4.dp)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.outlineVariant)
-                        .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR)))
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    currentOnPanelWidthChange(dragAmount.x.toDp())
-                                },
-                                onDragEnd = { currentOnPanelWidthChangeEnd() },
-                            )
-                        },
-                )
-            } else {
-                themedTooltip(
-                    text = stringResource("agents.view.panel.expand"),
-                    placement = TooltipPlacement.RIGHT,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(AppColors.sidebarSurfaceColor())
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .padding(vertical = Spacing.large),
-                        contentAlignment = Alignment.TopCenter,
                     ) {
-                        IconButton(
-                            onClick = { onExpandedChange(true) },
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Icon(
-                                Icons.Default.FolderOpen,
-                                contentDescription = stringResource("agents.view.panel.expand"),
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        workspaceFilesPanel(
+                            workDir = workDir,
+                            vcs = vcs,
+                            refreshKey = workDirRefreshKey,
+                            onOpenFile = onOpenFile,
+                            onOpenTerminal = onOpenTerminal,
+                            onQuickOpenFile = onQuickOpenFile,
+                            openFilePath = activePath,
+                            revealOpenFileRequestKey = revealOpenFileRequestKey,
+                            onRevealOpenFile = onRevealOpenFile,
+                            onFileRenamed = onFileRenamed,
+                            onFileDeleted = onFileDeleted,
+                            onFindInFolder = onFindInFolder,
+                            onOpenGitRepository = onOpenGitRepository,
+                            onShowGitBranchLog = onShowGitBranchLog,
+                            onRunTarget = onRunTarget,
+                            onDebugTarget = onDebugTarget,
+                        )
                     }
                 }
+                workspacePanelResizeHandle(onPanelWidthChange, onPanelWidthChangeEnd)
+            } else {
+                workspacePanelCollapsed(onExpand = { onExpandedChange(true) }, modifier = Modifier.weight(1f))
                 Box(
                     modifier = Modifier
                         .width(4.dp)
@@ -280,7 +162,202 @@ internal fun agenticWorkspacePanel(
 }
 
 /** What the workspace panel shows below its header; Usages wins over Search while both are open. */
-private enum class WorkspacePanelMode { FILES, SEARCH, USAGES }
+internal enum class WorkspacePanelMode { FILES, SEARCH, USAGES }
+
+/** The panel's mode: Usages while they are shown and there are some, else Search while it is open, else Files. */
+internal fun workspacePanelMode(
+    isUsagesVisible: Boolean,
+    hasUsages: Boolean,
+    isSearchVisible: Boolean,
+): WorkspacePanelMode = when {
+    isUsagesVisible && hasUsages -> WorkspacePanelMode.USAGES
+    isSearchVisible -> WorkspacePanelMode.SEARCH
+    else -> WorkspacePanelMode.FILES
+}
+
+@Composable
+private fun workspacePanelHeader(
+    mode: WorkspacePanelMode,
+    searchController: WorkspaceSearchController,
+    navigationController: CodeNavigationController,
+    onCollapse: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(AGENT_COLUMN_HEADER_HEIGHT)
+            .background(AppColors.sidebarSurfaceColor())
+            .padding(start = Spacing.small, end = Spacing.extraSmall),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+    ) {
+        workspacePanelModeTabs(
+            mode = mode,
+            searchController = searchController,
+            navigationController = navigationController,
+            modifier = Modifier.weight(1f),
+        )
+        themedTooltip(
+            text = stringResource("agents.view.panel.collapse"),
+            placement = TooltipPlacement.RIGHT,
+        ) {
+            IconButton(
+                onClick = onCollapse,
+                modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
+            ) {
+                Icon(
+                    Icons.Default.ChevronLeft,
+                    contentDescription = stringResource("agents.view.panel.collapse"),
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun workspacePanelModeTabs(
+    mode: WorkspacePanelMode,
+    searchController: WorkspaceSearchController,
+    navigationController: CodeNavigationController,
+    modifier: Modifier,
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.micro),
+    ) {
+        workspacePanelModeTab(
+            label = stringResource("agents.search.mode.files"),
+            isSelected = mode == WorkspacePanelMode.FILES,
+            onClick = {
+                navigationController.hideUsages()
+                searchController.hide()
+            },
+        )
+        themedTooltip(
+            text = "${stringResource("shortcut.find.in.files")} · ${KeyMapManager.AppShortcut.FIND_IN_FILES.getDisplayString()}",
+            placement = TooltipPlacement.BOTTOM,
+        ) {
+            workspacePanelModeTab(
+                label = stringResource("agents.search.mode.search"),
+                isSelected = mode == WorkspacePanelMode.SEARCH,
+                onClick = {
+                    navigationController.hideUsages()
+                    searchController.show()
+                },
+            )
+        }
+        if (navigationController.hasUsages) {
+            workspacePanelUsagesTab(isSelected = mode == WorkspacePanelMode.USAGES, onClick = navigationController::showUsages)
+        }
+    }
+}
+
+@Composable
+private fun workspacePanelUsagesTab(isSelected: Boolean, onClick: () -> Unit) {
+    themedTooltip(
+        text = "${stringResource("shortcut.find.usages")} · ${KeyMapManager.AppShortcut.FIND_USAGES.getDisplayString()}",
+        placement = TooltipPlacement.BOTTOM,
+    ) {
+        workspacePanelModeTab(
+            label = stringResource("agents.search.mode.usages"),
+            isSelected = isSelected,
+            onClick = onClick,
+        )
+    }
+}
+
+/**
+ * The panel below its header. The file tree stays composed while Search or Usages shows, so its expanded
+ * folders and scroll survive; only the last child (the tree, or the panel over it) is measured and placed.
+ */
+@Composable
+private fun workspacePanelBody(
+    mode: WorkspacePanelMode,
+    searchController: WorkspaceSearchController,
+    onOpenSearchMatch: (WorkspaceSearchFileResult, SearchMatch) -> Unit,
+    navigationController: CodeNavigationController,
+    onOpenUsage: (WorkspaceSearchFileResult, SearchMatch) -> Unit,
+    modifier: Modifier,
+    filesPanel: @Composable () -> Unit,
+) {
+    Layout(
+        modifier = modifier,
+        content = {
+            Box(modifier = Modifier.fillMaxSize()) { filesPanel() }
+            when (mode) {
+                WorkspacePanelMode.FILES -> Unit
+
+                WorkspacePanelMode.SEARCH -> workspaceSearchPanel(
+                    controller = searchController,
+                    onOpenMatch = onOpenSearchMatch,
+                )
+
+                WorkspacePanelMode.USAGES -> codeUsagesPanel(
+                    controller = navigationController,
+                    onOpenMatch = onOpenUsage,
+                )
+            }
+        },
+    ) { measurables, constraints ->
+        val placeable = measurables.last().measure(constraints)
+        layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(0, 0) }
+    }
+}
+
+@Composable
+private fun workspacePanelResizeHandle(onPanelWidthChange: (Dp) -> Unit, onPanelWidthChangeEnd: () -> Unit) {
+    val currentOnPanelWidthChange by rememberUpdatedState(onPanelWidthChange)
+    val currentOnPanelWidthChangeEnd by rememberUpdatedState(onPanelWidthChangeEnd)
+    Box(
+        modifier = Modifier
+            .width(4.dp)
+            .fillMaxHeight()
+            .background(MaterialTheme.colorScheme.outlineVariant)
+            .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR)))
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        currentOnPanelWidthChange(dragAmount.x.toDp())
+                    },
+                    onDragEnd = { currentOnPanelWidthChangeEnd() },
+                )
+            },
+    )
+}
+
+@Composable
+private fun workspacePanelCollapsed(onExpand: () -> Unit, modifier: Modifier) {
+    themedTooltip(
+        text = stringResource("agents.view.panel.expand"),
+        placement = TooltipPlacement.RIGHT,
+        modifier = modifier,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(AppColors.sidebarSurfaceColor())
+                .pointerHoverIcon(PointerIcon.Hand)
+                .padding(vertical = Spacing.large),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            IconButton(
+                onClick = onExpand,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    Icons.Default.FolderOpen,
+                    contentDescription = stringResource("agents.view.panel.expand"),
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun workspacePanelModeTab(

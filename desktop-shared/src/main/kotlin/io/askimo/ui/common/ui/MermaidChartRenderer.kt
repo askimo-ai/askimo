@@ -4,160 +4,32 @@
  */
 package io.askimo.ui.common.ui
 
-import androidx.compose.foundation.HorizontalScrollbar
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.VerticalScrollbar
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.rememberScrollbarAdapter
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toComposeImageBitmap
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Window
-import androidx.compose.ui.window.WindowPosition
-import androidx.compose.ui.window.rememberWindowState
-import io.askimo.core.context.AppContext
-import io.askimo.core.event.EventBus
-import io.askimo.core.event.internal.DiagramFixedEvent
 import io.askimo.core.logging.currentFileLogger
 import io.askimo.tools.chart.MermaidChartData
-import io.askimo.ui.common.components.linkButton
-import io.askimo.ui.common.components.primaryButton
-import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
-import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
-import io.askimo.ui.common.ui.util.FileDialogUtils
-import io.askimo.ui.service.MermaidCliNotAvailableException
-import io.askimo.ui.service.MermaidSvgService
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
-import java.awt.Desktop
-import java.io.File
-import java.net.URI
-import java.util.Locale
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.minutes
-import org.jetbrains.skia.Image as SkiaImage
 
 private val log = currentFileLogger()
-
-private const val MAX_AI_RETRIES = 3
-
-/**
- * Cache for rendered Mermaid diagrams.
- * Uses a thread-safe memory cache for concurrent chart renders and a temp-dir
- * disk cache for persistence across app sessions.
- */
-private object DiagramCache {
-    // ConcurrentHashMap so multiple LaunchedEffect coroutines can read/write safely in parallel
-    private val memoryCache = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
-
-    private val cacheDir = File(
-        System.getProperty("java.io.tmpdir"),
-        "askimo-diagram-cache",
-    ).apply {
-        mkdirs()
-    }
-
-    fun getCacheKey(diagram: String, theme: String, backgroundColor: String): String {
-        val content = "$diagram|$theme|$backgroundColor"
-        return content.hashCode().toString()
-    }
-
-    fun get(key: String): ByteArray? {
-        memoryCache[key]?.let { cachedBytes ->
-            log.debug("✅ Cache HIT (memory) for key: {}", key)
-            return cachedBytes
-        }
-
-        // Check disk cache in temp
-        val cacheFile = File(cacheDir, "$key.png")
-        return if (cacheFile.exists()) {
-            try {
-                cacheFile.readBytes().also { bytes ->
-                    memoryCache[key] = bytes // Store in memory for faster access
-                    log.debug("✅ Cache HIT (disk) for key: {}, size: {} bytes", key, bytes.size)
-                }
-            } catch (e: Exception) {
-                log.warn("Failed to read cache file: {}", e.message)
-                null
-            }
-        } else {
-            log.debug("❌ Cache MISS for key: {}", key)
-            null
-        }
-    }
-
-    fun put(key: String, data: ByteArray) {
-        memoryCache[key] = data
-        log.debug("📝 Cached in memory: key={}, size={} bytes", key, data.size)
-
-        // Store in temp directory
-        try {
-            val cacheFile = File(cacheDir, "$key.png")
-            cacheFile.writeBytes(data)
-            log.debug("💾 Cached to disk: {}, size={} bytes", cacheFile.absolutePath, data.size)
-        } catch (e: Exception) {
-            log.warn("Failed to write cache file: {}", e.message)
-        }
-    }
-}
 
 /**
  * Renders Mermaid diagrams using local Mermaid CLI to generate PNG.
@@ -171,918 +43,95 @@ fun mermaidChart(
     modifier: Modifier = Modifier,
     entityId: String? = null,
 ) {
-    val mermaidService = remember { MermaidSvgService() }
-    var imageData by remember { mutableStateOf<ByteArray?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var isLoading by remember { mutableStateOf(true) }
-    var isMermaidCliAvailable by remember { mutableStateOf<Boolean?>(null) }
-    var zoomLevel by remember { mutableStateOf(0.5f) }
-    var isFullScreenDialogVisible by remember { mutableStateOf(false) }
-    val sanitizedDiagramCode by remember { mutableStateOf("") }
-    var retryCount by remember(data.diagram) { mutableStateOf(0) }
-    // Holds an AI-fixed diagram to use on retry; null means use the original
-    var fixedDiagram by remember(data.diagram) { mutableStateOf<String?>(null) }
-    // Incremented by the manual Retry button to re-trigger the LaunchedEffect
-    var manualRetryTrigger by remember(data.diagram) { mutableStateOf(0) }
-    // Accumulates every (diagramAttempted, errorMessage) pair so the AI prompt
-    // always carries the full failure history and cannot cycle back to a version it already tried
-    var previousAttempts by remember(data.diagram) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    val backend = remember { MermaidCliChartBackend() }
+    mermaidChart(data, backend, modifier, entityId)
+}
 
-    // A manual retry starts over: the AI fix counter and history reset, so all three attempts are available again.
-    fun retryManually() {
-        fixedDiagram = null
-        retryCount = 0
-        previousAttempts = emptyList()
-        manualRetryTrigger++
-    }
-
-    // Detect if we're in dark mode based on background luminance
+@Composable
+internal fun mermaidChart(
+    data: MermaidChartData,
+    backend: MermaidChartBackend,
+    modifier: Modifier = Modifier,
+    entityId: String? = null,
+) {
     val isDarkMode = MaterialTheme.colorScheme.background.luminance() < 0.5f
-
-    // Get the actual surface color from the app theme to match backgrounds perfectly
+    // The diagram's background matches the app's surface
     val surfaceColor = MaterialTheme.colorScheme.surface
     val backgroundColor = remember(surfaceColor) {
-        val red = (surfaceColor.red * 255).toInt()
-        val green = (surfaceColor.green * 255).toInt()
-        val blue = (surfaceColor.blue * 255).toInt()
-        "#%02x%02x%02x".format(Locale.ROOT, red, green, blue)
+        mermaidHexColor(surfaceColor.red, surfaceColor.green, surfaceColor.blue)
     }
-
-    // Re-run when diagram changes, when a fixed diagram arrives from AI retry, or on manual retry
-    LaunchedEffect(data.diagram, isDarkMode, backgroundColor, fixedDiagram, manualRetryTrigger) {
-        isLoading = true
-        error = null
-        var pendingFixedDiagram: String? = null
-
-        val theme = if (data.theme.isNotEmpty() && data.theme.lowercase() != "default") {
-            data.theme.lowercase()
-        } else if (isDarkMode) {
-            "dark"
-        } else {
-            "default"
-        }
-
-        val diagramSource = fixedDiagram ?: data.diagram
-        val cacheKey = DiagramCache.getCacheKey(diagramSource, theme, backgroundColor)
-        val cachedImage = DiagramCache.get(cacheKey)
-
-        if (cachedImage != null) {
-            log.debug("✅ Loaded diagram from cache ({} bytes)", cachedImage.size)
-            imageData = cachedImage
-            error = null
-            isMermaidCliAvailable = true
-        } else {
-            log.debug("Cache miss, checking Mermaid CLI availability...")
-
-            withContext(Dispatchers.IO) {
-                isMermaidCliAvailable = mermaidService.isMermaidCliAvailable()
-            }
-
-            log.debug("Mermaid CLI available: {}", isMermaidCliAvailable)
-
-            if (isMermaidCliAvailable == true) {
-                log.debug("Converting diagram to PNG...")
-                try {
-                    val rendered = mermaidService.convertToPng(diagramSource, theme, backgroundColor)
-                    imageData = rendered
-                    error = null
-
-                    // Store in cache for next time
-                    DiagramCache.put(cacheKey, rendered)
-                    log.debug("✅ Successfully rendered and cached diagram ({} bytes)", rendered.size)
-
-                    // If this was an AI-fixed diagram, notify so the message can be persisted
-                    val appliedFixedDiagram = fixedDiagram
-                    if (appliedFixedDiagram != null && entityId != null) {
-                        EventBus.post(
-                            DiagramFixedEvent(
-                                entityId = entityId,
-                                originalDiagram = data.diagram,
-                                fixedDiagram = appliedFixedDiagram,
-                            ),
-                        )
-                        log.debug("Posted DiagramFixedEvent for entity {}", entityId)
-                    }
-                } catch (_: MermaidCliNotAvailableException) {
-                    log.warn("Mermaid CLI became unavailable during conversion")
-                    error = "mermaid_cli_not_available"
-                    isMermaidCliAvailable = false
-                } catch (e: CancellationException) {
-                    // Composition left — don't treat this as a diagram error, just propagate
-                    throw e
-                } catch (e: Exception) {
-                    val parseError = e.message ?: "Unknown render error"
-                    val attemptNum = retryCount + 1
-                    log.error("Failed to convert diagram (attempt {}/{}): {}", attemptNum, MAX_AI_RETRIES + 1, parseError)
-
-                    // Record this failure so the AI sees the full history and cannot repeat it
-                    previousAttempts = previousAttempts + (diagramSource to parseError)
-
-                    // Only attempt AI fix up to MAX_AI_RETRIES times
-                    if (retryCount < MAX_AI_RETRIES) {
-                        retryCount++
-                        log.debug("Asking AI to fix diagram (attempt {} of {})...", retryCount, MAX_AI_RETRIES)
-                        try {
-                            // Build a numbered history section so the AI knows every diagram version
-                            // it already tried and the corresponding error — preventing error cycles
-                            val historySection = previousAttempts.mapIndexed { index, (attemptedDiagram, attemptedError) ->
-                                """
-                                ATTEMPT ${index + 1}:
-                                DIAGRAM:
-                                $attemptedDiagram
-
-                                ERROR:
-                                $attemptedError
-                                """.trimIndent()
-                            }.joinToString("\n\n")
-
-                            val fixPrompt = """
-                                The following Mermaid diagram has failed to render across ${previousAttempts.size} attempt(s).
-                                Here is the FULL history of every version tried and the error it produced.
-                                You MUST NOT produce a diagram identical or equivalent to any version below — doing so will result in the same error repeating.
-
-                                $historySection
-
-                                ORIGINAL DIAGRAM (for reference only — do not return this verbatim):
-                                ${data.diagram}
-
-                                Rules you MUST follow when fixing:
-                                1. Emoji characters inside node labels are NOT supported — remove all emojis
-                                2. Edge/link labels (inside `|...|`) with parentheses, colons, or slashes MUST be quoted:
-                                   BAD:  -->|1. User Input (Query)| B
-                                   GOOD: -->|"1. User Input (Query)"| B
-                                3. subgraph titles MUST use ONLY the `id["Title"]` form — no unquoted text before the bracket:
-                                   BAD:  subgraph Core Logic / Business Services["Core Logic"]
-                                   GOOD: subgraph CoreLogic["Core Logic / Business Services"]
-                                4. Node labels with colons, parentheses, or ampersands MUST be double-quoted:
-                                   BAD:  B{Presentation Layer: Desktop UI}
-                                   GOOD: B{"Presentation Layer: Desktop UI"}
-                                5. Cylinder/database nodes `[(Label)]` — label MUST be plain text, NOT a quoted string:
-                                   BAD:  F1[( "AI Provider API: OpenAI" )]
-                                   GOOD: F1[(AI Provider API OpenAI)]
-                                6. Do NOT use `style`, `classDef`, or `class` styling directives — remove them entirely
-                                6b. If the diagram uses `requirementDiagram` or any other unsupported type (error says "UnknownDiagramError" or "No diagram type detected"), convert it to a supported equivalent — use `flowchart TD` to represent requirements as nodes and edges
-                                7. Comments MUST use `%%` (double percent) on their OWN line — never after a statement, never single `%`:
-                                   BAD:  % Data/Flow Connections  or  A --> B; %% comment
-                                   GOOD: %% Data/Flow Connections  (on its own line)
-                                8. subgraph IDs MUST be unique and MUST NOT match any node ID, AND no edge inside a subgraph may use the subgraph's own ID as source or target — all cause cycle errors:
-                                   BAD:  subgraph D["Core Service Layer"] ... D --> R1  (D is both subgraph ID and edge source)
-                                   BAD:  E_Models["label"] ... subgraph E_Models ... E_Models --> F1
-                                   GOOD: subgraph ServiceLayer["Core Service Layer"] ... SvcNode --> R1  (ServiceLayer never used as node/edge endpoint)
-                                9. An edge can only carry ONE label — never chain two label syntaxes on the same edge:
-                                   BAD:  A -- "label1" --> |"label2"| B
-                                   GOOD: A -->|"label1"| B   or   A -- "label1" --> B
-                                10. Do NOT change the diagram type unless it is itself invalid
-
-                                Please fix the diagram syntax and return ONLY the corrected Mermaid diagram code, with no explanation, no markdown fences, and no extra text.
-                            """.trimIndent()
-                            val aiFixed: String = withContext(Dispatchers.IO) {
-                                withTimeout(10.minutes) {
-                                    val model = AppContext.getInstance().createChatModel()
-                                    model.chat(fixPrompt)
-                                }
-                            }
-                            // Strip any accidental code fences the AI may add
-                            val cleaned = aiFixed
-                                .replace(Regex("""^```(?:mermaid)?\s*\n?"""), "")
-                                .replace(Regex("""\n?```\s*$"""), "")
-                                .trim()
-                            log.debug("AI returned fixed diagram:\n{}", cleaned)
-                            pendingFixedDiagram = cleaned
-                        } catch (_: TimeoutCancellationException) {
-                            log.warn("AI fix timed out after 30s")
-                            error = parseError
-                        } catch (aiEx: CancellationException) {
-                            // Composition left during AI fix — propagate, don't swallow
-                            throw aiEx
-                        } catch (aiEx: Exception) {
-                            log.error("AI fix attempt failed", aiEx)
-                            error = parseError
-                        }
-                    } else {
-                        log.warn("Diagram render failed after {} AI fix attempts, showing error", MAX_AI_RETRIES)
-                        error = parseError
-                    }
-                }
-            }
-        }
-
-        // Always runs — keep spinner visible only when a retry is pending
-        if (pendingFixedDiagram != null) {
-            fixedDiagram = pendingFixedDiagram // triggers LaunchedEffect re-run; isLoading stays true
-        } else {
-            isLoading = false
-        }
-    }
+    val state = rememberMermaidChartState(data, isDarkMode, backgroundColor, entityId, backend)
+    // Kept while the chart re-renders, so the diagram comes back at the same zoom and the window reopens
+    var zoomLevel by remember { mutableFloatStateOf(MERMAID_INITIAL_ZOOM) }
+    var isFullScreenDialogVisible by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
-        log.debug(
-            "Rendering UI - CLI: {}, isLoading: {}, error: {}, imageData: {}",
-            isMermaidCliAvailable,
-            isLoading,
-            error,
-            imageData?.size,
-        )
-        val currentError = error
-        val currentImageData = imageData
-        when {
-            // Still checking if CLI is available
-            isMermaidCliAvailable == null -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        AppComponents.loadingSpinner()
-                        Spacer(modifier = Modifier.height(Spacing.large))
-                        Text("Checking Mermaid CLI...", style = AppTextStyles.body)
-                    }
-                }
-            }
+        when (state.screen) {
+            MermaidChartScreen.CHECKING_CLI -> mermaidProgress("Checking Mermaid CLI...")
 
-            // CLI is not available - show setup instructions
-            isMermaidCliAvailable == false -> {
-                log.debug("Showing setup instructions (CLI not available)")
-                mermaidSetupInstructions(
-                    mermaidService = mermaidService,
-                    onRecheck = {
-                        // Reset the cached availability and re-run the existing
-                        // LaunchedEffect so the CLI check happens again without a restart
-                        mermaidService.resetAvailabilityCache()
-                        isMermaidCliAvailable = null
-                        error = null
-                        retryManually()
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+            MermaidChartScreen.CLI_SETUP -> mermaidSetupCard(
+                backend = backend,
+                onRecheck = state::recheckCli,
+                modifier = Modifier.fillMaxSize(),
+            )
 
-            // Loading PNG (CLI is available, converting diagram)
-            isLoading && isMermaidCliAvailable == true -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        AppComponents.loadingSpinner()
-                        Spacer(modifier = Modifier.height(Spacing.large))
-                        Text(stringResource("mermaid.rendering.progress"), style = AppTextStyles.body)
-                    }
-                }
-            }
+            MermaidChartScreen.RENDERING -> mermaidProgress(stringResource("mermaid.rendering.progress"))
 
-            // Error rendering (CLI is available but conversion failed)
-            currentError != null && currentError != "mermaid_cli_not_available" && isMermaidCliAvailable == true -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    // Scrim behind the card
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(AppColors.scrimColor(alpha = 0.35f)),
-                    )
-                    // Compact overlay card — always centered, never clipped
-                    ElevatedCard(
-                        modifier = Modifier
-                            .widthIn(max = 480.dp)
-                            .padding(Spacing.extraLarge),
-                        shape = MaterialTheme.shapes.large,
-                    ) {
-                        val clipboardManager = LocalClipboardManager.current
-                        var isDiagramCodeVisible by remember { mutableStateOf(false) }
-                        var isCopyFeedbackVisible by remember { mutableStateOf(false) }
-                        val coroutineScope = rememberCoroutineScope()
-                        val diagramSource = fixedDiagram ?: data.diagram
+            MermaidChartScreen.ERROR -> mermaidErrorCard(
+                error = state.error.orEmpty(),
+                diagram = state.attemptedDiagram,
+                onRetry = state::retry,
+            )
 
-                        Column(
-                            modifier = Modifier.padding(Spacing.extraLarge),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(Spacing.medium),
-                        ) {
-                            Text(
-                                text = stringResource("mermaid.error.rendering.title"),
-                                style = AppTextStyles.sectionTitle,
-                                color = MaterialTheme.colorScheme.error,
-                                textAlign = TextAlign.Center,
-                            )
-                            Text(
-                                text = currentError,
-                                style = AppTextStyles.caption,
-                                textAlign = TextAlign.Center,
-                                maxLines = 5,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            primaryButton(
-                                onClick = ::retryManually,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(Spacing.small))
-                                Text(stringResource("mermaid.button.retry"))
-                            }
-
-                            // Toggle to inspect the diagram source that failed
-                            linkButton(onClick = { isDiagramCodeVisible = !isDiagramCodeVisible }) {
-                                Text(
-                                    text = if (isDiagramCodeVisible) {
-                                        stringResource("mermaid.error.code.hide")
-                                    } else {
-                                        stringResource("mermaid.error.code.show")
-                                    },
-                                    style = AppTextStyles.hint,
-                                )
-                            }
-
-                            if (isDiagramCodeVisible) {
-                                val codeScrollState = rememberScrollState()
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        text = diagramSource,
-                                        style = AppTextStyles.codeStyle(AppTextStyles.hint),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 200.dp)
-                                            .background(
-                                                MaterialTheme.colorScheme.surfaceVariant,
-                                                shape = MaterialTheme.shapes.small,
-                                            )
-                                            .verticalScroll(codeScrollState)
-                                            .padding(Spacing.medium),
-                                    )
-                                    // Copy button pinned to top-right of the code block
-                                    IconButton(
-                                        onClick = {
-                                            clipboardManager.setText(AnnotatedString(diagramSource))
-                                            isCopyFeedbackVisible = true
-                                            coroutineScope.launch {
-                                                delay(2000.milliseconds)
-                                                isCopyFeedbackVisible = false
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(Spacing.extraSmall)
-                                            .size(28.dp)
-                                            .pointerHoverIcon(PointerIcon.Hand),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isCopyFeedbackVisible) Icons.Default.Check else Icons.Default.ContentCopy,
-                                            contentDescription = stringResource("mermaid.button.copy.code"),
-                                            modifier = Modifier.size(14.dp),
-                                            tint = if (isCopyFeedbackVisible) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Success - render PNG (CLI is available and conversion succeeded)
-            currentImageData != null && isMermaidCliAvailable == true -> {
-                log.debug("Rendering PNG image")
+            MermaidChartScreen.DIAGRAM -> state.imageData?.let { image ->
                 diagramViewer(
-                    imageData = currentImageData,
-                    sanitizedDiagram = sanitizedDiagramCode,
+                    imageData = image,
+                    diagram = state.renderedDiagram,
+                    zoomScale = MermaidZoomScale.INLINE,
                     zoomLevel = zoomLevel,
-                    onZoomIn = { zoomLevel = (zoomLevel + 0.1f).coerceAtMost(3f) },
-                    onZoomOut = { zoomLevel = (zoomLevel - 0.1f).coerceAtLeast(0.5f) },
-                    onResetZoom = { zoomLevel = 1f },
-                    onFullScreen = { isFullScreenDialogVisible = true },
+                    onZoomChange = { zoomLevel = it },
                     modifier = Modifier.fillMaxWidth().wrapContentHeight(),
+                    onFullScreen = { isFullScreenDialogVisible = true },
                 )
-
-                // Full-screen dialog
                 if (isFullScreenDialogVisible) {
                     fullScreenDiagramDialog(
-                        imageData = currentImageData,
-                        sanitizedDiagram = sanitizedDiagramCode,
+                        imageData = image,
+                        diagram = state.renderedDiagram,
                         onDismiss = { isFullScreenDialogVisible = false },
                     )
                 }
             }
 
-            // Fallback - should not normally reach here
-            else -> {
-                log.warn(
-                    "Unexpected state - CLI: {}, isLoading: {}, error: {}, imageData: {}",
-                    isMermaidCliAvailable,
-                    isLoading,
-                    error,
-                    imageData?.size,
-                )
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = stringResource("mermaid.error.unexpected.state"),
-                        style = AppTextStyles.body,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
+            MermaidChartScreen.UNEXPECTED -> mermaidUnexpectedState(state)
         }
     }
 }
 
-/**
- * Compact overlay card shown when Mermaid CLI is not available.
- *
- * Offers a one-click install (when npm is present), a Download Node.js button
- * (when npm is missing), a "Check Again" button, a live install-log panel, and
- * an "Open Guide" TextButton as a fallback for manual installation.
- */
 @Composable
-private fun mermaidSetupInstructions(
-    mermaidService: MermaidSvgService,
-    onRecheck: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val setupLink = stringResource("mermaid.setup.instructions.link")
-    val nodeDownloadLink = stringResource("mermaid.setup.node.link")
-    val coroutineScope = rememberCoroutineScope()
-
-    var isNpmAvailable by remember { mutableStateOf<Boolean?>(null) }
-    var isInstalling by remember { mutableStateOf(false) }
-    var hasInstallFailed by remember { mutableStateOf(false) }
-    var installLog by remember { mutableStateOf("") }
-
-    LaunchedEffect(Unit) {
-        isNpmAvailable = withContext(Dispatchers.IO) { mermaidService.isNpmAvailable() }
+private fun mermaidProgress(message: String) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            AppComponents.loadingSpinner()
+            Spacer(modifier = Modifier.height(Spacing.large))
+            Text(message, style = AppTextStyles.body)
+        }
     }
+}
 
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        // Scrim
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(AppColors.scrimColor(alpha = 0.35f)),
+@Composable
+private fun mermaidUnexpectedState(state: MermaidChartState) {
+    log.warn(
+        "Unexpected state - CLI: {}, isLoading: {}, error: {}, imageData: {}",
+        state.isCliAvailable,
+        state.isLoading,
+        state.error,
+        state.imageData?.size,
+    )
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(
+            text = stringResource("mermaid.error.unexpected.state"),
+            style = AppTextStyles.body,
+            color = MaterialTheme.colorScheme.error,
         )
-
-        ElevatedCard(
-            modifier = Modifier
-                .widthIn(max = 480.dp)
-                .padding(Spacing.extraLarge),
-            shape = MaterialTheme.shapes.large,
-        ) {
-            Column(
-                modifier = Modifier.padding(Spacing.extraLarge),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(Spacing.medium),
-            ) {
-                Text(
-                    text = stringResource("mermaid.setup.required.title"),
-                    style = AppTextStyles.sectionTitle,
-                    textAlign = TextAlign.Center,
-                )
-
-                if (isNpmAvailable == false) {
-                    Text(
-                        text = stringResource("mermaid.setup.node.required"),
-                        style = AppTextStyles.caption,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-
-                // Primary action buttons — stacked vertically so each gets full card width
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                ) {
-                    if (isNpmAvailable == true) {
-                        primaryButton(
-                            onClick = {
-                                isInstalling = true
-                                hasInstallFailed = false
-                                installLog = ""
-                                coroutineScope.launch {
-                                    val isSuccess = mermaidService.installMermaidCli { line ->
-                                        installLog += line + "\n"
-                                    }
-                                    isInstalling = false
-                                    if (isSuccess) {
-                                        onRecheck()
-                                    } else {
-                                        hasInstallFailed = true
-                                    }
-                                }
-                            },
-                            enabled = !isInstalling,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(Spacing.small))
-                            Text(stringResource("mermaid.setup.button.install"))
-                        }
-                    }
-
-                    if (isNpmAvailable == false) {
-                        primaryButton(
-                            onClick = {
-                                try {
-                                    Desktop.getDesktop().browse(URI(nodeDownloadLink))
-                                } catch (_: Exception) {}
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(stringResource("mermaid.setup.button.download.node"))
-                        }
-                    }
-
-                    secondaryButton(
-                        onClick = onRecheck,
-                        enabled = !isInstalling,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(Spacing.small))
-                        Text(stringResource("mermaid.setup.button.check.again"))
-                    }
-                }
-
-                // Install progress spinner
-                if (isInstalling) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        AppComponents.loadingSpinner(size = 16.dp)
-                        Spacer(modifier = Modifier.width(Spacing.small))
-                        Text(
-                            text = stringResource("mermaid.setup.installing"),
-                            style = AppTextStyles.body,
-                        )
-                    }
-                }
-
-                if (hasInstallFailed) {
-                    Text(
-                        text = stringResource("mermaid.setup.install.failed"),
-                        style = AppTextStyles.body,
-                        color = MaterialTheme.colorScheme.error,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-
-                // Scrollable install log
-                if (installLog.isNotBlank()) {
-                    val logScrollState = rememberScrollState()
-                    LaunchedEffect(installLog) {
-                        logScrollState.scrollTo(logScrollState.maxValue)
-                    }
-                    Text(
-                        text = installLog,
-                        style = AppTextStyles.codeStyle(AppTextStyles.caption),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 160.dp)
-                            .background(
-                                MaterialTheme.colorScheme.surfaceVariant,
-                                shape = MaterialTheme.shapes.small,
-                            )
-                            .verticalScroll(logScrollState)
-                            .padding(Spacing.medium),
-                    )
-                }
-
-                // Tertiary fallback — manual install guide
-                linkButton(
-                    onClick = {
-                        try {
-                            Desktop.getDesktop().browse(URI(setupLink))
-                        } catch (_: Exception) {}
-                    },
-                ) {
-                    Text(stringResource("mermaid.setup.button.open.guide"))
-                }
-            }
-        }
-    }
-}
-
-/**
- * Shows a file chooser dialog and saves the image data as PNG.
- */
-private fun downloadDiagramAsPng(imageData: ByteArray) {
-    runBlocking {
-        val file = FileDialogUtils.pickSavePath(
-            suggestedName = "mermaid-diagram",
-            extension = "png",
-            title = "Save Diagram",
-        )
-        if (file != null) {
-            try {
-                file.writeBytes(imageData)
-                log.debug("Diagram saved to: {}", file.absolutePath)
-            } catch (e: Exception) {
-                log.error("Failed to save diagram", e)
-            }
-        }
-    }
-}
-
-/**
- * Reusable diagram viewer with zoom controls and download button.
- */
-@Composable
-private fun diagramViewer(
-    imageData: ByteArray,
-    sanitizedDiagram: String,
-    zoomLevel: Float,
-    onZoomIn: () -> Unit,
-    onZoomOut: () -> Unit,
-    onResetZoom: () -> Unit,
-    onFullScreen: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
-) {
-    val clipboardManager = LocalClipboardManager.current
-    var isCopyFeedbackVisible by remember { mutableStateOf(false) }
-    val coroutineScope = rememberCoroutineScope()
-
-    Row(modifier = modifier) {
-        // Diagram
-        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-            diagramImage(
-                imageData = imageData,
-                zoomLevel = zoomLevel,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            // Copy feedback
-            if (isCopyFeedbackVisible) {
-                Text(
-                    text = stringResource("mermaid.feedback.copied"),
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .background(
-                            MaterialTheme.colorScheme.primaryContainer,
-                            shape = MaterialTheme.shapes.small,
-                        )
-                        .padding(horizontal = Spacing.large, vertical = Spacing.small),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    style = AppTextStyles.groupTitle,
-                )
-            }
-        }
-
-        // Zoom controls
-        Column(
-            modifier = Modifier
-                .padding(start = if (onFullScreen != null) Spacing.small else Spacing.large)
-                .width(if (onFullScreen != null) 48.dp else 56.dp),
-            verticalArrangement = if (onFullScreen != null) Arrangement.Top else Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            // Fullscreen button (only in inline view)
-            if (onFullScreen != null) {
-                themedTooltip(
-                    text = stringResource("mermaid.button.expand"),
-                    placement = TooltipPlacement.LEFT,
-                ) {
-                    IconButton(
-                        onClick = onFullScreen,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(Icons.Default.Fullscreen, stringResource("mermaid.button.expand"))
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(Spacing.small))
-            }
-
-            // Copy diagram code button
-            themedTooltip(
-                text = stringResource("mermaid.button.copy.code"),
-                placement = TooltipPlacement.LEFT,
-            ) {
-                IconButton(
-                    onClick = {
-                        clipboardManager.setText(AnnotatedString(sanitizedDiagram))
-                        isCopyFeedbackVisible = true
-                        coroutineScope.launch {
-                            delay(2000.milliseconds)
-                            isCopyFeedbackVisible = false
-                        }
-                    },
-                    modifier = Modifier
-                        .size(if (onFullScreen != null) 32.dp else 48.dp)
-                        .pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(
-                        Icons.Default.ContentCopy,
-                        stringResource("mermaid.button.copy.code"),
-                        modifier = if (onFullScreen != null) Modifier else Modifier.size(32.dp),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(if (onFullScreen != null) 8.dp else 16.dp))
-
-            // Download button
-            themedTooltip(
-                text = stringResource("mermaid.button.download"),
-                placement = TooltipPlacement.LEFT,
-            ) {
-                IconButton(
-                    onClick = { downloadDiagramAsPng(imageData) },
-                    modifier = Modifier
-                        .size(if (onFullScreen != null) 32.dp else 48.dp)
-                        .pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(
-                        Icons.Default.Download,
-                        stringResource("mermaid.button.download"),
-                        modifier = if (onFullScreen != null) Modifier else Modifier.size(32.dp),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(if (onFullScreen != null) 8.dp else 16.dp))
-
-            // Zoom in
-            themedTooltip(
-                text = stringResource("mermaid.button.zoom.in"),
-                placement = TooltipPlacement.LEFT,
-            ) {
-                IconButton(
-                    onClick = onZoomIn,
-                    modifier = Modifier
-                        .size(if (onFullScreen != null) 32.dp else 48.dp)
-                        .pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(
-                        Icons.Default.Add,
-                        stringResource("mermaid.button.zoom.in"),
-                        modifier = if (onFullScreen != null) Modifier else Modifier.size(32.dp),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(if (onFullScreen != null) 8.dp else 16.dp))
-
-            // Reset zoom
-            themedTooltip(
-                text = stringResource("mermaid.button.reset.zoom"),
-                placement = TooltipPlacement.LEFT,
-            ) {
-                IconButton(
-                    onClick = onResetZoom,
-                    modifier = Modifier
-                        .size(if (onFullScreen != null) 32.dp else 48.dp)
-                        .pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(
-                        Icons.Default.Refresh,
-                        stringResource("mermaid.button.reset.zoom"),
-                        modifier = if (onFullScreen != null) Modifier else Modifier.size(32.dp),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(if (onFullScreen != null) 8.dp else 16.dp))
-
-            // Zoom out
-            themedTooltip(
-                text = stringResource("mermaid.button.zoom.out"),
-                placement = TooltipPlacement.LEFT,
-            ) {
-                IconButton(
-                    onClick = onZoomOut,
-                    modifier = Modifier
-                        .size(if (onFullScreen != null) 32.dp else 48.dp)
-                        .pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Icon(
-                        Icons.Default.Remove,
-                        stringResource("mermaid.button.zoom.out"),
-                        modifier = if (onFullScreen != null) Modifier else Modifier.size(32.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Composable that renders PNG image data with zoom support and scrolling for large images.
- */
-@Composable
-private fun diagramImage(
-    imageData: ByteArray,
-    zoomLevel: Float,
-    modifier: Modifier = Modifier,
-) {
-    val imageBitmap = remember(imageData) {
-        try {
-            SkiaImage.makeFromEncoded(imageData).toComposeImageBitmap()
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    val verticalScrollState = rememberScrollState()
-    val horizontalScrollState = rememberScrollState()
-    val coroutineScope = rememberCoroutineScope()
-
-    if (imageBitmap != null) {
-        val scaledWidth = (imageBitmap.width * zoomLevel).dp
-        val scaledHeight = (imageBitmap.height * zoomLevel).dp
-
-        Box(modifier = modifier) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(verticalScrollState)
-                    .horizontalScroll(horizontalScrollState)
-                    .padding(end = Spacing.medium, bottom = Spacing.medium)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .pointerInput(Unit) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            coroutineScope.launch {
-                                val newHorizontalScroll = (horizontalScrollState.value - dragAmount.x).coerceIn(
-                                    0f,
-                                    horizontalScrollState.maxValue.toFloat(),
-                                )
-                                val newVerticalScroll = (verticalScrollState.value - dragAmount.y).coerceIn(
-                                    0f,
-                                    verticalScrollState.maxValue.toFloat(),
-                                )
-                                horizontalScrollState.scrollTo(newHorizontalScroll.toInt())
-                                verticalScrollState.scrollTo(newVerticalScroll.toInt())
-                            }
-                        }
-                    },
-            ) {
-                Image(
-                    bitmap = imageBitmap,
-                    contentDescription = "Mermaid Diagram",
-                    modifier = Modifier
-                        .width(scaledWidth)
-                        .height(scaledHeight),
-                )
-            }
-
-            // Vertical scrollbar
-            VerticalScrollbar(
-                modifier = Modifier.align(Alignment.CenterEnd),
-                adapter = rememberScrollbarAdapter(verticalScrollState),
-                style = AppComponents.scrollbarStyle(),
-            )
-
-            // Horizontal scrollbar
-            HorizontalScrollbar(
-                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth(),
-                adapter = rememberScrollbarAdapter(horizontalScrollState),
-                style = AppComponents.scrollbarStyle(),
-            )
-        }
-    } else {
-        Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            Text(
-                text = stringResource("mermaid.error.failed.load.image"),
-                style = AppTextStyles.errorText,
-            )
-        }
-    }
-}
-
-/**
- * Full-screen dialog to display diagram at larger size with zoom controls.
- */
-@Composable
-private fun fullScreenDiagramDialog(
-    imageData: ByteArray,
-    sanitizedDiagram: String,
-    onDismiss: () -> Unit,
-) {
-    var dialogZoomLevel by remember { mutableStateOf(0.5f) }
-
-    Window(
-        onCloseRequest = onDismiss,
-        state = rememberWindowState(
-            width = 1200.dp,
-            height = 800.dp,
-            position = WindowPosition(Alignment.Center),
-        ),
-        title = "Diagram Viewer",
-        resizable = true,
-        alwaysOnTop = true, // Makes it modal-like
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background,
-        ) {
-            diagramViewer(
-                imageData = imageData,
-                sanitizedDiagram = sanitizedDiagram,
-                zoomLevel = dialogZoomLevel,
-                onZoomIn = { dialogZoomLevel = (dialogZoomLevel + 0.2f).coerceAtMost(5f) },
-                onZoomOut = { dialogZoomLevel = (dialogZoomLevel - 0.2f).coerceAtLeast(0.5f) },
-                onResetZoom = { dialogZoomLevel = 1f },
-                onFullScreen = null,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(Spacing.large),
-            )
-        }
     }
 }

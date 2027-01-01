@@ -34,12 +34,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.askimo.core.chat.domain.ChatSession
 import io.askimo.ui.common.components.clickableCard
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.keymap.onImeAwarePreviewKeyEvent
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
@@ -65,11 +66,11 @@ fun quickSwitcherDialog(
     onDismiss: () -> Unit,
     onSelectSession: (sessionId: String) -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(TextFieldValue()) }
     var selectedIndex by remember { mutableIntStateOf(0) }
 
-    val results = sessions.filteredByQuery(query)
-    LaunchedEffect(query) { selectedIndex = 0 }
+    val results = sessions.filteredByQuery(query.text)
+    LaunchedEffect(query.text) { selectedIndex = 0 }
 
     AppComponents.scaffoldDialogLazyColumn(
         onDismissRequest = onDismiss,
@@ -109,8 +110,8 @@ fun quickSwitcherDialog(
 
 @Composable
 private fun quickSwitcherSearchField(
-    query: String,
-    onQueryChange: (String) -> Unit,
+    query: TextFieldValue,
+    onQueryChange: (TextFieldValue) -> Unit,
     onKeyDown: (Key) -> Boolean,
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -124,7 +125,10 @@ private fun quickSwitcherSearchField(
         modifier = Modifier
             .fillMaxWidth()
             .focusRequesterAutoFocus(focusRequester)
-            .onKeyEvent { keyEvent -> keyEvent.type == KeyEventType.KeyDown && onKeyDown(keyEvent.key) },
+            // Before the text field, which would otherwise consume the arrow keys to move its cursor.
+            .onImeAwarePreviewKeyEvent(query.composition) { keyEvent ->
+                keyEvent.type == KeyEventType.KeyDown && onKeyDown(keyEvent.key)
+            },
     )
 }
 
