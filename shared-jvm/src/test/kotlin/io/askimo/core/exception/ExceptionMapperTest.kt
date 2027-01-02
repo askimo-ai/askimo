@@ -13,6 +13,7 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.CompletionException
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import dev.langchain4j.exception.AuthenticationException as LcAuthenticationException
 
@@ -22,6 +23,33 @@ import dev.langchain4j.exception.AuthenticationException as LcAuthenticationExce
  * i.e. what the user actually ends up reading via [ExceptionHandler.handle].
  */
 class ExceptionMapperTest {
+
+    @Test
+    fun `specific request errors take precedence over HTTP 400 and retain the root cause`() {
+        val cases = listOf(
+            Triple("unsupported parameter temperature", UnsupportedSamplingException::class, RetryPolicy.IMMEDIATE),
+            Triple("context length exceeded", ContextLengthException::class, RetryPolicy.IMMEDIATE),
+            Triple("ToolExecutionRequest must not be blank", MalformedToolCallException::class, RetryPolicy.IMMEDIATE),
+            Triple("does not support multimodal", MultimodalNotSupportedException::class, RetryPolicy.NONE),
+        )
+        cases.forEach { (message, expectedType, retryPolicy) ->
+            val root = RuntimeException(message)
+            val mapped = ExceptionMapper.map(RuntimeException("HTTP 400 bad request", root), providerDisplayName = "test")
+            assertEquals(expectedType, mapped::class, message)
+            assertEquals(retryPolicy, mapped.retryPolicy, message)
+            assertSame(root, mapped.cause, message)
+        }
+    }
+
+    @Test
+    fun `message classification retains precedence across overlapping errors`() {
+        assertIs<LocalServerException>(ExceptionMapper.map(RuntimeException("llama-server rate limit 429")))
+        assertIs<AuthenticationException>(ExceptionMapper.map(RuntimeException("429 unauthorized")))
+        assertIs<UnsupportedSamplingException>(
+            ExceptionMapper.map(RuntimeException("temperature not supported; context length exceeded")),
+        )
+        assertIs<RemoteServerException>(ExceptionMapper.map(RuntimeException("503 connection refused")))
+    }
 
     // ── 429 quota / rate limit (Gemini-style) ──────────────────────────────────
 

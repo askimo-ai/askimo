@@ -96,6 +96,8 @@ import io.askimo.core.agent.SkillImporter
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.SkillTreeNode
 import io.askimo.core.agent.repository.SkillRepository
+import io.askimo.core.event.EventBus
+import io.askimo.core.event.internal.SkillCatalogChangedEvent
 import io.askimo.core.logging.currentFileLogger
 import io.askimo.core.util.AskimoHome
 import io.askimo.ui.common.components.dangerButton
@@ -104,7 +106,7 @@ import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.rememberSyncedTextFieldState
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
-import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.common.preferences.PanelLayoutPreferences
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppComponents.appOutlinedTextField
@@ -141,7 +143,10 @@ internal sealed interface SkillsDialog {
 
 /** The skill tree, the current selection and the operations that change them. */
 @Stable
-internal class SkillsScreenState(private val repository: SkillRepository) {
+internal class SkillsScreenState(
+    private val repository: SkillRepository,
+    private val onCatalogChanged: () -> Unit = { EventBus.post(SkillCatalogChangedEvent()) },
+) {
     var refreshKey by mutableStateOf(0)
         private set
     var selectedSkill by mutableStateOf<SkillDefinition?>(null)
@@ -155,6 +160,7 @@ internal class SkillsScreenState(private val repository: SkillRepository) {
 
     fun refresh() {
         refreshKey++
+        onCatalogChanged()
     }
 
     private fun clearSelection() {
@@ -251,11 +257,11 @@ fun agentsSettingsSection() {
     val tree by remember(state.refreshKey) { mutableStateOf(state.loadTree()) }
     var activeDialog by remember { mutableStateOf<SkillsDialog?>(null) }
 
-    var isPanelExpanded by remember { mutableStateOf(ApplicationPreferences.getSkillsSidePanelExpanded()) }
-    var panelWidth by remember { mutableStateOf(ApplicationPreferences.getSkillsSidePanelWidth().dp) }
+    var isPanelExpanded by remember { mutableStateOf(PanelLayoutPreferences.getSkillsSidePanelExpanded()) }
+    var panelWidth by remember { mutableStateOf(PanelLayoutPreferences.getSkillsSidePanelWidth().dp) }
 
     LaunchedEffect(isPanelExpanded) {
-        ApplicationPreferences.setSkillsSidePanelExpanded(isPanelExpanded)
+        PanelLayoutPreferences.setSkillsSidePanelExpanded(isPanelExpanded)
     }
 
     val animatedPanelWidth by animateDpAsState(
@@ -279,7 +285,7 @@ fun agentsSettingsSection() {
         if (isPanelExpanded) {
             skillsPanelResizeHandle(
                 onResize = { delta -> panelWidth = (panelWidth - delta).coerceIn(220.dp, 500.dp) },
-                onResizeEnd = { ApplicationPreferences.setSkillsSidePanelWidth(panelWidth.value.toInt()) },
+                onResizeEnd = { PanelLayoutPreferences.setSkillsSidePanelWidth(panelWidth.value.toInt()) },
             )
         }
 

@@ -297,43 +297,7 @@ class SessionManager(
         directiveId: String? = null,
         activeResourceCollectionIds: List<String> = emptyList(),
     ): String? {
-        // Create session lazily on first message (only once per session)
-        if (!createdSessions.contains(sessionId)) {
-            runBlocking {
-                withContext(Dispatchers.IO) {
-                    chatSessionService.createSession(
-                        ChatSession(
-                            id = sessionId,
-                            title = userMessage.content,
-                            createdAt = Clock.System.now(),
-                            updatedAt = Clock.System.now(),
-                        ),
-                    )
-                    createdSessions.add(sessionId)
-                    log.debug("Created new session: $sessionId")
-
-                    // Persist the selected directive (if any) to the newly created session
-                    if (directiveId != null) {
-                        chatSessionService.updateSessionDirective(sessionId, directiveId)
-                        log.debug("Applied directive $directiveId to new session $sessionId")
-                    }
-
-                    // Persist the chip-selected resource collections, if any. Display/
-                    // persistence only — not yet consumed by RAG.
-                    if (activeResourceCollectionIds.isNotEmpty()) {
-                        chatSessionService.updateSessionActiveResourceCollections(sessionId, activeResourceCollectionIds)
-                        log.debug("Applied active resource collections {} to new session {}", activeResourceCollectionIds, sessionId)
-                    }
-
-                    // Persist the tools-popup-enabled MCP servers carried over from the
-                    // composer that created this session, if any.
-                    if (enabledServerIds.isNotEmpty()) {
-                        chatSessionService.updateSessionEnabledMcpServers(sessionId, enabledServerIds.toList())
-                        log.debug("Applied enabled MCP servers {} to new session {}", enabledServerIds, sessionId)
-                    }
-                }
-            }
-        }
+        createSessionIfNeeded(sessionId, userMessage, directiveId, activeResourceCollectionIds, enabledServerIds)
 
         // Soft cap — approximate, not atomic with the reservation below.
         if (activeThreads.size >= MAX_CONCURRENT_STREAMS) {
@@ -357,244 +321,7 @@ class SessionManager(
         // LAZY: gives a real, stable, cancellable Job before the coroutine body runs — without
         // passing an external Job into launch()'s context, which breaks structured concurrency.
         thread.job = streamingScope.launch(start = CoroutineStart.LAZY) {
-            // Single consumer applying timeline-mutating events in enqueue order (see
-            // OrderedEventQueue's KDoc). Must be closed + joined before any thread.timeline
-            // read below so persistence never misses or misorders an in-flight update.
-            val eventProcessingJob = thread.startEventProcessing(streamingScope)
-            var assistantMessageId = ""
-            // Set once the success or failure path below has taken over persisting the response;
-            // still false in `finally` means the stream was cancelled mid-flight.
-            var isSettled = false
-            try {
-                if (mode is CreationMode.Chat) {
-                    var capturedInputTokens: Int? = null
-                    var capturedOutputTokens: Int? = null
-                    var capturedTotalTokens: Int? = null
-                    var capturedDurationMs: Long? = null
-
-                    // Fetch resolved tools for the approval guardrail, only when MCP
-                    // servers are enabled and the service is available.
-                    val resolvedTools: List<ToolConfig> = if (enabledServerIds.isNotEmpty() && mcpInstanceService != null) {
-                        mcpInstanceService.getGlobalTools().getOrDefault(emptyList())
-                    } else {
-                        emptyList()
-                    }
-
-                    // Pre-generate the assistant message ID and set the ProxyChatContext
-                    // ThreadLocal so the correlating HTTP client can inject tracking headers
-                    // into the outgoing proxy request. Safe here because
-                    // sendStreamingMessageWithCallback blocks this thread until the stream
-                    // completes.
-                    val isMessageCorrelationNeeded = AppContext.getInstance().getActiveProvider() == ModelProvider.ASKIMO_PRO
-                    assistantMessageId = if (isMessageCorrelationNeeded) UUID.randomUUID().toString() else ""
-                    if (isMessageCorrelationNeeded) {
-                        ProxyChatContext.set(
-                            ProxyChatContext.Context(
-                                sessionId = sessionId,
-                                userMessageId = requireNotNull(userMessage.id) { "A user message must have an id to be correlated" },
-                                assistantMessageId = assistantMessageId,
-                                collectionIds = chatSessionService.getActiveServerManagedCollectionIds(sessionId),
-                            ),
-                        )
-                    }
-
-                    val fullResponse = try {
-                        val sessionContext = chatSessionService.getOrCreateContextForSession(sessionId)
-                        sessionContext.chatClient
-                            .sendStreamingMessageWithCallback(
-                                isCancelled = { !thread.job.isActive },
-                                projectId = projectId,
-                                userContents = promptWithContext,
-                                enabledServerIds = enabledServerIds,
-                                onToken = { token ->
-                                    thread.enqueue { thread.appendChunk(token) }
-                                },
-                                onFollowUpSuggestion = { suggestion ->
-                                    log.debug("Follow-up suggestion for session $sessionId: ${suggestion.question}")
-                                },
-                                onTokenUsage = { input, output, total, durationMs ->
-                                    capturedInputTokens = input
-                                    capturedOutputTokens = output
-                                    capturedTotalTokens = total
-                                    capturedDurationMs = durationMs
-                                    log.debug("Token usage for session $sessionId: input=$input, output=$output, total=$total, duration=${durationMs}ms")
-                                },
-                                onToolStarted = { id, toolName, arguments ->
-                                    thread.enqueue { thread.markToolRunning(id, toolName, arguments) }
-                                },
-                                onToolFinished = { id, toolName, arguments, result, hasFailed ->
-                                    thread.enqueue { thread.markToolDone(id, toolName, arguments, result, hasFailed) }
-                                },
-                                onThinkingToken = { token ->
-                                    thread.enqueue { thread.appendThinkingChunk(token) }
-                                },
-                                resolvedTools = resolvedTools,
-                                onToolApprovalRequired = { toolName, arguments, approve, deny ->
-                                    thread.enqueue {
-                                        val argBlock = if (!arguments.isNullOrBlank()) {
-                                            ":\n```json\n$arguments\n```"
-                                        } else {
-                                            "."
-                                        }
-                                        thread.appendChunk(
-                                            LocalizationManager.getString("chat.tool.approval.required", toolName, argBlock),
-                                        )
-                                        thread.requestApproval(
-                                            ToolApprovalRequest(
-                                                toolName = toolName,
-                                                arguments = arguments,
-                                                approve = {
-                                                    thread.enqueue { thread.clearApproval() }
-                                                    approve()
-                                                },
-                                                deny = {
-                                                    thread.enqueue { thread.clearApproval() }
-                                                    deny()
-                                                },
-                                            ),
-                                        )
-                                    }
-                                },
-                                onToolApprovalTimedOut = {
-                                    thread.enqueue { thread.clearApproval() }
-                                },
-                                // Awaitable companion to onToolFinished: used only on approval
-                                // timeout/denial so markToolDone() applies before the exception
-                                // propagates — otherwise the tool could be persisted as RUNNING.
-                                onToolFinishedAwaitable = { id, toolName, arguments, result, hasFailed ->
-                                    CompletableFuture<Unit>().apply {
-                                        thread.enqueue {
-                                            try {
-                                                thread.markToolDone(id, toolName, arguments, result, hasFailed)
-                                            } finally {
-                                                complete(Unit)
-                                            }
-                                        }
-                                    }
-                                },
-                                chatMemory = sessionContext.memory,
-                            )
-                    } finally {
-                        // Always clear the ThreadLocal — prevents leaking context into
-                        // subsequent pooled-thread requests.
-                        if (isMessageCorrelationNeeded) ProxyChatContext.clear()
-                    }
-
-                    // Close the queue then join its consumer — guarantees every in-flight
-                    // timeline update has actually applied before reading it below (not just
-                    // that it was enqueued).
-                    thread.closeEventQueue()
-                    eventProcessingJob.join()
-
-                    val savedMessage = chatSessionService.saveAiResponse(
-                        sessionId = sessionId,
-                        response = fullResponse,
-                        // Pre-generated ID so the server and local DB agree on the same
-                        // message identity, letting saveAiResponse mark it synced.
-                        messageId = assistantMessageId,
-                        inputTokens = capturedInputTokens,
-                        outputTokens = capturedOutputTokens,
-                        totalTokens = capturedTotalTokens,
-                        durationMs = capturedDurationMs,
-                        contentBlocks = thread.timeline.value.collapsedEffectiveTools()
-                            .filter { it is TurnTimelineEntry.Tool || it is TurnTimelineEntry.Token },
-                    )
-                    thread.setSavedMessage(savedMessage)
-                    log.debug("Streaming thread $threadId completed successfully. Saved response to session $sessionId.")
-                } else {
-                    // Handle other creation modes (e.g. image generation)
-                    val imageModel = AppContext.getInstance().createImageModel()
-                    val generateImage = imageModel.generate(userMessage.content).content()
-
-                    // MIME type from the AI response, for logging only
-                    val aiMimeType = generateImage.mimeType()
-
-                    // Convert to markdown with base64 for preview — we always use image/png
-                    // since all images are converted to PNG.
-                    val imageMarkdown = if (generateImage.url().path.isNotEmpty()) {
-                        val base64Data = generateImage.base64Data()
-                        val sourceUrl = generateImage.url().toString()
-                        val sourceLink = "[Source]($sourceUrl)"
-
-                        if (!base64Data.isNullOrEmpty()) {
-                            "![Generated Image](data:image/png;base64,$base64Data)\n\n$sourceLink"
-                        } else {
-                            val downloadedBase64 = withContext(Dispatchers.IO) {
-                                ImageProcessor.downloadAndProcessImageAsBase64(sourceUrl, aiMimeType)
-                            }
-                            if (downloadedBase64 != null) {
-                                "![Generated Image](data:image/png;base64,$downloadedBase64)\n\n$sourceLink"
-                            } else {
-                                // Fallback to URL if download fails
-                                "![Generated Image]($sourceUrl)"
-                            }
-                        }
-                    } else {
-                        val base64Data = generateImage.base64Data()
-                        if (!base64Data.isNullOrEmpty()) {
-                            "![Generated Image](data:image/png;base64,$base64Data)"
-                        } else {
-                            "Error: No image data available"
-                        }
-                    }
-
-                    val savedMessage = chatSessionService.saveAiResponse(sessionId, imageMarkdown)
-                    thread.setSavedMessage(savedMessage)
-                }
-                thread.markComplete()
-                isSettled = true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: ConfigurationErrorException) {
-                isSettled = true
-                settleFailedStream(thread, eventProcessingJob, e) { e.displayMessage }
-            } catch (e: Exception) {
-                isSettled = true
-                settleFailedStream(thread, eventProcessingJob, e) { partialResponse ->
-                    val throwable = if (e.isContextLengthError()) ContextLengthException(cause = e) else e
-                    ExceptionHandler.handleWithPartialContent(
-                        throwable = throwable,
-                        partialContent = partialResponse,
-                        contextId = sessionId,
-                    )
-                }
-            } finally {
-                // Safety net: idempotent (close/join on an already-closed queue/completed job
-                // are no-ops), so this drains any branch above that doesn't explicitly do so
-                // (e.g. image generation) without double-draining paths that already did for
-                // read-ordering. NonCancellable: `thread.job` may already be cancelling (see
-                // the cancel() call sites), where a plain suspend call would throw instead of
-                // awaiting the drain.
-                withContext(NonCancellable) {
-                    thread.closeEventQueue()
-                    eventProcessingJob.join()
-
-                    // Cancelled mid-stream: persist whatever streamed so far (not reported as a
-                    // failure) and mark complete so ChatViewModel's completion monitoring fires.
-                    if (!isSettled) {
-                        val partialResponse = thread.getCurrentContent()
-                        if (partialResponse.isNotEmpty()) {
-                            val savedMessage = chatSessionService.saveAiResponse(
-                                sessionId = sessionId,
-                                response = partialResponse,
-                                messageId = assistantMessageId,
-                                contentBlocks = thread.timeline.value.collapsedEffectiveTools()
-                                    .filter { it is TurnTimelineEntry.Tool || it is TurnTimelineEntry.Token },
-                            )
-                            thread.setSavedMessage(savedMessage)
-                        }
-                        thread.markComplete()
-                    }
-                }
-
-                // Do NOT remove from activeThreads here — ChatViewModel.subscribeToThread()
-                // reads this thread to get savedMessage and replace the temp UI message with
-                // the persisted one (real ID, isFailed flag). If a fast failure removed the
-                // thread first, the temp message would be stuck with id=null and retry would
-                // silently do nothing. The thread is removed by ChatViewModel once its
-                // completion handler fires.
-                log.debug("Thread $threadId completed. Active streams: ${activeThreads.size}")
-            }
+            runStream(projectId, mode, sessionId, userMessage, enabledServerIds, thread, promptWithContext)
         }
 
         // Atomically reserve this session's slot: reject if a stream is already active,
@@ -631,6 +358,313 @@ class SessionManager(
         thread.job.start()
 
         return threadId
+    }
+
+    private suspend fun runStream(
+        projectId: String?,
+        mode: CreationMode,
+        sessionId: String,
+        userMessage: ChatMessageDTO,
+        enabledServerIds: Set<String>,
+        thread: StreamingThread,
+        promptWithContext: List<Content>,
+    ) {
+        val threadId = thread.threadId
+        // Single consumer applying timeline-mutating events in enqueue order (see
+        // OrderedEventQueue's KDoc). Must be closed + joined before any thread.timeline
+        // read below so persistence never misses or misorders an in-flight update.
+        val eventProcessingJob = thread.startEventProcessing(streamingScope)
+        val state = StreamState()
+        // Set once the success or failure path below has taken over persisting the response;
+        // still false in `finally` means the stream was cancelled mid-flight.
+        var isSettled = false
+        try {
+            if (mode is CreationMode.Chat) {
+                runChat(projectId, sessionId, userMessage, enabledServerIds, thread, promptWithContext, eventProcessingJob, state)
+            } else {
+                runImage(sessionId, userMessage, thread)
+            }
+            thread.markComplete()
+            isSettled = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ConfigurationErrorException) {
+            isSettled = true
+            settleFailedStream(thread, eventProcessingJob, e) { e.displayMessage }
+        } catch (e: Exception) {
+            isSettled = true
+            settleFailedStream(thread, eventProcessingJob, e) { partialResponse ->
+                val throwable = if (e.isContextLengthError()) ContextLengthException(cause = e) else e
+                ExceptionHandler.handleWithPartialContent(
+                    throwable = throwable,
+                    partialContent = partialResponse,
+                    contextId = sessionId,
+                )
+            }
+        } finally {
+            // Safety net: idempotent (close/join on an already-closed queue/completed job
+            // are no-ops), so this drains any branch above that doesn't explicitly do so
+            // (e.g. image generation) without double-draining paths that already did for
+            // read-ordering. NonCancellable: `thread.job` may already be cancelling (see
+            // the cancel() call sites), where a plain suspend call would throw instead of
+            // awaiting the drain.
+            withContext(NonCancellable) {
+                thread.closeEventQueue()
+                eventProcessingJob.join()
+
+                // Cancelled mid-stream: persist whatever streamed so far (not reported as a
+                // failure) and mark complete so ChatViewModel's completion monitoring fires.
+                if (!isSettled) {
+                    val partialResponse = thread.getCurrentContent()
+                    if (partialResponse.isNotEmpty()) {
+                        val savedMessage = chatSessionService.saveAiResponse(
+                            sessionId = sessionId,
+                            response = partialResponse,
+                            messageId = state.assistantMessageId,
+                            contentBlocks = thread.timeline.value.collapsedEffectiveTools()
+                                .filter { it is TurnTimelineEntry.Tool || it is TurnTimelineEntry.Token },
+                        )
+                        thread.setSavedMessage(savedMessage)
+                    }
+                    thread.markComplete()
+                }
+            }
+
+            // Do NOT remove from activeThreads here — ChatViewModel.subscribeToThread()
+            // reads this thread to get savedMessage and replace the temp UI message with
+            // the persisted one (real ID, isFailed flag). If a fast failure removed the
+            // thread first, the temp message would be stuck with id=null and retry would
+            // silently do nothing. The thread is removed by ChatViewModel once its
+            // completion handler fires.
+            log.debug("Thread $threadId completed. Active streams: ${activeThreads.size}")
+        }
+    }
+
+    private class StreamState(var assistantMessageId: String = "")
+
+    private suspend fun runChat(
+        projectId: String?,
+        sessionId: String,
+        userMessage: ChatMessageDTO,
+        enabledServerIds: Set<String>,
+        thread: StreamingThread,
+        promptWithContext: List<Content>,
+        eventProcessingJob: Job,
+        state: StreamState,
+    ) {
+        val threadId = thread.threadId
+        var capturedInputTokens: Int? = null
+        var capturedOutputTokens: Int? = null
+        var capturedTotalTokens: Int? = null
+        var capturedDurationMs: Long? = null
+
+        // Fetch resolved tools for the approval guardrail, only when MCP
+        // servers are enabled and the service is available.
+        val resolvedTools: List<ToolConfig> = if (enabledServerIds.isNotEmpty() && mcpInstanceService != null) {
+            mcpInstanceService.getGlobalTools().getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        // Pre-generate the assistant message ID and set the ProxyChatContext
+        // ThreadLocal so the correlating HTTP client can inject tracking headers
+        // into the outgoing proxy request. Safe here because
+        // sendStreamingMessageWithCallback blocks this thread until the stream
+        // completes.
+        val isMessageCorrelationNeeded = AppContext.getInstance().getActiveProvider() == ModelProvider.ASKIMO_PRO
+        state.assistantMessageId = if (isMessageCorrelationNeeded) UUID.randomUUID().toString() else ""
+        if (isMessageCorrelationNeeded) {
+            ProxyChatContext.set(
+                ProxyChatContext.Context(
+                    sessionId = sessionId,
+                    userMessageId = requireNotNull(userMessage.id) { "A user message must have an id to be correlated" },
+                    assistantMessageId = state.assistantMessageId,
+                    collectionIds = chatSessionService.getActiveServerManagedCollectionIds(sessionId),
+                ),
+            )
+        }
+
+        val fullResponse = try {
+            val sessionContext = chatSessionService.getOrCreateContextForSession(sessionId)
+            sessionContext.chatClient
+                .sendStreamingMessageWithCallback(
+                    isCancelled = { !thread.job.isActive },
+                    projectId = projectId,
+                    userContents = promptWithContext,
+                    enabledServerIds = enabledServerIds,
+                    onToken = { token ->
+                        thread.enqueue { thread.appendChunk(token) }
+                    },
+                    onFollowUpSuggestion = { suggestion ->
+                        log.debug("Follow-up suggestion for session $sessionId: ${suggestion.question}")
+                    },
+                    onTokenUsage = { input, output, total, durationMs ->
+                        capturedInputTokens = input
+                        capturedOutputTokens = output
+                        capturedTotalTokens = total
+                        capturedDurationMs = durationMs
+                        log.debug("Token usage for session $sessionId: input=$input, output=$output, total=$total, duration=${durationMs}ms")
+                    },
+                    onToolStarted = { id, toolName, arguments ->
+                        thread.enqueue { thread.markToolRunning(id, toolName, arguments) }
+                    },
+                    onToolFinished = { id, toolName, arguments, result, hasFailed ->
+                        thread.enqueue { thread.markToolDone(id, toolName, arguments, result, hasFailed) }
+                    },
+                    onThinkingToken = { token ->
+                        thread.enqueue { thread.appendThinkingChunk(token) }
+                    },
+                    resolvedTools = resolvedTools,
+                    onToolApprovalRequired = { toolName, arguments, approve, deny ->
+                        thread.enqueue {
+                            val argBlock = if (!arguments.isNullOrBlank()) {
+                                ":\n```json\n$arguments\n```"
+                            } else {
+                                "."
+                            }
+                            thread.appendChunk(
+                                LocalizationManager.getString("chat.tool.approval.required", toolName, argBlock),
+                            )
+                            thread.requestApproval(
+                                ToolApprovalRequest(
+                                    toolName = toolName,
+                                    arguments = arguments,
+                                    approve = {
+                                        thread.enqueue { thread.clearApproval() }
+                                        approve()
+                                    },
+                                    deny = {
+                                        thread.enqueue { thread.clearApproval() }
+                                        deny()
+                                    },
+                                ),
+                            )
+                        }
+                    },
+                    onToolApprovalTimedOut = {
+                        thread.enqueue { thread.clearApproval() }
+                    },
+                    // Awaitable companion to onToolFinished: used only on approval
+                    // timeout/denial so markToolDone() applies before the exception
+                    // propagates — otherwise the tool could be persisted as RUNNING.
+                    onToolFinishedAwaitable = { id, toolName, arguments, result, hasFailed ->
+                        CompletableFuture<Unit>().apply {
+                            thread.enqueue {
+                                try {
+                                    thread.markToolDone(id, toolName, arguments, result, hasFailed)
+                                } finally {
+                                    complete(Unit)
+                                }
+                            }
+                        }
+                    },
+                    chatMemory = sessionContext.memory,
+                )
+        } finally {
+            // Always clear the ThreadLocal — prevents leaking context into
+            // subsequent pooled-thread requests.
+            if (isMessageCorrelationNeeded) ProxyChatContext.clear()
+        }
+
+        // Close the queue then join its consumer — guarantees every in-flight
+        // timeline update has actually applied before reading it below (not just
+        // that it was enqueued).
+        thread.closeEventQueue()
+        eventProcessingJob.join()
+
+        val savedMessage = chatSessionService.saveAiResponse(
+            sessionId = sessionId,
+            response = fullResponse,
+            // Pre-generated ID so the server and local DB agree on the same
+            // message identity, letting saveAiResponse mark it synced.
+            messageId = state.assistantMessageId,
+            inputTokens = capturedInputTokens,
+            outputTokens = capturedOutputTokens,
+            totalTokens = capturedTotalTokens,
+            durationMs = capturedDurationMs,
+            contentBlocks = thread.timeline.value.collapsedEffectiveTools()
+                .filter { it is TurnTimelineEntry.Tool || it is TurnTimelineEntry.Token },
+        )
+        thread.setSavedMessage(savedMessage)
+        log.debug("Streaming thread $threadId completed successfully. Saved response to session $sessionId.")
+    }
+
+    private suspend fun runImage(sessionId: String, userMessage: ChatMessageDTO, thread: StreamingThread) {
+        // Handle other creation modes (e.g. image generation)
+        val imageModel = AppContext.getInstance().createImageModel()
+        val generateImage = imageModel.generate(userMessage.content).content()
+
+        // MIME type from the AI response, for logging only
+        val aiMimeType = generateImage.mimeType()
+
+        // Convert to markdown with base64 for preview — we always use image/png
+        // since all images are converted to PNG.
+        val imageMarkdown = if (generateImage.url().path.isNotEmpty()) {
+            val base64Data = generateImage.base64Data()
+            val sourceUrl = generateImage.url().toString()
+            val sourceLink = "[Source]($sourceUrl)"
+
+            if (!base64Data.isNullOrEmpty()) {
+                "![Generated Image](data:image/png;base64,$base64Data)\n\n$sourceLink"
+            } else {
+                val downloadedBase64 = withContext(Dispatchers.IO) {
+                    ImageProcessor.downloadAndProcessImageAsBase64(sourceUrl, aiMimeType)
+                }
+                if (downloadedBase64 != null) {
+                    "![Generated Image](data:image/png;base64,$downloadedBase64)\n\n$sourceLink"
+                } else {
+                    // Fallback to URL if download fails
+                    "![Generated Image]($sourceUrl)"
+                }
+            }
+        } else {
+            val base64Data = generateImage.base64Data()
+            if (!base64Data.isNullOrEmpty()) {
+                "![Generated Image](data:image/png;base64,$base64Data)"
+            } else {
+                "Error: No image data available"
+            }
+        }
+
+        val savedMessage = chatSessionService.saveAiResponse(sessionId, imageMarkdown)
+        thread.setSavedMessage(savedMessage)
+    }
+
+    private fun createSessionIfNeeded(
+        sessionId: String,
+        userMessage: ChatMessageDTO,
+        directiveId: String?,
+        activeResourceCollectionIds: List<String>,
+        enabledServerIds: Set<String>,
+    ) {
+        if (createdSessions.contains(sessionId)) return
+        runBlocking {
+            withContext(Dispatchers.IO) {
+                chatSessionService.createSession(
+                    ChatSession(
+                        id = sessionId,
+                        title = userMessage.content,
+                        createdAt = Clock.System.now(),
+                        updatedAt = Clock.System.now(),
+                    ),
+                )
+                createdSessions.add(sessionId)
+                log.debug("Created new session: $sessionId")
+
+                if (directiveId != null) {
+                    chatSessionService.updateSessionDirective(sessionId, directiveId)
+                    log.debug("Applied directive $directiveId to new session $sessionId")
+                }
+                if (activeResourceCollectionIds.isNotEmpty()) {
+                    chatSessionService.updateSessionActiveResourceCollections(sessionId, activeResourceCollectionIds)
+                    log.debug("Applied active resource collections {} to new session {}", activeResourceCollectionIds, sessionId)
+                }
+                if (enabledServerIds.isNotEmpty()) {
+                    chatSessionService.updateSessionEnabledMcpServers(sessionId, enabledServerIds.toList())
+                    log.debug("Applied enabled MCP servers {} to new session {}", enabledServerIds, sessionId)
+                }
+            }
+        }
     }
 
     /**

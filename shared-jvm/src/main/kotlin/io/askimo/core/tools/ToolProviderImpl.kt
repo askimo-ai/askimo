@@ -57,54 +57,57 @@ class ToolProviderImpl(
             .filter { tool -> tool.isSelected }
             .forEach { tool ->
                 if (tool.source == ToolSource.ASKIMO_BUILTIN) {
-                    val className = tool.specification.metadata()["className"]
-                    val methodName = tool.specification.metadata()["methodName"]
-                    if (className != null && methodName != null) {
-                        try {
-                            val clazz = Class.forName(className as String)
-                            val kotlinClass = clazz.kotlin
-                            val objectInstance = kotlinClass.objectInstance
-                                ?: error("Class '$className' is not a Kotlin object")
-                            val toolMethod = clazz.methods.find { it.name == methodName }
-                                ?: throw NoSuchMethodException("Method '$methodName' not found in class '$className'")
-
-                            builder.add(
-                                tool.specification,
-                                DefaultToolExecutor.builder()
-                                    .`object`(objectInstance)
-                                    .methodToInvoke(toolMethod)
-                                    .originalMethod(toolMethod)
-                                    .wrapToolArgumentsExceptions(true)
-                                    .propagateToolExecutionExceptions(true)
-                                    .build(),
-                            )
-                        } catch (e: ClassNotFoundException) {
-                            log.error("Class '{}' not found", className, e)
-                        } catch (e: NoSuchMethodException) {
-                            log.error("Method '{}' not found in class '{}'", methodName, className, e)
-                        } catch (e: Exception) {
-                            log.error("Error creating tool provider for {}.{}", className, methodName, e)
-                        }
-                    } else {
-                        log.warn(
-                            "Missing className or methodName metadata for askimo tool: {}. " +
-                                "Please check the tool again since all askimo must have both these attributes",
-                            tool.specification.name(),
-                        )
-                    }
+                    addBuiltInTool(builder, tool)
                 } else {
-                    val mcpClient = mcpInstanceService.getMcpClientForTool(tool.specification.name())
-                    if (mcpClient != null) {
-                        builder.add(tool.specification, McpToolExecutor(mcpClient), ReturnBehavior.TO_LLM)
-                    } else {
-                        log.error(
-                            "Could not find MCP client for tool '{}'",
-                            tool.specification.name(),
-                        )
-                    }
+                    addMcpTool(builder, tool)
                 }
             }
 
         return builder.build()
+    }
+
+    private fun addBuiltInTool(builder: ToolProviderResult.Builder, tool: ToolConfig) {
+        val className = tool.specification.metadata()["className"]
+        val methodName = tool.specification.metadata()["methodName"]
+        if (className == null || methodName == null) {
+            log.warn(
+                "Missing className or methodName metadata for askimo tool: {}. " +
+                    "Please check the tool again since all askimo must have both these attributes",
+                tool.specification.name(),
+            )
+            return
+        }
+        try {
+            val clazz = Class.forName(className as String)
+            val objectInstance = clazz.kotlin.objectInstance
+                ?: error("Class '$className' is not a Kotlin object")
+            val toolMethod = clazz.methods.find { it.name == methodName }
+                ?: throw NoSuchMethodException("Method '$methodName' not found in class '$className'")
+            builder.add(
+                tool.specification,
+                DefaultToolExecutor.builder()
+                    .`object`(objectInstance)
+                    .methodToInvoke(toolMethod)
+                    .originalMethod(toolMethod)
+                    .wrapToolArgumentsExceptions(true)
+                    .propagateToolExecutionExceptions(true)
+                    .build(),
+            )
+        } catch (e: ClassNotFoundException) {
+            log.error("Class '{}' not found", className, e)
+        } catch (e: NoSuchMethodException) {
+            log.error("Method '{}' not found in class '{}'", methodName, className, e)
+        } catch (e: Exception) {
+            log.error("Error creating tool provider for {}.{}", className, methodName, e)
+        }
+    }
+
+    private fun addMcpTool(builder: ToolProviderResult.Builder, tool: ToolConfig) {
+        val mcpClient = mcpInstanceService.getMcpClientForTool(tool.specification.name())
+        if (mcpClient != null) {
+            builder.add(tool.specification, McpToolExecutor(mcpClient), ReturnBehavior.TO_LLM)
+        } else {
+            log.error("Could not find MCP client for tool '{}'", tool.specification.name())
+        }
     }
 }

@@ -33,42 +33,24 @@ class ProjectTypeFilter : IndexingFilter {
         fileName: String,
         patterns: Set<String>,
         isDirectory: Boolean,
-    ): Boolean {
-        for (pattern in patterns) {
-            // Directory patterns (ending with /)
-            if (pattern.endsWith("/")) {
-                if (!isDirectory) continue
+    ): Boolean = patterns.any { pattern ->
+        when {
+            pattern.endsWith("/") -> isDirectory && matchesDirectory(relativePath, pattern.removeSuffix("/"))
 
-                val dirPattern = pattern.removeSuffix("/")
-                // Match directory at any level:
-                // - /node_modules/ (in middle)
-                // - node_modules/ (at start)
-                // - node_modules (exact match)
-                // - src/node_modules (ends with directory name)
-                if (relativePath.contains("/$dirPattern/") ||
-                    relativePath.startsWith("$dirPattern/") ||
-                    relativePath == dirPattern ||
-                    relativePath.endsWith("/$dirPattern")
-                ) {
-                    return true
-                }
-            } else {
-                if (pattern.contains("*")) {
-                    val regex = pattern.replace("*", ".*").toRegex()
-                    if (regex.matches(relativePath) || regex.matches(fileName)) {
-                        return true
-                    }
-                } else {
-                    if (relativePath.contains("/$pattern/") ||
-                        relativePath.startsWith("$pattern/") ||
-                        relativePath == pattern ||
-                        fileName == pattern
-                    ) {
-                        return true
-                    }
-                }
+            pattern.contains("*") -> {
+                val regex = pattern.replace("*", ".*").toRegex()
+                regex.matches(relativePath) || regex.matches(fileName)
             }
+
+            else -> relativePath.contains("/$pattern/") ||
+                relativePath.startsWith("$pattern/") ||
+                relativePath == pattern ||
+                fileName == pattern
         }
-        return false
     }
+
+    private fun matchesDirectory(relativePath: String, directory: String): Boolean = relativePath.contains("/$directory/") ||
+        relativePath.startsWith("$directory/") ||
+        relativePath == directory ||
+        relativePath.endsWith("/$directory")
 }

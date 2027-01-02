@@ -59,48 +59,18 @@ class CodeAwareSplitter(
     /** A per-line string/comment masker so brace counting ignores braces inside them. */
     private class CommentStringMasker {
         private var isInBlockComment = false
+        private var quote: Char? = null
 
         fun mask(line: String): String {
             val sb = StringBuilder(line.length)
             var i = 0
-            var isInString = false
-            var isInChar = false
+            quote = null
             while (i < line.length) {
                 val c = line[i]
-                // Number of characters consumed at position i.
                 i += when {
-                    isInBlockComment -> {
-                        if (c == '*' && i + 1 < line.length && line[i + 1] == '/') {
-                            isInBlockComment = false
-                            sb.append("  ")
-                            2
-                        } else {
-                            sb.append(' ')
-                            1
-                        }
-                    }
+                    isInBlockComment -> maskBlockComment(line, i, sb)
 
-                    isInString -> {
-                        if (c == '\\' && i + 1 < line.length) {
-                            sb.append("  ")
-                            2
-                        } else {
-                            if (c == '"') isInString = false
-                            sb.append(' ')
-                            1
-                        }
-                    }
-
-                    isInChar -> {
-                        if (c == '\\' && i + 1 < line.length) {
-                            sb.append("  ")
-                            2
-                        } else {
-                            if (c == '\'') isInChar = false
-                            sb.append(' ')
-                            1
-                        }
-                    }
+                    quote != null -> maskQuote(line, i, sb)
 
                     c == '/' && i + 1 < line.length && line[i + 1] == '/' -> {
                         repeat(line.length - i) { sb.append(' ') }
@@ -113,14 +83,8 @@ class CodeAwareSplitter(
                         2
                     }
 
-                    c == '"' -> {
-                        isInString = true
-                        sb.append(' ')
-                        1
-                    }
-
-                    c == '\'' -> {
-                        isInChar = true
+                    c == '"' || c == '\'' -> {
+                        quote = c
                         sb.append(' ')
                         1
                     }
@@ -132,6 +96,26 @@ class CodeAwareSplitter(
                 }
             }
             return sb.toString()
+        }
+
+        private fun maskBlockComment(line: String, index: Int, sb: StringBuilder): Int {
+            if (line[index] == '*' && index + 1 < line.length && line[index + 1] == '/') {
+                isInBlockComment = false
+                sb.append("  ")
+                return 2
+            }
+            sb.append(' ')
+            return 1
+        }
+
+        private fun maskQuote(line: String, index: Int, sb: StringBuilder): Int {
+            if (line[index] == '\\' && index + 1 < line.length) {
+                sb.append("  ")
+                return 2
+            }
+            if (line[index] == quote) quote = null
+            sb.append(' ')
+            return 1
         }
     }
 

@@ -63,6 +63,8 @@ internal class EditorViewState {
     var shouldSwallowTypedFormatKey by mutableStateOf(false)
     var isSearchFieldFocused by mutableStateOf(false)
     var isReplaceFieldFocused by mutableStateOf(false)
+    var isTextFieldFocused by mutableStateOf(false)
+    var retainedSelection by mutableStateOf<TextRange?>(null)
     var textLayout by mutableStateOf<TextLayoutResult?>(null)
     var textCoordinates by mutableStateOf<LayoutCoordinates?>(null)
 
@@ -86,6 +88,7 @@ internal class AgentEditorState(
     currentSearchMatchIndexState: MutableState<Int>,
     isReplaceVisibleState: MutableState<Boolean>,
     foldedRegionIdsState: MutableState<Set<String>>,
+    isSoftWrapEnabledState: MutableState<Boolean>,
     val view: EditorViewState,
     val scrollState: ScrollState,
     val horizontalScrollState: ScrollState,
@@ -97,18 +100,20 @@ internal class AgentEditorState(
     var currentSearchMatchIndex by currentSearchMatchIndexState
     var isReplaceVisible by isReplaceVisibleState
     var foldedRegionIds by foldedRegionIdsState
+    var isSoftWrapEnabled by isSoftWrapEnabledState
 
     var editorText by mutableStateOf(textState.text.toString())
     var lastEditTime by mutableLongStateOf(0L)
     var lastChangeSelection by mutableStateOf(textState.selection)
-    var isGitBlameMenuExpanded by mutableStateOf(false)
-    var gitBlameMenuPosition by mutableStateOf(IntOffset.Zero)
+    var isGutterMenuExpanded by mutableStateOf(false)
+    var gutterMenuPosition by mutableStateOf(IntOffset.Zero)
     var hoveredBlameLine by mutableStateOf<Int?>(null)
     var hoveredBlamePosition by mutableStateOf(IntOffset.Zero)
     var isBlameTooltipVisible by mutableStateOf(false)
     var shownFormatFailure by mutableStateOf<ShownFormatFailure?>(null)
     var isFormatting by mutableStateOf(false)
     var searchBarFocusRequest by mutableIntStateOf(0)
+    var searchMatchRevealRequest by mutableIntStateOf(0)
     var shouldFocusReplaceField by mutableStateOf(false)
 
     // Where the context menu was opened, so its navigation items act on the clicked symbol.
@@ -129,7 +134,7 @@ internal class AgentEditorState(
 
 /** Remembers the editor state of [path], restoring its saved parts when the file is shown again. */
 @Composable
-internal fun rememberAgentEditorState(path: String, initialText: String): AgentEditorState {
+internal fun rememberAgentEditorState(path: String, initialText: String, defaultSoftWrap: Boolean): AgentEditorState {
     val textState = rememberSaveable(path, saver = TextFieldState.Saver) {
         TextFieldState(initialText, TextRange.Zero)
     }
@@ -148,6 +153,7 @@ internal fun rememberAgentEditorState(path: String, initialText: String): AgentE
     val foldedRegionIds = rememberSaveable(path, stateSaver = FOLDED_REGION_IDS_SAVER) {
         mutableStateOf(emptySet<String>())
     }
+    val isSoftWrapEnabled = rememberSaveable(path) { mutableStateOf(defaultSoftWrap) }
     val view = remember { EditorViewState() }
     val scrollState = rememberScrollState()
     val horizontalScrollState = rememberScrollState()
@@ -163,6 +169,7 @@ internal fun rememberAgentEditorState(path: String, initialText: String): AgentE
             currentSearchMatchIndexState = currentSearchMatchIndex,
             isReplaceVisibleState = isReplaceVisible,
             foldedRegionIdsState = foldedRegionIds,
+            isSoftWrapEnabledState = isSoftWrapEnabled,
             view = view,
             scrollState = scrollState,
             horizontalScrollState = horizontalScrollState,

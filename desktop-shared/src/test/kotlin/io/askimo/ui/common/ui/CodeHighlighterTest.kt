@@ -128,6 +128,33 @@ class CodeHighlighterTest {
         assertEquals(theme.keyword, CodeHighlighter.highlight("/*\nif true", "python", theme).colorAt("if"))
     }
 
+    @Test
+    fun `keyword highlighting preserves block and line comment boundaries and line endings`() {
+        val theme = CodeHighlighter.darkTheme()
+        val source = "/* first\r\ninside block\r\nend */\r\nval x = 42 // trailing\r\nval y = 1\r\n"
+        val result = CodeHighlighter.highlight(source, "kotlin", theme)
+
+        assertEquals(source, result.text)
+        assertEquals(theme.comment, result.colorAt("inside block"))
+        assertEquals(theme.comment, result.colorAt("end */"))
+        assertEquals(theme.keyword, result.colorAt("val x"))
+        assertEquals(theme.number, result.colorAt("42"))
+        assertEquals(theme.comment, result.colorAt("// trailing"))
+        assertEquals(theme.keyword, result.colorAt("val y"))
+    }
+
+    @Test
+    fun `keyword highlighting keeps existing simple comment delimiter rules`() {
+        val theme = CodeHighlighter.darkTheme()
+        val source = "val url = \"https://example\"\n/* ends */ code\nval stillComment = 1\n*/\nval normal = 2"
+        val result = CodeHighlighter.highlight(source, "kotlin", theme)
+
+        assertEquals(source, result.text)
+        assertEquals(theme.comment, result.colorAt("//example"))
+        assertEquals(theme.comment, result.colorAt("val stillComment"))
+        assertEquals(theme.keyword, result.colorAt("val normal"))
+    }
+
     private fun AnnotatedString.colorAt(fragment: String): Color? {
         val index = text.indexOf(fragment)
         assertTrue(index >= 0, "Missing fragment: $fragment")

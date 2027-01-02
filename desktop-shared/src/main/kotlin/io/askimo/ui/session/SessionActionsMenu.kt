@@ -246,28 +246,9 @@ fun sessionActionsMenu(
                 onDismiss = { isExpanded = false },
             )
 
-            // Show Session Summary - only visible in developer mode
-            if (DeveloperModePreferences.isEnabled() &&
-                DeveloperModePreferences.isActive.value
-            ) {
-                menuItem(
-                    text = {
-                        Text(
-                            text = stringResource("developer.menu.show.session.summary"),
-                        )
-                    },
-                    onClick = {
-                        onShowSessionSummary(sessionId)
-                        isExpanded = false
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.DeveloperMode,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                        )
-                    },
-                )
+            sessionSummaryMenuItem {
+                onShowSessionSummary(sessionId)
+                isExpanded = false
             }
 
             menuItem(
@@ -322,6 +303,23 @@ fun sessionActionsMenu(
                 EventBus.post(SessionsRefreshEvent(reason = "Label deleted"))
             },
             onDismiss = { isManageLabelsDialogVisible = false },
+        )
+    }
+}
+
+@Composable
+private fun sessionSummaryMenuItem(onClick: () -> Unit) {
+    if (DeveloperModePreferences.isEnabled() && DeveloperModePreferences.isActive.value) {
+        menuItem(
+            text = { Text(text = stringResource("developer.menu.show.session.summary")) },
+            onClick = onClick,
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.DeveloperMode,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                )
+            },
         )
     }
 }

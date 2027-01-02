@@ -147,7 +147,6 @@ private fun agentGoalField(
             onValueChange = { viewModel.draftInput = it },
             placeholder = { Text(stringResource("agents.agentic.goal.placeholder"), style = AppTextStyles.input) },
             textStyle = AppTextStyles.input,
-            enabled = !viewModel.isRunning,
             modifier = Modifier.fillMaxWidth()
                 .focusRequester(focusRequester)
                 .onImeAwarePreviewKeyEvent(draft.composition) { keyEvent ->
@@ -290,7 +289,7 @@ private fun agentRunButton(isRunning: Boolean, enabled: Boolean, onClick: () -> 
     IconButton(
         onClick = onClick,
         enabled = enabled,
-        colors = AppColors.primaryIconButtonColors(),
+        colors = if (isRunning) AppColors.stopIconButtonColors() else AppColors.primaryIconButtonColors(),
         modifier = Modifier
             .size(36.dp)
             .pointerHoverIcon(PointerIcon.Hand),

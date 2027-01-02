@@ -80,64 +80,76 @@ internal fun workspaceGitMenuSection(
         if (isSubmenuVisible) {
             Box(modifier = Modifier.offset(x = itemWidth, y = -Spacing.small)) {
                 AppComponents.dropdownMenu(expanded = true, onDismissRequest = { isSubmenuVisible = false }) {
-                    fun act(action: () -> Unit) {
-                        isSubmenuVisible = false
-                        onDismissMenu()
-                        action()
-                    }
-                    workspaceGitMenuItem("agents.workspace.git.menu.repository", Icons.Default.AccountTree) {
-                        act { target.onOpenRepository(AgentGitRepoDialogRequest(root)) }
-                    }
-                    workspaceGitMenuItem("agents.workspace.git.menu.compareWithBase", Icons.AutoMirrored.Filled.CompareArrows) {
-                        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, view = AgentGitRepoView.COMPARE)) }
-                    }
-                    workspaceGitMenuItem("agents.workspace.git.menu.uncommitted", Icons.Default.Difference) {
-                        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, view = AgentGitRepoView.CHANGES)) }
-                    }
-                    val isRoot = target.folder == root
-                    val historyKey = if (isRoot) "agents.workspace.git.menu.repoHistory" else "agents.workspace.git.menu.folderHistory"
-                    workspaceGitMenuItem(historyKey, Icons.Default.History) {
-                        val folder = target.folder.takeUnless { isRoot }
-                        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, folder = folder, view = AgentGitRepoView.HISTORY)) }
-                    }
-                    val branch = repo?.branch
-                    val onShowBranchLog = target.onShowBranchLog?.takeIf { repo?.headOid != null }
-                    if (branch != null || onShowBranchLog != null) HorizontalDivider()
-                    if (branch != null) {
-                        workspaceGitMenuItem("agents.workspace.git.menu.copyBranch", Icons.Default.ContentCopy) {
-                            act { onCopy(branch) }
-                        }
-                    }
-                    if (onShowBranchLog != null) {
-                        workspaceGitMenuItem("agents.workspace.git.menu.branchLogInTerminal", Icons.Default.Terminal) {
-                            act { onShowBranchLog(root) }
-                        }
-                    }
-                    HorizontalDivider()
-                    workspaceGitMenuItem("agents.workspace.git.menu.fetch", Icons.Default.CloudDownload) {
-                        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.FETCH)) }
-                    }
-                    workspaceGitMenuItem("agents.workspace.git.menu.pull", Icons.Default.Download) {
-                        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.PULL)) }
-                    }
-                    workspaceGitMenuItem("agents.workspace.git.menu.push", Icons.Default.Upload) {
-                        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.PUSH)) }
-                    }
-                    workspaceGitMenuItem("agents.workspace.git.menu.switchBranch", Icons.AutoMirrored.Filled.AltRoute) {
-                        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.SWITCH_BRANCH)) }
-                    }
-                    workspaceGitMenuItem("agents.workspace.git.menu.newBranch", Icons.Default.Add) {
-                        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.NEW_BRANCH)) }
-                    }
-                    workspaceGitMenuItem("agents.workspace.git.menu.stash", Icons.Default.Inventory2) {
-                        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.STASH)) }
-                    }
-                    workspaceGitMenuItem("agents.workspace.git.menu.commit", Icons.Default.Check) {
-                        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.COMMIT)) }
-                    }
+                    workspaceGitSubmenu(target, root, repo, onCopy, onDismissMenu) { isSubmenuVisible = false }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun workspaceGitSubmenu(
+    target: WorkspaceGitMenuTarget,
+    root: Path,
+    repo: VcsRepoInfo?,
+    onCopy: (String) -> Unit,
+    onDismissMenu: () -> Unit,
+    onDismissSubmenu: () -> Unit,
+) {
+    fun act(action: () -> Unit) {
+        onDismissSubmenu()
+        onDismissMenu()
+        action()
+    }
+    workspaceGitMenuItem("agents.workspace.git.menu.repository", Icons.Default.AccountTree) {
+        act { target.onOpenRepository(AgentGitRepoDialogRequest(root)) }
+    }
+    workspaceGitMenuItem("agents.workspace.git.menu.compareWithBase", Icons.AutoMirrored.Filled.CompareArrows) {
+        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, view = AgentGitRepoView.COMPARE)) }
+    }
+    workspaceGitMenuItem("agents.workspace.git.menu.uncommitted", Icons.Default.Difference) {
+        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, view = AgentGitRepoView.CHANGES)) }
+    }
+    val isRoot = target.folder == root
+    val historyKey = if (isRoot) "agents.workspace.git.menu.repoHistory" else "agents.workspace.git.menu.folderHistory"
+    workspaceGitMenuItem(historyKey, Icons.Default.History) {
+        val folder = target.folder.takeUnless { isRoot }
+        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, folder = folder, view = AgentGitRepoView.HISTORY)) }
+    }
+    val branch = repo?.branch
+    val onShowBranchLog = target.onShowBranchLog?.takeIf { repo?.headOid != null }
+    if (branch != null || onShowBranchLog != null) HorizontalDivider()
+    if (branch != null) {
+        workspaceGitMenuItem("agents.workspace.git.menu.copyBranch", Icons.Default.ContentCopy) {
+            act { onCopy(branch) }
+        }
+    }
+    if (onShowBranchLog != null) {
+        workspaceGitMenuItem("agents.workspace.git.menu.branchLogInTerminal", Icons.Default.Terminal) {
+            act { onShowBranchLog(root) }
+        }
+    }
+    HorizontalDivider()
+    workspaceGitMenuItem("agents.workspace.git.menu.fetch", Icons.Default.CloudDownload) {
+        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.FETCH)) }
+    }
+    workspaceGitMenuItem("agents.workspace.git.menu.pull", Icons.Default.Download) {
+        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.PULL)) }
+    }
+    workspaceGitMenuItem("agents.workspace.git.menu.push", Icons.Default.Upload) {
+        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.PUSH)) }
+    }
+    workspaceGitMenuItem("agents.workspace.git.menu.switchBranch", Icons.AutoMirrored.Filled.AltRoute) {
+        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.SWITCH_BRANCH)) }
+    }
+    workspaceGitMenuItem("agents.workspace.git.menu.newBranch", Icons.Default.Add) {
+        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.NEW_BRANCH)) }
+    }
+    workspaceGitMenuItem("agents.workspace.git.menu.stash", Icons.Default.Inventory2) {
+        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.STASH)) }
+    }
+    workspaceGitMenuItem("agents.workspace.git.menu.commit", Icons.Default.Check) {
+        act { target.onOpenRepository(AgentGitRepoDialogRequest(root, action = AgentGitRepoAction.COMMIT)) }
     }
 }
 

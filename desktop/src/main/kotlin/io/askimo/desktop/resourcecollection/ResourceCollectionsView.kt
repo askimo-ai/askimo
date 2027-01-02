@@ -166,135 +166,14 @@ fun resourceCollectionsView(
 
                 Spacer(modifier = Modifier.height(Spacing.large))
 
-                // ── Search ────────────────────────────────────────────────────────
-                OutlinedTextField(
-                    value = viewModel.searchQuery,
-                    onValueChange = { viewModel.updateSearch(it) },
-                    placeholder = {
-                        Text(
-                            text = stringResource("resourcecollections.search.placeholder"),
-                            style = AppTextStyles.body,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    trailingIcon = {
-                        if (viewModel.searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.clearSearch() }) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "Clear search",
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    textStyle = AppTextStyles.body,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = AppColors.outlinedTextFieldColors(),
-                )
+                collectionSearchField(viewModel)
 
                 Spacer(modifier = Modifier.height(Spacing.large))
 
-                // ── Loading / error / empty ───────────────────────────────────────
-                val pagedCollectionsSnapshot = viewModel.pagedCollections
-                when {
-                    viewModel.isLoading && pagedCollectionsSnapshot == null -> {
-                        Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                            AppComponents.loadingSpinner()
-                        }
-                    }
-
-                    viewModel.errorMessage != null -> {
-                        Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                                Text(
-                                    stringResource("resourcecollections.error", viewModel.errorMessage.orEmpty()),
-                                    style = AppTextStyles.body,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                                TextButton(onClick = {
-                                    viewModel.clearError()
-                                    viewModel.refresh()
-                                }) {
-                                    Text(stringResource("action.retry"))
-                                }
-                            }
-                        }
-                    }
-
-                    pagedCollectionsSnapshot == null || pagedCollectionsSnapshot.isEmpty -> {
-                        Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                                if (viewModel.searchQuery.isNotBlank()) {
-                                    Text(
-                                        stringResource("resourcecollections.search.empty", viewModel.searchQuery),
-                                        style = AppTextStyles.bodySecondary,
-                                    )
-                                } else {
-                                    Text(stringResource("resourcecollections.empty"), style = AppTextStyles.bodySecondary)
-                                    Text(stringResource("resourcecollections.empty.hint"), style = AppTextStyles.bodySecondary)
-                                }
-                            }
-                        }
-                    }
-
-                    else -> {
-                        collectionTable(
-                            collections = pagedCollectionsSnapshot.items,
-                            onSelectCollection = onSelectCollection,
-                            onDeleteCollection = { viewModel.deleteCollection(it) },
-                            onUpdateCollection = { id, name, description, knowledgeSources ->
-                                viewModel.updateCollection(id, name, description, knowledgeSources)
-                            },
-                            onReindexCollection = { collectionId ->
-                                if (viewModel.isEmbeddingModelConfigured) {
-                                    viewModel.reindexCollection(collectionId)
-                                }
-                            },
-                            embeddingModelConfigured = viewModel.isEmbeddingModelConfigured,
-                            sortColumn = viewModel.sortColumn,
-                            sortDirection = viewModel.sortDirection,
-                            onSortChange = { col -> viewModel.setSort(col) },
-                        )
-                    }
-                }
-
-                // ── Pagination ────────────────────────────────────────────────────
-                val pagedCollections = viewModel.pagedCollections
-                if (pagedCollections != null && pagedCollections.totalPages > 1) {
-                    Spacer(modifier = Modifier.height(Spacing.small))
-                    tablePagination(
-                        currentPage = pagedCollections.currentPage,
-                        totalPages = pagedCollections.totalPages,
-                        hasPrevious = pagedCollections.hasPreviousPage,
-                        hasNext = pagedCollections.hasNextPage,
-                        pageSize = pageSize,
-                        onPrevious = { viewModel.previousPage() },
-                        onNext = { viewModel.nextPage() },
-                        onPageSizeChange = { size ->
-                            pageSize = size
-                            viewModel.setPageSize(size)
-                        },
-                    )
-                } else if (viewModel.pagedCollections != null) {
-                    Spacer(modifier = Modifier.height(Spacing.small))
-                    tablePageSizeSelector(
-                        pageSize = pageSize,
-                        onPageSizeChange = { size ->
-                            pageSize = size
-                            viewModel.setPageSize(size)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                collectionListContent(viewModel, onSelectCollection)
+                collectionListPagination(viewModel, pageSize) { size ->
+                    pageSize = size
+                    viewModel.setPageSize(size)
                 }
             }
         }
@@ -315,6 +194,112 @@ fun resourceCollectionsView(
                 isNewCollectionDialogVisible = false
             },
         )
+    }
+}
+
+@Composable
+private fun collectionSearchField(viewModel: ResourceCollectionsViewModel) {
+    OutlinedTextField(
+        value = viewModel.searchQuery,
+        onValueChange = { viewModel.updateSearch(it) },
+        placeholder = { Text(text = stringResource("resourcecollections.search.placeholder"), style = AppTextStyles.body) },
+        leadingIcon = {
+            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        },
+        trailingIcon = {
+            if (viewModel.searchQuery.isNotEmpty()) {
+                IconButton(onClick = { viewModel.clearSearch() }) {
+                    Icon(Icons.Default.Close, contentDescription = "Clear search", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+        singleLine = true,
+        textStyle = AppTextStyles.body,
+        modifier = Modifier.fillMaxWidth(),
+        colors = AppColors.outlinedTextFieldColors(),
+    )
+}
+
+@Composable
+private fun collectionListContent(viewModel: ResourceCollectionsViewModel, onSelectCollection: (String) -> Unit) {
+    val page = viewModel.pagedCollections
+    when {
+        viewModel.isLoading && page == null -> {
+            Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+                AppComponents.loadingSpinner()
+            }
+        }
+
+        viewModel.errorMessage != null -> {
+            Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+                    Text(
+                        stringResource("resourcecollections.error", viewModel.errorMessage.orEmpty()),
+                        style = AppTextStyles.body,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    TextButton(onClick = {
+                        viewModel.clearError()
+                        viewModel.refresh()
+                    }) {
+                        Text(stringResource("action.retry"))
+                    }
+                }
+            }
+        }
+
+        page == null || page.isEmpty -> collectionListEmptyState(viewModel.searchQuery)
+
+        else -> collectionTable(
+            collections = page.items,
+            onSelectCollection = onSelectCollection,
+            onDeleteCollection = { viewModel.deleteCollection(it) },
+            onUpdateCollection = { id, name, description, knowledgeSources ->
+                viewModel.updateCollection(id, name, description, knowledgeSources)
+            },
+            onReindexCollection = { collectionId ->
+                if (viewModel.isEmbeddingModelConfigured) viewModel.reindexCollection(collectionId)
+            },
+            embeddingModelConfigured = viewModel.isEmbeddingModelConfigured,
+            sortColumn = viewModel.sortColumn,
+            sortDirection = viewModel.sortDirection,
+            onSortChange = { viewModel.setSort(it) },
+        )
+    }
+}
+
+@Composable
+private fun collectionListEmptyState(searchQuery: String) {
+    Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+            if (searchQuery.isNotBlank()) {
+                Text(stringResource("resourcecollections.search.empty", searchQuery), style = AppTextStyles.bodySecondary)
+            } else {
+                Text(stringResource("resourcecollections.empty"), style = AppTextStyles.bodySecondary)
+                Text(stringResource("resourcecollections.empty.hint"), style = AppTextStyles.bodySecondary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun collectionListPagination(viewModel: ResourceCollectionsViewModel, pageSize: Int, onPageSizeChange: (Int) -> Unit) {
+    val page = viewModel.pagedCollections
+    if (page != null && page.totalPages > 1) {
+        Spacer(modifier = Modifier.height(Spacing.small))
+        tablePagination(
+            currentPage = page.currentPage,
+            totalPages = page.totalPages,
+            hasPrevious = page.hasPreviousPage,
+            hasNext = page.hasNextPage,
+            pageSize = pageSize,
+            onPrevious = { viewModel.previousPage() },
+            onNext = { viewModel.nextPage() },
+            onPageSizeChange = onPageSizeChange,
+        )
+    } else if (viewModel.pagedCollections != null) {
+        Spacer(modifier = Modifier.height(Spacing.small))
+        tablePageSizeSelector(pageSize = pageSize, onPageSizeChange = onPageSizeChange, modifier = Modifier.fillMaxWidth())
     }
 }
 

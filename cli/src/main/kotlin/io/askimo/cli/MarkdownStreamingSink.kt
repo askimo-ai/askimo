@@ -36,49 +36,45 @@ class MarkdownStreamingSink(
 
             val lineStart = lineStartIndex(nl)
             val line = buf.substring(lineStart, nl + 1)
-
             if (!isFenceOpen) {
-                val m = fenceOpenRegex.find(line)
-                if (m != null) {
-                    // opening fence found
-                    isFenceOpen = true
-                    fenceStart = lineStart
-                    fenceStartLineEnd = nl + 1
-                    fenceTicks = m.groupValues[2] // ``` or ~~~ (len >= 3)
-                    fenceInfo = m.groupValues[3].trim() // e.g. "java"
-                    // render any plain text before fence
-                    if (fenceStart > renderedUpTo) {
-                        renderSlice(renderedUpTo, fenceStart)
-                        renderedUpTo = fenceStart
-                    }
-                } else {
-                    // normal line, render through this newline
-                    renderSlice(renderedUpTo, nl + 1)
-                    renderedUpTo = nl + 1
-                }
+                handleUnfencedLine(line, lineStart, nl)
             } else {
-                // inside a fence; look for closing fence of same kind (``` or ~~~)
-                val m = fenceCloseRegex.find(line)
-                if (m != null && m.groupValues[2][0] == fenceTicks[0]) {
-                    // we have a complete fenced block: [fenceStart .. nl+1]
-                    val normalized = normalizeFenceBlock(inner = buf.substring(fenceStartLineEnd, lineStart))
-                    // render normalized block
-                    terminal.writer().print(renderer.markdownToAnsi(normalized))
-                    terminal.writer().flush()
-
-                    // advance
-                    renderedUpTo = nl + 1
-                    isFenceOpen = false
-                    fenceStart = -1
-                    fenceStartLineEnd = -1
-                    fenceTicks = ""
-                    fenceInfo = ""
-                }
-                // else: keep buffering until we see the closing fence
+                handleFencedLine(line, lineStart, nl)
             }
-
             scanPos = nl + 1
         }
+    }
+
+    private fun handleUnfencedLine(line: String, lineStart: Int, nl: Int) {
+        val match = fenceOpenRegex.find(line)
+        if (match == null) {
+            renderSlice(renderedUpTo, nl + 1)
+            renderedUpTo = nl + 1
+            return
+        }
+        isFenceOpen = true
+        fenceStart = lineStart
+        fenceStartLineEnd = nl + 1
+        fenceTicks = match.groupValues[2]
+        fenceInfo = match.groupValues[3].trim()
+        if (fenceStart > renderedUpTo) {
+            renderSlice(renderedUpTo, fenceStart)
+            renderedUpTo = fenceStart
+        }
+    }
+
+    private fun handleFencedLine(line: String, lineStart: Int, nl: Int) {
+        val match = fenceCloseRegex.find(line) ?: return
+        if (match.groupValues[2][0] != fenceTicks[0]) return
+        val normalized = normalizeFenceBlock(inner = buf.substring(fenceStartLineEnd, lineStart))
+        terminal.writer().print(renderer.markdownToAnsi(normalized))
+        terminal.writer().flush()
+        renderedUpTo = nl + 1
+        isFenceOpen = false
+        fenceStart = -1
+        fenceStartLineEnd = -1
+        fenceTicks = ""
+        fenceInfo = ""
     }
 
     fun finish() {

@@ -6,19 +6,20 @@ package io.askimo.ui.agent.run.state
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import io.askimo.core.agent.AgentSlashEntry
 import io.askimo.core.agent.domain.AgentRunRecord
 import io.askimo.core.agent.domain.SkillDefinition
-import io.askimo.ui.agent.run.model.agentOwnedSkillCount
+import io.askimo.ui.agent.run.model.agentOwnedSkills
 import io.askimo.ui.voice.VoiceRecordingController
 import io.askimo.ui.voice.VoiceRecordingState
 
-/** Hands the loaded skills to [viewModel] and reports how many of the agent's own skills it found. */
+/** Hands the loaded skills to [viewModel] and reports the agent's own skills. */
 @Composable
 internal fun agentSkillsEffects(
     viewModel: AgentRunViewModel,
     skills: List<SkillDefinition>,
     skillsLoaded: Boolean,
-    onAgentSkillCountChanged: (Int) -> Unit,
+    onAgentSkillsChanged: (List<AgentSlashEntry>) -> Unit,
 ) {
     LaunchedEffect(viewModel, skills, skillsLoaded, viewModel.selectedAgentId) {
         if (skillsLoaded) {
@@ -27,7 +28,7 @@ internal fun agentSkillsEffects(
         }
     }
     LaunchedEffect(viewModel.slashEntries) {
-        onAgentSkillCountChanged(agentOwnedSkillCount(viewModel.slashEntries))
+        onAgentSkillsChanged(agentOwnedSkills(viewModel.slashEntries))
     }
 }
 

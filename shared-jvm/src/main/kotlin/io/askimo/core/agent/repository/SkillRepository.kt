@@ -158,7 +158,7 @@ class SkillRepository {
      * @param root  The skills root (used to compute relative paths / categories).
      */
     private fun findSkillFolderRoots(dir: Path, root: Path): List<SkillDefinition> {
-        val entries = runCatching { Files.list(dir).toList() }.getOrDefault(emptyList())
+        val entries = Files.list(dir).use { it.toList() }
         val entryFile = entries.firstOrNull {
             Files.isRegularFile(it) && it.fileName.toString().equals(SKILL_ENTRY, ignoreCase = true)
         }

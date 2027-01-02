@@ -80,62 +80,65 @@ private class CodeTextScanner(
         var index = start
         var codeStart = start
         val context = ExpressionContext()
-        var stop = text.length
-
         fun flush(end: Int) {
             if (isEmitted && end > codeStart) spans += CodeSpan(CodeSpanKind.CODE, codeStart, end)
         }
 
-        while (index < text.length && stop == text.length) {
+        while (index < text.length) {
             val char = text[index]
-            val literal = literalAt(index, context)
+            val literal = literalAt(index, context) ?: if (isIdentifierStart(char)) identifierAt(index, context) else null
+            if (isScanEnd(index, char, closer, depth)) break
             when {
-                closer != null && char == closer && depth == 0 -> stop = index
-
-                closer == null && isPhpTemplate && text.startsWith("?>", index) -> stop = index
-
                 literal != null -> {
-                    flush(index)
-                    if (isEmitted) {
-                        spans += CodeSpan(literal.kind, index, literal.end)
-                        if (!isLastLiteralClosed && unclosed == null) unclosed = CodeSpan(literal.kind, index, literal.end)
-                    }
-                    if (literal.kind != CodeSpanKind.COMMENT) context.noteValue()
-                    index = literal.end
-                    codeStart = index
-                }
-
-                isIdentifierStart(char) -> {
-                    val wordEnd = identifierEnd(index)
-                    val prefixed = prefixedLiteralEnd(text.substring(index, wordEnd), wordEnd)
-                    if (prefixed != null) {
+                    if (literal.kind != CodeSpanKind.CODE) {
                         flush(index)
-                        if (isEmitted) {
-                            spans += CodeSpan(CodeSpanKind.STRING, index, prefixed)
-                            if (!isLastLiteralClosed && unclosed == null) unclosed = CodeSpan(CodeSpanKind.STRING, index, prefixed)
-                        }
-                        context.noteValue()
-                        index = prefixed
-                        codeStart = index
-                    } else {
-                        context.noteWord(text.substring(index, wordEnd))
-                        index = wordEnd
+                        recordLiteral(literal, index, isEmitted, context)
+                        codeStart = literal.end
                     }
+                    index = literal.end
                 }
 
                 else -> {
-                    if (char == opener) depth++
-                    if (char == closer) depth--
-                    if (!char.isWhitespace()) context.noteChar(char)
+                    depth = advanceCodeChar(char, opener, closer, depth, context)
                     index++
                 }
             }
         }
-        flush(minOf(index, stop))
-        return minOf(index, stop)
+        flush(index)
+        return index
+    }
+
+    private fun isScanEnd(index: Int, char: Char, closer: Char?, depth: Int): Boolean = (closer != null && char == closer && depth == 0) ||
+        (closer == null && isPhpTemplate && text.startsWith("?>", index))
+
+    private fun advanceCodeChar(char: Char, opener: Char?, closer: Char?, depth: Int, context: ExpressionContext): Int {
+        if (!char.isWhitespace()) context.noteChar(char)
+        return when (char) {
+            opener -> depth + 1
+            closer -> depth - 1
+            else -> depth
+        }
     }
 
     private class Literal(val kind: CodeSpanKind, val end: Int)
+
+    private fun identifierAt(index: Int, context: ExpressionContext): Literal {
+        val wordEnd = identifierEnd(index)
+        val word = text.substring(index, wordEnd)
+        val prefixed = prefixedLiteralEnd(word, wordEnd)
+        if (prefixed != null) return Literal(CodeSpanKind.STRING, prefixed)
+        context.noteWord(word)
+        return Literal(CodeSpanKind.CODE, wordEnd)
+    }
+
+    private fun recordLiteral(literal: Literal, start: Int, isEmitted: Boolean, context: ExpressionContext) {
+        if (isEmitted) {
+            val span = CodeSpan(literal.kind, start, literal.end)
+            spans += span
+            if (!isLastLiteralClosed && unclosed == null) unclosed = span
+        }
+        if (literal.kind != CodeSpanKind.COMMENT) context.noteValue()
+    }
 
     /** The comment or literal that starts at [index], or null when code continues there. */
     private fun literalAt(index: Int, context: ExpressionContext): Literal? {

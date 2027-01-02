@@ -415,10 +415,43 @@ class ProviderWizardViewModel(
      */
     fun saveProvider() {
         val provider = selectedProvider ?: return
+        if (!validateProviderSave(provider)) return
 
+        isTestingConnection = true
+        connectionError = null
+        connectionErrorHelp = null
+
+        scope.launch {
+            val wasAdding = isAddingNewInstance
+            val result = withContext(Dispatchers.IO) { saveProviderOnIo(provider) }
+            isTestingConnection = false
+
+            when (result) {
+                is ProviderSaveResult.Success -> {
+                    successMessage = if (wasAdding) "Provider \"${result.displayName}\" added" else "Provider settings updated"
+                    isSuccessMessageVisible = true
+                    EventBus.emit(
+                        ProviderInstanceSavedEvent(
+                            instanceId = result.instanceId,
+                            displayName = result.displayName,
+                            isNewInstance = wasAdding,
+                        ),
+                    )
+                    closeProviderWizard()
+                }
+
+                is ProviderSaveResult.Failure -> {
+                    connectionError = result.error.message
+                    connectionErrorHelp = result.error.helpText
+                }
+            }
+        }
+    }
+
+    private fun validateProviderSave(provider: ModelProvider): Boolean {
         if (!validateConfigFields(providerFieldValues, providerConfigFields)) {
             connectionError = "Please fill in all required fields"
-            return
+            return false
         }
 
         val editing = editingInstance
@@ -430,91 +463,65 @@ class ProviderWizardViewModel(
         val excludingId = editing?.id
         if (!providerInstanceService.isDisplayNameAvailable(candidateName, excludingId = excludingId)) {
             displayNameError = LocalizationManager.getString("provider.instance.name.duplicate", candidateName.trim())
-            return
+            return false
+        }
+        return true
+    }
+
+    private sealed interface ProviderSaveResult {
+        data class Success(val instanceId: String, val displayName: String) : ProviderSaveResult
+        data class Failure(val error: ProviderTestResult.Failure) : ProviderSaveResult
+    }
+
+    private fun saveProviderOnIo(provider: ModelProvider): ProviderSaveResult = try {
+        val newSettings = buildValidatedSettings(provider)
+
+        val pendingModel = pendingModelForNewProvider?.takeIf { it.isNotBlank() }
+            ?: newSettings.defaultModel
+        val settingsWithModel = if (pendingModel.isNotBlank()) {
+            newSettings.updateField(SettingField.DEFAULT_MODEL, pendingModel)
+        } else {
+            newSettings
         }
 
-        isTestingConnection = true
-        connectionError = null
-        connectionErrorHelp = null
+        saveProviderInstance(provider, settingsWithModel)
+    } catch (e: SettingsValidationException) {
+        ProviderSaveResult.Failure(e.failure)
+    } catch (e: Exception) {
+        log.error("Error saving instance", e)
+        ProviderSaveResult.Failure(
+            ProviderTestResult.Failure(
+                ExceptionHandler.handle(e, "saving instance", "Failed to apply provider settings. Please try again."),
+            ),
+        )
+    }
 
-        scope.launch {
-            val wasAdding = isAddingNewInstance
-            var savedInstanceId = ""
-            var savedDisplayName = ""
-
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    val newSettings = buildValidatedSettings(provider)
-
-                    val pendingModel = pendingModelForNewProvider?.takeIf { it.isNotBlank() }
-                        ?: newSettings.defaultModel
-                    val settingsWithModel = if (pendingModel.isNotBlank()) {
-                        newSettings.updateField(SettingField.DEFAULT_MODEL, pendingModel)
-                    } else {
-                        newSettings
-                    }
-
-                    try {
-                        val currentEditing = editingInstance
-                        if (currentEditing != null) {
-                            val displayName = editingInstanceDisplayName.ifBlank { currentEditing.displayName }
-                            val updated = currentEditing.copy(displayName = displayName, settings = settingsWithModel)
-                            providerInstanceService.update(updated).getOrThrow()
-                            savedInstanceId = updated.id
-                            savedDisplayName = displayName
-                        } else {
-                            val displayName = newInstanceDisplayName.ifBlank { ProviderRegistry.getProviderDisplayName(provider) }
-                            val newInstance = ProviderRegistry.createInstance(
-                                providerType = provider,
-                                displayName = displayName,
-                                settings = settingsWithModel,
-                            )
-                            providerInstanceService.add(newInstance).getOrThrow()
-                            savedInstanceId = newInstance.id
-                            savedDisplayName = displayName
-                        }
-                        ProviderTestResult.Success
-                    } catch (e: Exception) {
-                        log.error("Error saving instance", e)
-                        val appError = e as? AppError ?: e.cause as? AppError
-                        if (appError is AppError.DuplicateEntry) {
-                            ProviderTestResult.Failure("A provider named \"${appError.value.trim()}\" already exists")
-                        } else {
-                            ProviderTestResult.Failure("Failed to save provider instance")
-                        }
-                    }
-                } catch (e: SettingsValidationException) {
-                    e.failure
-                } catch (e: Exception) {
-                    log.error("Error saving instance", e)
-                    ProviderTestResult.Failure(
-                        ExceptionHandler.handle(e, "saving instance", "Failed to apply provider settings. Please try again."),
-                    )
-                }
-            }
-
-            isTestingConnection = false
-
-            when (result) {
-                is ProviderTestResult.Success -> {
-                    successMessage = if (wasAdding) "Provider \"$savedDisplayName\" added" else "Provider settings updated"
-                    isSuccessMessageVisible = true
-                    EventBus.emit(
-                        ProviderInstanceSavedEvent(
-                            instanceId = savedInstanceId,
-                            displayName = savedDisplayName,
-                            isNewInstance = wasAdding,
-                        ),
-                    )
-                    closeProviderWizard()
-                }
-
-                is ProviderTestResult.Failure -> {
-                    connectionError = result.message
-                    connectionErrorHelp = result.helpText
-                }
-            }
+    private fun saveProviderInstance(provider: ModelProvider, settings: ProviderSettings): ProviderSaveResult = try {
+        val currentEditing = editingInstance
+        if (currentEditing != null) {
+            val displayName = editingInstanceDisplayName.ifBlank { currentEditing.displayName }
+            val updated = currentEditing.copy(displayName = displayName, settings = settings)
+            val _ = providerInstanceService.update(updated).getOrThrow()
+            ProviderSaveResult.Success(updated.id, displayName)
+        } else {
+            val displayName = newInstanceDisplayName.ifBlank { ProviderRegistry.getProviderDisplayName(provider) }
+            val newInstance = ProviderRegistry.createInstance(
+                providerType = provider,
+                displayName = displayName,
+                settings = settings,
+            )
+            val _ = providerInstanceService.add(newInstance).getOrThrow()
+            ProviderSaveResult.Success(newInstance.id, displayName)
         }
+    } catch (e: Exception) {
+        log.error("Error saving instance", e)
+        val appError = e as? AppError ?: e.cause as? AppError
+        val failure = if (appError is AppError.DuplicateEntry) {
+            ProviderTestResult.Failure("A provider named \"${appError.value.trim()}\" already exists")
+        } else {
+            ProviderTestResult.Failure("Failed to save provider instance")
+        }
+        ProviderSaveResult.Failure(failure)
     }
 
     // ── Private helpers ───────────────────────────────────────────────────────────────────────

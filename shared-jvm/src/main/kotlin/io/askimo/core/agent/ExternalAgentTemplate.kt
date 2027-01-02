@@ -8,6 +8,7 @@ import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.logging.Logger
 import io.askimo.core.logging.logger
 import io.askimo.core.util.ProcessBuilderExt
+import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
 import java.io.IOException
@@ -64,6 +65,9 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      * an atomic read-and-clear, not two racy steps that could drop a concurrent cancel().
      */
     private val cancelRequested = AtomicBoolean(false)
+
+    @Volatile
+    private var activeRunCancellation: AgentRunCancellation? = null
 
     override val lastExecutionSessionId: String?
         get() = executionSessionId
@@ -477,9 +481,20 @@ abstract class ExternalAgentTemplate : ExternalAgent {
      */
     open override fun cancel() {
         cancelRequested.set(true)
+        activeRunCancellation?.cancel()
         val process = currentProcess ?: return
         if (!process.isAlive) return
         log.debug("Cancel requested for {} (pid={})", id, runCatching { process.pid() }.getOrNull())
+        terminateProcess(process)
+    }
+
+    open override fun cancel(cancellation: AgentRunCancellation) {
+        cancellation.cancel()
+        if (activeRunCancellation !== cancellation) return
+        cancelRequested.set(true)
+        val process = currentProcess ?: return
+        if (!process.isAlive) return
+        log.debug("Cancel requested for {} run (pid={})", id, runCatching { process.pid() }.getOrNull())
         terminateProcess(process)
     }
 
@@ -496,6 +511,45 @@ abstract class ExternalAgentTemplate : ExternalAgent {
         options: AgentRunOptions,
         onModeChanged: (mode: AgentMode, reason: String?) -> Unit,
     ): Result<String> = runCatching {
+        activeRunCancellation = options.cancellation
+        try {
+            executeTrackedRun(
+                systemPrompt,
+                userInput,
+                workDir,
+                resumeSessionId,
+                onToken,
+                onToolCall,
+                onStatus,
+                onThinking,
+                onApprovalRequest,
+                options,
+                onModeChanged,
+            )
+        } finally {
+            if (activeRunCancellation === options.cancellation) activeRunCancellation = null
+        }
+    }.onFailure { e ->
+        if (e is AgentCancelledException) {
+            log.debug("{} run cancelled: {}", name, e.message)
+        } else {
+            log.error("{} run failed: {}", name, e.message, e)
+        }
+    }
+
+    private fun executeTrackedRun(
+        systemPrompt: String,
+        userInput: String,
+        workDir: File?,
+        resumeSessionId: String?,
+        onToken: (String) -> Unit,
+        onToolCall: (AgentToolCall) -> Unit,
+        onStatus: (String) -> Unit,
+        onThinking: (String) -> Unit,
+        onApprovalRequest: ((AgentApprovalRequest) -> Unit)?,
+        options: AgentRunOptions,
+        onModeChanged: (mode: AgentMode, reason: String?) -> Unit,
+    ): String {
         val agentPath = resolveAgentPath() ?: error("$name binary not found on PATH")
         val effectiveWorkDir = workDir ?: File(System.getProperty("user.home"))
         // Seed with resumeSessionId (if any) so lastExecutionSessionId still reflects the
@@ -504,6 +558,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
         updateExecutionMetadata(sessionId = resumeSessionId)
         resultErrorMessage = null
         executionUsage = null
+        if (options.cancellation.isCancelled) throw AgentCancelledException()
         // Capture-then-clear instead of a plain reset: a Stop click can land before this run()
         // call is reached (e.g. while skills are still being materialized). getAndSet(false)
         // does this atomically so a concurrent cancel() can't be clobbered by our own clear.
@@ -513,23 +568,7 @@ abstract class ExternalAgentTemplate : ExternalAgent {
             throw AgentCancelledException()
         }
 
-        log.debug(
-            "Starting {} for skill execution ({} chars systemPrompt, workDir={}, resume={})",
-            name,
-            systemPrompt.length,
-            effectiveWorkDir,
-            resumeSessionId != null,
-        )
-
-        val cmd = buildCommand(agentPath, systemPrompt, userInput, effectiveWorkDir, resumeSessionId, options)
-        log.debug("{} command: {} ({} args)", name, agentPath, cmd.size)
-        val processBuilder = ProcessBuilderExt(*cmd.toTypedArray()).apply {
-            effectiveWorkDir.mkdirs()
-            directory(effectiveWorkDir)
-            environment()["HOME"] = System.getProperty("user.home")
-        }
-        configureProcess(processBuilder, workDir, effectiveWorkDir, systemPrompt, userInput)
-        val process = processBuilder.start()
+        val process = startProcess(agentPath, systemPrompt, userInput, workDir, effectiveWorkDir, resumeSessionId, options)
         currentProcess = process
         // Honor a Stop click that landed in the tiny window between start() above and this
         // assignment — cancel() would have set cancelRequested but found currentProcess still
@@ -549,58 +588,21 @@ abstract class ExternalAgentTemplate : ExternalAgent {
             writer = process.outputStream.bufferedWriter(),
         )
 
-        try {
-            // Drain stderr in background to prevent blocking
-            val stderrOutput = StringBuilder()
-            val stderrThread = Thread {
-                process.errorStream.bufferedReader().forEachLine { line ->
-                    log.debug("{} stderr: {}", id, line)
-                    stderrOutput.appendLine(line)
-                    onStderrLine(line, onStatus)
-                }
-            }.also { thread ->
-                thread.isDaemon = true
-                thread.start()
-            }
-
-            var stdinWriteError: IOException? = null
-
-            // Write stdin in a background thread so stdout draining starts immediately.
-            // For long agent runs the stdout pipe buffer (~64 KB) fills up fast; if we
-            // block on stdin first the agent can't write more output → deadlock → broken pipe.
-            val stdinThread = Thread {
-                try {
-                    turn.writeInitial { writer -> writeStdin(writer, systemPrompt, userInput, turn) }
-                    if (!shouldKeepStdinOpen) turn.endInput()
-                } catch (e: IOException) {
-                    turn.endInput()
-                    stdinWriteError = e
-                    val isStillRunning = process.isAlive
-                    val exitCode = if (!isStillRunning) process.exitValue() else -1
-                    val errMsg = stderrOutput.toString().trim()
-                    log.debug(
-                        "Deferred stdin write error for {} (exit code: {}, running: {}): {} — stderr: {}",
-                        id,
-                        exitCode,
-                        isStillRunning,
-                        e.message,
-                        errMsg,
-                    )
-                    // Some CLIs close stdin early after consuming enough input — safe to ignore.
-                }
-            }.also { thread ->
-                thread.isDaemon = true
-                thread.name = "$id-stdin"
-                thread.start()
-            }
+        return try {
+            val io = ProcessIoState()
+            val stderrThread = startStderrReader(process, io, onStatus)
+            val stdinThread = startStdinWriter(process, turn, io, systemPrompt, userInput)
 
             // Parse stdout — runs on calling thread while stdin is written concurrently.
             // If cancel() destroys the process mid-read, this loop simply ends (stream closes)
             // rather than throwing — the cancelRequested check below is what reports it.
             val output = StringBuilder()
-            process.inputStream.bufferedReader().forEachLine { line ->
-                if (line.isNotBlank()) {
-                    parseStdoutLine(line, onToken, onToolCall, onStatus, onThinking, output, turn)
+            process.inputStream.bufferedReader().use { reader ->
+                while (true) {
+                    val line = readStdoutLine(reader) ?: break
+                    if (line.isNotBlank()) {
+                        parseStdoutLine(line, onToken, onToolCall, onStatus, onThinking, output, turn)
+                    }
                 }
             }
             turn.close()
@@ -610,55 +612,117 @@ abstract class ExternalAgentTemplate : ExternalAgent {
 
             val exitCode = process.waitFor()
             stderrThread.join(2_000)
-
-            // cancel() killed this process on purpose — report a distinct cancellation outcome
-            // instead of a generic "exited with code N" error, regardless of the actual exit
-            // code or any resultErrorMessage the partial output may have triggered.
-            if (cancelRequested.get()) {
-                log.debug("{} run cancelled by user (exit code {})", id, exitCode)
-                throw AgentCancelledException()
-            }
-
-            // An application-level failure reported by the agent's own stream (e.g. "Not logged
-            // in · Please run /login") is the most accurate error message we have — prefer it over
-            // a generic "exited with code N" message, regardless of the OS exit code.
-            resultErrorMessage?.let { errMsg ->
-                error(errMsg)
-            }
-
-            if (exitCode != 0) {
-                val errMsg = buildString {
-                    val stderr = filterErrorStderr(stderrOutput.toString())
-                    if (stderr.isNotBlank()) append(stderr)
-                    stdinWriteError?.message?.takeIf { it.isNotBlank() }?.let { writeErr ->
-                        if (isNotEmpty()) append("\n")
-                        append("stdin write error: ")
-                        append(writeErr)
-                    }
-                }.trim()
-                onProcessError(exitCode, errMsg)
-                error("$name exited with code $exitCode${if (errMsg.isNotBlank()) ": $errMsg" else ""}")
-            }
-
-            if (stdinWriteError != null) {
-                log.debug(
-                    "Ignoring stdin write error for {} because process exited successfully: {}",
-                    id,
-                    stdinWriteError.message,
-                )
-            }
-
+            checkProcessResult(exitCode, io)
             output.toString().trimEnd()
         } finally {
             turn.close()
             currentProcess = null
             cancelRequested.set(false)
         }
-    }.onFailure { e ->
-        if (e is AgentCancelledException) {
-            log.debug("{} run cancelled: {}", name, e.message)
-        } else {
-            log.error("{} run failed: {}", name, e.message, e)
+    }
+
+    private class ProcessIoState {
+        val stderrOutput = StringBuilder()
+        var stdinWriteError: IOException? = null
+    }
+
+    private fun readStdoutLine(reader: BufferedReader): String? = try {
+        reader.readLine()
+    } catch (e: IOException) {
+        if (!cancelRequested.get()) throw e
+        null
+    }
+
+    private fun startProcess(
+        agentPath: String,
+        systemPrompt: String,
+        userInput: String,
+        workDir: File?,
+        effectiveWorkDir: File,
+        resumeSessionId: String?,
+        options: AgentRunOptions,
+    ): Process {
+        log.debug(
+            "Starting {} for skill execution ({} chars systemPrompt, workDir={}, resume={})",
+            name,
+            systemPrompt.length,
+            effectiveWorkDir,
+            resumeSessionId != null,
+        )
+        val cmd = buildCommand(agentPath, systemPrompt, userInput, effectiveWorkDir, resumeSessionId, options)
+        log.debug("{} command: {} ({} args)", name, agentPath, cmd.size)
+        val processBuilder = ProcessBuilderExt(*cmd.toTypedArray()).apply {
+            effectiveWorkDir.mkdirs()
+            directory(effectiveWorkDir)
+            environment()["HOME"] = System.getProperty("user.home")
+        }
+        configureProcess(processBuilder, workDir, effectiveWorkDir, systemPrompt, userInput)
+        return processBuilder.start()
+    }
+
+    private fun startStderrReader(process: Process, io: ProcessIoState, onStatus: (String) -> Unit): Thread = Thread {
+        process.errorStream.bufferedReader().forEachLine { line ->
+            log.debug("{} stderr: {}", id, line)
+            io.stderrOutput.appendLine(line)
+            onStderrLine(line, onStatus)
+        }
+    }.also { thread ->
+        thread.isDaemon = true
+        thread.start()
+    }
+
+    private fun startStdinWriter(
+        process: Process,
+        turn: AgentTurnChannel,
+        io: ProcessIoState,
+        systemPrompt: String,
+        userInput: String,
+    ): Thread = Thread {
+        try {
+            turn.writeInitial { writer -> writeStdin(writer, systemPrompt, userInput, turn) }
+            if (!shouldKeepStdinOpen) turn.endInput()
+        } catch (e: IOException) {
+            turn.endInput()
+            io.stdinWriteError = e
+            val isStillRunning = process.isAlive
+            val exitCode = if (!isStillRunning) process.exitValue() else -1
+            val errMsg = io.stderrOutput.toString().trim()
+            log.debug(
+                "Deferred stdin write error for {} (exit code: {}, running: {}): {} — stderr: {}",
+                id,
+                exitCode,
+                isStillRunning,
+                e.message,
+                errMsg,
+            )
+        }
+    }.also { thread ->
+        thread.isDaemon = true
+        thread.name = "$id-stdin"
+        thread.start()
+    }
+
+    private fun checkProcessResult(exitCode: Int, io: ProcessIoState) {
+        if (cancelRequested.get()) {
+            log.debug("{} run cancelled by user (exit code {})", id, exitCode)
+            throw AgentCancelledException()
+        }
+        resultErrorMessage?.let { errMsg -> error(errMsg) }
+        if (exitCode != 0) {
+            val errMsg = buildString {
+                val stderr = filterErrorStderr(io.stderrOutput.toString())
+                if (stderr.isNotBlank()) append(stderr)
+                io.stdinWriteError?.message?.takeIf { it.isNotBlank() }?.let { writeErr ->
+                    if (isNotEmpty()) append("\n")
+                    append("stdin write error: ")
+                    append(writeErr)
+                }
+            }.trim()
+            onProcessError(exitCode, errMsg)
+            error("$name exited with code $exitCode${if (errMsg.isNotBlank()) ": $errMsg" else ""}")
+        }
+        io.stdinWriteError?.let { error ->
+            log.debug("Ignoring stdin write error for {} because process exited successfully: {}", id, error.message)
         }
     }
 }

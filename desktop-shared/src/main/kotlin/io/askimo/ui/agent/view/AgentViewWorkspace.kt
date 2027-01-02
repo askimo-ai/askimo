@@ -66,6 +66,7 @@ import io.askimo.ui.agent.run.model.AgentAttachmentContext
 import io.askimo.ui.agent.run.state.AgentRunManager
 import io.askimo.ui.agent.run.state.AgentRunViewModel
 import io.askimo.ui.agent.run.view.agentRunPanel
+import io.askimo.ui.agent.search.state.StoredWorkspaceSearchHistory
 import io.askimo.ui.agent.search.state.WorkspaceSearchController
 import io.askimo.ui.agent.state.EditorGitWriteDocuments
 import io.askimo.ui.common.i18n.stringResource
@@ -78,6 +79,8 @@ import io.askimo.ui.common.ui.themedTooltip
 import io.askimo.ui.common.window.AskimoWindowId
 import io.askimo.ui.common.window.LocalAgentWindowLauncher
 import io.askimo.ui.common.window.LocalAskimoWindowId
+import io.askimo.ui.common.workspace.WorkspaceStateContext
+import io.askimo.ui.common.workspace.WorkspaceStateStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
@@ -102,6 +105,9 @@ internal fun agentWorkspaceContent(workspace: Workspace, context: AgentViewConte
     val gitRepoRoots = rememberWorkspaceGitRepoRoots(vcs.repository, refreshKey = context.repoDialog.request)
     val runViewModel = remember(workspace.id) {
         AgentRunManager.getOrCreateAgentRunViewModel(workspace, context.skills, context.areSkillsLoaded)
+    }
+    LaunchedEffect(runViewModel, context.skills, context.areSkillsLoaded) {
+        if (context.areSkillsLoaded) runViewModel.updateSkills(context.skills)
     }
     var previousWorkspacePath by remember { mutableStateOf(workspace.path) }
     LaunchedEffect(workspace.path) {
@@ -131,7 +137,13 @@ internal fun agentWorkspaceContent(workspace: Workspace, context: AgentViewConte
     val newConversationRequestKey = remember(workspace.id, runViewModel) {
         mutableIntStateOf(runViewModel.lastHandledConversationRequestKey)
     }
-    val searchController = remember(workspace.path) { WorkspaceSearchController(workDir, context.scope) }
+    val searchController = remember(workspace.id, workspace.path) {
+        WorkspaceSearchController(
+            workDir,
+            context.scope,
+            history = StoredWorkspaceSearchHistory(WorkspaceStateContext(workspace), WorkspaceStateStore.shared),
+        )
+    }
     DisposableEffect(searchController) {
         onDispose { searchController.dispose() }
     }
@@ -265,7 +277,7 @@ private fun agentWorkspaceLayout(
             HorizontalDivider(color = AppColors.codeBlockBorderColor())
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 agentWorkspaceFilesPanel(controller, context, widths, vcs)
-                agentWorkspaceEditorPane(controller, context, vcs, Modifier.weight(1f).fillMaxHeight())
+                agentWorkspaceEditorPane(controller, context, vcs, runViewModel, Modifier.weight(1f).fillMaxHeight())
                 agentWorkspaceRunPanel(controller, context, widths, runViewModel, newConversationRequestKey)
             }
         }
@@ -353,6 +365,7 @@ private fun agentWorkspaceEditorPane(
     controller: AgentViewController,
     context: AgentViewContext,
     vcs: WorkspaceVcsStatusProvider,
+    runViewModel: AgentRunViewModel,
     modifier: Modifier,
 ) {
     val tabs = controller.tabs
@@ -399,6 +412,8 @@ private fun agentWorkspaceEditorPane(
             onDebugTarget = context.quickRunPanelState?.let { quickRuns -> quickRuns::requestDebugTarget },
             breakpointStore = context.breakpointStore,
             executionPoint = context.debugPanelState?.executionPoint,
+            agentChanges = runViewModel.changeReview,
+            onShowAgentChangeDiff = { path -> view.agentChangeDiffPath = path },
         )
         navigationController.chooser?.let { chooser ->
             definitionChooserPopup(
@@ -428,6 +443,7 @@ private fun agentWorkspaceRunPanel(
     val viewModel = context.viewModel
     agentRunPanel(
         isExpanded = panels.isChatPanelExpanded,
+        isChatMaximized = panels.isChatMaximized,
         panelWidth = widths.chat,
         skills = context.skills,
         skillsLoaded = context.areSkillsLoaded,
@@ -460,9 +476,11 @@ private fun agentWorkspaceRunPanel(
             onRequestInputFocus = { host.focusAgentInputRequestKey++ },
         ),
         onExpandedChange = panels::updateChatPanelExpanded,
+        onToggleChatMaximized = panels::toggleChatMaximized,
         onPanelWidthChange = { delta -> panels.resizeChat(delta, widths.maxChatDrag) },
         onPanelWidthChangeEnd = panels::saveChatWidth,
         onNavigateToSkillsSettings = context.onNavigateToSkillsSettings,
+        onShowAgentChangeDiff = { path -> view.agentChangeDiffPath = path },
     )
 }
 
@@ -516,6 +534,9 @@ private fun BoxScope.agentWorkspaceOverlays(
     }
     controller.repoDialog.visibleRequest(workDir.toPath())?.let { request ->
         agentWorkspaceGitRepoDialog(request, controller, context, vcs, runViewModel, gitRepoRoots)
+    }
+    view.agentChangeDiffPath?.let { path ->
+        agentChangeDiffDialog(review = runViewModel.changeReview, path = path, onDismiss = { view.agentChangeDiffPath = null })
     }
 }
 

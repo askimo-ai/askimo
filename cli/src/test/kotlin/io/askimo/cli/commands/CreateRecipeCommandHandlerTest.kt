@@ -11,6 +11,7 @@ import io.askimo.test.extensions.AskimoTestHome
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -55,6 +56,36 @@ class CreateRecipeCommandHandlerTest : CommandHandlerTestBase() {
         // Verify recipe file was created
         val recipeFile = AskimoHome.recipesDir().resolve("my-recipe.yml")
         assertTrue(Files.exists(recipeFile))
+    }
+
+    @Test
+    fun `interactive creation preserves defaults tools and variable order`() {
+        val input = listOf(
+            "", "", "invalid-version", "readFile,missing-tool",
+            "", "first", "readFile", "{{arg1}}",
+            "y", "second", "readFile", "",
+            "y", "first", "readFile", "replacement",
+            "n", "Custom role", "END", "END",
+        ).joinToString("\n", postfix = "\n")
+        val originalIn = System.`in`
+        try {
+            System.setIn(ByteArrayInputStream(input.toByteArray()))
+            handler.handle(mockParsedLine(":create-recipe", "interactive-test", "-i"))
+        } finally {
+            System.setIn(originalIn)
+        }
+
+        val recipe = yamlMapper.readValue(Files.readString(AskimoHome.recipesDir().resolve("interactive-test.yml")), RecipeDef::class.java)
+        assertEquals(1, recipe.version)
+        assertEquals("Interactive recipe", recipe.description)
+        assertEquals(listOf("readFile"), recipe.allowedTools)
+        assertEquals(listOf("first", "second"), recipe.vars.keys.toList())
+        assertEquals(listOf("replacement"), recipe.vars["first"]?.args)
+        assertEquals(null, recipe.vars["second"]?.args)
+        assertEquals("Custom role", recipe.system)
+        assertEquals("Input: {{arg1}}\nPlease respond.", recipe.userTemplate)
+        assertTrue(getOutput().contains("Unknown tools ignored: missing-tool"))
+        assertTrue(getOutput().contains("Overwriting existing variable 'first'"))
     }
 
     @Test

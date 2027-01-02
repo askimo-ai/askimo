@@ -1064,21 +1064,26 @@ internal fun repairTruncatedJson(jsonText: String): String {
     if (!text.startsWith("{") && !text.startsWith("[")) return jsonText
     if (text.isParsableJson()) return text
 
-    class Frame(val close: Char, val isObject: Boolean) {
+    val repaired = TruncatedJsonScanner(text).repairedText()
+    return if (repaired.isParsableJson()) repaired else jsonText
+}
+
+private class TruncatedJsonScanner(private val text: String) {
+    private class Frame(val close: Char, val isObject: Boolean) {
         var isAwaitingValue = false
     }
 
-    val stack = ArrayDeque<Frame>()
-    var safeCut = 0
-    var safeClosers = ""
-    var isInString = false
-    var isEscaped = false
-    var isInLiteral = false
+    private val stack = ArrayDeque<Frame>()
+    private var safeCut = 0
+    private var safeClosers = ""
+    private var isInString = false
+    private var isEscaped = false
+    private var isInLiteral = false
 
-    fun closers() = stack.reversed().joinToString("") { it.close.toString() }
+    private fun closers() = stack.reversed().joinToString("") { it.close.toString() }
 
     // A value is "complete" only when it is not a pending object key waiting for its value.
-    fun markComplete(end: Int) {
+    private fun markComplete(end: Int) {
         val top = stack.lastOrNull()
         val isComplete = if (top != null && top.isObject) {
             top.isAwaitingValue.also { top.isAwaitingValue = false }
@@ -1091,23 +1096,31 @@ internal fun repairTruncatedJson(jsonText: String): String {
         }
     }
 
-    for (i in text.indices) {
-        val c = text[i]
-
-        if (isInString) {
-            when {
-                isEscaped -> isEscaped = false
-
-                c == '\\' -> isEscaped = true
-
-                c == '"' -> {
-                    isInString = false
-                    markComplete(i + 1)
-                }
+    fun repairedText(): String {
+        for (i in text.indices) {
+            if (isInString) {
+                scanString(text[i], i)
+            } else {
+                scanStructure(text[i], i)
             }
-            continue
         }
+        return text.substring(0, safeCut) + safeClosers
+    }
 
+    private fun scanString(c: Char, i: Int) {
+        when {
+            isEscaped -> isEscaped = false
+
+            c == '\\' -> isEscaped = true
+
+            c == '"' -> {
+                isInString = false
+                markComplete(i + 1)
+            }
+        }
+    }
+
+    private fun scanStructure(c: Char, i: Int) {
         if (isInLiteral && (c.isWhitespace() || c == ',' || c == '}' || c == ']')) {
             isInLiteral = false
             markComplete(i)
@@ -1134,9 +1147,6 @@ internal fun repairTruncatedJson(jsonText: String): String {
             else -> if (!c.isWhitespace()) isInLiteral = true
         }
     }
-
-    val repaired = text.substring(0, safeCut) + safeClosers
-    return if (repaired.isParsableJson()) repaired else jsonText
 }
 
 internal fun cleanJsonResponse(jsonText: String): String {

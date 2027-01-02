@@ -237,156 +237,162 @@ object ExceptionMapper {
         providerName: String?,
     ): AskimoException {
         val combinedMessage = messages.joinToString(" | ")
-
-        return when {
-            // Tool-calling round-trip cap exceeded — the model looped on tool calls (or the
-            // task genuinely needed more round trips) than the configured
-            // `maxToolCallingRoundTrips` limit allows. Fixable by the user in
-            // Settings > Advanced, so checked before the generic system-error fallback.
-            combinedMessage.contains("exceeded", ignoreCase = true) &&
-                combinedMessage.contains("tool calling round trip", ignoreCase = true) ->
-                MaxToolCallingRoundTripsExceededException(cause = rootCause)
-
-            // Local AI server internal error – process crashed, model failed to load, etc.
-            // Covers Ollama, Docker AI, LocalAI, LMStudio, and any OpenAI-compatible local backend.
-            combinedMessage.contains("process has terminated", ignoreCase = true) ||
-                combinedMessage.contains("llama-server", ignoreCase = true) ||
-                combinedMessage.contains("llama_model_loader", ignoreCase = true) ||
-                combinedMessage.contains("error loading model", ignoreCase = true) ||
-                (combinedMessage.contains("api_error", ignoreCase = true) && combinedMessage.contains("exit status", ignoreCase = true)) ->
-                LocalServerException(details = combinedMessage.take(300), cause = rootCause)
-
-            // Remote AI provider returned a transient server-side error (HTTP 5xx).
-            // Covers 503 Service Unavailable, 529 Overloaded, and similar temporary outages.
-            combinedMessage.contains("overloaded", ignoreCase = true) ||
-                combinedMessage.contains("529", ignoreCase = true) ||
-                combinedMessage.contains("503", ignoreCase = true) ||
-                combinedMessage.contains("service unavailable", ignoreCase = true) ||
-                combinedMessage.contains("temporarily unavailable", ignoreCase = true) ||
-                combinedMessage.contains("server is busy", ignoreCase = true) ||
-                combinedMessage.contains("server is currently processing", ignoreCase = true) ->
-                RemoteServerException(details = combinedMessage.take(300), provider = providerName, cause = rootCause)
-
-            // Network connectivity issues. "Broken pipe"/"Connection reset" cover a
-            // mid-stream socket drop (app backgrounded, Wi-Fi/VPN blip, OS network-suspend)
-            // rather than a failed initial connect — same user-facing remedy (retry), so they
-            // share this bucket instead of falling through to the generic SystemException below.
-            combinedMessage.contains("Connection refused", ignoreCase = true) ||
-                combinedMessage.contains("Network is unreachable", ignoreCase = true) ||
-                combinedMessage.contains("Connection timeout", ignoreCase = true) ||
-                combinedMessage.contains("Failed to connect", ignoreCase = true) ||
-                combinedMessage.contains("ConnectException", ignoreCase = true) ||
-                combinedMessage.contains("Broken pipe", ignoreCase = true) ||
-                combinedMessage.contains("Connection reset", ignoreCase = true) ->
-                NetworkException(cause = rootCause)
-
-            // Authentication issues
-            combinedMessage.contains("api key", ignoreCase = true) ||
-                combinedMessage.contains("authentication", ignoreCase = true) ||
-                combinedMessage.contains("unauthorized", ignoreCase = true) ||
-                combinedMessage.contains("invalid API key", ignoreCase = true) ||
-                combinedMessage.contains("Incorrect API key", ignoreCase = true) ||
-                combinedMessage.contains("invalid_api_key", ignoreCase = true) ||
-                combinedMessage.contains("401", ignoreCase = true) ->
-                AuthenticationException(cause = rootCause)
-
-            // Model configuration issues
-            combinedMessage.contains("model is required", ignoreCase = true) ||
-                combinedMessage.contains("No model provided", ignoreCase = true) ||
-                combinedMessage.contains("model not found", ignoreCase = true) ||
-                combinedMessage.contains("invalid model", ignoreCase = true) ||
-                combinedMessage.contains("does not exist", ignoreCase = true) ->
-                ModelNotFoundChatException(
-                    model = extractModelName(combinedMessage),
-                    provider = providerName,
-                    cause = rootCause,
-                )
-
-            // Rate limiting
-            combinedMessage.contains("rate limit", ignoreCase = true) ||
-                combinedMessage.contains("quota exceeded", ignoreCase = true) ||
-                combinedMessage.contains("too many requests", ignoreCase = true) ||
-                combinedMessage.contains("429", ignoreCase = true) ->
-                RateLimitException(provider = providerName, cause = rootCause)
-
-            // Timeout
-            combinedMessage.contains("timeout", ignoreCase = true) ||
-                combinedMessage.contains("timed out", ignoreCase = true) ->
-                TimeoutException(
-                    timeoutSeconds = AppConfig.models.requestTimeoutInSeconds.toInt(),
-                    provider = providerName,
-                    cause = rootCause,
-                )
-
-            // Insufficient credits
-            combinedMessage.contains("credit balance is too low", ignoreCase = true) ||
-                combinedMessage.contains("insufficient_funds", ignoreCase = true) ||
-                combinedMessage.contains("billing", ignoreCase = true) ||
-                combinedMessage.contains("upgrade or purchase credits", ignoreCase = true) ->
-                InsufficientCreditsException(provider = providerName, cause = rootCause)
-
-            // Unsupported sampling parameters — some models (esp. reasoning models) reject
-            // temperature/top_p entirely. Checked before the generic 400 bucket below.
-            (
-                combinedMessage.contains("temperature", ignoreCase = true) ||
-                    combinedMessage.contains("top_p", ignoreCase = true) ||
-                    combinedMessage.contains("topP", ignoreCase = true)
-                ) && (
-                combinedMessage.contains("does not support", ignoreCase = true) ||
-                    combinedMessage.contains("not supported", ignoreCase = true) ||
-                    combinedMessage.contains("unsupported", ignoreCase = true) ||
-                    combinedMessage.contains("unsupported value", ignoreCase = true) ||
-                    combinedMessage.contains("cannot both be specified", ignoreCase = true)
-                ) ->
-                UnsupportedSamplingException(cause = rootCause)
-
-            // Context window exceeded (checked before generic 400 to avoid misclassification).
-            // Reuses the exact same pattern as `Throwable.isContextLengthError()` (the outer
-            // context-retry loop in ChatClientExtensions) so the two never drift apart.
-            isContextLengthMessage(combinedMessage) ->
-                ContextLengthException(cause = rootCause)
-
-            // Malformed/hallucinated tool call — the model streamed a tool_calls entry whose
-            // name/arguments never got populated. This is an AI-side glitch, not an Askimo bug.
-            // Checked before the generic "invalid request"/400 bucket below.
-            combinedMessage.contains("ToolExecutionRequest", ignoreCase = true) &&
-                (
-                    combinedMessage.contains("must be provided", ignoreCase = true) ||
-                        combinedMessage.contains("must not be blank", ignoreCase = true)
-                    ) ->
-                MalformedToolCallException(cause = rootCause)
-
-            // Model doesn't support multimodal (image/file) input — common with OpenAI-compatible
-            // local/self-hosted servers (LM Studio, LocalAI, vLLM, etc.) when the user attaches an
-            // image/file to a text-only model. Checked before the generic 400 bucket. Own message
-            // key keeps the translated guidance sentence out of every locale; details carries the
-            // raw provider message as-is (no authored per-provider copy).
-            combinedMessage.contains("multimodal", ignoreCase = true) &&
-                (
-                    combinedMessage.contains("does not support", ignoreCase = true) ||
-                        combinedMessage.contains("not support", ignoreCase = true) ||
-                        combinedMessage.contains("unsupported", ignoreCase = true)
-                    ) ->
-                MultimodalNotSupportedException(details = combinedMessage.take(300), cause = rootCause)
-
-            // Invalid request
-            combinedMessage.contains("400", ignoreCase = true) ||
-                combinedMessage.contains("bad request", ignoreCase = true) ||
-                combinedMessage.contains("invalid request", ignoreCase = true) ||
-                combinedMessage.contains("malformed", ignoreCase = true) ->
-                InvalidRequestException(
-                    details = combinedMessage,
-                    cause = rootCause,
-                )
-
-            // Unknown error: System error (contact support)
-            else -> {
+        return matchInfrastructureMessage(combinedMessage, rootCause, providerName)
+            ?: matchRequestMessage(combinedMessage, rootCause)
+            ?: run {
                 log.error("Unmapped exception chain: ${rootCause.javaClass.simpleName}", rootCause)
                 SystemException(
                     message = "${rootCause.javaClass.simpleName}: ${rootCause.message ?: "Unknown"}",
                     cause = rootCause,
                 )
             }
-        }
+    }
+
+    private fun matchInfrastructureMessage(
+        combinedMessage: String,
+        rootCause: Throwable,
+        providerName: String?,
+    ): AskimoException? = when {
+        // Tool-calling round-trip cap exceeded — the model looped on tool calls (or the
+        // task genuinely needed more round trips) than the configured
+        // `maxToolCallingRoundTrips` limit allows. Fixable by the user in
+        // Settings > Advanced, so checked before the generic system-error fallback.
+        combinedMessage.contains("exceeded", ignoreCase = true) &&
+            combinedMessage.contains("tool calling round trip", ignoreCase = true) ->
+            MaxToolCallingRoundTripsExceededException(cause = rootCause)
+
+        // Local AI server internal error – process crashed, model failed to load, etc.
+        // Covers Ollama, Docker AI, LocalAI, LMStudio, and any OpenAI-compatible local backend.
+        isLocalServerMessage(combinedMessage) ->
+            LocalServerException(details = combinedMessage.take(300), cause = rootCause)
+
+        // Remote AI provider returned a transient server-side error (HTTP 5xx).
+        // Covers 503 Service Unavailable, 529 Overloaded, and similar temporary outages.
+        combinedMessage.contains("overloaded", ignoreCase = true) ||
+            combinedMessage.contains("529", ignoreCase = true) ||
+            combinedMessage.contains("503", ignoreCase = true) ||
+            combinedMessage.contains("service unavailable", ignoreCase = true) ||
+            combinedMessage.contains("temporarily unavailable", ignoreCase = true) ||
+            combinedMessage.contains("server is busy", ignoreCase = true) ||
+            combinedMessage.contains("server is currently processing", ignoreCase = true) ->
+            RemoteServerException(details = combinedMessage.take(300), provider = providerName, cause = rootCause)
+
+        // Network connectivity issues. "Broken pipe"/"Connection reset" cover a
+        // mid-stream socket drop (app backgrounded, Wi-Fi/VPN blip, OS network-suspend)
+        // rather than a failed initial connect — same user-facing remedy (retry), so they
+        // share this bucket instead of falling through to the generic SystemException below.
+        combinedMessage.contains("Connection refused", ignoreCase = true) ||
+            combinedMessage.contains("Network is unreachable", ignoreCase = true) ||
+            combinedMessage.contains("Connection timeout", ignoreCase = true) ||
+            combinedMessage.contains("Failed to connect", ignoreCase = true) ||
+            combinedMessage.contains("ConnectException", ignoreCase = true) ||
+            combinedMessage.contains("Broken pipe", ignoreCase = true) ||
+            combinedMessage.contains("Connection reset", ignoreCase = true) ->
+            NetworkException(cause = rootCause)
+
+        // Authentication issues
+        combinedMessage.contains("api key", ignoreCase = true) ||
+            combinedMessage.contains("authentication", ignoreCase = true) ||
+            combinedMessage.contains("unauthorized", ignoreCase = true) ||
+            combinedMessage.contains("invalid API key", ignoreCase = true) ||
+            combinedMessage.contains("Incorrect API key", ignoreCase = true) ||
+            combinedMessage.contains("invalid_api_key", ignoreCase = true) ||
+            combinedMessage.contains("401", ignoreCase = true) ->
+            AuthenticationException(cause = rootCause)
+
+        // Model configuration issues
+        combinedMessage.contains("model is required", ignoreCase = true) ||
+            combinedMessage.contains("No model provided", ignoreCase = true) ||
+            combinedMessage.contains("model not found", ignoreCase = true) ||
+            combinedMessage.contains("invalid model", ignoreCase = true) ||
+            combinedMessage.contains("does not exist", ignoreCase = true) ->
+            ModelNotFoundChatException(
+                model = extractModelName(combinedMessage),
+                provider = providerName,
+                cause = rootCause,
+            )
+
+        // Rate limiting
+        combinedMessage.contains("rate limit", ignoreCase = true) ||
+            combinedMessage.contains("quota exceeded", ignoreCase = true) ||
+            combinedMessage.contains("too many requests", ignoreCase = true) ||
+            combinedMessage.contains("429", ignoreCase = true) ->
+            RateLimitException(provider = providerName, cause = rootCause)
+
+        // Timeout
+        combinedMessage.contains("timeout", ignoreCase = true) ||
+            combinedMessage.contains("timed out", ignoreCase = true) ->
+            TimeoutException(
+                timeoutSeconds = AppConfig.models.requestTimeoutInSeconds.toInt(),
+                provider = providerName,
+                cause = rootCause,
+            )
+
+        // Insufficient credits
+        combinedMessage.contains("credit balance is too low", ignoreCase = true) ||
+            combinedMessage.contains("insufficient_funds", ignoreCase = true) ||
+            combinedMessage.contains("billing", ignoreCase = true) ||
+            combinedMessage.contains("upgrade or purchase credits", ignoreCase = true) ->
+            InsufficientCreditsException(provider = providerName, cause = rootCause)
+
+        else -> null
+    }
+
+    private fun matchRequestMessage(combinedMessage: String, rootCause: Throwable): AskimoException? = when {
+        // Unsupported sampling parameters — some models (esp. reasoning models) reject
+        // temperature/top_p entirely. Checked before the generic 400 bucket below.
+        (
+            combinedMessage.contains("temperature", ignoreCase = true) ||
+                combinedMessage.contains("top_p", ignoreCase = true) ||
+                combinedMessage.contains("topP", ignoreCase = true)
+            ) && (
+            combinedMessage.contains("does not support", ignoreCase = true) ||
+                combinedMessage.contains("not supported", ignoreCase = true) ||
+                combinedMessage.contains("unsupported", ignoreCase = true) ||
+                combinedMessage.contains("unsupported value", ignoreCase = true) ||
+                combinedMessage.contains("cannot both be specified", ignoreCase = true)
+            ) ->
+            UnsupportedSamplingException(cause = rootCause)
+
+        // Context window exceeded (checked before generic 400 to avoid misclassification).
+        // Reuses the exact same pattern as `Throwable.isContextLengthError()` (the outer
+        // context-retry loop in ChatClientExtensions) so the two never drift apart.
+        isContextLengthMessage(combinedMessage) ->
+            ContextLengthException(cause = rootCause)
+
+        // Malformed/hallucinated tool call — the model streamed a tool_calls entry whose
+        // name/arguments never got populated. This is an AI-side glitch, not an Askimo bug.
+        // Checked before the generic "invalid request"/400 bucket below.
+        combinedMessage.contains("ToolExecutionRequest", ignoreCase = true) &&
+            (
+                combinedMessage.contains("must be provided", ignoreCase = true) ||
+                    combinedMessage.contains("must not be blank", ignoreCase = true)
+                ) ->
+            MalformedToolCallException(cause = rootCause)
+
+        // Model doesn't support multimodal (image/file) input — common with OpenAI-compatible
+        // local/self-hosted servers (LM Studio, LocalAI, vLLM, etc.) when the user attaches an
+        // image/file to a text-only model. Checked before the generic 400 bucket. Own message
+        // key keeps the translated guidance sentence out of every locale; details carries the
+        // raw provider message as-is (no authored per-provider copy).
+        combinedMessage.contains("multimodal", ignoreCase = true) &&
+            (
+                combinedMessage.contains("does not support", ignoreCase = true) ||
+                    combinedMessage.contains("not support", ignoreCase = true) ||
+                    combinedMessage.contains("unsupported", ignoreCase = true)
+                ) ->
+            MultimodalNotSupportedException(details = combinedMessage.take(300), cause = rootCause)
+
+        // Invalid request
+        combinedMessage.contains("400", ignoreCase = true) ||
+            combinedMessage.contains("bad request", ignoreCase = true) ||
+            combinedMessage.contains("invalid request", ignoreCase = true) ||
+            combinedMessage.contains("malformed", ignoreCase = true) ->
+            InvalidRequestException(
+                details = combinedMessage,
+                cause = rootCause,
+            )
+
+        else -> null
     }
 }

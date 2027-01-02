@@ -100,8 +100,10 @@ import io.askimo.ui.agent.model.AgentOpenRequest
 import io.askimo.ui.agent.model.AgentShellCommand
 import io.askimo.ui.agent.model.AgentShellCommandRequest
 import io.askimo.ui.agent.quickrun.state.QuickRunPanelState
+import io.askimo.ui.agent.view.AgentPanelLayout
 import io.askimo.ui.agent.view.agentCloneRepositoryDialog
 import io.askimo.ui.agent.view.agentsView
+import io.askimo.ui.agent.view.rememberAgentPanelLayout
 import io.askimo.ui.bookmarks.BookmarksViewModel
 import io.askimo.ui.chat.ChatViewModel
 import io.askimo.ui.chat.chatView
@@ -150,6 +152,7 @@ import io.askimo.ui.shell.keyboardShortcutsDialog
 import io.askimo.ui.shell.menu.AgentMenuActions
 import io.askimo.ui.shell.menu.quickRunMenuActions
 import io.askimo.ui.shell.navigationSidebarWidth
+import io.askimo.ui.shell.notification.toastHost
 import io.askimo.ui.shell.quickSwitcherDialog
 import io.askimo.ui.shell.rememberAppShellNavigationState
 import io.askimo.ui.shell.rememberPersistedWindowState
@@ -162,7 +165,6 @@ import io.askimo.ui.shell.state.LocalAgentWindowController
 import io.askimo.ui.shell.state.MainWindowCommand
 import io.askimo.ui.shell.state.rememberAgentHostState
 import io.askimo.ui.shell.systemResourcesDialog
-import io.askimo.ui.shell.toastHost
 import io.askimo.ui.shell.view.agentWindowDialogs
 import io.askimo.ui.shell.view.askimoWindowContent
 import io.askimo.ui.shell.view.bottomPanel
@@ -314,6 +316,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
     val appMode = if (currentView == View.AGENTS) AppMode.AGENT else AppMode.CHAT
     var previousView by remember { mutableStateOf(View.CHAT) }
     val appShellNavigationState = rememberAppShellNavigationState()
+    val agentPanelLayoutState = rememberAgentPanelLayout()
     val isEffectiveSidebarExpanded = appShellNavigationState.isSidebarExpanded(currentView == View.AGENTS)
     var settingsSection by remember { mutableStateOf(SettingsSection.APPEARANCE) }
     var isSessionsExpanded by remember { mutableStateOf(true) }
@@ -1049,10 +1052,10 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                     projectsViewModel.starProject(projectId, isStarred)
                                                 },
                                                 onRenameSession = { sessionId, _ ->
-                                                    sessionsViewModel.showRenameDialog(sessionId)
+                                                    sessionsViewModel.rename.showRenameDialog(sessionId)
                                                 },
                                                 onExportSession = { sessionId ->
-                                                    sessionsViewModel.exportSession(sessionId)
+                                                    sessionsViewModel.export.exportSession(sessionId)
                                                 },
                                                 onShowSessionSummary = { sessionId ->
                                                     sessionMemorySessionId = sessionId
@@ -1184,6 +1187,7 @@ fun app(frameWindowScope: FrameWindowScope? = null, windowState: WindowState? = 
                                                     agentHost.runInTerminal(directory, command, title)
                                                 },
                                                 agentWorkspace = agentHost.activeWorkspace,
+                                                agentPanelLayoutState = agentPanelLayoutState,
                                                 quickRunPanelState = quickRunPanelState,
                                                 breakpointStore = agentHost.breakpoints,
                                                 debugPanelState = agentHost.debug,
@@ -1761,6 +1765,7 @@ fun mainContent(
     onNavigateBackFromCollection: () -> Unit = {},
     onNavigateToResourceCollections: () -> Unit = {},
     activeSessionId: String?,
+    agentPanelLayoutState: AgentPanelLayout,
     onChatStateChange: (TextFieldValue, List<FileAttachmentDTO>, ChatMessageDTO?) -> Unit,
     selectedProjectId: String?,
     selectedCollectionId: String?,
@@ -1830,10 +1835,10 @@ fun mainContent(
                     onStateChange = onChatStateChange,
                     sessionId = activeSessionId,
                     onRenameSession = { sessionId ->
-                        sessionsViewModel.showRenameDialog(sessionId)
+                        sessionsViewModel.rename.showRenameDialog(sessionId)
                     },
                     onExportSession = { sessionId ->
-                        sessionsViewModel.exportSession(sessionId)
+                        sessionsViewModel.export.exportSession(sessionId)
                     },
                     onDeleteSession = { sessionId ->
                         sessionsViewModel.deleteSessionWithCleanup(sessionId)
@@ -1961,6 +1966,7 @@ fun mainContent(
                 onMenuStateChange = onAgentMenuStateChange,
                 externalOpenRequest = externalAgentOpenRequest,
                 consumeExternalOpenRequest = consumeExternalAgentOpenRequest,
+                panelLayoutState = agentPanelLayoutState,
             )
 
             View.BOOKMARKS -> bookmarksContent(bookmarksViewModel, onResumeSession)

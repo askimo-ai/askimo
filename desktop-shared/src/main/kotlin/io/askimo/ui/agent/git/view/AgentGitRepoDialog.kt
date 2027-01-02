@@ -51,6 +51,7 @@ import io.askimo.core.vcs.VcsRepoSummary
 import io.askimo.core.vcs.VcsSummaryNote
 import io.askimo.core.vcs.WorkspaceVcsStatusProvider
 import io.askimo.ui.agent.git.action.GitWriteAction
+import io.askimo.ui.agent.git.action.GitWriteBlock
 import io.askimo.ui.agent.git.action.GitWriteCoordinator
 import io.askimo.ui.agent.git.action.GitWriteDocuments
 import io.askimo.ui.agent.git.action.GitWriteFailure
@@ -181,42 +182,15 @@ internal fun agentGitRepoDialog(
         },
         stickyHeader = if (loaded != null) {
             {
-                val runInTerminal = { command: String, title: String -> onRunInTerminal(request.repoRoot, command, title) }
-                val operation = loaded.operation
-                Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                    gitRepoSummary(state = state, summary = loaded)
-                    if (operation != null) {
-                        // The banner of an operation in progress replaces the write actions, so the last
-                        // write's result, such as Mark Resolved's, shows under it.
-                        gitRepoOperationBanner(
-                            operation = operation,
-                            summary = loaded,
-                            writes = writes,
-                            block = writes.blockFor(isAgentRunning),
-                            conflicts = lists.changes.conflictCount(state.summaryVersion),
-                            onOpenTerminal = { onOpenTerminal(request.repoRoot) },
-                        )
-                        writes.done?.let { gitWriteDoneCaption(it, loaded) }
-                    } else {
-                        gitRepoWriteActions(writes, state, loaded, isAgentRunning, runInTerminal)
-                    }
-                    // The progress of the remote actions and the rebase; the Commit dialog shows the commit's output itself.
-                    if (writes.running in OUTPUT_WRITE_ACTIONS && writes.output.isNotEmpty()) gitWriteOutput(writes.output)
-                    // The Commit dialog shows its own failure; once it closes, the failure shows here until it is closed.
-                    // A rebase stopped at a conflict is not one: its caption shows while the banner does.
-                    when (val shown = writes.failure?.takeUnless { writes.isCommitDialogOpen }) {
-                        null -> Unit
-
-                        is GitWriteFailure.Stopped -> if (operation != null) gitWriteStoppedCaption(shown)
-
-                        else -> gitWriteFailurePanel(
-                            failure = shown,
-                            onRunInTerminal = runInTerminal,
-                            onDismiss = writes::dismissFailure,
-                            hint = gitWriteFailureHint(shown, loaded, writes.mayHaveChanges(state.uncommitted)),
-                        )
-                    }
-                }
+                gitRepoStickyHeader(
+                    state = state,
+                    summary = loaded,
+                    writes = writes,
+                    lists = lists,
+                    isAgentRunning = isAgentRunning,
+                    onOpenTerminal = { onOpenTerminal(request.repoRoot) },
+                    onRunInTerminal = { command, title -> onRunInTerminal(request.repoRoot, command, title) },
+                )
             }
         } else {
             null
@@ -251,27 +225,7 @@ internal fun agentGitRepoDialog(
                     modifier = Modifier.fillMaxSize(),
                 )
                 gitSwitchDialogs(switch, state, result.value, block)
-                writes.rebaseRequest?.let { rebase ->
-                    val uncommitted = lists.changes.uncommittedCount(state.summaryVersion) ?: state.uncommitted
-                    gitRebaseDialog(rebase, writes, result.value, uncommitted, block)
-                }
-                writes.cherryPickRequest?.let { cherryPick ->
-                    val uncommitted = lists.changes.uncommittedCount(state.summaryVersion) ?: state.uncommitted
-                    gitCherryPickDialog(cherryPick, writes, result.value, uncommitted, block)
-                }
-                writes.revertRequest?.let { revert ->
-                    val uncommitted = lists.changes.uncommittedCount(state.summaryVersion) ?: state.uncommitted
-                    gitRevertDialog(revert, writes, result.value, uncommitted, block)
-                }
-                writes.resetRequest?.let { reset ->
-                    val uncommitted = lists.changes.uncommittedCount(state.summaryVersion) ?: state.uncommitted
-                    gitResetDialog(reset, writes, result.value, uncommitted, block)
-                }
-                writes.deleteBranchRequest?.let { gitDeleteBranchDialog(it, writes, result.value, block) }
-                writes.renameBranchRequest?.let { gitRenameBranchDialog(it, writes, state, result.value, block) }
-                writes.pushTagRequest?.let { gitPushTagDialog(it, writes, result.value, block) }
-                writes.deleteTagRequest?.let { gitDeleteTagDialog(it, writes, result.value, block) }
-                writes.createTagRequest?.let { gitCreateTagDialog(it, writes, state, result.value, block) }
+                gitRepoWriteDialogs(writes, state, lists, result.value, block)
                 browser.historyFile?.let { file ->
                     gitFileHistoryDialog(
                         file = file,
@@ -284,6 +238,79 @@ internal fun agentGitRepoDialog(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun gitRepoWriteDialogs(
+    writes: GitWriteCoordinator,
+    state: AgentGitRepoState,
+    lists: GitRepoBrowserLists,
+    summary: VcsRepoSummary,
+    block: GitWriteBlock?,
+) {
+    writes.rebaseRequest?.let { rebase ->
+        val uncommitted = lists.changes.uncommittedCount(state.summaryVersion) ?: state.uncommitted
+        gitRebaseDialog(rebase, writes, summary, uncommitted, block)
+    }
+    writes.cherryPickRequest?.let { cherryPick ->
+        val uncommitted = lists.changes.uncommittedCount(state.summaryVersion) ?: state.uncommitted
+        gitCherryPickDialog(cherryPick, writes, summary, uncommitted, block)
+    }
+    writes.revertRequest?.let { revert ->
+        val uncommitted = lists.changes.uncommittedCount(state.summaryVersion) ?: state.uncommitted
+        gitRevertDialog(revert, writes, summary, uncommitted, block)
+    }
+    writes.resetRequest?.let { reset ->
+        val uncommitted = lists.changes.uncommittedCount(state.summaryVersion) ?: state.uncommitted
+        gitResetDialog(reset, writes, summary, uncommitted, block)
+    }
+    writes.deleteBranchRequest?.let { gitDeleteBranchDialog(it, writes, summary, block) }
+    writes.renameBranchRequest?.let { gitRenameBranchDialog(it, writes, state, summary, block) }
+    writes.pushTagRequest?.let { gitPushTagDialog(it, writes, summary, block) }
+    writes.deleteTagRequest?.let { gitDeleteTagDialog(it, writes, summary, block) }
+    writes.createTagRequest?.let { gitCreateTagDialog(it, writes, state, summary, block) }
+}
+
+@Composable
+private fun gitRepoStickyHeader(
+    state: AgentGitRepoState,
+    summary: VcsRepoSummary,
+    writes: GitWriteCoordinator,
+    lists: GitRepoBrowserLists,
+    isAgentRunning: Boolean,
+    onOpenTerminal: () -> Unit,
+    onRunInTerminal: (String, String) -> Unit,
+) {
+    val operation = summary.operation
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+        gitRepoSummary(state = state, summary = summary)
+        if (operation != null) {
+            gitRepoOperationBanner(
+                operation = operation,
+                summary = summary,
+                writes = writes,
+                block = writes.blockFor(isAgentRunning),
+                conflicts = lists.changes.conflictCount(state.summaryVersion),
+                onOpenTerminal = onOpenTerminal,
+            )
+            writes.done?.let { gitWriteDoneCaption(it, summary) }
+        } else {
+            gitRepoWriteActions(writes, state, summary, isAgentRunning, onRunInTerminal)
+        }
+        if (writes.running in OUTPUT_WRITE_ACTIONS && writes.output.isNotEmpty()) gitWriteOutput(writes.output)
+        when (val shown = writes.failure?.takeUnless { writes.isCommitDialogOpen }) {
+            null -> Unit
+
+            is GitWriteFailure.Stopped -> if (operation != null) gitWriteStoppedCaption(shown)
+
+            else -> gitWriteFailurePanel(
+                failure = shown,
+                onRunInTerminal = onRunInTerminal,
+                onDismiss = writes::dismissFailure,
+                hint = gitWriteFailureHint(shown, summary, writes.mayHaveChanges(state.uncommitted)),
+            )
         }
     }
 }

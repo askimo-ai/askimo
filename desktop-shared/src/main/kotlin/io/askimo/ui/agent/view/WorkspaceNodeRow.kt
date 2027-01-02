@@ -26,7 +26,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -38,6 +40,9 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -113,6 +118,7 @@ import java.io.File
 internal data class WorkspaceRowModel(
     val node: WorkspaceNode,
     val depth: Int,
+    val isInsideHiddenFolder: Boolean = false,
     val isExpanded: Boolean,
     val isWorkspaceRoot: Boolean,
     val isSelected: Boolean,
@@ -177,12 +183,12 @@ internal fun workspaceNodeRow(model: WorkspaceRowModel, actions: WorkspaceRowAct
             horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            workspaceNodeIcons(model.node, model.isExpanded)
+            workspaceNodeIcons(model.node, model.isExpanded, model.isInsideHiddenFolder)
             if (model.isRenaming && model.renameField != null) {
-                workspaceRenameField(model.node, model.renameField, actions, renameFocusRequester)
+                workspaceRenameField(model.node, model.renameField, actions, renameFocusRequester, model.isInsideHiddenFolder)
                 workspaceRenameButtons(model.node, actions)
             } else {
-                workspaceRowLabel(model.node, model.gitDecoration, actions.onBranchClick)
+                workspaceRowLabel(model.node, model.gitDecoration, actions.onBranchClick, model.isInsideHiddenFolder)
             }
         }
 
@@ -278,8 +284,105 @@ private fun rememberWorkspaceRowInteractions(
 
 // ── Row content ───────────────────────────────────────────────────────────────
 
+private val versionControlFolders = setOf(".git", ".svn", ".hg", ".github", ".gitlab")
+private val aiFolders = setOf(
+    ".agents",
+    ".aider",
+    ".amazonq",
+    ".claude",
+    ".codex",
+    ".copilot",
+    ".continue",
+    ".cursor",
+    ".factory",
+    ".gemini",
+    ".junie",
+    ".kiro",
+    ".opencode",
+    ".openhands",
+    ".qodo",
+    ".roo",
+    ".trae",
+    ".windsurf",
+)
+private val ideFolders = setOf(".eclipse", ".fleet", ".idea", ".vscode", ".vs", ".zed", ".settings", ".metadata")
+private val buildFolders = setOf(
+    ".aws-sam",
+    ".bloop",
+    ".bsp",
+    ".build",
+    ".bundle",
+    ".cargo",
+    ".circleci",
+    ".dart_tool",
+    ".devcontainer",
+    ".docker",
+    ".dotnet",
+    ".firebase",
+    ".gradle",
+    ".mvn",
+    ".netlify",
+    ".nuget",
+    ".phpunit.cache",
+    ".ruby-lsp",
+    ".rustup",
+    ".serverless",
+    ".swiftpm",
+    ".terraform",
+    ".vercel",
+    ".buildkite",
+)
+private val cacheFolders = setOf(
+    ".angular",
+    ".astro",
+    ".cache",
+    ".dbt",
+    ".ipynb_checkpoints",
+    ".mypy_cache",
+    ".next",
+    ".npm",
+    ".nuxt",
+    ".parcel-cache",
+    ".pnpm-store",
+    ".pnp",
+    ".pytest_cache",
+    ".pytype",
+    ".ruff_cache",
+    ".sass-cache",
+    ".sqlfluff",
+    ".svelte-kit",
+    ".tox",
+    ".turbo",
+    ".venv",
+    ".vite",
+    ".yarn",
+    ".yardoc",
+)
+
+internal fun workspaceFolderIcon(fileName: String, isExpanded: Boolean): ImageVector {
+    val name = fileName.lowercase()
+    return when (name) {
+        in versionControlFolders -> Icons.Default.AccountTree
+        in aiFolders -> Icons.Default.SmartToy
+        in ideFolders -> Icons.Default.Settings
+        in buildFolders -> Icons.Default.Build
+        in cacheFolders -> Icons.Default.Storage
+        else -> if (isExpanded) Icons.Default.FolderOpen else Icons.Default.Folder
+    }
+}
+
+internal fun isHiddenWorkspaceFolder(node: WorkspaceNode): Boolean = node is WorkspaceFolderNode && node.file.name.startsWith('.')
+
+internal fun workspaceNodeLabelColor(
+    node: WorkspaceNode,
+    gitColor: Color?,
+    hiddenColor: Color,
+    defaultColor: Color,
+    isInsideHiddenFolder: Boolean = false,
+): Color = gitColor ?: if (isHiddenWorkspaceFolder(node) || isInsideHiddenFolder) hiddenColor else defaultColor
+
 @Composable
-private fun workspaceNodeIcons(node: WorkspaceNode, isExpanded: Boolean) {
+private fun workspaceNodeIcons(node: WorkspaceNode, isExpanded: Boolean, isInsideHiddenFolder: Boolean) {
     when (node) {
         is WorkspaceFolderNode -> {
             Icon(
@@ -289,9 +392,13 @@ private fun workspaceNodeIcons(node: WorkspaceNode, isExpanded: Boolean) {
                 modifier = Modifier.size(14.dp),
             )
             Icon(
-                if (isExpanded) Icons.Default.FolderOpen else Icons.Default.Folder,
+                workspaceFolderIcon(node.file.name, isExpanded),
                 contentDescription = null,
-                tint = AppColors.secondaryIconColor(),
+                tint = if (isHiddenWorkspaceFolder(node) || isInsideHiddenFolder) {
+                    AppColors.tertiaryIconColor()
+                } else {
+                    AppColors.secondaryIconColor()
+                },
                 modifier = Modifier.size(16.dp),
             )
         }
@@ -306,13 +413,12 @@ private fun workspaceNodeIcons(node: WorkspaceNode, isExpanded: Boolean) {
     }
 }
 
-private fun WorkspaceNode.nameWeight(): FontWeight = if (this is WorkspaceFolderNode) FontWeight.SemiBold else FontWeight.Normal
-
 @Composable
 private fun RowScope.workspaceRowLabel(
     node: WorkspaceNode,
     decoration: WorkspaceGitDecoration,
     onBranchClick: ((VcsRepoInfo) -> Unit)?,
+    isInsideHiddenFolder: Boolean,
 ) {
     workspaceGitRowLabel(
         decoration = decoration,
@@ -321,8 +427,14 @@ private fun RowScope.workspaceRowLabel(
     ) {
         overflowTooltipText(
             text = node.displayName,
-            fontWeight = node.nameWeight(),
-            color = gitNameColor(decoration) ?: MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.Normal,
+            color = workspaceNodeLabelColor(
+                node = node,
+                gitColor = gitNameColor(decoration),
+                hiddenColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                defaultColor = MaterialTheme.colorScheme.onSurface,
+                isInsideHiddenFolder = isInsideHiddenFolder,
+            ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -337,13 +449,20 @@ private fun RowScope.workspaceRenameField(
     state: TextFieldState,
     actions: WorkspaceRowActions,
     focusRequester: FocusRequester,
+    isInsideHiddenFolder: Boolean,
 ) {
     BasicTextField(
         state = state,
         lineLimits = TextFieldLineLimits.SingleLine,
         textStyle = AppTextStyles.body.copy(
-            color = MaterialTheme.colorScheme.onSurface,
-            fontWeight = node.nameWeight(),
+            color = workspaceNodeLabelColor(
+                node = node,
+                gitColor = null,
+                hiddenColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                defaultColor = MaterialTheme.colorScheme.onSurface,
+                isInsideHiddenFolder = isInsideHiddenFolder,
+            ),
+            fontWeight = FontWeight.Normal,
         ),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         modifier = Modifier

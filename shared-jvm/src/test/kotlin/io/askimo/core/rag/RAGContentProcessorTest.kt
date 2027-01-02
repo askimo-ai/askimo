@@ -12,12 +12,46 @@ import io.askimo.core.config.AppConfig
 import io.askimo.core.providers.ChatClient
 import io.askimo.test.extensions.AskimoTestHome
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import dev.langchain4j.data.message.Content as LcMessageContent
 
 @AskimoTestHome
 class RAGContentProcessorTest {
+
+    private fun kotlinSearch(term: String, paths: List<Path>): String {
+        val processor = RAGContentProcessor(CountingRetriever(), FakeClassifierClient("INTENT: RAG"))
+        val method = RAGContentProcessor::class.java.getDeclaredMethod("kotlinSearch", String::class.java, List::class.java)
+        method.isAccessible = true
+        return method.invoke(processor, term, paths.map { it.toString() }) as String
+    }
+
+    @Test
+    fun `kotlin search skips missing binary and oversized files and preserves root order`(@TempDir dir: Path) {
+        val first = Files.writeString(dir.resolve("first.txt"), "skip\nNeedle here\n")
+        val binary = Files.write(dir.resolve("binary.txt"), "needle\u0000".toByteArray())
+        val large = Files.writeString(dir.resolve("large.txt"), "needle" + "x".repeat(1_048_576))
+        val second = Files.writeString(dir.resolve("second.txt"), "NEEDLE again")
+
+        assertEquals(
+            "${first.toAbsolutePath()}:2: Needle here\n${second.toAbsolutePath()}:1: NEEDLE again",
+            kotlinSearch("needle", listOf(dir.resolve("missing"), first, binary, large, second)),
+        )
+    }
+
+    @Test
+    fun `kotlin search applies one character budget across roots and keeps an oversized last match`(@TempDir dir: Path) {
+        val first = Files.writeString(dir.resolve("first.txt"), "hit\nhit")
+        val longLine = "hit" + "x".repeat(8_000)
+        val longFile = Files.writeString(dir.resolve("long.txt"), "$longLine\nhit")
+        assertEquals(
+            "${first.toAbsolutePath()}:1: hit\n${first.toAbsolutePath()}:2: hit\n${longFile.toAbsolutePath()}:1: $longLine",
+            kotlinSearch("hit", listOf(first, longFile)),
+        )
+    }
 
     /** A [ChatClient] whose classifier [sendMessage] always returns a fixed response,
      *  regardless of the prompt — used to drive [RAGIntentClassifier] deterministically. */

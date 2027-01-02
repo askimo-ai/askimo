@@ -77,6 +77,8 @@ class BottomPanelToolRailTest {
                 host.panel = harness.panel
                 waitForIdle()
                 onNodeWithTag("bottom-panel-tool-terminal").assertExists()
+                val railBounds = onNodeWithTag("bottom-panel-tool-rail").getUnclippedBoundsInRoot()
+                assertEquals(COLLAPSED_NAVIGATION_SIDEBAR_WIDTH, railBounds.right - railBounds.left)
                 listOf("bottom-panel-tool-terminal", "bottom-panel-tool-quick-runs").forEach { tag ->
                     val bounds = onNodeWithTag(tag).getUnclippedBoundsInRoot()
                     assertEquals(36.dp, bounds.right - bounds.left)

@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import io.askimo.core.agent.AgentSlashEntry
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.terminal.freezeTerminalWhileShown
@@ -65,13 +66,13 @@ import io.askimo.ui.common.theme.clickableRounded
 @Composable
 internal fun skillsContextPill(
     skills: List<SkillDefinition>,
-    agentSkillCount: Int = 0,
+    agentSkills: List<AgentSlashEntry> = emptyList(),
     onNavigateToSkillsSettings: () -> Unit,
     maxVisibleSkills: Int = 4,
 ) {
     var isSkillsListExpanded by remember { mutableStateOf(false) }
 
-    if (skills.isNotEmpty() || agentSkillCount > 0) {
+    if (skills.isNotEmpty() || agentSkills.isNotEmpty()) {
         var pillHeightPx by remember { mutableIntStateOf(0) }
         Box {
             Surface(
@@ -82,13 +83,13 @@ internal fun skillsContextPill(
                     .pointerHoverIcon(PointerIcon.Hand)
                     .onGloballyPositioned { coordinates -> pillHeightPx = coordinates.size.height },
             ) {
-                skillsSummaryRow(skills = skills, agentSkillCount = agentSkillCount, maxVisibleSkills = maxVisibleSkills)
+                skillsSummaryRow(skills = skills, agentSkillCount = agentSkills.size, maxVisibleSkills = maxVisibleSkills)
             }
 
             if (isSkillsListExpanded) {
                 skillsListPopup(
                     skills = skills,
-                    agentSkillCount = agentSkillCount,
+                    agentSkills = agentSkills,
                     offsetY = pillHeightPx + with(LocalDensity.current) { 4.dp.roundToPx() },
                     onDismiss = { isSkillsListExpanded = false },
                     onManage = {
@@ -168,7 +169,7 @@ private fun skillsSummaryRow(
 @Composable
 private fun skillsListPopup(
     skills: List<SkillDefinition>,
-    agentSkillCount: Int,
+    agentSkills: List<AgentSlashEntry>,
     offsetY: Int,
     onDismiss: () -> Unit,
     onManage: () -> Unit,
@@ -191,15 +192,6 @@ private fun skillsListPopup(
                 shadowElevation = AppColors.popupElevation,
             ) {
                 Column {
-                    if (agentSkillCount > 0) {
-                        Text(
-                            text = stringResource("agents.agentic.agent.skills.available", agentSkillCount),
-                            style = AppTextStyles.hint,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
-                        )
-                        HorizontalDivider(color = AppColors.codeBlockBorderColor())
-                    }
                     Box(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
                         LazyColumn(
                             state = skillsListState,
@@ -210,6 +202,26 @@ private fun skillsListPopup(
                                 end = 10.dp,
                             ),
                         ) {
+                            if (agentSkills.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = stringResource("agents.agentic.agent.skills.available", agentSkills.size),
+                                        style = AppTextStyles.hint,
+                                        modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
+                                    )
+                                }
+                                items(agentSkills) { skill ->
+                                    skillsListRow(
+                                        name = skill.name,
+                                        description = skill.description,
+                                        onClick = onDismiss,
+                                        trailing = { slashSourceBadge(skill.source) },
+                                    )
+                                }
+                                if (skills.isNotEmpty()) {
+                                    item { HorizontalDivider(color = AppColors.codeBlockBorderColor()) }
+                                }
+                            }
                             items(skills) { skill -> skillsListRow(skill = skill, onClick = onDismiss) }
                         }
                         VerticalScrollbar(
@@ -242,7 +254,18 @@ private fun skillsListPopup(
 }
 
 @Composable
-private fun skillsListRow(skill: SkillDefinition, onClick: () -> Unit) {
+private fun skillsListRow(
+    skill: SkillDefinition,
+    onClick: () -> Unit,
+) = skillsListRow(skill.name, skill.description, onClick)
+
+@Composable
+private fun skillsListRow(
+    name: String,
+    description: String,
+    onClick: () -> Unit,
+    trailing: @Composable () -> Unit = {},
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -258,15 +281,16 @@ private fun skillsListRow(skill: SkillDefinition, onClick: () -> Unit) {
             modifier = Modifier.size(16.dp).padding(top = Spacing.micro),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = skill.name,
+                text = name,
+                style = AppTextStyles.body,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (skill.description.isNotBlank()) {
+            if (description.isNotBlank()) {
                 Text(
-                    text = skill.description,
+                    text = description,
                     style = AppTextStyles.hint,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -274,6 +298,7 @@ private fun skillsListRow(skill: SkillDefinition, onClick: () -> Unit) {
                 )
             }
         }
+        trailing()
     }
 }
 

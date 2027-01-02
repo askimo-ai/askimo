@@ -4,6 +4,7 @@
  */
 package io.askimo.core.agent.service
 
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
@@ -14,6 +15,8 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
+
+private const val READ_BUFFER_BYTES = 8 * 1024
 
 /**
  * Byte-level reads and guarded writes of workspace text files, shared by editor documents and
@@ -48,7 +51,21 @@ object AgentWorkspaceFileIO {
             return Unavailable(largeFingerprint(size, path), "File is too large to edit")
         }
 
-        val bytes = Files.readAllBytes(path)
+        val bytes = Files.newInputStream(path).use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(READ_BUFFER_BYTES)
+            while (true) {
+                val remaining = maxBytes - output.size()
+                val requested = if (remaining >= buffer.size) buffer.size else (remaining + 1).coerceAtLeast(1).toInt()
+                val count = input.read(buffer, 0, requested)
+                if (count < 0) break
+                output.write(buffer, 0, count)
+                if (output.size().toLong() > maxBytes) {
+                    return Unavailable(largeFingerprint(Files.size(path), path), "File is too large to edit")
+                }
+            }
+            output.toByteArray()
+        }
         val fingerprint = bytes.sha256()
         if (bytes.any { it == 0.toByte() }) return Unavailable(fingerprint, "Binary file")
 

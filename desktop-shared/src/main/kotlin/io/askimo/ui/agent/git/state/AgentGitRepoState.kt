@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.askimo.core.agent.AgentAttachmentPrompt
 import io.askimo.core.agent.domain.AgentAttachment
+import io.askimo.core.agent.service.AgentWorkspaceFileIO
 import io.askimo.core.config.AppConfig
 import io.askimo.core.config.GitDiffConfig
 import io.askimo.core.vcs.VcsBranch
@@ -36,12 +37,17 @@ import io.askimo.ui.agent.git.model.GitChangeRow
 import io.askimo.ui.agent.git.model.GitRepoCompareRange
 import io.askimo.ui.agent.git.model.gitBranchDiffAttachment
 import io.askimo.ui.agent.git.model.gitChangeRows
+import io.askimo.ui.agent.git.model.untrackedFilePatch
 import io.askimo.ui.common.preferences.ApplicationPreferences
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -730,8 +736,12 @@ internal class GitRepoChangesState(
     var selected by mutableStateOf<GitChangeRow?>(null)
         private set
 
-    /** The selected row's diff; null while it loads, and for an untracked row, which has none. */
+    /** The selected row's diff; null while it loads and for an untracked file until its contents are read. */
     var patch by mutableStateOf<VcsCommitPatch?>(null)
+        private set
+
+    /** The selected untracked file's contents or why they could not be shown; null while loading. */
+    var untrackedPreview by mutableStateOf<GitUntrackedFilePreview?>(null)
         private set
 
     /** The changed files of each of [LINE_COUNT_GROUPS], by path; a group is missing while it loads, or after git failed. */
@@ -821,6 +831,7 @@ internal class GitRepoChangesState(
         rows = null
         selected = null
         patch = null
+        untrackedPreview = null
         countsByGroup = emptyMap()
         rowsJob = scope.launch {
             val result = repository.worktreeStatus(repoRoot)
@@ -869,10 +880,15 @@ internal class GitRepoChangesState(
     private fun loadPatch(row: GitChangeRow) {
         val current = generation
         patchJob?.cancel()
-        val sides = diffSides(row.group)
         val key = row.group.name + KEY_SEPARATOR + row.path
         val cached = patches[key]
         patch = cached
+        untrackedPreview = null
+        if (row.group == GitChangeGroup.UNTRACKED) {
+            loadUntrackedPatch(row, current, key, cached)
+            return
+        }
+        val sides = diffSides(row.group)
         if (sides == null || cached != null) return
         patchJob = scope.launch {
             val result = repository.rangePatch(repoRoot, sides.first, sides.second, row.paths, limits())
@@ -883,7 +899,50 @@ internal class GitRepoChangesState(
         }
     }
 
-    /** The two sides of [group]'s diff; null for Untracked, which has no diff. */
+    private fun loadUntrackedPatch(row: GitChangeRow, current: Int, key: String, cached: VcsCommitPatch.Text?) {
+        if (row.entry.isDirectory) return
+        if (cached != null) {
+            untrackedPreview = GitUntrackedFilePreview.Text(cached)
+            return
+        }
+        val config = limits()
+        patchJob = scope.launch {
+            val preview = withContext(Dispatchers.IO) { readUntrackedFile(row.path, config) }
+            if (current == generation && selected == row) {
+                untrackedPreview = preview
+                if (preview is GitUntrackedFilePreview.Text) {
+                    patch = preview.patch
+                    patches[key] = preview.patch
+                }
+            }
+        }
+    }
+
+    private fun readUntrackedFile(path: String, config: GitDiffConfig): GitUntrackedFilePreview {
+        val file = repoRoot.resolve(path)
+        return try {
+            val text = if (Files.isSymbolicLink(file)) {
+                Files.readSymbolicLink(file).toString()
+            } else {
+                when (val read = AgentWorkspaceFileIO.read(file, config.maxPatchBytes.toLong())) {
+                    is AgentWorkspaceFileIO.Text -> read.text
+
+                    is AgentWorkspaceFileIO.Unavailable -> return when (read.problem) {
+                        "Binary file", "File is not UTF-8 text" -> GitUntrackedFilePreview.Binary
+                        "File is too large to edit" -> GitUntrackedFilePreview.TooLarge
+                        else -> GitUntrackedFilePreview.Failed(read.problem)
+                    }
+                }
+            }
+            GitUntrackedFilePreview.Text(untrackedFilePatch(text, config))
+        } catch (e: IOException) {
+            GitUntrackedFilePreview.Failed(e.message ?: e.javaClass.simpleName)
+        } catch (e: SecurityException) {
+            GitUntrackedFilePreview.Failed(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    /** The two sides of [group]'s diff; null for Untracked, which is read directly from disk. */
     private fun diffSides(group: GitChangeGroup): Pair<VcsDiffSide, VcsDiffSide>? {
         val headSide: VcsDiffSide = head?.let(VcsDiffSide::Commit) ?: VcsDiffSide.Empty
         return when (group) {
@@ -895,6 +954,16 @@ internal class GitRepoChangesState(
     }
 }
 
+internal sealed interface GitUntrackedFilePreview {
+    data class Text(val patch: VcsCommitPatch.Text) : GitUntrackedFilePreview
+
+    data object Binary : GitUntrackedFilePreview
+
+    data object TooLarge : GitUntrackedFilePreview
+
+    data class Failed(val reason: String) : GitUntrackedFilePreview
+}
+
 /** Keeps the [capacity] most recently used entries. */
 private class LruCache<V>(private val capacity: Int) : LinkedHashMap<String, V>(capacity, LRU_LOAD_FACTOR, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, V>) = size > capacity
@@ -904,8 +973,8 @@ private const val LRU_LOAD_FACTOR = 0.75f
 private const val PATCH_CACHE_SIZE = 20
 
 /**
- * The Changes groups that show added and removed lines. A conflict's diff mixes both sides, and an untracked file has
- * no diff, so neither has counts.
+ * The Changes groups that show added and removed lines. A conflict's diff mixes both sides, and untracked files are
+ * read directly from disk, so neither has Git line counts.
  */
 private val LINE_COUNT_GROUPS = listOf(GitChangeGroup.STAGED, GitChangeGroup.UNSTAGED)
 

@@ -8,6 +8,7 @@ import dev.langchain4j.agent.tool.Tool
 import io.askimo.tools.ToolResponseBuilder
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.PathMatcher
 import java.util.Locale
 import java.util.regex.Pattern
 import kotlin.io.path.isDirectory
@@ -321,55 +322,9 @@ object LocalFsTools {
         val allFiles = mutableMapOf<String, Double>() // file -> relevance score
 
         patterns.forEachIndexed { index, pattern ->
-            val matcher = try {
-                dir.fileSystem.getPathMatcher("glob:$pattern")
-            } catch (_: Exception) {
-                // If pattern is invalid as glob, treat as literal filename
-                try {
-                    dir.fileSystem.getPathMatcher("glob:*$pattern*")
-                } catch (_: Exception) {
-                    // Skip this pattern if it can't be processed
-                    null
-                }
-            }
-
+            val matcher = globMatcher(dir, pattern)
             if (matcher != null) {
-                val stream = if (isRecursive) Files.walk(dir) else Files.list(dir)
-                stream.use { s ->
-                    s
-                        .filter { it != null && Files.isRegularFile(it) }
-                        .forEach { file ->
-                            try {
-                                val rel = dir.relativize(file)
-                                val fileName = file.fileName?.toString().orEmpty()
-
-                                val isCandidate = fileName.isNotEmpty() && (shouldIncludeHidden || !FsFormatting.isHidden(file))
-
-                                val isMatch = isCandidate && when {
-                                    // Exact pattern match
-                                    matcher.matches(rel) || matcher.matches(file.fileName) -> true
-
-                                    // Filename contains the search term (case insensitive)
-                                    fileName.contains(glob, ignoreCase = true) -> true
-
-                                    // Path contains the search term
-                                    rel.toString().contains(glob, ignoreCase = true) -> true
-
-                                    else -> false
-                                }
-
-                                if (isMatch) {
-                                    val relevanceScore = FileNameMatching.calculateRelevance(fileName, rel.toString(), glob, index)
-                                    val existing = allFiles[rel.toString()]
-                                    if (existing == null || relevanceScore > existing) {
-                                        allFiles[rel.toString()] = relevanceScore
-                                    }
-                                }
-                            } catch (_: Exception) {
-                                // Skip this file if there's an error processing it
-                            }
-                        }
-                }
+                collectGlobMatches(dir, matcher, glob, index, isRecursive, shouldIncludeHidden, allFiles)
             }
         }
 
@@ -401,6 +356,62 @@ object LocalFsTools {
                 "exception" to (e::class.simpleName ?: "Exception"),
             ),
         )
+    }
+
+    private fun globMatcher(dir: Path, pattern: String): PathMatcher? = try {
+        dir.fileSystem.getPathMatcher("glob:$pattern")
+    } catch (_: Exception) {
+        try {
+            dir.fileSystem.getPathMatcher("glob:*$pattern*")
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun collectGlobMatches(
+        dir: Path,
+        matcher: PathMatcher,
+        glob: String,
+        patternIndex: Int,
+        recursive: Boolean,
+        includeHidden: Boolean,
+        allFiles: MutableMap<String, Double>,
+    ) {
+        val stream = if (recursive) Files.walk(dir) else Files.list(dir)
+        stream.use { files ->
+            files.filter { it != null && Files.isRegularFile(it) }.forEach { file ->
+                try {
+                    scoreGlobCandidate(dir, file, matcher, glob, patternIndex, includeHidden, allFiles)
+                } catch (_: Exception) {
+                    // Skip this file if there's an error processing it
+                }
+            }
+        }
+    }
+
+    private fun scoreGlobCandidate(
+        dir: Path,
+        file: Path,
+        matcher: PathMatcher,
+        glob: String,
+        patternIndex: Int,
+        includeHidden: Boolean,
+        allFiles: MutableMap<String, Double>,
+    ) {
+        val relativePath = dir.relativize(file)
+        val fileName = file.fileName?.toString().orEmpty()
+        if (fileName.isEmpty() || (!includeHidden && FsFormatting.isHidden(file))) return
+
+        val pathText = relativePath.toString()
+        val isMatch = matcher.matches(relativePath) ||
+            matcher.matches(file.fileName) ||
+            fileName.contains(glob, ignoreCase = true) ||
+            pathText.contains(glob, ignoreCase = true)
+        if (isMatch) {
+            val score = FileNameMatching.calculateRelevance(fileName, pathText, glob, patternIndex)
+            val existing = allFiles[pathText]
+            if (existing == null || score > existing) allFiles[pathText] = score
+        }
     }
 
     /**

@@ -52,7 +52,7 @@ import io.askimo.desktop.knowledgesource.FileTreeNode
 import io.askimo.desktop.knowledgesource.TreeNode
 import io.askimo.desktop.knowledgesource.ragSourcesTree
 import io.askimo.ui.common.i18n.stringResource
-import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.common.preferences.PanelLayoutPreferences
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
@@ -72,7 +72,7 @@ internal fun ragSourcesTabContent(
     onAddToChat: (List<String>) -> Unit,
 ) {
     var selectedNode by remember { mutableStateOf<TreeNode?>(null) }
-    var viewerHeightRatio by remember { mutableStateOf(ApplicationPreferences.getFileViewerHeightRatio()) }
+    var viewerHeightRatio by remember { mutableStateOf(PanelLayoutPreferences.getFileViewerHeightRatio()) }
 
     filePreviewRequests { selectedNode = it }
 
@@ -98,7 +98,7 @@ internal fun ragSourcesTabContent(
             }
             viewerResizeHandle(
                 onDragBy = { dragY -> viewerHeightRatio = viewerRatioAfterDrag(viewerHeightRatio, dragY, totalHeightPx) },
-                onDragEnd = { ApplicationPreferences.setFileViewerHeightRatio(viewerHeightRatio) },
+                onDragEnd = { PanelLayoutPreferences.setFileViewerHeightRatio(viewerHeightRatio) },
             )
             fileViewer(selectedNode = selectedNode, height = with(density) { heights.viewerPx.toDp() }, onClose = { selectedNode = null })
         }

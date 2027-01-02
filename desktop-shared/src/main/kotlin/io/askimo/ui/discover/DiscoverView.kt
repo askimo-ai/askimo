@@ -195,22 +195,14 @@ fun discoverView(
 
     LaunchedEffect(viewModel) { viewModel.refresh() }
 
-    val enabledKinds = buildSet {
-        add(DiscoverKind.CHAT)
-        if (FeatureFlags.areAgentsEnabled && onNewAgentTask != null) add(DiscoverKind.AGENT)
-        if (FeatureFlags.arePlansEnabled) add(DiscoverKind.PLAN)
-    }
+    val enabledKinds = enabledDiscoverKinds(onNewAgentTask != null)
     val activity = DiscoverActivity(
         chats = recentSessions.take(DiscoverActivity.RECENT_LIMIT).map(DiscoverItem::Chat),
         agentConversations = viewModel.agentConversations,
         planRuns = viewModel.planRuns,
     )
     val openItem: (DiscoverItem) -> Unit = { item ->
-        when (item) {
-            is DiscoverItem.Chat -> onResumeSession(item.session.id)
-            is DiscoverItem.AgentConversation -> if (item.isFolderPresent) onOpenAgentConversation(item.workspacePath, item.latestTurn.conversationId)
-            is DiscoverItem.PlanRun -> onOpenPlanRun(item.plan, item.execution)
-        }
+        openDiscoverItem(item, onResumeSession, onOpenAgentConversation, onOpenPlanRun)
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -268,17 +260,7 @@ fun discoverView(
                     labelsBySessionId = labelsBySessionId,
                 )
 
-                if (viewModel.isLoaded) {
-                    exploreFeaturesSection(
-                        isUsed = { feature ->
-                            when (feature) {
-                                DiscoverFeature.MCP -> (viewModel.mcpInstanceCount ?: 0) > 0
-                                DiscoverFeature.RESOURCE_COLLECTIONS -> (viewModel.totalResourceCollections ?: 0) > 0
-                                DiscoverFeature.CHATS, DiscoverFeature.PROJECTS, DiscoverFeature.PLANS, DiscoverFeature.AGENTS -> false
-                            }
-                        },
-                    )
-                }
+                discoverExploreFeatures(viewModel)
 
                 if (showTokenUsageCard) {
                     tokenUsageContent?.invoke() ?: tokenUsageSection(
@@ -293,6 +275,40 @@ fun discoverView(
             adapter = rememberScrollbarAdapter(scrollState),
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
             style = AppComponents.scrollbarStyle(),
+        )
+    }
+}
+
+private fun enabledDiscoverKinds(hasAgentAction: Boolean): Set<DiscoverKind> = buildSet {
+    add(DiscoverKind.CHAT)
+    if (FeatureFlags.areAgentsEnabled && hasAgentAction) add(DiscoverKind.AGENT)
+    if (FeatureFlags.arePlansEnabled) add(DiscoverKind.PLAN)
+}
+
+private fun openDiscoverItem(
+    item: DiscoverItem,
+    onResumeSession: (String) -> Unit,
+    onOpenAgentConversation: (String, String) -> Unit,
+    onOpenPlanRun: (PlanDef, PlanExecution) -> Unit,
+) {
+    when (item) {
+        is DiscoverItem.Chat -> onResumeSession(item.session.id)
+        is DiscoverItem.AgentConversation -> if (item.isFolderPresent) onOpenAgentConversation(item.workspacePath, item.latestTurn.conversationId)
+        is DiscoverItem.PlanRun -> onOpenPlanRun(item.plan, item.execution)
+    }
+}
+
+@Composable
+private fun discoverExploreFeatures(viewModel: DiscoverViewModel) {
+    if (viewModel.isLoaded) {
+        exploreFeaturesSection(
+            isUsed = { feature ->
+                when (feature) {
+                    DiscoverFeature.MCP -> (viewModel.mcpInstanceCount ?: 0) > 0
+                    DiscoverFeature.RESOURCE_COLLECTIONS -> (viewModel.totalResourceCollections ?: 0) > 0
+                    DiscoverFeature.CHATS, DiscoverFeature.PROJECTS, DiscoverFeature.PLANS, DiscoverFeature.AGENTS -> false
+                }
+            },
         )
     }
 }
@@ -1120,53 +1136,50 @@ fun tokenUsageChartCard(
                 )
             }
         } else {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.large),
-                verticalArrangement = Arrangement.spacedBy(Spacing.medium),
-            ) {
-                // 3-column summary strip: Tokens used / Calls made / Top model
-                val topModelName = topModels.firstOrNull()?.let { stat ->
-                    displayModelName(
-                        stat.model.ifBlank {
-                            stat.instanceKey.split(":", limit = 2).getOrElse(0) { stat.instanceKey }
-                                .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-                        },
-                    )
-                }
-                Box(modifier = Modifier.padding(horizontal = Spacing.large)) {
-                    tokenUsageSummaryStrip(totalTokens = totalTokens, totalCalls = totalCalls, topModel = topModelName)
-                }
+            tokenUsageChartContent(totalTokens, totalCalls, topModels)
+        }
+    }
+}
+
+private fun usageProviderName(stat: LlmInstanceStats): String = stat.instanceKey
+    .split(":", limit = 2).getOrElse(0) { stat.instanceKey }
+    .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+
+private fun usageModelName(stat: LlmInstanceStats): String = displayModelName(stat.model.ifBlank { usageProviderName(stat) })
+
+@Composable
+private fun tokenUsageChartContent(totalTokens: Long, totalCalls: Int, topModels: List<LlmInstanceStats>) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.large),
+        verticalArrangement = Arrangement.spacedBy(Spacing.medium),
+    ) {
+        Box(modifier = Modifier.padding(horizontal = Spacing.large)) {
+            tokenUsageSummaryStrip(totalTokens = totalTokens, totalCalls = totalCalls, topModel = topModels.firstOrNull()?.let(::usageModelName))
+        }
+        HorizontalDivider(color = AppColors.codeBlockBorderColor())
+        topModels.forEachIndexed { index, stat ->
+            tokenUsageModelRow(stat, totalTokens, index)
+            if (index < topModels.lastIndex) {
                 HorizontalDivider(color = AppColors.codeBlockBorderColor())
-
-                topModels.forEachIndexed { index, stat ->
-                    val provider = stat.instanceKey
-                        .split(":", limit = 2).getOrElse(0) { stat.instanceKey }
-                        .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-                    val model = displayModelName(stat.model.ifBlank { provider })
-                    val fraction = stat.tokens.toFloat() / totalTokens.toFloat()
-                    val pctFormatted = LocalizationManager.formatNumber((fraction * 100).toInt()) + "%"
-                    val barColor = AppColors.categoricalColors(AppColors.CategoricalHue.at(index)).fill
-
-                    Box(modifier = Modifier.padding(horizontal = Spacing.large)) {
-                        tokenBarRow(
-                            provider = provider,
-                            model = model,
-                            tokens = stat.tokens,
-                            fraction = fraction,
-                            pctFormatted = pctFormatted,
-                            calls = stat.calls,
-                            barColor = barColor,
-                        )
-                    }
-
-                    if (index < topModels.lastIndex) {
-                        HorizontalDivider(
-                            color = AppColors.codeBlockBorderColor(),
-                        )
-                    }
-                }
             }
         }
+    }
+}
+
+@Composable
+private fun tokenUsageModelRow(stat: LlmInstanceStats, totalTokens: Long, index: Int) {
+    val provider = usageProviderName(stat)
+    val fraction = stat.tokens.toFloat() / totalTokens.toFloat()
+    Box(modifier = Modifier.padding(horizontal = Spacing.large)) {
+        tokenBarRow(
+            provider = provider,
+            model = displayModelName(stat.model.ifBlank { provider }),
+            tokens = stat.tokens,
+            fraction = fraction,
+            pctFormatted = LocalizationManager.formatNumber((fraction * 100).toInt()) + "%",
+            calls = stat.calls,
+            barColor = AppColors.categoricalColors(AppColors.CategoricalHue.at(index)).fill,
+        )
     }
 }
 

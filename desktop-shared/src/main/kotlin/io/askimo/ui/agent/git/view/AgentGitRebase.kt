@@ -70,17 +70,7 @@ internal fun gitRebaseDialog(
         modifier = Modifier.width(REBASE_DIALOG_WIDTH).testTag(GIT_REBASE_DIALOG_TEST_TAG),
         title = { Text(stringResource("agents.workspace.gitRepo.rebase.dialogTitle", rebased, onto)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                Text(text = stringResource("agents.workspace.gitRepo.rebase.moves", rebased, onto), style = AppTextStyles.body)
-                if (switchTo != null) {
-                    Text(text = stringResource("agents.workspace.gitRepo.rebase.switchFirst", rebased), style = AppTextStyles.body)
-                } else if (writes.mayHaveChanges(uncommitted)) {
-                    Text(text = stringResource("agents.workspace.gitRepo.rebase.putAside"), style = AppTextStyles.body)
-                }
-                // Rebased onto its own upstream, the branch only gains commits there, so a plain push works.
-                if (upstream != null && upstream != onto) gitAmberLine(stringResource("agents.workspace.gitRepo.rebase.tracks", rebased, upstream))
-                if (isBase) gitAmberLine(stringResource("agents.workspace.gitRepo.rebase.base", rebased))
-            }
+            gitRebaseDetails(rebased, onto, upstream, switchTo != null, isBase, writes, uncommitted)
         },
         confirmButton = {
             primaryButton(
@@ -93,6 +83,29 @@ internal fun gitRebaseDialog(
             secondaryButton(onClick = close, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text(stringResource("action.cancel")) }
         },
     )
+}
+
+@Composable
+private fun gitRebaseDetails(
+    rebased: String,
+    onto: String,
+    upstream: String?,
+    switchesBranch: Boolean,
+    isBase: Boolean,
+    writes: GitWriteCoordinator,
+    uncommitted: VcsRepoResult<Int>?,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+        Text(text = stringResource("agents.workspace.gitRepo.rebase.moves", rebased, onto), style = AppTextStyles.body)
+        if (switchesBranch) {
+            Text(text = stringResource("agents.workspace.gitRepo.rebase.switchFirst", rebased), style = AppTextStyles.body)
+        } else if (writes.mayHaveChanges(uncommitted)) {
+            Text(text = stringResource("agents.workspace.gitRepo.rebase.putAside"), style = AppTextStyles.body)
+        }
+        // Rebased onto its own upstream, the branch only gains commits there, so a plain push works.
+        if (upstream != null && upstream != onto) gitAmberLine(stringResource("agents.workspace.gitRepo.rebase.tracks", rebased, upstream))
+        if (isBase) gitAmberLine(stringResource("agents.workspace.gitRepo.rebase.base", rebased))
+    }
 }
 
 /** A warning line in amber with its icon, as in the Pull and Push dialogs. */

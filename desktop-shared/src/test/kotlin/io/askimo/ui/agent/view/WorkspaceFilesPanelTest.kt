@@ -6,13 +6,17 @@ package io.askimo.ui.agent.view
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
@@ -33,6 +37,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.vcs.NoOpWorkspaceVcsStatusProvider
@@ -61,6 +68,92 @@ import java.util.concurrent.CopyOnWriteArrayList
 @AskimoTestHome
 @OptIn(ExperimentalTestApi::class)
 class WorkspaceFilesPanelTest {
+
+    @Test
+    fun `folder and file row labels use normal weight`(@TempDir tempDir: Path) {
+        val folder = Files.createDirectories(tempDir.resolve("src")).toFile()
+        val file = Files.writeString(folder.toPath().resolve("App.kt"), "").toFile()
+
+        runComposeUiTest {
+            setContent {
+                askimoTheme(lightColorScheme(), FontSettings()) {
+                    workspaceFilesPanel(
+                        workDir = tempDir.toFile(),
+                        vcs = NoOpWorkspaceVcsStatusProvider,
+                        onOpenFile = {},
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { exists(folder) }
+            assertEquals(FontWeight.Normal, onNodeWithText(folder.name, useUnmergedTree = true).textStyle().fontWeight)
+
+            onNodeWithTag(tag(folder)).performMouseInput { click() }
+            waitUntil(timeoutMillis = 5_000) { exists(file) }
+            assertEquals(FontWeight.Normal, onNodeWithText(file.name, useUnmergedTree = true).textStyle().fontWeight)
+        }
+    }
+
+    @Test
+    fun `hidden folder labels use subdued color while regular folders use primary text color`(@TempDir tempDir: Path) {
+        val hiddenFolder = Files.createDirectories(tempDir.resolve(".git")).toFile()
+        val regularFolder = Files.createDirectories(tempDir.resolve("src")).toFile()
+        var hiddenColor = Color.Unspecified
+        var regularColor = Color.Unspecified
+
+        runComposeUiTest {
+            setContent {
+                askimoTheme(lightColorScheme(), FontSettings()) {
+                    hiddenColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    regularColor = MaterialTheme.colorScheme.onSurface
+                    workspaceFilesPanel(
+                        workDir = tempDir.toFile(),
+                        vcs = NoOpWorkspaceVcsStatusProvider,
+                        onOpenFile = {},
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { exists(hiddenFolder) && exists(regularFolder) }
+            assertEquals(hiddenColor, onNodeWithText(hiddenFolder.name, useUnmergedTree = true).textStyle().color)
+            assertEquals(regularColor, onNodeWithText(regularFolder.name, useUnmergedTree = true).textStyle().color)
+        }
+    }
+
+    @Test
+    fun `folders and files under hidden folders inherit subdued labels`(@TempDir tempDir: Path) {
+        val hiddenFolder = Files.createDirectories(tempDir.resolve(".git")).toFile()
+        val nestedFolder = Files.createDirectories(hiddenFolder.toPath().resolve("hooks")).toFile()
+        val nestedFile = Files.writeString(nestedFolder.toPath().resolve("pre-commit"), "").toFile()
+        val regularFolder = Files.createDirectories(tempDir.resolve("src")).toFile()
+        val regularFile = Files.writeString(regularFolder.toPath().resolve("Main.kt"), "").toFile()
+        var hiddenColor = Color.Unspecified
+        var regularColor = Color.Unspecified
+
+        runComposeUiTest {
+            setContent {
+                askimoTheme(lightColorScheme(), FontSettings()) {
+                    hiddenColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    regularColor = MaterialTheme.colorScheme.onSurface
+                    workspaceFilesPanel(
+                        workDir = tempDir.toFile(),
+                        vcs = NoOpWorkspaceVcsStatusProvider,
+                        onOpenFile = {},
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { exists(hiddenFolder) && exists(regularFolder) }
+            onNodeWithTag(tag(hiddenFolder)).performMouseInput { click() }
+            waitUntil(timeoutMillis = 5_000) { exists(nestedFolder) }
+            onNodeWithTag(tag(nestedFolder)).performMouseInput { click() }
+            waitUntil(timeoutMillis = 5_000) { exists(nestedFile) }
+            onNodeWithTag(tag(regularFolder)).performMouseInput { click() }
+            waitUntil(timeoutMillis = 5_000) { exists(regularFile) }
+
+            assertEquals(hiddenColor, onNodeWithText(nestedFolder.name, useUnmergedTree = true).textStyle().color)
+            assertEquals(hiddenColor, onNodeWithText(nestedFile.name, useUnmergedTree = true).textStyle().color)
+            assertEquals(regularColor, onNodeWithText(regularFolder.name, useUnmergedTree = true).textStyle().color)
+            assertEquals(regularColor, onNodeWithText(regularFile.name, useUnmergedTree = true).textStyle().color)
+        }
+    }
 
     @Test
     fun `single click selects and toggles a folder, highlight follows the active file`(@TempDir tempDir: Path) {
@@ -323,6 +416,15 @@ class WorkspaceFilesPanelTest {
 
     private fun ComposeUiTest.exists(file: File) = onAllNodes(hasTestTag(tag(file))).fetchSemanticsNodes().isNotEmpty()
 
+    private fun SemanticsNodeInteraction.textStyle(): TextStyle {
+        val layouts = mutableListOf<TextLayoutResult>()
+        val action = fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action
+        if (action != null) {
+            check(action(layouts))
+        }
+        return layouts.first().layoutInput.style
+    }
+
     private fun tag(file: File) = "workspace-node:${file.absolutePath}"
 
     @Test
@@ -584,7 +686,7 @@ class WorkspaceFilesPanelTest {
     }
 
     private companion object {
-        /** `ApplicationPreferences`' default width of the workspace panel. */
+        /** `PanelLayoutPreferences`' default width of the workspace panel. */
         val DEFAULT_WORKSPACE_PANEL_WIDTH = 280.dp
     }
 }

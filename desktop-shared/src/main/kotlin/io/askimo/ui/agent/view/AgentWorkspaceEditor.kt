@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -53,11 +54,14 @@ import io.askimo.ui.agent.git.view.agentGitRevertConfirmationDialog
 import io.askimo.ui.agent.model.AgentEditorCursor
 import io.askimo.ui.agent.model.AgentEditorSearchCommand
 import io.askimo.ui.agent.model.AgentWorkspaceTabs
+import io.askimo.ui.agent.model.agentEditorDisplayPath
 import io.askimo.ui.agent.navigation.model.AgentEditorNavigationAction
 import io.askimo.ui.agent.navigation.model.AgentEditorNavigationCommand
 import io.askimo.ui.agent.navigation.model.AgentEditorNavigationTarget
 import io.askimo.ui.agent.navigation.model.DefinitionPreview
 import io.askimo.ui.agent.run.model.AgentEditorSelection
+import io.askimo.ui.agent.run.model.AgentInlineDiff
+import io.askimo.ui.agent.run.state.AgentChangeReview
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
 import io.askimo.ui.common.keymap.KeyMapManager.AppShortcut
@@ -107,6 +111,8 @@ internal fun agentWorkspaceEditor(
     onDebugTarget: ((File, Int?) -> Unit)? = null,
     breakpointStore: BreakpointStore? = null,
     executionPoint: StateFlow<ExecutionPoint?>? = null,
+    agentChanges: AgentChangeReview? = null,
+    onShowAgentChangeDiff: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val vcsSnapshot by vcs.snapshot.collectAsState()
@@ -186,7 +192,7 @@ internal fun agentWorkspaceEditor(
             agentActiveDocument(
                 document = AgentActiveDocument(
                     path = activePath,
-                    displayPath = File(activePath).relativeTo(workDir).invariantSeparatorsPath,
+                    displayPath = agentEditorDisplayPath(File(activePath), workDir),
                     editor = editor,
                     mode = state.modeOf(activePath, editor),
                 ),
@@ -216,6 +222,8 @@ internal fun agentWorkspaceEditor(
                     onDebugTarget = onDebugTarget,
                     breakpointStore = breakpointStore,
                     executionPoint = executionPoint,
+                    agentChanges = agentChanges,
+                    onShowAgentChangeDiff = onShowAgentChangeDiff,
                 ),
                 onFindAvailabilityChange = onFindAvailabilityChange,
                 onFormatAvailabilityChange = onFormatAvailabilityChange,
@@ -389,6 +397,8 @@ private class AgentActiveDocumentHooks(
     val onDebugTarget: ((File, Int?) -> Unit)?,
     val breakpointStore: BreakpointStore?,
     val executionPoint: StateFlow<ExecutionPoint?>?,
+    val agentChanges: AgentChangeReview?,
+    val onShowAgentChangeDiff: (String) -> Unit,
 )
 
 /**
@@ -428,6 +438,17 @@ private fun agentActiveDocument(
         text = activeDocument.text,
         isDirty = activeDocument.isDirty || activeDocument.isSaving,
     )
+    val agentDiff = hooks.agentChanges?.let { review ->
+        rememberAgentInlineDiff(review, document.file, activeDocument.text, activeDocument.isLoaded)
+    }
+    val agentHunks = (agentDiff as? AgentInlineDiff.Ready)?.hunks
+    val agentHunkActions = hooks.agentChanges?.let { review ->
+        agentHunks?.let { hunks -> rememberAgentHunkActions(review, document.file, hunks, activeDocument.text, isSaved) }
+    }
+    LaunchedEffect(path, agentHunks?.isNotEmpty()) {
+        val first = agentHunks?.firstOrNull()
+        if (first != null && hooks.revealRequest?.path != path) state.revealFirstAgentChangeOnce(path, first.change.startLine + 1)
+    }
     val git = AgentEditorGitActions(
         path = path,
         displayPath = document.displayPath,
@@ -464,7 +485,9 @@ private fun agentActiveDocument(
         onAddFileToAgent = hooks.onAddFileToAgent?.let { addFile -> { addFile(document.file) } },
         canAddFileToAgent = hooks.canAddFileToAgent,
         onOpenTerminal = hooks.onOpenTerminal?.let { openTerminal -> { document.file.parentFile?.let(openTerminal) } },
-        lineChanges = gitDiff.lineChanges,
+        lineChanges = agentHunks?.map { it.change } ?: gitDiff.lineChanges,
+        shouldHighlightLineChanges = agentHunks != null,
+        agentHunkActions = agentHunkActions,
         isGitBlameEnabled = isGitBlameEnabled,
         gitBlame = gitBlame,
         onToggleGitBlame = { state.toggleGitBlame(path) }.takeUnless { vcs === NoOpWorkspaceVcsStatusProvider },
@@ -489,7 +512,18 @@ private fun agentActiveDocument(
         executionPoint = hooks.executionPoint,
     )
     stateHolder.SaveableStateProvider(path) {
-        document.editor.content(context = context, modifier = Modifier.fillMaxSize())
+        Column(modifier = Modifier.fillMaxSize()) {
+            hooks.agentChanges?.let { review ->
+                agentPendingChangeBar(
+                    review = review,
+                    file = document.file,
+                    onShowDiff = hooks.onShowAgentChangeDiff,
+                    diff = agentDiff,
+                    onRevealLine = { line -> state.revealAgentChange(path, line) },
+                )
+            }
+            document.editor.content(context = context, modifier = Modifier.fillMaxWidth().weight(1f))
+        }
     }
 }
 

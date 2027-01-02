@@ -96,9 +96,13 @@ internal class WorkspaceSearchController(
     private val openBuffers: (Path) -> List<WorkspaceSearchBuffer> = ::openDocumentBuffers,
     private val debounceMillis: () -> Long = { AppConfig.workspaceSearch.debounceMillis.toLong() },
     private val replacer: WorkspaceReplacer = WorkspaceReplacer(EditorReplaceDocuments),
+    private val history: WorkspaceSearchHistory,
 ) {
     val root: Path = workspaceRoot.toPath().toAbsolutePath().normalize()
     private val initial = WorkspaceSearchForms.get(root)
+
+    var searchHistory by mutableStateOf(history.load())
+        private set
 
     var isVisible by mutableStateOf(initial.isVisible)
         private set
@@ -286,6 +290,21 @@ internal class WorkspaceSearchController(
         lastQuery = text
         persist()
         scheduleSearch()
+    }
+
+    fun refreshSearchHistory() {
+        searchHistory = history.load()
+    }
+
+    fun selectSearchHistory(text: String) {
+        setQuerySelected(text)
+        persist()
+        searchNow()
+    }
+
+    fun clearSearchHistory() {
+        history.clear()
+        searchHistory = emptyList()
     }
 
     private fun setQuerySelected(text: String) {
@@ -583,6 +602,7 @@ internal class WorkspaceSearchController(
             status = WorkspaceSearchStatus.IDLE
             return
         }
+        searchHistory = history.record(text)
         val request = WorkspaceSearchRequest(
             root = root,
             query = text,

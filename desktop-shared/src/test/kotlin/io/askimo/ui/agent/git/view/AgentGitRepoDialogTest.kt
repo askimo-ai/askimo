@@ -729,7 +729,8 @@ class AgentGitRepoDialogTest {
     }
 
     @Test
-    fun `an untracked file has no diff, a click on a row only selects it, and a double-click opens its file`(@TempDir tempDir: Path) = runComposeUiTest {
+    fun `an untracked file shows its contents, a click selects it, and diff lines and rows open the file`(@TempDir tempDir: Path) = runComposeUiTest {
+        tempDir.resolve("notes.txt").writeText("untracked first\nuntracked second\n")
         val vcs = FakeRepoVcs(tempDir, VcsStatusSnapshot(repos = mapOf(tempDir to VcsRepoInfo(tempDir, "feature", headOid = HEAD_OID))))
         val opened = CopyOnWriteArrayList<Pair<Path, Int?>>()
         setContent { themed { dialog(tempDir, vcs, view = AgentGitRepoView.CHANGES, onOpenFile = { path, line -> opened += path to line }) } }
@@ -742,18 +743,21 @@ class AgentGitRepoDialogTest {
         assertFalse(hasText("Open File"))
 
         textIn(GIT_REPO_CHANGES_LIST_TEST_TAG, "notes.txt").performClick()
-        waitUntil(timeoutMillis = 5_000) { hasText("New file, not tracked yet.") }
-        assertEquals(patchLoads, vcs.repository.rangePatchRequests.size, "an untracked file has no diff to load")
+        waitUntil(timeoutMillis = 5_000) { hasText("untracked first") && hasText("untracked second") }
+        assertEquals(patchLoads, vcs.repository.rangePatchRequests.size, "an untracked file is read directly, not diffed by Git")
         assertTrue(opened.isEmpty())
+        onNodeWithText("untracked second").performMouseInput { doubleClick() }
+        waitUntil(timeoutMillis = 5_000) { opened.size == 1 }
+        assertEquals(tempDir.resolve("notes.txt") to 2, opened.last())
         textIn(GIT_REPO_DIFF_COLUMN_TEST_TAG, "Open File").performClick()
-        assertEquals(listOf(tempDir.resolve("notes.txt") to null), opened)
+        assertEquals(tempDir.resolve("notes.txt") to null, opened.last())
 
         textIn(GIT_REPO_CHANGES_LIST_TEST_TAG, "build/").performMouseInput { doubleClick() }
         waitForIdle()
-        assertEquals(1, opened.size)
+        assertEquals(2, opened.size)
 
         textIn(GIT_REPO_CHANGES_LIST_TEST_TAG, "src/Clash.kt").performMouseInput { doubleClick() }
-        waitUntil(timeoutMillis = 5_000) { opened.size == 2 }
+        waitUntil(timeoutMillis = 5_000) { opened.size == 3 }
         assertEquals(tempDir.resolve("src/Clash.kt") to null, opened.last())
     }
 

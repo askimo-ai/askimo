@@ -65,6 +65,10 @@ internal data class AgentDocumentEditorContext(
     val canAddFileToAgent: Boolean = true,
     val onOpenTerminal: (() -> Unit)? = null,
     val lineChanges: List<LineChange> = emptyList(),
+    /** The [lineChanges] are an agent's change under review, so their lines are tinted as well as marked. */
+    val shouldHighlightLineChanges: Boolean = false,
+    /** Keep and Undo for each part of an agent's change, from its gutter marker; null when none is shown. */
+    val agentHunkActions: AgentHunkActions? = null,
     val isGitBlameEnabled: Boolean = false,
     val gitBlame: VcsBlame? = null,
     val onToggleGitBlame: (() -> Unit)? = null,

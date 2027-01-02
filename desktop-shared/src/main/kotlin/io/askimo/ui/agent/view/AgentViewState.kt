@@ -34,17 +34,17 @@ import io.askimo.ui.agent.quickrun.state.QuickRunPanelState
 import io.askimo.ui.agent.run.model.AgentAttachmentSet
 import io.askimo.ui.agent.state.AgentWorkspaceTabSessions
 import io.askimo.ui.agent.state.AgentsViewModel
-import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.common.preferences.PanelLayoutPreferences
 import kotlinx.coroutines.CoroutineScope
 import java.io.File
 
-internal val MIN_WORKSPACE_PANEL_WIDTH = ApplicationPreferences.MIN_AGENT_WORKSPACE_PANEL_WIDTH.dp
-internal val MIN_CHAT_PANEL_WIDTH = ApplicationPreferences.MIN_AGENT_CHAT_PANEL_WIDTH.dp
+internal val MIN_WORKSPACE_PANEL_WIDTH = PanelLayoutPreferences.MIN_AGENT_WORKSPACE_PANEL_WIDTH.dp
+internal val MIN_CHAT_PANEL_WIDTH = PanelLayoutPreferences.MIN_AGENT_CHAT_PANEL_WIDTH.dp
 private val MIN_EDITOR_WIDTH = 160.dp
 internal val COLLAPSED_PANEL_WIDTH = 56.dp
 internal val PANEL_RESIZE_HANDLE_WIDTH = 4.dp
 
-private fun maxPanelWidth(totalWidth: Dp, otherPanelsWidth: Dp, minWidth: Dp): Dp = (totalWidth - otherPanelsWidth - MIN_EDITOR_WIDTH).coerceAtLeast(minWidth)
+private fun maxPanelWidth(totalWidth: Dp, otherPanelsWidth: Dp, minWidth: Dp, editorMinimumWidth: Dp): Dp = (totalWidth - otherPanelsWidth - editorMinimumWidth).coerceAtLeast(minWidth)
 
 /** The widths the side panels get in [AgentPanelLayout.widths], and how far a drag may widen each one. */
 internal data class AgentPanelWidths(
@@ -64,88 +64,142 @@ internal fun agentPanelWidths(
     workspacePanelWidth: Dp,
     isChatPanelExpanded: Boolean,
     chatPanelWidth: Dp,
+    editorMinimumWidth: Dp = MIN_EDITOR_WIDTH,
 ): AgentPanelWidths {
     val chatReservedWidth = if (isChatPanelExpanded) MIN_CHAT_PANEL_WIDTH + PANEL_RESIZE_HANDLE_WIDTH else COLLAPSED_PANEL_WIDTH
     val workspace = if (isWorkspaceExpanded) {
-        workspacePanelWidth.coerceIn(MIN_WORKSPACE_PANEL_WIDTH, maxPanelWidth(totalWidth, chatReservedWidth, MIN_WORKSPACE_PANEL_WIDTH))
+        workspacePanelWidth.coerceIn(
+            MIN_WORKSPACE_PANEL_WIDTH,
+            maxPanelWidth(totalWidth, chatReservedWidth, MIN_WORKSPACE_PANEL_WIDTH, editorMinimumWidth),
+        )
     } else {
         COLLAPSED_PANEL_WIDTH
     }
-    val maxChatDrag = maxPanelWidth(totalWidth, workspace + PANEL_RESIZE_HANDLE_WIDTH, MIN_CHAT_PANEL_WIDTH)
+    val maxChatDrag = maxPanelWidth(totalWidth, workspace + PANEL_RESIZE_HANDLE_WIDTH, MIN_CHAT_PANEL_WIDTH, editorMinimumWidth)
     val chat = if (isChatPanelExpanded) chatPanelWidth.coerceIn(MIN_CHAT_PANEL_WIDTH, maxChatDrag) else COLLAPSED_PANEL_WIDTH
     val chatOccupiedWidth = if (isChatPanelExpanded) chat + PANEL_RESIZE_HANDLE_WIDTH else COLLAPSED_PANEL_WIDTH
     return AgentPanelWidths(
         workspace = workspace,
         chat = chat,
-        maxWorkspaceDrag = maxPanelWidth(totalWidth, chatOccupiedWidth, MIN_WORKSPACE_PANEL_WIDTH),
+        maxWorkspaceDrag = maxPanelWidth(totalWidth, chatOccupiedWidth, MIN_WORKSPACE_PANEL_WIDTH, editorMinimumWidth),
         maxChatDrag = maxChatDrag,
     )
 }
 
-/** Whether the files and agent panels are open and how wide they are; changes are saved as preferences. */
-internal class AgentPanelLayout(
+/** Agent panel state. Pass it from a longer-lived composition to preserve temporary layout modes across navigation. */
+class AgentPanelLayout internal constructor(
     isWorkspaceExpanded: Boolean,
     isChatPanelExpanded: Boolean,
     workspacePanelWidth: Dp,
     chatPanelWidth: Dp,
 ) {
-    var isWorkspaceExpanded by mutableStateOf(isWorkspaceExpanded)
-        private set
-    var isChatPanelExpanded by mutableStateOf(isChatPanelExpanded)
-        private set
-    var workspacePanelWidth by mutableStateOf(workspacePanelWidth)
-        private set
-    var chatPanelWidth by mutableStateOf(chatPanelWidth)
-        private set
-
-    fun widths(totalWidth: Dp): AgentPanelWidths = agentPanelWidths(
-        totalWidth = totalWidth,
-        isWorkspaceExpanded = isWorkspaceExpanded,
-        workspacePanelWidth = workspacePanelWidth,
-        isChatPanelExpanded = isChatPanelExpanded,
-        chatPanelWidth = chatPanelWidth,
+    private data class SavedLayout(
+        val isWorkspaceExpanded: Boolean,
+        val isChatPanelExpanded: Boolean,
+        val workspacePanelWidth: Dp,
+        val chatPanelWidth: Dp,
     )
 
-    fun updateWorkspaceExpanded(expanded: Boolean) {
+    internal var isWorkspaceExpanded by mutableStateOf(isWorkspaceExpanded)
+        private set
+    internal var isChatPanelExpanded by mutableStateOf(isChatPanelExpanded)
+        private set
+    internal var isChatMaximized by mutableStateOf(false)
+        private set
+    internal var workspacePanelWidth by mutableStateOf(workspacePanelWidth)
+        private set
+    internal var chatPanelWidth by mutableStateOf(chatPanelWidth)
+        private set
+
+    private var savedLayout: SavedLayout? = null
+    private var maximizedChatWidth by mutableStateOf<Dp?>(null)
+
+    internal fun widths(totalWidth: Dp): AgentPanelWidths {
+        val widths = agentPanelWidths(
+            totalWidth = totalWidth,
+            isWorkspaceExpanded = isWorkspaceExpanded,
+            workspacePanelWidth = workspacePanelWidth,
+            isChatPanelExpanded = isChatPanelExpanded,
+            chatPanelWidth = chatPanelWidth,
+            editorMinimumWidth = if (isChatMaximized) 0.dp else MIN_EDITOR_WIDTH,
+        )
+        return if (isChatMaximized) {
+            widths.copy(chat = maximizedChatWidth?.coerceIn(MIN_CHAT_PANEL_WIDTH, widths.maxChatDrag) ?: widths.maxChatDrag)
+        } else {
+            widths
+        }
+    }
+
+    internal fun updateWorkspaceExpanded(expanded: Boolean) {
         isWorkspaceExpanded = expanded
-        ApplicationPreferences.setAgentWorkspacePanelExpanded(expanded)
+        PanelLayoutPreferences.setAgentWorkspacePanelExpanded(expanded)
     }
 
-    fun updateChatPanelExpanded(expanded: Boolean) {
+    internal fun updateChatPanelExpanded(expanded: Boolean) {
+        if (isChatMaximized && isChatPanelExpanded == expanded) return
+        if (isChatMaximized) restoreChatLayout()
         isChatPanelExpanded = expanded
-        ApplicationPreferences.setAgentChatPanelExpanded(expanded)
+        PanelLayoutPreferences.setAgentChatPanelExpanded(expanded)
     }
 
-    fun expandWorkspace() {
+    internal fun toggleChatMaximized() {
+        if (isChatMaximized) {
+            restoreChatLayout()
+        } else {
+            savedLayout = SavedLayout(isWorkspaceExpanded, isChatPanelExpanded, workspacePanelWidth, chatPanelWidth)
+            isChatMaximized = true
+            isWorkspaceExpanded = false
+            isChatPanelExpanded = true
+            maximizedChatWidth = null
+        }
+    }
+
+    private fun restoreChatLayout() {
+        val layout = savedLayout ?: return
+        isChatMaximized = false
+        isWorkspaceExpanded = layout.isWorkspaceExpanded
+        isChatPanelExpanded = layout.isChatPanelExpanded
+        workspacePanelWidth = layout.workspacePanelWidth
+        chatPanelWidth = layout.chatPanelWidth
+        savedLayout = null
+        maximizedChatWidth = null
+    }
+
+    internal fun expandWorkspace() {
         if (!isWorkspaceExpanded) updateWorkspaceExpanded(true)
     }
 
     /** Widens the files panel by [delta], which grows to the right, up to [maxWidth]. */
-    fun resizeWorkspace(delta: Dp, maxWidth: Dp) {
+    internal fun resizeWorkspace(delta: Dp, maxWidth: Dp) {
         workspacePanelWidth = (workspacePanelWidth.coerceAtMost(maxWidth) + delta).coerceIn(MIN_WORKSPACE_PANEL_WIDTH, maxWidth)
     }
 
     /** Widens the agent panel by a leftward drag of [delta], up to [maxWidth]. */
-    fun resizeChat(delta: Dp, maxWidth: Dp) {
-        chatPanelWidth = (chatPanelWidth.coerceAtMost(maxWidth) - delta).coerceIn(MIN_CHAT_PANEL_WIDTH, maxWidth)
+    internal fun resizeChat(delta: Dp, maxWidth: Dp) {
+        if (isChatMaximized) {
+            val currentWidth = maximizedChatWidth ?: maxWidth
+            maximizedChatWidth = (currentWidth - delta).coerceIn(MIN_CHAT_PANEL_WIDTH, maxWidth)
+        } else {
+            chatPanelWidth = (chatPanelWidth.coerceAtMost(maxWidth) - delta).coerceIn(MIN_CHAT_PANEL_WIDTH, maxWidth)
+        }
     }
 
-    fun saveWorkspaceWidth() {
-        ApplicationPreferences.setAgentWorkspacePanelWidth(workspacePanelWidth.value.toInt())
+    internal fun saveWorkspaceWidth() {
+        PanelLayoutPreferences.setAgentWorkspacePanelWidth(workspacePanelWidth.value.toInt())
     }
 
-    fun saveChatWidth() {
-        ApplicationPreferences.setAgentChatPanelWidth(chatPanelWidth.value.toInt())
+    internal fun saveChatWidth() {
+        if (!isChatMaximized) PanelLayoutPreferences.setAgentChatPanelWidth(chatPanelWidth.value.toInt())
     }
 }
 
 @Composable
-internal fun rememberAgentPanelLayout(): AgentPanelLayout = remember {
+fun rememberAgentPanelLayout(): AgentPanelLayout = remember {
     AgentPanelLayout(
-        isWorkspaceExpanded = ApplicationPreferences.getAgentWorkspacePanelExpanded(),
-        isChatPanelExpanded = ApplicationPreferences.getAgentChatPanelExpanded(),
-        workspacePanelWidth = ApplicationPreferences.getAgentWorkspacePanelWidth().dp,
-        chatPanelWidth = ApplicationPreferences.getAgentChatPanelWidth().dp,
+        isWorkspaceExpanded = PanelLayoutPreferences.getAgentWorkspacePanelExpanded(),
+        isChatPanelExpanded = PanelLayoutPreferences.getAgentChatPanelExpanded(),
+        workspacePanelWidth = PanelLayoutPreferences.getAgentWorkspacePanelWidth().dp,
+        chatPanelWidth = PanelLayoutPreferences.getAgentChatPanelWidth().dp,
     )
 }
 
@@ -191,6 +245,9 @@ internal class AgentWorkspaceViewState(tabs: AgentWorkspaceTabs, attachments: Ag
     var editorNavigationCommand by mutableStateOf<AgentEditorNavigationCommand?>(null)
     var editorSearchCommand by mutableStateOf<AgentEditorSearchCommand?>(null)
     var isBreakpointsDialogVisible by mutableStateOf(false)
+
+    /** Workspace-relative path whose agent changes are shown in a diff dialog, or `null`. */
+    var agentChangeDiffPath by mutableStateOf<String?>(null)
 }
 
 @Composable

@@ -283,6 +283,15 @@ enum class AnalyticsEvent(
         "Agent window opened. Properties: open_windows.",
     ),
 
+    /**
+     * User accepted, denied or undid the files an agent changed, in the review under the run panel or the editor.
+     * Properties: `review_action=accept|accept_all|deny|deny_all|undo`. Never includes file paths or counts.
+     */
+    AGENT_CHANGES_REVIEWED(
+        "agent_changes_reviewed",
+        "Agent file changes reviewed. Properties: review_action.",
+    ),
+
     // ── Other features ───────────────────────────────────────────────────────
 
     /**

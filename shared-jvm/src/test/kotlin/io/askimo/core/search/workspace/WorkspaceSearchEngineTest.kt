@@ -116,6 +116,7 @@ class WorkspaceSearchEngineTest {
 
         assertEquals(setOf("src/A.kt", "test/ATest.kt"), files(include = listOf("*.kt")))
         assertEquals(setOf("src/A.kt", "test/ATest.kt", "docs/a.md"), files(include = listOf("*.{kt,md}")))
+        assertEquals(setOf("src/B.java", "docs/a.md"), files(include = listOf("*.java", "*.md"), exclude = listOf("test/**")))
         assertEquals(setOf("src/A.kt"), files(include = listOf("*.kt"), exclude = listOf("test")))
         assertEquals(setOf("src/A.kt", "src/B.java"), files(include = listOf("src/**")))
         assertEquals(emptySet(), files(include = listOf("src")), "a folder name alone does not include its files")

@@ -33,14 +33,6 @@ internal fun diffRows(text: String, planned: List<PlannedEdit>, contextLines: In
     // Like search, a final line break doesn't start another line.
     val lineCount = if (text.endsWith('\n')) lineStarts.size - 1 else lineStarts.size
 
-    // Columns, like search's, don't count a leading BOM on line 1.
-    fun lineText(line: Int): String {
-        val start = lineStarts[line - 1] + if (line == 1) WorkspaceSearchOffsets.leadingBomLength(text) else 0
-        var end = if (line < lineStarts.size) lineStarts[line] - 1 else text.length
-        if (end > start && text[end - 1] == '\r') end--
-        return text.substring(start, end).displayable()
-    }
-
     val editsByLine = planned.groupBy { it.line }
     val shown = sortedSetOf<Int>()
     editsByLine.keys.forEach { line ->
@@ -51,7 +43,7 @@ internal fun diffRows(text: String, planned: List<PlannedEdit>, contextLines: In
     for (line in shown) {
         if (line > previous + 1) rows += WorkspaceReplaceDiffRow.Gap(line - previous - 1)
         previous = line
-        val before = lineText(line)
+        val before = replaceDiffLineText(text, lineStarts, line)
         val edits = editsByLine[line].orEmpty()
         rows += if (edits.isEmpty()) {
             WorkspaceReplaceDiffRow.Line(line, before, before, emptyList(), emptyList())
@@ -61,6 +53,14 @@ internal fun diffRows(text: String, planned: List<PlannedEdit>, contextLines: In
     }
     if (shown.isNotEmpty() && previous < lineCount) rows += WorkspaceReplaceDiffRow.Gap(lineCount - previous)
     return rows
+}
+
+/** Columns, like search's, don't count a leading BOM on line 1. */
+private fun replaceDiffLineText(text: String, lineStarts: List<Int>, line: Int): String {
+    val start = lineStarts[line - 1] + if (line == 1) WorkspaceSearchOffsets.leadingBomLength(text) else 0
+    var end = if (line < lineStarts.size) lineStarts[line] - 1 else text.length
+    if (end > start && text[end - 1] == '\r') end--
+    return text.substring(start, end).displayable()
 }
 
 /** The row for [line] with [edits] applied to its displayable text [before]. */

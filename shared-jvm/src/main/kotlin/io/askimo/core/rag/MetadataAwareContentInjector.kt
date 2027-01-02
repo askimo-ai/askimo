@@ -4,6 +4,7 @@
  */
 package io.askimo.core.rag
 
+import dev.langchain4j.data.document.Metadata
 import dev.langchain4j.data.message.ChatMessage
 import dev.langchain4j.data.message.UserMessage
 import dev.langchain4j.rag.content.Content
@@ -64,51 +65,18 @@ class MetadataAwareContentInjector(
     }
 
     private fun formatSourceCitation(content: Content): String {
-        val segment = content.textSegment()
-        val meta = segment.metadata()
+        val meta = content.textSegment().metadata()
         val sourceType = meta.getString("source_type")
         val url = meta.getString("url")
 
-        // Handle URL sources
         if (sourceType == "url" && url != null) {
-            val title = meta.getString("title") ?: meta.getString("file_name") ?: "Web Page"
-            val contentType = meta.getString("content_type")
-
-            return when (citationStyle) {
-                CitationStyle.MINIMAL -> {
-                    "Source: [$title]($url)"
-                }
-
-                CitationStyle.COMPACT -> {
-                    buildString {
-                        append("Source: [`$title`]($url)")
-                        if (!contentType.isNullOrBlank()) {
-                            append(" ($contentType)")
-                        }
-                    }
-                }
-
-                CitationStyle.DETAILED -> {
-                    buildString {
-                        append("Source: [`$title`]($url)")
-                        append("\nURL: `$url`")
-                        if (!contentType.isNullOrBlank()) {
-                            append("\nType: $contentType")
-                        }
-                    }
-                }
-            }
+            return formatUrlCitation(meta, url)
         }
 
-        // Handle file-based sources
         val fileName = meta.getString("file_name") ?: "unknown"
         val filePath = meta.getString("file_path")
         val startLine = meta.getInteger("start_line")
         val endLine = meta.getInteger("end_line")
-
-        // Tier-1 document summaries (see DocumentSummaryStore) are whole-document overviews,
-        // not line-addressable chunks — cite them distinctly so users don't mistake them for a
-        // normal excerpt.
         if (sourceType == "document_summary") {
             return if (filePath != null && useAbsolutePaths) {
                 "Document overview: [`$fileName`](file://$filePath)"
@@ -117,56 +85,65 @@ class MetadataAwareContentInjector(
             }
         }
 
+        return formatFileCitation(fileName, filePath, startLine, endLine)
+    }
+
+    private fun formatUrlCitation(meta: Metadata, url: String): String {
+        val title = meta.getString("title") ?: meta.getString("file_name") ?: "Web Page"
+        val contentType = meta.getString("content_type")
         return when (citationStyle) {
-            CitationStyle.MINIMAL -> {
-                // Just filename or path
-                if (filePath != null && useAbsolutePaths) {
-                    "Source: [`$fileName`](file://$filePath)"
-                } else {
-                    "Source: $fileName"
-                }
+            CitationStyle.MINIMAL -> "Source: [$title]($url)"
+
+            CitationStyle.COMPACT -> buildString {
+                append("Source: [`$title`]($url)")
+                if (!contentType.isNullOrBlank()) append(" ($contentType)")
             }
 
-            CitationStyle.COMPACT -> {
-                // Filename with line numbers if available
-                buildString {
-                    if (filePath != null && useAbsolutePaths) {
-                        append("Source: [`$fileName`](file://$filePath")
-                        if (startLine != null && endLine != null) {
-                            append("#L$startLine-L$endLine")
-                        }
-                        append(")")
-                    } else {
-                        append("Source: `$fileName`")
-                    }
-                    if (startLine != null && endLine != null) {
-                        append(" (lines $startLine-$endLine)")
-                    }
-                }
-            }
-
-            CitationStyle.DETAILED -> {
-                // Full path and all available metadata
-                buildString {
-                    if (filePath != null && useAbsolutePaths) {
-                        append("Source: [`$fileName`](file://$filePath")
-                        if (startLine != null && endLine != null) {
-                            append("#L$startLine-L$endLine")
-                        }
-                        append(")")
-                        append("\nPath: `$filePath`")
-                    } else {
-                        append("Source: `$fileName`")
-                        if (filePath != null && filePath != fileName) {
-                            append("\nPath: `$filePath`")
-                        }
-                    }
-                    if (startLine != null && endLine != null) {
-                        append("\nLines: $startLine-$endLine")
-                    }
-                }
+            CitationStyle.DETAILED -> buildString {
+                append("Source: [`$title`]($url)")
+                append("\nURL: `$url`")
+                if (!contentType.isNullOrBlank()) append("\nType: $contentType")
             }
         }
+    }
+
+    private fun formatFileCitation(fileName: String, filePath: String?, startLine: Int?, endLine: Int?): String = when (citationStyle) {
+        CitationStyle.MINIMAL -> {
+            // Just filename or path
+            if (filePath != null && useAbsolutePaths) {
+                "Source: [`$fileName`](file://$filePath)"
+            } else {
+                "Source: $fileName"
+            }
+        }
+
+        CitationStyle.COMPACT -> formatCompactFileCitation(fileName, filePath, startLine, endLine)
+
+        CitationStyle.DETAILED -> formatDetailedFileCitation(fileName, filePath, startLine, endLine)
+    }
+
+    private fun formatCompactFileCitation(fileName: String, filePath: String?, startLine: Int?, endLine: Int?): String = buildString {
+        if (filePath != null && useAbsolutePaths) {
+            append("Source: [`$fileName`](file://$filePath")
+            if (startLine != null && endLine != null) append("#L$startLine-L$endLine")
+            append(")")
+        } else {
+            append("Source: `$fileName`")
+        }
+        if (startLine != null && endLine != null) append(" (lines $startLine-$endLine)")
+    }
+
+    private fun formatDetailedFileCitation(fileName: String, filePath: String?, startLine: Int?, endLine: Int?): String = buildString {
+        if (filePath != null && useAbsolutePaths) {
+            append("Source: [`$fileName`](file://$filePath")
+            if (startLine != null && endLine != null) append("#L$startLine-L$endLine")
+            append(")")
+            append("\nPath: `$filePath`")
+        } else {
+            append("Source: `$fileName`")
+            if (filePath != null && filePath != fileName) append("\nPath: `$filePath`")
+        }
+        if (startLine != null && endLine != null) append("\nLines: $startLine-$endLine")
     }
 
     private fun getDefaultPromptTemplate(): String = when (citationStyle) {

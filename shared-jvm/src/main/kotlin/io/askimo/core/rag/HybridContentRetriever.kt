@@ -182,10 +182,24 @@ class HybridContentRetriever(
         // multiple variants can easily surface the same document's summary.
         val summaryResults = queries.flatMap { documentSummaryResults(it) }
             .distinctBy { it.textSegment().text() }
+        val ranked = rankResults(vectorResults, keywordResults, webResults, boostedPriority(summaryResults))
+
+        // Reranking must see the full candidate set before diversity selection or truncation.
+        val rerankedResults = runBlocking { reranker.rerank(primary.text(), ranked) }
+        val chunkResults = if (mmrSelector != null && AppConfig.rag.isDiversitySelectionEnabled) {
+            mmrSelector.select(primary.text(), rerankedResults, maxResults)
+        } else {
+            rerankedResults.take(maxResults)
+        }
+
+        return appendSummaries(chunkResults, summaryResults)
+    }
+
+    private fun boostedPriority(summaryResults: List<Content>): (Content) -> Double {
         val boostedFilePaths = summaryResults.mapNotNullTo(mutableSetOf()) { it.textSegment().metadata().getString("file_path") }
 
         val basePriorityOf: (Content) -> Double = priorityResolver?.snapshot() ?: { 1.0 }
-        val priorityOf: (Content) -> Double = if (boostedFilePaths.isEmpty()) {
+        return if (boostedFilePaths.isEmpty()) {
             basePriorityOf
         } else {
             { content ->
@@ -193,51 +207,43 @@ class HybridContentRetriever(
                 basePriorityOf(content) * boost
             }
         }
+    }
 
-        val ranked = when {
-            // If only one source has results, return it directly
-            vectorResults.isEmpty() && keywordResults.isEmpty() -> {
-                log.debug("Using only web results (local retrievers returned nothing)")
-                prioritize(webResults, priorityOf)
-            }
-
-            vectorResults.isEmpty() && webResults.isEmpty() -> {
-                log.debug("Using only keyword results (vector/web retrieval failed)")
-                prioritize(keywordResults, priorityOf)
-            }
-
-            keywordResults.isEmpty() && webResults.isEmpty() -> {
-                log.debug("Using only vector results (keyword/web retrieval failed)")
-                prioritize(vectorResults, priorityOf)
-            }
-
-            else -> {
-                // Merge using Reciprocal Rank Fusion across all available sources
-                val merged = reciprocalRankFusion(vectorResults, keywordResults, webResults, priorityOf)
-                log.debug(
-                    "Hybrid retrieval merged ${vectorResults.size} vector + ${keywordResults.size} keyword" +
-                        (if (webResults.isNotEmpty()) " + ${webResults.size} web" else "") +
-                        " → ${merged.size} results",
-                )
-                merged
-            }
+    private fun rankResults(
+        vectorResults: List<Content>,
+        keywordResults: List<Content>,
+        webResults: List<Content>,
+        priorityOf: (Content) -> Double,
+    ): List<Content> = when {
+        // If only one source has results, return it directly
+        vectorResults.isEmpty() && keywordResults.isEmpty() -> {
+            log.debug("Using only web results (local retrievers returned nothing)")
+            prioritize(webResults, priorityOf)
         }
 
-        // Reranking runs last, before truncation, so it sees the full fused
-        // candidate set rather than just the top `maxResults` — a no-op with the default
-        // NoOpReranker. Blocking wait is required: ContentRetriever.retrieve is synchronous.
-        val rerankedResults = runBlocking { reranker.rerank(primary.text(), ranked) }
-
-        // MMR diversity selection runs after reranking, as the very last
-        // step — trims the reranked list down to `maxResults` while preferring a diverse set of
-        // chunks over near-duplicates from the same file. `mmrSelector == null` (no embedding
-        // model available) or the feature flag being off both degrade to plain truncation.
-        val chunkResults = if (mmrSelector != null && AppConfig.rag.isDiversitySelectionEnabled) {
-            mmrSelector.select(primary.text(), rerankedResults, maxResults)
-        } else {
-            rerankedResults.take(maxResults)
+        vectorResults.isEmpty() && webResults.isEmpty() -> {
+            log.debug("Using only keyword results (vector/web retrieval failed)")
+            prioritize(keywordResults, priorityOf)
         }
 
+        keywordResults.isEmpty() && webResults.isEmpty() -> {
+            log.debug("Using only vector results (keyword/web retrieval failed)")
+            prioritize(vectorResults, priorityOf)
+        }
+
+        else -> {
+            // Merge using Reciprocal Rank Fusion across all available sources
+            val merged = reciprocalRankFusion(vectorResults, keywordResults, webResults, priorityOf)
+            log.debug(
+                "Hybrid retrieval merged ${vectorResults.size} vector + ${keywordResults.size} keyword" +
+                    (if (webResults.isNotEmpty()) " + ${webResults.size} web" else "") +
+                    " → ${merged.size} results",
+            )
+            merged
+        }
+    }
+
+    private fun appendSummaries(chunkResults: List<Content>, summaryResults: List<Content>): List<Content> {
         if (!shouldInjectDocumentSummaries || summaryResults.isEmpty()) return chunkResults
 
         // Append the top couple of raw Tier-1 summaries as extra context, deduplicated against

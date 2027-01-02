@@ -9,9 +9,51 @@ import dev.langchain4j.data.message.UserMessage
 import dev.langchain4j.data.segment.TextSegment
 import dev.langchain4j.rag.content.Content
 import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class MetadataAwareContentInjectorTest {
+
+    private fun citation(style: MetadataAwareContentInjector.CitationStyle, absolute: Boolean, metadata: Map<String, Any>): String {
+        val injector = MetadataAwareContentInjector(style, "{context}", absolute)
+        val content = Content.from(TextSegment.from("body", Metadata.from(metadata)))
+        return (injector.inject(listOf(content), UserMessage.from("question")) as UserMessage).singleText()
+    }
+
+    @Test
+    fun `file citations preserve exact style paths and line ranges`() {
+        val meta = mapOf("file_name" to "a.kt", "file_path" to "/tmp/a.kt", "start_line" to 2, "end_line" to 4)
+        val expected = mapOf(
+            MetadataAwareContentInjector.CitationStyle.MINIMAL to ("Source: [`a.kt`](file:///tmp/a.kt)" to "Source: a.kt"),
+            MetadataAwareContentInjector.CitationStyle.COMPACT to
+                ("Source: [`a.kt`](file:///tmp/a.kt#L2-L4) (lines 2-4)" to "Source: `a.kt` (lines 2-4)"),
+            MetadataAwareContentInjector.CitationStyle.DETAILED to
+                ("Source: [`a.kt`](file:///tmp/a.kt#L2-L4)\nPath: `/tmp/a.kt`\nLines: 2-4" to "Source: `a.kt`\nPath: `/tmp/a.kt`\nLines: 2-4"),
+        )
+        expected.forEach { (style, values) ->
+            assertEquals("${values.first}\n\nbody", citation(style, true, meta))
+            assertEquals("${values.second}\n\nbody", citation(style, false, meta))
+        }
+    }
+
+    @Test
+    fun `web document summaries and incomplete metadata keep exact citation formatting`() {
+        val url = mapOf("source_type" to "url", "url" to "https://example.test", "file_name" to "Fallback", "content_type" to "text/html")
+        val expected = mapOf(
+            MetadataAwareContentInjector.CitationStyle.MINIMAL to "Source: [Fallback](https://example.test)",
+            MetadataAwareContentInjector.CitationStyle.COMPACT to "Source: [`Fallback`](https://example.test) (text/html)",
+            MetadataAwareContentInjector.CitationStyle.DETAILED to "Source: [`Fallback`](https://example.test)\nURL: `https://example.test`\nType: text/html",
+        )
+        expected.forEach { (style, result) ->
+            assertEquals("$result\n\nbody", citation(style, true, url))
+            assertEquals("$result\n\nbody", citation(style, false, url))
+            assertEquals("Document overview: [`doc.md`](file:///doc.md)\n\nbody", citation(style, true, mapOf("source_type" to "document_summary", "file_name" to "doc.md", "file_path" to "/doc.md")))
+            assertEquals("Document overview: `doc.md`\n\nbody", citation(style, false, mapOf("source_type" to "document_summary", "file_name" to "doc.md", "file_path" to "/doc.md")))
+        }
+        assertEquals("Source: `unknown`\n\nbody", citation(MetadataAwareContentInjector.CitationStyle.COMPACT, true, mapOf("start_line" to 2)))
+        assertEquals("Source: [`Web Page`](https://example.test)\n\nbody", citation(MetadataAwareContentInjector.CitationStyle.COMPACT, true, mapOf("source_type" to "url", "url" to "https://example.test", "content_type" to "  ")))
+        assertEquals("Source: `unknown`\n\nbody", citation(MetadataAwareContentInjector.CitationStyle.COMPACT, true, mapOf("source_type" to "url")))
+    }
 
     @Test
     fun `should format citation with absolute path when enabled`() {

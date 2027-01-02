@@ -303,108 +303,146 @@ private fun webSearchConfigCard() {
                 }
             }
 
-            // ── Conditional fields by backend ─────────────────────────────────────
-            when (backend) {
-                WebSearchBackend.BRAVE -> {
-                    HorizontalDivider()
-                    braveApiKeyField(
-                        value = braveApiKey,
-                        onValueChange = { newValue ->
-                            braveApiKey = newValue
-                            testStatus = null
-                        },
-                    )
-                }
-
-                WebSearchBackend.TAVILY -> {
-                    HorizontalDivider()
-                    tavilyApiKeyField(
-                        value = tavilyApiKey,
-                        onValueChange = { newValue ->
-                            tavilyApiKey = newValue
-                            testStatus = null
-                        },
-                    )
-                }
-
-                WebSearchBackend.SERPLY -> {
-                    HorizontalDivider()
-                    serplyApiKeyField(
-                        value = serplyApiKey,
-                        onValueChange = { newValue ->
-                            serplyApiKey = newValue
-                            testStatus = null
-                        },
-                    )
-                }
-
-                WebSearchBackend.SEARXNG -> {
-                    HorizontalDivider()
-                    searxngEndpointField(
-                        value = searxngEndpoint,
-                        onValueChange = { newValue ->
-                            searxngEndpoint = newValue
-                            testStatus = null
-                        },
-                    )
-                }
-
-                WebSearchBackend.DUCKDUCKGO -> { /* no extra fields */ }
-            }
+            webSearchBackendFields(
+                backend = backend,
+                braveApiKey = braveApiKey,
+                tavilyApiKey = tavilyApiKey,
+                serplyApiKey = serplyApiKey,
+                searxngEndpoint = searxngEndpoint,
+                onBraveChange = { value ->
+                    braveApiKey = value
+                    testStatus = null
+                },
+                onTavilyChange = { value ->
+                    tavilyApiKey = value
+                    testStatus = null
+                },
+                onSerplyChange = { value ->
+                    serplyApiKey = value
+                    testStatus = null
+                },
+                onSearxngChange = { value ->
+                    searxngEndpoint = value
+                    testStatus = null
+                },
+            )
 
             HorizontalDivider()
 
             // ── Test button + result ──────────────────────────────────────────────
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                primaryButton(
-                    onClick = {
-                        isTesting = true
-                        testStatus = null
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                WebSearchDispatcher.testBackend(AppConfig.webSearch)
-                            }
-                            isTesting = false
-                            testStatus = if (result.isSuccess) {
-                                TestStatus.Success(result.getOrThrow())
-                            } else {
-                                TestStatus.Failure(result.exceptionOrNull()?.message ?: "Unknown error")
-                            }
+            webSearchTestControls(
+                isEnabled = isEnabled,
+                isTesting = isTesting,
+                testStatus = testStatus,
+                onTest = {
+                    isTesting = true
+                    testStatus = null
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            WebSearchDispatcher.testBackend(AppConfig.webSearch)
                         }
-                    },
-                    enabled = isEnabled && !isTesting,
-                ) {
-                    Text(
-                        if (isTesting) {
-                            stringResource("settings.web_search.test.running")
+                        isTesting = false
+                        testStatus = if (result.isSuccess) {
+                            TestStatus.Success(result.getOrThrow())
                         } else {
-                            stringResource("settings.web_search.test")
-                        },
-                    )
-                }
-
-                testStatus?.let { status ->
-                    Text(
-                        text = when (status) {
-                            is TestStatus.Success -> stringResource("settings.web_search.test.success")
-
-                            is TestStatus.Failure -> stringResource("settings.web_search.test.fail")
-                                .replace("{0}", status.message)
-                        },
-                        style = AppTextStyles.caption,
-                        color = when (status) {
-                            is TestStatus.Success -> MaterialTheme.colorScheme.primary
-                            is TestStatus.Failure -> MaterialTheme.colorScheme.error
-                        },
-                    )
-                }
-            }
+                            TestStatus.Failure(result.exceptionOrNull()?.message ?: "Unknown error")
+                        }
+                    }
+                },
+            )
         }
     }
+}
+
+@Composable
+internal fun webSearchBackendFields(
+    backend: WebSearchBackend,
+    braveApiKey: String,
+    tavilyApiKey: String,
+    serplyApiKey: String,
+    searxngEndpoint: String,
+    onBraveChange: (String) -> Unit,
+    onTavilyChange: (String) -> Unit,
+    onSerplyChange: (String) -> Unit,
+    onSearxngChange: (String) -> Unit,
+) {
+    when (backend) {
+        WebSearchBackend.BRAVE -> {
+            HorizontalDivider()
+            braveApiKeyField(
+                value = braveApiKey,
+                onValueChange = onBraveChange,
+            )
+        }
+
+        WebSearchBackend.TAVILY -> {
+            HorizontalDivider()
+            tavilyApiKeyField(
+                value = tavilyApiKey,
+                onValueChange = onTavilyChange,
+            )
+        }
+
+        WebSearchBackend.SERPLY -> {
+            HorizontalDivider()
+            serplyApiKeyField(
+                value = serplyApiKey,
+                onValueChange = onSerplyChange,
+            )
+        }
+
+        WebSearchBackend.SEARXNG -> {
+            HorizontalDivider()
+            searxngEndpointField(
+                value = searxngEndpoint,
+                onValueChange = onSearxngChange,
+            )
+        }
+
+        WebSearchBackend.DUCKDUCKGO -> { /* no extra fields */ }
+    }
+}
+
+@Composable
+internal fun webSearchTestControls(
+    isEnabled: Boolean,
+    isTesting: Boolean,
+    testStatus: TestStatus?,
+    onTest: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        primaryButton(onClick = onTest, enabled = isEnabled && !isTesting) {
+            Text(
+                if (isTesting) {
+                    stringResource("settings.web_search.test.running")
+                } else {
+                    stringResource("settings.web_search.test")
+                },
+            )
+        }
+        testStatus?.let { webSearchTestStatus(it) }
+    }
+}
+
+@Composable
+private fun webSearchTestStatus(status: TestStatus) {
+    Text(
+        text = when (status) {
+            is TestStatus.Success -> stringResource("settings.web_search.test.success")
+
+            is TestStatus.Failure -> stringResource("settings.web_search.test.fail")
+                .replace("{0}", status.message)
+        },
+        style = AppTextStyles.caption,
+        color = when (status) {
+            is TestStatus.Success -> MaterialTheme.colorScheme.primary
+            is TestStatus.Failure -> MaterialTheme.colorScheme.error
+        },
+    )
 }
 
 // ── Conditional field composables ─────────────────────────────────────────────
@@ -526,7 +564,7 @@ private fun searxngEndpointField(
 
 // ── Internal state ─────────────────────────────────────────────────────────────
 
-private sealed interface TestStatus {
+internal sealed interface TestStatus {
     data class Success(val message: String) : TestStatus
     data class Failure(val message: String) : TestStatus
 }

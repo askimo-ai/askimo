@@ -33,7 +33,9 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import io.askimo.core.agent.domain.AgentRunRecord
 import io.askimo.core.chat.domain.ChatSession
+import io.askimo.core.config.FeatureFlags
 import io.askimo.core.db.DatabaseManager
+import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.plan.domain.PlanExecution
 import io.askimo.core.plan.domain.PlanExecutionStatus
 import io.askimo.core.plan.repository.PlanDefRepository
@@ -146,6 +148,8 @@ class DiscoverViewTest {
         onOpenAgentConversation: (String, String) -> Unit = { _, _ -> },
         onOpenPlanRun: (String, String) -> Unit = { _, _ -> },
         colorScheme: ColorScheme = lightColorScheme(),
+        showTokenUsageCard: Boolean = false,
+        tokenUsageContent: (@Composable () -> Unit)? = null,
     ) {
         setContent {
             askimoTheme(colorScheme, FontSettings()) {
@@ -159,7 +163,7 @@ class DiscoverViewTest {
                     onNavigateToProjects = {},
                     onNavigateToPlans = {},
                     onNavigateToSkills = {},
-                    showTokenUsageCard = false,
+                    showTokenUsageCard = showTokenUsageCard,
                     onToggleTokenUsageCard = {},
                     onOpenSystemDiagnostics = {},
                     telemetry = TelemetryCollector(db.getLlmUsageRepository()),
@@ -167,6 +171,7 @@ class DiscoverViewTest {
                     cloneRepositoryDialog = cloneRepositoryDialog,
                     onOpenAgentConversation = onOpenAgentConversation,
                     onOpenPlanRun = { plan, execution -> onOpenPlanRun(plan.id, execution.id) },
+                    tokenUsageContent = tokenUsageContent,
                 )
             }
         }
@@ -413,6 +418,60 @@ class DiscoverViewTest {
             onAllNodesWithTag(recentFilterTag(RecentFilter.AGENT)).assertCountEquals(0)
             onAllNodesWithTag("discover.explore.MCP").assertCountEquals(0)
             onAllNodesWithTag("discover.explore.RESOURCE_COLLECTIONS").assertCountEquals(1)
+        }
+    }
+
+    @Test
+    fun `disabled agent and plan features hide their actions and activity filters`() {
+        val configField = FeatureFlags::class.java.getDeclaredField("config").apply { isAccessible = true }
+        val previous = configField.get(FeatureFlags) as io.askimo.core.config.FeatureFlagsConfig
+        try {
+            FeatureFlags.initialize(previous.copy(arePlansEnabled = false, areAgentsEnabled = false))
+            seedAgentConversation("conv1", "project")
+            seedPlanRun()
+            runDiscoverTest {
+                showDiscover(viewModel())
+                onAllNodesWithTag(discoverActionTag(DiscoverKind.CHAT)).assertCountEquals(1)
+                onAllNodesWithTag(discoverActionTag(DiscoverKind.AGENT)).assertCountEquals(0)
+                onAllNodesWithTag(discoverActionTag(DiscoverKind.PLAN)).assertCountEquals(0)
+                onAllNodesWithTag(recentFilterTag(RecentFilter.AGENT)).assertCountEquals(0)
+                onAllNodesWithTag(recentFilterTag(RecentFilter.PLANS)).assertCountEquals(0)
+                onAllNodesWithTag("discover.recent.agent:conv1").assertCountEquals(0)
+                onAllNodesWithTag("discover.recent.plan:e1").assertCountEquals(0)
+                onAllNodesWithTag("discover.recent.chat:c1").assertCountEquals(1)
+            }
+        } finally {
+            FeatureFlags.initialize(previous)
+        }
+    }
+
+    @Test
+    fun `custom token content is shown only when enabled`() {
+        runDiscoverTest {
+            showDiscover(
+                viewModel(),
+                showTokenUsageCard = true,
+                tokenUsageContent = { Text("Custom usage", modifier = Modifier.testTag("custom-usage")) },
+            )
+            onAllNodesWithTag("custom-usage").assertCountEquals(1)
+            onAllNodesWithText(LocalizationManager.getString("discover.tokens.title")).assertCountEquals(0)
+        }
+        runDiscoverTest {
+            showDiscover(
+                viewModel(),
+                showTokenUsageCard = false,
+                tokenUsageContent = { Text("Custom usage", modifier = Modifier.testTag("custom-usage")) },
+            )
+            onAllNodesWithTag("custom-usage").assertCountEquals(0)
+        }
+
+        @Test
+        fun `built in token usage is shown when enabled without custom content`() {
+            runDiscoverTest {
+                showDiscover(viewModel(), showTokenUsageCard = true)
+                onAllNodesWithText(LocalizationManager.getString("discover.tokens.title")).assertCountEquals(1)
+                onAllNodesWithText(LocalizationManager.getString(TokenUsagePeriod.PastMonth.emptyKey)).assertCountEquals(1)
+            }
         }
     }
 }

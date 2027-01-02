@@ -40,6 +40,7 @@ import io.askimo.core.agent.AgentMode
 import io.askimo.core.agent.ExternalAgent
 import io.askimo.ui.agent.run.model.agentModeDescriptionKey
 import io.askimo.ui.agent.run.model.agentModeLabelKey
+import io.askimo.ui.common.components.ButtonSize
 import io.askimo.ui.common.components.dangerButton
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
@@ -67,22 +68,7 @@ internal fun agentModePicker(
 ) {
     var isExpanded by remember { mutableStateOf(false) }
     val shownMode = effectiveMode ?: selectedMode
-    val tooltip = when {
-        agent != null && effectiveMode == null -> stringResource(
-            "agents.mode.unavailable",
-            agent.name,
-            stringResource(agentModeLabelKey(selectedMode)),
-        )
-
-        agent != null && effectiveMode != selectedMode -> stringResource(
-            "agents.mode.fallback",
-            agent.name,
-            stringResource(agentModeLabelKey(selectedMode)),
-            stringResource(agentModeLabelKey(shownMode)),
-        )
-
-        else -> stringResource(agentModeDescriptionKey(shownMode))
-    }
+    val tooltip = agentModeTooltip(selectedMode, effectiveMode, shownMode, agent)
 
     Box {
         themedTooltip(text = tooltip) {
@@ -118,45 +104,90 @@ internal fun agentModePicker(
             }
         }
         if (isExpanded) {
-            val gapPx = with(LocalDensity.current) { Spacing.extraSmall.roundToPx() }
-            AppComponents.anchoredPopup(
-                positionProvider = remember(gapPx) { AboveAnchorPopupPositionProvider(gapPx) },
-                onDismissRequest = { isExpanded = false },
-            ) {
-                Column(modifier = Modifier.width(IntrinsicSize.Max)) {
-                    AgentMode.entries.forEachIndexed { index, mode ->
-                        val isSupported = agent?.run { supportedModes.contains(mode) } != false
-                        AppComponents.themedDropdownMenuItem(
-                            enabled = isSupported,
-                            isSelected = mode == selectedMode,
-                            showDivider = index < AgentMode.entries.lastIndex,
-                            text = {
-                                Column(modifier = Modifier.widthIn(max = 320.dp)) {
-                                    Text(
-                                        text = stringResource(agentModeLabelKey(mode)),
-                                        color = if (isSupported) modeLabelColor(mode) else AppColors.disabledContentColor(),
-                                    )
-                                    Text(
-                                        text = if (isSupported) {
-                                            stringResource(agentModeDescriptionKey(mode))
-                                        } else {
-                                            stringResource("agents.mode.unsupported", agent.name)
-                                        },
-                                        style = AppTextStyles.hint,
-                                        color = if (isSupported) AppColors.secondaryIconColor() else AppColors.disabledContentColor(),
-                                    )
-                                }
-                            },
-                            onClick = {
-                                isExpanded = false
-                                if (isSupported) onSelect(mode)
-                            },
-                        )
-                    }
-                }
+            agentModeMenu(selectedMode, agent, onDismiss = { isExpanded = false }, onSelect = onSelect)
+        }
+    }
+}
+
+@Composable
+private fun agentModeTooltip(
+    selectedMode: AgentMode,
+    effectiveMode: AgentMode?,
+    shownMode: AgentMode,
+    agent: ExternalAgent?,
+): String = when {
+    agent != null && effectiveMode == null -> stringResource(
+        "agents.mode.unavailable",
+        agent.name,
+        stringResource(agentModeLabelKey(selectedMode)),
+    )
+
+    agent != null && effectiveMode != selectedMode -> stringResource(
+        "agents.mode.fallback",
+        agent.name,
+        stringResource(agentModeLabelKey(selectedMode)),
+        stringResource(agentModeLabelKey(shownMode)),
+    )
+
+    else -> stringResource(agentModeDescriptionKey(shownMode))
+}
+
+@Composable
+private fun agentModeMenu(
+    selectedMode: AgentMode,
+    agent: ExternalAgent?,
+    onDismiss: () -> Unit,
+    onSelect: (AgentMode) -> Unit,
+) {
+    val gapPx = with(LocalDensity.current) { Spacing.extraSmall.roundToPx() }
+    AppComponents.anchoredPopup(
+        positionProvider = remember(gapPx) { AboveAnchorPopupPositionProvider(gapPx) },
+        onDismissRequest = onDismiss,
+    ) {
+        Column(modifier = Modifier.width(IntrinsicSize.Max)) {
+            AgentMode.entries.forEachIndexed { index, mode ->
+                agentModeMenuItem(mode, selectedMode, agent, index < AgentMode.entries.lastIndex, onDismiss, onSelect)
             }
         }
     }
+}
+
+@Composable
+private fun agentModeMenuItem(
+    mode: AgentMode,
+    selectedMode: AgentMode,
+    agent: ExternalAgent?,
+    showDivider: Boolean,
+    onDismiss: () -> Unit,
+    onSelect: (AgentMode) -> Unit,
+) {
+    val isSupported = agent?.run { supportedModes.contains(mode) } != false
+    AppComponents.themedDropdownMenuItem(
+        enabled = isSupported,
+        isSelected = mode == selectedMode,
+        showDivider = showDivider,
+        text = {
+            Column(modifier = Modifier.widthIn(max = 320.dp)) {
+                Text(
+                    text = stringResource(agentModeLabelKey(mode)),
+                    color = if (isSupported) modeLabelColor(mode) else AppColors.disabledContentColor(),
+                )
+                Text(
+                    text = if (isSupported) {
+                        stringResource(agentModeDescriptionKey(mode))
+                    } else {
+                        stringResource("agents.mode.unsupported", agent.name)
+                    },
+                    style = AppTextStyles.hint,
+                    color = if (isSupported) AppColors.secondaryIconColor() else AppColors.disabledContentColor(),
+                )
+            }
+        },
+        onClick = {
+            onDismiss()
+            if (isSupported) onSelect(mode)
+        },
+    )
 }
 
 @Composable
@@ -239,7 +270,7 @@ internal fun agentModeStatusBar(
         }
         if (canImplementPlan) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                primaryButton(onClick = onImplementPlan) {
+                primaryButton(onClick = onImplementPlan, size = ButtonSize.COMPACT) {
                     Text(stringResource("agents.plan.implement"))
                 }
             }

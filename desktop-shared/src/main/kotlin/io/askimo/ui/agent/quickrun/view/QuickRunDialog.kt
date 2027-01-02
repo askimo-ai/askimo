@@ -65,6 +65,7 @@ import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.themedTooltip
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
 import javax.swing.JFileChooser
@@ -79,15 +80,10 @@ internal fun quickRunDialog(
 ) {
     val quickRuns by state.quickRuns.collectAsState()
     val root = state.workspaceRoot ?: return
-    val existing = when (request) {
-        QuickRunDialogRequest.Add, is QuickRunDialogRequest.AddFrom -> null
-        is QuickRunDialogRequest.Edit -> quickRuns.items.firstOrNull { it.id == request.quickRunId }
-        is QuickRunDialogRequest.Delete -> quickRuns.items.firstOrNull { it.id == request.quickRunId }
-    } ?: if (request is QuickRunDialogRequest.Edit || request is QuickRunDialogRequest.Delete) {
+    val existing = findQuickRunForDialog(request, quickRuns.items)
+    if (existing == null && (request is QuickRunDialogRequest.Edit || request is QuickRunDialogRequest.Delete)) {
         state.dismissQuickRunDialog()
         return
-    } else {
-        null
     }
     val isDeleteOnly = request is QuickRunDialogRequest.Delete
     // Add from a temporary run starts with its values; saved unchanged, the run's tab becomes the new Quick Run's tab.
@@ -117,7 +113,6 @@ internal fun quickRunDialog(
     val background = MaterialTheme.colorScheme.surface.toAwtColor()
     val foreground = MaterialTheme.colorScheme.onSurface.toAwtColor()
     val saveFailedText = stringResource("quickRun.error.saveFailed")
-    val browseTitle = stringResource("quickRun.action.browse")
 
     val candidate = QuickRun(
         id = id,
@@ -135,72 +130,137 @@ internal fun quickRunDialog(
     val validation = validateQuickRunState(QuickRunState(proposedItems), root)
     val errors = validation.errors.filter { it.quickRunId == id }
     val canSave = validation.isValid && !isSaving
-    val actionCursor = if (isSaving) PointerIcon.Default else PointerIcon.Hand
-    val saveCursor = if (canSave) PointerIcon.Hand else PointerIcon.Default
-    fun error(field: String): String? = errors.firstOrNull { it.field == field }?.message
 
-    fun save(runAfterSave: Boolean) {
-        saveError = null
-        isSaving = true
-        scope.launch {
-            try {
+    quickRunDialogLayout(
+        candidate = candidate,
+        existing = existing,
+        root = root,
+        env = env,
+        envText = envText,
+        errors = errors,
+        isSaving = isSaving,
+        canSave = canSave,
+        isConfirmingDelete = isConfirmingDelete,
+        isDeleteOnly = isDeleteOnly,
+        isEditingEnv = isEditingEnv,
+        saveError = saveError,
+        modifier = modifier,
+        onDismiss = state::dismissQuickRunDialog,
+        onConfirmingDeleteChange = { isConfirmingDelete = it },
+        onNameChange = { name = it },
+        onCommandChange = { command = it },
+        onDirectoryChange = { workingDirectory = it },
+        onShellEnvironmentChange = { useShellEnvironment = it },
+        onEnvTextChange = { text ->
+            val parsed = parseQuickRunEnv(text)
+            env = parsed
+            envText = normalizeQuickRunEnvText(text, parsed)
+        },
+        onEditingEnvChange = { isEditingEnv = it },
+        onApplyEnv = { variables ->
+            env = variables
+            envText = formatQuickRunEnv(variables)
+            isEditingEnv = false
+        },
+        onSave = { runAfterSave ->
+            launchQuickRunDialogAction(scope, { isSaving = it }, { saveError = it }, saveFailedText) {
                 state.saveQuickRun(candidate, replacingSessionId = (request as? QuickRunDialogRequest.AddFrom)?.sessionId)
                 if (runAfterSave) {
                     state.startAndJoin(id, background, foreground)
                     onShowQuickRuns()
                 }
                 state.dismissQuickRunDialog()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                saveError = failure.message ?: saveFailedText
-            } finally {
-                isSaving = false
             }
-        }
-    }
-
-    fun delete() {
-        saveError = null
-        isSaving = true
-        scope.launch {
-            try {
+        },
+        onDelete = {
+            launchQuickRunDialogAction(
+                scope,
+                { isSaving = it },
+                { error ->
+                    saveError = error
+                    if (error != null && !isDeleteOnly) isConfirmingDelete = false
+                },
+                saveFailedText,
+            ) {
                 state.deleteQuickRun(id)
                 state.dismissQuickRunDialog()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                saveError = failure.message ?: saveFailedText
-                if (!isDeleteOnly) isConfirmingDelete = false
-            } finally {
-                isSaving = false
             }
+        },
+    )
+}
+
+private fun normalizeQuickRunEnvText(text: String, parsed: List<EnvVar>): String = if (text.any { it == '\n' || it == '\r' }) {
+    formatQuickRunEnv(parsed)
+} else {
+    text
+}
+
+private fun findQuickRunForDialog(request: QuickRunDialogRequest, quickRuns: List<QuickRun>): QuickRun? = when (request) {
+    QuickRunDialogRequest.Add, is QuickRunDialogRequest.AddFrom -> null
+    is QuickRunDialogRequest.Edit -> quickRuns.firstOrNull { it.id == request.quickRunId }
+    is QuickRunDialogRequest.Delete -> quickRuns.firstOrNull { it.id == request.quickRunId }
+}
+
+private fun launchQuickRunDialogAction(
+    scope: CoroutineScope,
+    onSavingChange: (Boolean) -> Unit,
+    onError: (String?) -> Unit,
+    saveFailedText: String,
+    action: suspend () -> Unit,
+) {
+    onError(null)
+    onSavingChange(true)
+    scope.launch {
+        try {
+            action()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            onError(failure.message ?: saveFailedText)
+        } finally {
+            onSavingChange(false)
         }
     }
+}
 
+@Composable
+private fun quickRunDialogLayout(
+    candidate: QuickRun,
+    existing: QuickRun?,
+    root: File,
+    env: List<EnvVar>,
+    envText: String,
+    errors: List<QuickRunValidationError>,
+    isSaving: Boolean,
+    canSave: Boolean,
+    isConfirmingDelete: Boolean,
+    isDeleteOnly: Boolean,
+    isEditingEnv: Boolean,
+    saveError: String?,
+    modifier: Modifier,
+    onDismiss: () -> Unit,
+    onConfirmingDeleteChange: (Boolean) -> Unit,
+    onNameChange: (String) -> Unit,
+    onCommandChange: (String) -> Unit,
+    onDirectoryChange: (String) -> Unit,
+    onShellEnvironmentChange: (Boolean) -> Unit,
+    onEnvTextChange: (String) -> Unit,
+    onEditingEnvChange: (Boolean) -> Unit,
+    onApplyEnv: (List<EnvVar>) -> Unit,
+    onSave: (Boolean) -> Unit,
+    onDelete: () -> Unit,
+) {
     AppComponents.alertDialog(
         onDismissRequest = {
             if (!isSaving) {
-                if (isConfirmingDelete && !isDeleteOnly) isConfirmingDelete = false else state.dismissQuickRunDialog()
+                if (isConfirmingDelete && !isDeleteOnly) onConfirmingDeleteChange(false) else onDismiss()
             }
         },
         // Unlike Escape, which steps back from the delete confirmation, the close button always leaves the dialog.
-        onCloseRequest = { if (!isSaving) state.dismissQuickRunDialog() },
+        onCloseRequest = { if (!isSaving) onDismiss() },
         // An exact width: Material3 clamps AlertDialog max width to 560.dp, so widthIn(max) cannot widen it.
         modifier = modifier.width(800.dp),
-        title = {
-            Text(
-                stringResource(
-                    if (isConfirmingDelete) {
-                        "quickRun.dialog.deleteTitle"
-                    } else if (existing == null) {
-                        "quickRun.dialog.addTitle"
-                    } else {
-                        "quickRun.dialog.editTitle"
-                    },
-                ),
-            )
-        },
+        title = { quickRunDialogTitle(isConfirmingDelete, existing) },
         text = {
             if (isConfirmingDelete) {
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
@@ -208,203 +268,272 @@ internal fun quickRunDialog(
                     saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 720.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                ) {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text(stringResource("quickRun.field.name")) },
-                        singleLine = true,
-                        isError = error("name") != null,
-                        supportingText = error("name")?.let { message -> { Text(message) } },
-                        modifier = Modifier.fillMaxWidth().testTag("quick-run-name"),
-                    )
-                    OutlinedTextField(
-                        value = command,
-                        onValueChange = { command = it },
-                        label = { Text(stringResource("quickRun.field.command")) },
-                        minLines = 3,
-                        maxLines = 6,
-                        textStyle = AppTextStyles.editor,
-                        isError = error("command") != null,
-                        supportingText = error("command")?.let { message -> { Text(message) } },
-                        modifier = Modifier.fillMaxWidth().testTag("quick-run-command"),
-                    )
-
-                    Text(stringResource("quickRun.field.workingDirectory"), style = AppTextStyles.body)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                    ) {
-                        OutlinedTextField(
-                            value = workingDirectory,
-                            onValueChange = { workingDirectory = it },
-                            singleLine = true,
-                            isError = error("workingDirectory") != null,
-                            supportingText = error("workingDirectory")?.let { message -> { Text(message) } },
-                            modifier = Modifier.weight(1f).testTag("quick-run-working-directory"),
-                        )
-
-                        Row(
-                            modifier = Modifier.height(OutlinedTextFieldDefaults.MinHeight),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                        ) {
-                            TextButton(
-                                onClick = {
-                                    chooseQuickRunDirectory(workingDirectory, root, browseTitle)?.let {
-                                        workingDirectory = it.absolutePath
-                                    }
-                                },
-                                enabled = !isSaving,
-                                modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-browse"),
-                            ) {
-                                Text(stringResource("quickRun.action.browse"))
-                            }
-                            TextButton(
-                                onClick = { workingDirectory = root.absolutePath },
-                                enabled = !isSaving,
-                                modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-reset-directory"),
-                            ) {
-                                Text(stringResource("quickRun.action.reset"))
-                            }
-                        }
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = useShellEnvironment,
-                            onCheckedChange = { useShellEnvironment = it },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).testTag("quick-run-shell-environment"),
-                        )
-                        Column {
-                            Text(stringResource("quickRun.environment.useShell"))
-                            Text(
-                                stringResource("quickRun.environment.useShellHint"),
-                                style = AppTextStyles.caption,
-                            )
-                        }
-                    }
-
-                    val envError = errors.firstOrNull { it.field == "env" || it.field.startsWith("env.") }
-                        ?.let { envErrorText(it) }
-                    val editEnvLabel = stringResource("quickRun.environment.edit")
-                    OutlinedTextField(
-                        value = envText,
-                        onValueChange = { text ->
-                            val parsed = parseQuickRunEnv(text)
-                            env = parsed
-                            // Pasted lines are joined so the single-line field shows every variable.
-                            envText = if (text.any { it == '\n' || it == '\r' }) formatQuickRunEnv(parsed) else text
-                        },
-                        label = { Text(stringResource("quickRun.environment.title")) },
-                        placeholder = { Text(stringResource("quickRun.environment.placeholder")) },
-                        singleLine = true,
-                        textStyle = AppTextStyles.editor,
-                        isError = envError != null,
-                        supportingText = { Text(envError ?: stringResource("quickRun.environment.hint")) },
-                        trailingIcon = {
-                            themedTooltip(text = editEnvLabel) {
-                                IconButton(
-                                    onClick = { isEditingEnv = true },
-                                    enabled = !isSaving,
-                                    modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-edit-env"),
-                                ) {
-                                    Icon(
-                                        Icons.Default.OpenInFull,
-                                        contentDescription = editEnvLabel,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("quick-run-env"),
-                    )
-                    Text(
-                        stringResource("quickRun.environment.secretsWarning"),
-                        style = AppTextStyles.caption,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
+                quickRunForm(
+                    candidate = candidate,
+                    envText = envText,
+                    errors = errors,
+                    root = root,
+                    isSaving = isSaving,
+                    saveError = saveError,
+                    onNameChange = onNameChange,
+                    onCommandChange = onCommandChange,
+                    onDirectoryChange = onDirectoryChange,
+                    onShellEnvironmentChange = onShellEnvironmentChange,
+                    onEnvTextChange = onEnvTextChange,
+                    onEditEnv = { onEditingEnvChange(true) },
+                )
             }
         },
         confirmButton = {
-            if (isConfirmingDelete) {
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
-                    secondaryButton(
-                        onClick = {
-                            if (isDeleteOnly) state.dismissQuickRunDialog() else isConfirmingDelete = false
-                        },
-                        enabled = !isSaving,
-                        modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-cancel-delete"),
-                    ) {
-                        Text(stringResource("action.cancel"))
-                    }
-                    dangerButton(
-                        onClick = ::delete,
-                        enabled = !isSaving,
-                        modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-confirm-delete"),
-                    ) {
-                        Text(stringResource("quickRun.action.delete"))
-                    }
-                }
-            } else {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (existing != null) {
-                        // Low emphasis: it only opens the confirmation, whose Delete is the danger button.
-                        secondaryButton(
-                            onClick = { isConfirmingDelete = true },
-                            enabled = !isSaving,
-                            modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-delete"),
-                        ) {
-                            Text(stringResource("quickRun.action.delete"), color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                    secondaryButton(
-                        onClick = { state.dismissQuickRunDialog() },
-                        enabled = !isSaving,
-                        modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-cancel"),
-                    ) {
-                        Text(stringResource("action.cancel"))
-                    }
-                    primaryButton(
-                        onClick = { save(true) },
-                        enabled = canSave,
-                        modifier = Modifier.pointerHoverIcon(saveCursor).testTag("quick-run-save-and-run"),
-                    ) {
-                        Text(stringResource("quickRun.action.saveAndRun"))
-                    }
-                    primaryButton(
-                        onClick = { save(false) },
-                        enabled = canSave,
-                        modifier = Modifier.pointerHoverIcon(saveCursor).testTag("quick-run-save"),
-                    ) {
-                        Text(stringResource("action.save"))
-                    }
-                }
-            }
+            quickRunDialogButtons(
+                isConfirmingDelete = isConfirmingDelete,
+                isEditing = existing != null,
+                isSaving = isSaving,
+                canSave = canSave,
+                onCancelDelete = {
+                    if (isDeleteOnly) onDismiss() else onConfirmingDeleteChange(false)
+                },
+                onDelete = onDelete,
+                onRequestDelete = { onConfirmingDeleteChange(true) },
+                onCancel = onDismiss,
+                onSave = onSave,
+            )
         },
     )
 
     if (isEditingEnv && !isConfirmingDelete) {
         quickRunEnvironmentDialog(
             initial = env,
-            onApply = { variables ->
-                env = variables
-                envText = formatQuickRunEnv(variables)
-                isEditingEnv = false
-            },
-            onDismissRequest = { isEditingEnv = false },
+            onApply = onApplyEnv,
+            onDismissRequest = { onEditingEnvChange(false) },
         )
+    }
+}
+
+@Composable
+private fun quickRunDialogTitle(isConfirmingDelete: Boolean, existing: QuickRun?) {
+    val title = if (isConfirmingDelete) {
+        "quickRun.dialog.deleteTitle"
+    } else if (existing == null) {
+        "quickRun.dialog.addTitle"
+    } else {
+        "quickRun.dialog.editTitle"
+    }
+    Text(stringResource(title))
+}
+
+@Composable
+private fun quickRunForm(
+    candidate: QuickRun,
+    envText: String,
+    errors: List<QuickRunValidationError>,
+    root: File,
+    isSaving: Boolean,
+    saveError: String?,
+    onNameChange: (String) -> Unit,
+    onCommandChange: (String) -> Unit,
+    onDirectoryChange: (String) -> Unit,
+    onShellEnvironmentChange: (Boolean) -> Unit,
+    onEnvTextChange: (String) -> Unit,
+    onEditEnv: () -> Unit,
+) {
+    fun error(field: String): String? = errors.firstOrNull { it.field == field }?.message
+    Column(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 720.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(Spacing.small),
+    ) {
+        OutlinedTextField(
+            value = candidate.name,
+            onValueChange = onNameChange,
+            label = { Text(stringResource("quickRun.field.name")) },
+            singleLine = true,
+            isError = error("name") != null,
+            supportingText = error("name")?.let { message -> { Text(message) } },
+            modifier = Modifier.fillMaxWidth().testTag("quick-run-name"),
+        )
+        OutlinedTextField(
+            value = candidate.command,
+            onValueChange = onCommandChange,
+            label = { Text(stringResource("quickRun.field.command")) },
+            minLines = 3,
+            maxLines = 6,
+            textStyle = AppTextStyles.editor,
+            isError = error("command") != null,
+            supportingText = error("command")?.let { message -> { Text(message) } },
+            modifier = Modifier.fillMaxWidth().testTag("quick-run-command"),
+        )
+        quickRunDirectoryField(candidate.workingDirectory, root, error("workingDirectory"), isSaving, onDirectoryChange)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = candidate.useShellEnvironment,
+                onCheckedChange = onShellEnvironmentChange,
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).testTag("quick-run-shell-environment"),
+            )
+            Column {
+                Text(stringResource("quickRun.environment.useShell"))
+                Text(stringResource("quickRun.environment.useShellHint"), style = AppTextStyles.caption)
+            }
+        }
+        quickRunEnvironmentField(envText, errors, isSaving, onEnvTextChange, onEditEnv)
+        Text(
+            stringResource("quickRun.environment.secretsWarning"),
+            style = AppTextStyles.caption,
+            color = MaterialTheme.colorScheme.error,
+        )
+        saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@Composable
+private fun quickRunDirectoryField(
+    directory: String,
+    root: File,
+    error: String?,
+    isSaving: Boolean,
+    onChange: (String) -> Unit,
+) {
+    val browseTitle = stringResource("quickRun.action.browse")
+    val actionCursor = if (isSaving) PointerIcon.Default else PointerIcon.Hand
+    Text(stringResource("quickRun.field.workingDirectory"), style = AppTextStyles.body)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+    ) {
+        OutlinedTextField(
+            value = directory,
+            onValueChange = onChange,
+            singleLine = true,
+            isError = error != null,
+            supportingText = error?.let { message -> { Text(message) } },
+            modifier = Modifier.weight(1f).testTag("quick-run-working-directory"),
+        )
+        Row(
+            modifier = Modifier.height(OutlinedTextFieldDefaults.MinHeight),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+        ) {
+            TextButton(
+                onClick = {
+                    chooseQuickRunDirectory(directory, root, browseTitle)?.let { onChange(it.absolutePath) }
+                },
+                enabled = !isSaving,
+                modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-browse"),
+            ) {
+                Text(stringResource("quickRun.action.browse"))
+            }
+            TextButton(
+                onClick = { onChange(root.absolutePath) },
+                enabled = !isSaving,
+                modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-reset-directory"),
+            ) {
+                Text(stringResource("quickRun.action.reset"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun quickRunEnvironmentField(
+    envText: String,
+    errors: List<QuickRunValidationError>,
+    isSaving: Boolean,
+    onChange: (String) -> Unit,
+    onEdit: () -> Unit,
+) {
+    val envError = errors.firstOrNull { it.field == "env" || it.field.startsWith("env.") }?.let { envErrorText(it) }
+    val editEnvLabel = stringResource("quickRun.environment.edit")
+    val actionCursor = if (isSaving) PointerIcon.Default else PointerIcon.Hand
+    OutlinedTextField(
+        value = envText,
+        onValueChange = onChange,
+        label = { Text(stringResource("quickRun.environment.title")) },
+        placeholder = { Text(stringResource("quickRun.environment.placeholder")) },
+        singleLine = true,
+        textStyle = AppTextStyles.editor,
+        isError = envError != null,
+        supportingText = { Text(envError ?: stringResource("quickRun.environment.hint")) },
+        trailingIcon = {
+            themedTooltip(text = editEnvLabel) {
+                IconButton(
+                    onClick = onEdit,
+                    enabled = !isSaving,
+                    modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-edit-env"),
+                ) {
+                    Icon(Icons.Default.OpenInFull, contentDescription = editEnvLabel, modifier = Modifier.size(18.dp))
+                }
+            }
+        },
+        modifier = Modifier.fillMaxWidth().testTag("quick-run-env"),
+    )
+}
+
+@Composable
+private fun quickRunDialogButtons(
+    isConfirmingDelete: Boolean,
+    isEditing: Boolean,
+    isSaving: Boolean,
+    canSave: Boolean,
+    onCancelDelete: () -> Unit,
+    onDelete: () -> Unit,
+    onRequestDelete: () -> Unit,
+    onCancel: () -> Unit,
+    onSave: (Boolean) -> Unit,
+) {
+    val actionCursor = if (isSaving) PointerIcon.Default else PointerIcon.Hand
+    val saveCursor = if (canSave) PointerIcon.Hand else PointerIcon.Default
+    if (isConfirmingDelete) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
+            secondaryButton(
+                onClick = onCancelDelete,
+                enabled = !isSaving,
+                modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-cancel-delete"),
+            ) {
+                Text(stringResource("action.cancel"))
+            }
+            dangerButton(
+                onClick = onDelete,
+                enabled = !isSaving,
+                modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-confirm-delete"),
+            ) {
+                Text(stringResource("quickRun.action.delete"))
+            }
+        }
+    } else {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (isEditing) {
+                secondaryButton(
+                    onClick = onRequestDelete,
+                    enabled = !isSaving,
+                    modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-delete"),
+                ) {
+                    Text(stringResource("quickRun.action.delete"), color = MaterialTheme.colorScheme.error)
+                }
+            }
+            secondaryButton(
+                onClick = onCancel,
+                enabled = !isSaving,
+                modifier = Modifier.pointerHoverIcon(actionCursor).testTag("quick-run-cancel"),
+            ) {
+                Text(stringResource("action.cancel"))
+            }
+            primaryButton(
+                onClick = { onSave(true) },
+                enabled = canSave,
+                modifier = Modifier.pointerHoverIcon(saveCursor).testTag("quick-run-save-and-run"),
+            ) {
+                Text(stringResource("quickRun.action.saveAndRun"))
+            }
+            primaryButton(
+                onClick = { onSave(false) },
+                enabled = canSave,
+                modifier = Modifier.pointerHoverIcon(saveCursor).testTag("quick-run-save"),
+            ) {
+                Text(stringResource("action.save"))
+            }
+        }
     }
 }
 

@@ -163,6 +163,7 @@ class WorkspaceSearchControllerTest {
         controller.show(prefill = "needle")
         controller.toggleCaseSensitive()
         controller.onIncludeChange("src")
+        controller.onExcludeChange("build/**, *.sql")
         controller.findInFolder(root.resolve("src").toFile())
         awaitStatus(controller, WorkspaceSearchStatus.COMPLETED)
 
@@ -172,11 +173,12 @@ class WorkspaceSearchControllerTest {
         assertEquals(listOf("src", "**/src/**"), request.includeGlobs)
         assertEquals(root.resolve("src"), request.scope)
 
-        val restored = WorkspaceSearchController(root.toFile(), this, searcher, { emptyList() }, { 0L })
+        val restored = WorkspaceSearchController(root.toFile(), this, searcher, { emptyList() }, { 0L }, history = MemoryWorkspaceSearchHistory())
         assertTrue(restored.isVisible)
         assertEquals("needle", restored.query)
         assertTrue(restored.isCaseSensitive)
         assertEquals("src", restored.includeText)
+        assertEquals("build/**, *.sql", restored.excludeText)
         assertEquals(root.resolve("src"), restored.scopeFolder)
         restored.show(prefill = "line one\nline two")
         assertEquals("needle", restored.query)
@@ -228,6 +230,49 @@ class WorkspaceSearchControllerTest {
     }
 
     @Test
+    fun `search starts promote history and selection searches with current options`() = withController(
+        searcher = FakeSearcher { _, _ ->
+            emit(fileMatches("found.kt"))
+            emit(WorkspaceSearchEvent.Completed(filesScanned = 1, matchCount = 1, isTruncated = false))
+        },
+    ) { controller, searcher ->
+        controller.toggleCaseSensitive()
+        controller.searchNowWith(" first ")
+        awaitStatus(controller, WorkspaceSearchStatus.COMPLETED)
+        controller.searchNowWith("second")
+        awaitStatus(controller, WorkspaceSearchStatus.COMPLETED)
+
+        assertEquals(listOf("second", " first "), controller.searchHistory)
+        controller.selectSearchHistory(" first ")
+        awaitStatus(controller, WorkspaceSearchStatus.COMPLETED)
+
+        assertEquals(" first ", controller.query)
+        assertEquals(listOf(" first ", "second"), controller.searchHistory)
+        assertEquals(" first ", searcher.requests.last().query)
+        assertTrue(searcher.requests.last().isCaseSensitive)
+        assertEquals(1, controller.results.size)
+
+        controller.clearSearchHistory()
+
+        assertEquals(emptyList<String>(), controller.searchHistory)
+        assertEquals(" first ", controller.query)
+        assertEquals(1, controller.results.size)
+        assertEquals(3, searcher.requests.size)
+    }
+
+    @Test
+    fun `an empty search is not recorded`() = withController(
+        searcher = FakeSearcher { _, _ ->
+            emit(WorkspaceSearchEvent.Completed(filesScanned = 0, matchCount = 0, isTruncated = false))
+        },
+    ) { controller, searcher ->
+        controller.searchNow()
+
+        assertEquals(emptyList<String>(), controller.searchHistory)
+        assertTrue(searcher.requests.isEmpty())
+    }
+
+    @Test
     fun `truncated results and files that no longer match cannot be replaced`() {
         Files.writeString(root.resolve("a.kt"), "  val needle = 1\n")
         withController(
@@ -256,7 +301,14 @@ class WorkspaceSearchControllerTest {
     ) = runBlocking {
         // Same thread as the test, like the UI thread in the app; not a child, so runBlocking doesn't wait for it.
         val scope = CoroutineScope(coroutineContext + SupervisorJob())
-        val controller = WorkspaceSearchController(root.toFile(), scope, searcher, buffers, debounceMillis = { 0L })
+        val controller = WorkspaceSearchController(
+            root.toFile(),
+            scope,
+            searcher,
+            buffers,
+            debounceMillis = { 0L },
+            history = MemoryWorkspaceSearchHistory(),
+        )
         try {
             scope.block(controller, searcher)
         } finally {
@@ -301,6 +353,21 @@ class WorkspaceSearchControllerTest {
             requests += request
             this@FakeSearcher.openBuffers += openBuffers
             events(request, openBuffers)
+        }
+    }
+
+    internal class MemoryWorkspaceSearchHistory : WorkspaceSearchHistory {
+        private var entries = emptyList<String>()
+
+        override fun load(): List<String> = entries
+
+        override fun record(query: String): List<String> {
+            if (query.isNotEmpty()) entries = (listOf(query) + entries.filterNot { it == query }).take(20)
+            return entries
+        }
+
+        override fun clear() {
+            entries = emptyList()
         }
     }
 

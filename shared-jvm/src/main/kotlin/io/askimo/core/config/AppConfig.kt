@@ -29,6 +29,7 @@ import io.askimo.core.security.SecureKeyManager
 import io.askimo.core.security.SecureKeyManager.StorageMethod
 import io.askimo.core.security.SecureSessionManager
 import io.askimo.core.util.AskimoHome
+import java.io.File
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
@@ -963,12 +964,18 @@ data class EditorConfig(
     val maxEditableFileSizeKb: Int = 2048,
     val maxSyntaxHighlightFileSizeKb: Int = 2048,
     val maxSearchMatches: Int = 1_000,
+    val softWrapExtensions: List<String> = listOf("md", "txt", "rst", "adoc"),
     val undoGroupingMillis: Int = 700,
     val undoHistoryLimit: Int = 50,
     val undoHistoryMaxChars: Int = 1_000_000,
     val autosaveDelayMillis: Int = 800,
     val externalChangePollMillis: Int = 1_000,
 ) {
+    fun isSoftWrapDefault(path: String): Boolean {
+        val extension = File(path).extension
+        return extension.isNotEmpty() && softWrapExtensions.any { it.equals(extension, ignoreCase = true) }
+    }
+
     companion object {
         const val MIN_FILE_SIZE_KB = 1
         const val MAX_FILE_SIZE_KB = 8_192
@@ -1053,6 +1060,7 @@ data class WorkspaceSearchConfig(
     val regexTimeoutMillisPerFile: Int = 2_000,
 ) {
     companion object {
+        const val SEARCH_HISTORY_LIMIT = 20
         const val MIN_RESULTS = 1
         const val MAX_RESULTS = 100_000
         const val MIN_MATCHES_PER_FILE = 1
@@ -1063,6 +1071,34 @@ data class WorkspaceSearchConfig(
         const val MAX_CONCURRENT_SCANS = 16
         const val MIN_REGEX_TIMEOUT_MILLIS = 100
         const val MAX_REGEX_TIMEOUT_MILLIS = 60_000
+    }
+}
+
+/**
+ * Review of the files an external agent changes during a turn. Lives under the `agent_changes:` key
+ * in askimo.yml. Hidden: no Settings UI and not in the default config template.
+ *
+ * Git repositories are snapshotted with a temporary index; untracked files over
+ * [maxUntrackedFileBytes] are left out. Folders outside any repository are copied, and a folder over
+ * [maxCopyFiles], [maxCopyTotalBytes] is not tracked; single files over [maxCopyFileBytes] are skipped.
+ */
+data class AgentChangesConfig(
+    @param:JsonProperty("enabled") val isEnabled: Boolean = true,
+    val snapshotTimeoutMillis: Int = 30_000,
+    val maxUntrackedFileBytes: Long = 10L * 1024 * 1024,
+    val maxCopyFileBytes: Long = 5L * 1024 * 1024,
+    val maxCopyFiles: Int = 20_000,
+    val maxCopyTotalBytes: Long = 200L * 1024 * 1024,
+) {
+    companion object {
+        const val MIN_SNAPSHOT_TIMEOUT_MILLIS = 1_000
+        const val MAX_SNAPSHOT_TIMEOUT_MILLIS = 300_000
+        const val MIN_FILE_BYTES = 1024L
+        const val MAX_FILE_BYTES = 1024L * 1024 * 1024
+        const val MIN_COPY_FILES = 1
+        const val MAX_COPY_FILES = 1_000_000
+        const val MIN_COPY_TOTAL_BYTES = 1024L * 1024
+        const val MAX_COPY_TOTAL_BYTES = 10L * 1024 * 1024 * 1024
     }
 }
 
@@ -1087,6 +1123,7 @@ data class AppConfigData(
     val gitStatus: GitStatusConfig = GitStatusConfig(),
     val gitDiff: GitDiffConfig = GitDiffConfig(),
     val workspaceSearch: WorkspaceSearchConfig = WorkspaceSearchConfig(),
+    val agentChanges: AgentChangesConfig = AgentChangesConfig(),
     val context: AppContextParams = AppContextParams.noOp(),
     val currentLocale: String? = null,
 )
@@ -1122,6 +1159,9 @@ object AppConfig {
 
     /** Find in Files in the Agents workspace. See [WorkspaceSearchConfig]. */
     val workspaceSearch: WorkspaceSearchConfig get() = delegate.workspaceSearch
+
+    /** Review of the files an external agent changes. See [AgentChangesConfig]. */
+    val agentChanges: AgentChangesConfig get() = delegate.agentChanges
 
     /**
      * Raw web search configuration **without** keychain lookup.
@@ -1349,6 +1389,7 @@ object AppConfig {
                     gitStatus = AppConfigFieldUpdates.normalizeGitStatusConfig(loaded.gitStatus),
                     gitDiff = AppConfigFieldUpdates.normalizeGitDiffConfig(loaded.gitDiff),
                     workspaceSearch = AppConfigFieldUpdates.normalizeWorkspaceSearchConfig(loaded.workspaceSearch),
+                    agentChanges = AppConfigFieldUpdates.normalizeAgentChangesConfig(loaded.agentChanges),
                 )
 
                 if (hasMigratedProviders || hasMigratedLocalLlm || hasMigratedVoice) {

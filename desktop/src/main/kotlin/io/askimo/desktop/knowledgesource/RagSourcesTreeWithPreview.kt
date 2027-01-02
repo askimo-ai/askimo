@@ -31,7 +31,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import io.askimo.core.chat.domain.KnowledgeSourceConfig
 import io.askimo.core.chat.domain.LocalFoldersKnowledgeSourceConfig
-import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.common.preferences.PanelLayoutPreferences
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.filePreviewPane
@@ -62,7 +62,7 @@ fun ragSourcesTreeWithPreview(
     onWatchToggle: ((LocalFoldersKnowledgeSourceConfig, Boolean) -> Unit)? = null,
 ) {
     var selectedNode by remember(sources) { mutableStateOf<TreeNode?>(null) }
-    var viewerHeightRatio by remember { mutableStateOf(ApplicationPreferences.getFileViewerHeightRatio()) }
+    var viewerHeightRatio by remember { mutableStateOf(PanelLayoutPreferences.getFileViewerHeightRatio()) }
     val viewedFile = selectedNode as? FileTreeNode
 
     BoxWithConstraints(modifier = modifier) {
@@ -106,7 +106,7 @@ fun ragSourcesTreeWithPreview(
                                     change.consume()
                                     viewerHeightRatio = (viewerHeightRatio - dragAmount.y / totalHeightPx).coerceIn(0.20f, 0.80f)
                                 },
-                                onDragEnd = { ApplicationPreferences.setFileViewerHeightRatio(viewerHeightRatio) },
+                                onDragEnd = { PanelLayoutPreferences.setFileViewerHeightRatio(viewerHeightRatio) },
                             )
                         },
                     contentAlignment = Alignment.Center,

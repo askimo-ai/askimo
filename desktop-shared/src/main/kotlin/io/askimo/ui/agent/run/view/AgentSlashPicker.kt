@@ -255,7 +255,7 @@ private fun agentSlashPickerFooter(showCopilotManagementHint: Boolean, onManageA
 }
 
 @Composable
-private fun slashSourceBadge(source: AgentSlashSource) {
+internal fun slashSourceBadge(source: AgentSlashSource) {
     Surface(
         shape = MaterialTheme.shapes.extraSmall,
         color = MaterialTheme.colorScheme.surfaceVariant,

@@ -3024,6 +3024,39 @@
   }, {
     "type": "int[]"
   }, {
+    "type": "io.askimo.cli.ChatCliDispatchTest",
+    "methods": [ {
+      "name": "<init>",
+      "parameterTypes": [ ]
+    }, {
+      "name": "composite commands run in argument order before recipe dispatch",
+      "parameterTypes": [ ]
+    }, {
+      "name": "exit recognizes existing command spellings",
+      "parameterTypes": [ ]
+    }, {
+      "name": "help runs in non-interactive mode",
+      "parameterTypes": [ ]
+    }, {
+      "name": "recipe arguments retain existing flag and override filtering",
+      "parameterTypes": [ ]
+    }, {
+      "name": "single command dispatches its arguments and unmatched flags fall through",
+      "parameterTypes": [ ]
+    } ]
+  }, {
+    "type": "io.askimo.cli.MarkdownStreamingSinkTest",
+    "methods": [ {
+      "name": "<init>",
+      "parameterTypes": [ ]
+    }, {
+      "name": "fences and plain text render identically across token boundaries",
+      "parameterTypes": [ ]
+    }, {
+      "name": "mismatched and unfinished fences remain buffered until finish",
+      "parameterTypes": [ ]
+    } ]
+  }, {
     "type": "io.askimo.cli.UrlContentExtractorTest",
     "allDeclaredFields": true,
     "methods": [ {
@@ -3136,6 +3169,9 @@
       "parameterTypes": [ ]
     }, {
       "name": "handle with valid name and template creates recipe",
+      "parameterTypes": [ ]
+    }, {
+      "name": "interactive creation preserves defaults tools and variable order",
       "parameterTypes": [ ]
     }, {
       "name": "keyword returns correct value",
@@ -3305,6 +3341,9 @@
       "parameterTypes": [ "java.lang.String", "io.askimo.cli.recipes.VarCall", "int", "kotlin.jvm.internal.DefaultConstructorMarker" ]
     }, {
       "name": "getCall",
+      "parameterTypes": [ ]
+    }, {
+      "name": "getCondition",
       "parameterTypes": [ ]
     }, {
       "name": "getWhen_",
@@ -3624,6 +3663,9 @@
     "type": "io.askimo.core.chat.dto.TurnTimelineEntryTruncatedForStorageTest",
     "methods": [ {
       "name": "<init>",
+      "parameterTypes": [ ]
+    }, {
+      "name": "display is kept with its text and paths capped",
       "parameterTypes": [ ]
     }, {
       "name": "long tool arguments and result are truncated",
@@ -4513,6 +4555,9 @@
     }, {
       "name": "getOptedIn",
       "parameterTypes": [ ]
+    }, {
+      "name": "isOptedIn",
+      "parameterTypes": [ ]
     } ]
   }, {
     "type": "io.askimo.core.config.AppConfig",
@@ -4524,39 +4569,12 @@
       "parameterTypes": [ "io.askimo.core.config.AppConfigData" ]
     } ]
   }, {
-    "type": "io.askimo.core.config.AppConfigFieldUpdates",
-    "fields": [ {
-      "name": "INSTANCE"
-    } ],
-    "methods": [ {
-      "name": "updateChatField",
-      "parameterTypes": [ "io.askimo.core.config.ChatConfig", "java.lang.String", "java.lang.Object" ]
-    }, {
-      "name": "updateDeveloperField",
-      "parameterTypes": [ "io.askimo.core.config.DeveloperConfig", "java.lang.String", "java.lang.Object" ]
-    }, {
-      "name": "updateEmbeddingField",
-      "parameterTypes": [ "io.askimo.core.config.EmbeddingConfig", "java.lang.String", "java.lang.Object" ]
-    }, {
-      "name": "updateMemoryField",
-      "parameterTypes": [ "io.askimo.core.config.MemoryConfig", "java.lang.String", "java.lang.Object" ]
-    }, {
-      "name": "updateModelsField",
-      "parameterTypes": [ "io.askimo.core.config.ModelsConfig", "java.lang.String", "java.lang.Object" ]
-    }, {
-      "name": "updateProxyField",
-      "parameterTypes": [ "io.askimo.core.config.ProxyConfig", "java.lang.String", "java.lang.Object" ]
-    }, {
-      "name": "updateRagField",
-      "parameterTypes": [ "io.askimo.core.config.RagConfig", "java.lang.String", "java.lang.Object" ]
-    }, {
-      "name": "updateVoiceField",
-      "parameterTypes": [ "io.askimo.core.config.VoiceConfig", "java.lang.String", "java.lang.Object" ]
-    } ]
-  }, {
     "type": "io.askimo.core.config.AppConfigData",
     "allDeclaredFields": true,
     "methods": [ {
+      "name": "<init>",
+      "parameterTypes": [ "io.askimo.core.config.EmbeddingConfig", "io.askimo.core.config.RetryConfig", "io.askimo.core.config.ThrottleConfig", "io.askimo.core.config.IndexingConfig", "io.askimo.core.config.DeveloperConfig", "io.askimo.core.config.ChatConfig", "io.askimo.core.config.MemoryConfig", "io.askimo.core.config.RagConfig", "io.askimo.core.config.ModelsConfig", "io.askimo.core.config.LocalLlmConfig", "io.askimo.core.config.ProxyConfig", "io.askimo.core.config.AnalyticsConfig", "io.askimo.core.config.WebSearchConfig", "io.askimo.core.config.VoiceConfig", "io.askimo.core.config.NotificationsConfig", "io.askimo.core.config.SuggestionsConfig", "io.askimo.core.config.EditorConfig", "io.askimo.core.config.GitStatusConfig", "io.askimo.core.config.GitDiffConfig", "io.askimo.core.config.WorkspaceSearchConfig", "io.askimo.core.context.AppContextParams", "java.lang.String", "int", "kotlin.jvm.internal.DefaultConstructorMarker" ]
+    }, {
       "name": "<init>",
       "parameterTypes": [ "io.askimo.core.config.EmbeddingConfig", "io.askimo.core.config.RetryConfig", "io.askimo.core.config.ThrottleConfig", "io.askimo.core.config.IndexingConfig", "io.askimo.core.config.DeveloperConfig", "io.askimo.core.config.ChatConfig", "io.askimo.core.config.MemoryConfig", "io.askimo.core.config.RagConfig", "io.askimo.core.config.ModelsConfig", "io.askimo.core.config.LocalLlmConfig", "io.askimo.core.config.ProxyConfig", "io.askimo.core.config.AnalyticsConfig", "io.askimo.core.config.WebSearchConfig", "io.askimo.core.config.VoiceConfig", "io.askimo.core.config.NotificationsConfig", "io.askimo.core.config.SuggestionsConfig", "io.askimo.core.config.EditorConfig", "io.askimo.core.config.GitStatusConfig", "io.askimo.core.config.WorkspaceSearchConfig", "io.askimo.core.context.AppContextParams", "java.lang.String", "int", "kotlin.jvm.internal.DefaultConstructorMarker" ]
     }, {
@@ -4597,6 +4615,9 @@
       "parameterTypes": [ ]
     }, {
       "name": "getEmbedding",
+      "parameterTypes": [ ]
+    }, {
+      "name": "getGitDiff",
       "parameterTypes": [ ]
     }, {
       "name": "getGitStatus",
@@ -4640,6 +4661,36 @@
     }, {
       "name": "getWorkspaceSearch",
       "parameterTypes": [ ]
+    } ]
+  }, {
+    "type": "io.askimo.core.config.AppConfigFieldUpdates",
+    "fields": [ {
+      "name": "INSTANCE"
+    } ],
+    "methods": [ {
+      "name": "updateChatField",
+      "parameterTypes": [ "io.askimo.core.config.ChatConfig", "java.lang.String", "java.lang.Object" ]
+    }, {
+      "name": "updateDeveloperField",
+      "parameterTypes": [ "io.askimo.core.config.DeveloperConfig", "java.lang.String", "java.lang.Object" ]
+    }, {
+      "name": "updateEmbeddingField",
+      "parameterTypes": [ "io.askimo.core.config.EmbeddingConfig", "java.lang.String", "java.lang.Object" ]
+    }, {
+      "name": "updateMemoryField",
+      "parameterTypes": [ "io.askimo.core.config.MemoryConfig", "java.lang.String", "java.lang.Object" ]
+    }, {
+      "name": "updateModelsField",
+      "parameterTypes": [ "io.askimo.core.config.ModelsConfig", "java.lang.String", "java.lang.Object" ]
+    }, {
+      "name": "updateProxyField",
+      "parameterTypes": [ "io.askimo.core.config.ProxyConfig", "java.lang.String", "java.lang.Object" ]
+    }, {
+      "name": "updateRagField",
+      "parameterTypes": [ "io.askimo.core.config.RagConfig", "java.lang.String", "java.lang.Object" ]
+    }, {
+      "name": "updateVoiceField",
+      "parameterTypes": [ "io.askimo.core.config.VoiceConfig", "java.lang.String", "java.lang.Object" ]
     } ]
   }, {
     "type": "io.askimo.core.config.AppConfigMigrationTest",
@@ -4720,7 +4771,13 @@
       "name": "editor settings update and clamp values",
       "parameterTypes": [ ]
     }, {
+      "name": "git_diff values out of range are clamped on load",
+      "parameterTypes": [ ]
+    }, {
       "name": "missing editor section uses editor defaults",
+      "parameterTypes": [ ]
+    }, {
+      "name": "missing git_diff section uses defaults",
       "parameterTypes": [ ]
     }, {
       "name": "saveContext never writes a transient credential to disk",
@@ -4865,6 +4922,12 @@
     }, {
       "name": "getEnabled",
       "parameterTypes": [ ]
+    }, {
+      "name": "isActive",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isEnabled",
+      "parameterTypes": [ ]
     } ]
   }, {
     "type": "io.askimo.core.config.EditorConfig",
@@ -4950,7 +5013,48 @@
     }, {
       "name": "getProjecttype",
       "parameterTypes": [ ]
+    }, {
+      "name": "getUseBinaryFilter",
+      "parameterTypes": [ ]
+    }, {
+      "name": "getUseCustomFilter",
+      "parameterTypes": [ ]
+    }, {
+      "name": "getUseDockerignoreFilter",
+      "parameterTypes": [ ]
+    }, {
+      "name": "getUseFileSizeFilter",
+      "parameterTypes": [ ]
+    }, {
+      "name": "getUseGitignoreFilter",
+      "parameterTypes": [ ]
+    }, {
+      "name": "getUseProjectTypeFilter",
+      "parameterTypes": [ ]
     } ]
+  }, {
+    "type": "io.askimo.core.config.GitDiffConfig",
+    "methods": [ {
+      "name": "<init>",
+      "parameterTypes": [ "int", "int", "int", "int", "int" ]
+    }, {
+      "name": "getMaxEditSteps",
+      "parameterTypes": [ ]
+    }, {
+      "name": "getMaxHighlightBytes",
+      "parameterTypes": [ ]
+    }, {
+      "name": "getMaxLineChars",
+      "parameterTypes": [ ]
+    }, {
+      "name": "getMaxPatchBytes",
+      "parameterTypes": [ ]
+    }, {
+      "name": "getMaxPatchLines",
+      "parameterTypes": [ ]
+    } ]
+  }, {
+    "type": "io.askimo.core.config.GitDiffConfig$Companion"
   }, {
     "type": "io.askimo.core.config.GitStatusConfig",
     "methods": [ {
@@ -4964,6 +5068,9 @@
       "parameterTypes": [ ]
     }, {
       "name": "getMaxConcurrentProcesses",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isEnabled",
       "parameterTypes": [ ]
     } ]
   }, {
@@ -5103,6 +5210,24 @@
     }, {
       "name": "getWindowsX86Sha256",
       "parameterTypes": [ ]
+    }, {
+      "name": "isContBatchingEnabled",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isFlashAttnEnabled",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isLastSelectedModelEmbedding",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isMlockEnabled",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isMmapDisabled",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isWarmupDisabled",
+      "parameterTypes": [ ]
     } ]
   }, {
     "type": "io.askimo.core.config.MemoryConfig",
@@ -5223,7 +5348,16 @@
       "name": "getOnlyWhenUnfocused",
       "parameterTypes": [ ]
     }, {
+      "name": "getShouldNotifyOnlyWhenUnfocused",
+      "parameterTypes": [ ]
+    }, {
       "name": "getShowDetails",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isDetailsVisible",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isEnabled",
       "parameterTypes": [ ]
     } ]
   }, {
@@ -5358,13 +5492,28 @@
       "name": "getReranker",
       "parameterTypes": [ ]
     }, {
+      "name": "getShouldInjectDocumentSummaries",
+      "parameterTypes": [ ]
+    }, {
       "name": "getUseAbsolutePathInCitations",
+      "parameterTypes": [ ]
+    }, {
+      "name": "getUseContextualChunkSummaries",
       "parameterTypes": [ ]
     }, {
       "name": "getVectorSearchMaxResults",
       "parameterTypes": [ ]
     }, {
       "name": "getVectorSearchMinScore",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isDiversitySelectionEnabled",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isDocumentSummaryIndexEnabled",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isQueryExpansionEnabled",
       "parameterTypes": [ ]
     } ]
   }, {
@@ -5395,6 +5544,9 @@
       "parameterTypes": [ ]
     }, {
       "name": "getEnabled",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isAiExtractionEnabled",
       "parameterTypes": [ ]
     } ]
   }, {
@@ -5461,6 +5613,15 @@
       "name": "getOpenAiTtsVoices",
       "parameterTypes": [ ]
     }, {
+      "name": "getShouldAutoPlayResponses",
+      "parameterTypes": [ ]
+    }, {
+      "name": "getShouldAutoSendTranscript",
+      "parameterTypes": [ ]
+    }, {
+      "name": "getShouldAutoStopOnSilence",
+      "parameterTypes": [ ]
+    }, {
       "name": "getSttModel",
       "parameterTypes": [ ]
     }, {
@@ -5489,6 +5650,12 @@
       "parameterTypes": [ ]
     }, {
       "name": "getWhisperModelBaseUrl",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isEnabled",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isLiveTranscriptionEnabled",
       "parameterTypes": [ ]
     }, {
       "name": "isLocalWhisperModelMissing",
@@ -5530,6 +5697,9 @@
       "parameterTypes": [ ]
     }, {
       "name": "getTavilyApiKey",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isEnabled",
       "parameterTypes": [ ]
     } ]
   }, {
@@ -6114,6 +6284,9 @@
       "parameterTypes": [ ]
     }, {
       "name": "getUpdatedAt",
+      "parameterTypes": [ ]
+    }, {
+      "name": "isEnabled",
       "parameterTypes": [ ]
     } ]
   }, {
@@ -7667,6 +7840,18 @@
   }, {
     "type": "io.askimo.core.recipes.MiniTpl"
   }, {
+    "type": "io.askimo.core.recipes.RecipeDefYamlTest",
+    "methods": [ {
+      "name": "<init>",
+      "parameterTypes": [ ]
+    }, {
+      "name": "post action condition is read from when key",
+      "parameterTypes": [ ]
+    }, {
+      "name": "post action condition is read from when_ key",
+      "parameterTypes": [ ]
+    } ]
+  }, {
     "type": "io.askimo.core.recipes.RecipeDefinition"
   }, {
     "type": "io.askimo.core.recipes.RecipeExecutorTest",
@@ -7718,7 +7903,13 @@
       "name": "allow filter restricts available tools",
       "parameterTypes": [ ]
     }, {
+      "name": "array arguments are passed without coercion",
+      "parameterTypes": [ ]
+    }, {
       "name": "defaults include git and io tools with expected keys",
+      "parameterTypes": [ ]
+    }, {
+      "name": "invalid scalar values use existing primitive defaults",
       "parameterTypes": [ ]
     }, {
       "name": "invoke IoTools readFile returns error for missing file",
@@ -8680,6 +8871,9 @@
       "name": "retry calls onRetry callback",
       "parameterTypes": [ ]
     }, {
+      "name": "retry does not retry JVM errors",
+      "parameterTypes": [ ]
+    }, {
       "name": "retry fails after max attempts",
       "parameterTypes": [ ]
     }, {
@@ -8907,6 +9101,8 @@
     } ]
   }, {
     "type": "java.io.Closeable"
+  }, {
+    "type": "java.io.Flushable"
   }, {
     "type": "java.io.ObjectInputStream"
   }, {
@@ -10694,6 +10890,10 @@
       "parameterTypes": [ ]
     } ]
   }, {
+    "type": "org.jline.terminal.Sized"
+  }, {
+    "type": "org.jline.terminal.Terminal"
+  }, {
     "type": "org.mockito.configuration.MockitoConfiguration"
   }, {
     "type": "org.mockito.internal.PremainAttach",
@@ -12273,7 +12473,11 @@
   }, {
     "glob": "dev/langchain4j/data/pdf/PdfFile.class"
   }, {
+    "glob": "dev/langchain4j/exception/InvalidRequestException.class"
+  }, {
     "glob": "dev/langchain4j/exception/LangChain4jException.class"
+  }, {
+    "glob": "dev/langchain4j/exception/NonRetriableException.class"
   }, {
     "glob": "dev/langchain4j/guardrail/GuardrailException.class"
   }, {
@@ -12321,6 +12525,8 @@
   }, {
     "glob": "dev/langchain4j/store/embedding/EmbeddingSearchRequest.class"
   }, {
+    "glob": "dev/langchain4j/store/embedding/EmbeddingStore.class"
+  }, {
     "glob": "dev/langchain4j/store/memory/chat/ChatMemoryStore.class"
   }, {
     "glob": "docker-java.properties"
@@ -12329,13 +12535,27 @@
   }, {
     "glob": "i18n/messages_override.properties"
   }, {
+    "glob": "io/askimo/cli/LoadingIndicator.class"
+  }, {
+    "glob": "io/askimo/cli/MarkdownJLineRenderer$RendererVisitor.class"
+  }, {
+    "glob": "io/askimo/cli/commands/CommandHandler.class"
+  }, {
     "glob": "io/askimo/cli/recipes/RecipeDef.class"
+  }, {
+    "glob": "io/askimo/cli/recipes/RecipeNotFoundException.class"
+  }, {
+    "glob": "io/askimo/cli/recipes/ToolRegistry.class"
   }, {
     "glob": "io/askimo/cli/recipes/VarCall.class"
   }, {
     "glob": "io/askimo/core/agent/AgentApprovalRequest.class"
   }, {
+    "glob": "io/askimo/core/agent/AgentCancelledException.class"
+  }, {
     "glob": "io/askimo/core/agent/CopilotAgent$CachedSlashEntries.class"
+  }, {
+    "glob": "io/askimo/core/agent/ExternalAgentTemplate$ProcessIoState.class"
   }, {
     "glob": "io/askimo/core/agent/domain/SkillDefinition.class"
   }, {
@@ -12343,7 +12563,11 @@
   }, {
     "glob": "io/askimo/core/chat/domain/ChatDirective.class"
   }, {
+    "glob": "io/askimo/core/chat/domain/ChatSession.class"
+  }, {
     "glob": "io/askimo/core/chat/domain/DirectiveScope.class"
+  }, {
+    "glob": "io/askimo/core/chat/domain/Project.class"
   }, {
     "glob": "io/askimo/core/chat/domain/SessionMemory.class"
   }, {
@@ -12406,6 +12630,8 @@
     "glob": "io/askimo/core/providers/openaicompatible/OpenAiCompatibleTemplate.class"
   }, {
     "glob": "io/askimo/core/rag/MetadataAwareContentInjector$CitationStyle.class"
+  }, {
+    "glob": "io/askimo/core/rag/container/IndexingContainer.class"
   }, {
     "glob": "io/askimo/core/search/SearchResult.class"
   }, {
@@ -12710,6 +12936,8 @@
     "glob": "java/nio/file/DirectoryStream.class"
   }, {
     "glob": "java/nio/file/Path.class"
+  }, {
+    "glob": "java/nio/file/PathMatcher.class"
   }, {
     "glob": "java/nio/file/SecureDirectoryStream.class"
   }, {
@@ -14589,6 +14817,8 @@
   }, {
     "glob": "org/apache/xmlbeans/XmlOptions.class"
   }, {
+    "glob": "org/commonmark/node/AbstractVisitor.class"
+  }, {
     "glob": "org/commonmark/node/Emphasis.class"
   }, {
     "glob": "org/commonmark/node/Node.class"
@@ -14684,6 +14914,10 @@
     "glob": "org/gradle/internal/time/TimeSource.class"
   }, {
     "glob": "org/gradle/process/internal/worker/child/ActionExecutionWorker.class"
+  }, {
+    "glob": "org/jline/reader/ParsedLine.class"
+  }, {
+    "glob": "org/jline/utils/AttributedStyle.class"
   }, {
     "glob": "org/jsoup/nodes/CDataNode.class"
   }, {
@@ -15660,6 +15894,9 @@
   }, {
     "module": "java.base",
     "glob": "java/nio/file/Path.class"
+  }, {
+    "module": "java.base",
+    "glob": "java/nio/file/PathMatcher.class"
   }, {
     "module": "java.base",
     "glob": "java/nio/file/SecureDirectoryStream.class"

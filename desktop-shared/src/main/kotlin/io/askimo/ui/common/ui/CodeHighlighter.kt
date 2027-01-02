@@ -115,41 +115,38 @@ object CodeHighlighter {
         codeFontFamily: FontFamily,
     ): AnnotatedString = buildAnnotatedString {
         val lines = code.split("\n")
-        val blockStart = comments?.blockStart
-        val blockEnd = comments?.blockEnd
-        val lineComment = comments?.line
         var isInMultiLineComment = false
-
         for ((index, line) in lines.withIndex()) {
             if (index > 0) append("\n")
+            isInMultiLineComment = highlightCodeLine(line, keywords, comments, theme, codeFontFamily, isInMultiLineComment)
+        }
+    }
 
-            // Check for multi-line comment start/end
-            if (blockStart != null && line.trim().startsWith(blockStart)) isInMultiLineComment = true
-            if (isInMultiLineComment) {
-                withStyle(SpanStyle(color = theme.comment, fontFamily = codeFontFamily)) {
-                    append(line)
-                }
-                if (blockEnd != null && line.trim().endsWith(blockEnd)) isInMultiLineComment = false
-                continue
-            }
+    private fun AnnotatedString.Builder.highlightCodeLine(
+        line: String,
+        keywords: Set<String>,
+        comments: CommentSyntax?,
+        theme: Theme,
+        codeFontFamily: FontFamily,
+        isInMultiLineComment: Boolean,
+    ): Boolean {
+        val blockStart = comments?.blockStart
+        val isInBlock = isInMultiLineComment || (blockStart != null && line.trim().startsWith(blockStart))
+        if (isInBlock) {
+            withStyle(SpanStyle(color = theme.comment, fontFamily = codeFontFamily)) { append(line) }
+            val blockEnd = comments?.blockEnd
+            return blockEnd == null || !line.trim().endsWith(blockEnd)
+        }
 
-            // Single-line comment
-            val commentIndex = lineComment?.let { line.indexOf(it) } ?: -1
-            val codeBeforeComment = if (commentIndex >= 0) line.substring(0, commentIndex) else line
-            val comment = if (commentIndex >= 0) line.substring(commentIndex) else null
-
-            // Process code
-            if (codeBeforeComment.isNotEmpty()) {
-                highlightLine(codeBeforeComment, keywords, theme, codeFontFamily)
-            }
-
-            // Process comment
-            if (comment != null) {
-                withStyle(SpanStyle(color = theme.comment, fontFamily = codeFontFamily)) {
-                    append(comment)
-                }
+        val commentIndex = comments?.line?.let { line.indexOf(it) } ?: -1
+        val codeBeforeComment = if (commentIndex >= 0) line.substring(0, commentIndex) else line
+        if (codeBeforeComment.isNotEmpty()) highlightLine(codeBeforeComment, keywords, theme, codeFontFamily)
+        if (commentIndex >= 0) {
+            withStyle(SpanStyle(color = theme.comment, fontFamily = codeFontFamily)) {
+                append(line.substring(commentIndex))
             }
         }
+        return false
     }
 
     private fun AnnotatedString.Builder.highlightLine(

@@ -72,12 +72,10 @@ internal fun quickRunControl(
     val readyCursor = if (isReady) PointerIcon.Hand else PointerIcon.Default
     val dialogRequest = state.dialogRequest
     val isManageDialogRequested = state.isManageDialogRequested
-    val sessions = state.sessions
     val quickRuns = state.recentQuickRuns()
     val runQuickRun = quickRuns.firstOrNull()
     val background = MaterialTheme.colorScheme.surface.toAwtColor()
     val foreground = MaterialTheme.colorScheme.onSurface.toAwtColor()
-    val activeColor = MaterialTheme.colorScheme.primary
     var isMenuExpanded by remember { mutableStateOf(false) }
 
     // Run menu, editor and file tree requests land here, so they start with the same terminal colors and show the
@@ -106,117 +104,22 @@ internal fun quickRunControl(
                 Text(stringResource("quickRun.action.add"))
             }
         } else {
-            val runLabel = stringResource("quickRun.action.runNamed", runQuickRun.name)
-            var isRunLabelTruncated by remember(runQuickRun.name) { mutableStateOf(false) }
-            themedTooltip(text = if (isRunLabelTruncated) runLabel else "") {
-                Button(
-                    onClick = {
-                        state.start(runQuickRun.id, background, foreground)
-                        onShowQuickRuns()
-                    },
-                    enabled = isReady,
-                    modifier = Modifier.pointerHoverIcon(readyCursor).testTag("quick-run-header-run"),
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(Spacing.extraSmall))
-                    Text(
-                        text = runLabel,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        onTextLayout = { isRunLabelTruncated = it.hasVisualOverflow },
-                        modifier = Modifier.widthIn(max = 160.dp),
-                    )
-                }
+            quickRunHeaderButton(runQuickRun, isReady, readyCursor) {
+                state.start(runQuickRun.id, background, foreground)
+                onShowQuickRuns()
             }
-            Box {
-                IconButton(
-                    onClick = { isMenuExpanded = true },
-                    enabled = isReady,
-                    modifier = Modifier.size(36.dp).pointerHoverIcon(readyCursor).testTag("quick-run-header-menu"),
-                ) {
-                    Icon(
-                        Icons.Default.ArrowDropDown,
-                        contentDescription = stringResource("quickRun.action.menu"),
-                    )
-                }
-                AppComponents.dropdownMenu(
-                    expanded = isMenuExpanded,
-                    onDismissRequest = { isMenuExpanded = false },
-                ) {
-                    quickRuns.forEach { quickRun ->
-                        val isRunning = sessions.any { session ->
-                            session.quickRun.id == quickRun.id &&
-                                (session.status == QuickRunStatus.Starting || session.status == QuickRunStatus.Running)
-                        }
-                        AppComponents.menuItem(
-                            text = { AppComponents.menuItemLabel(quickRun.name) },
-                            leadingIcon = {
-                                if (isRunning) {
-                                    Canvas(Modifier.size(8.dp)) {
-                                        drawCircle(activeColor)
-                                    }
-                                } else {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                }
-                            },
-                            trailingIcon = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(
-                                        onClick = {
-                                            isMenuExpanded = false
-                                            state.requestEditQuickRun(quickRun.id)
-                                        },
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                            .testTag("quick-run-edit-${quickRun.id}"),
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Edit,
-                                            contentDescription = stringResource("action.edit"),
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            isMenuExpanded = false
-                                            state.requestDeleteQuickRun(quickRun.id)
-                                        },
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                            .testTag("quick-run-delete-${quickRun.id}"),
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Delete,
-                                            contentDescription = stringResource("action.delete"),
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                            },
-                            onClick = {
-                                isMenuExpanded = false
-                                state.start(quickRun.id, background, foreground)
-                                onShowQuickRuns()
-                            },
-                            modifier = Modifier.testTag("quick-run-menu-item-${quickRun.id}"),
-                            colors = AppColors.menuItemColors(),
-                        )
-                    }
-                    HorizontalDivider()
-                    AppComponents.menuItem(
-                        text = { Text(stringResource("quickRun.action.add")) },
-                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        onClick = {
-                            isMenuExpanded = false
-                            state.requestAddQuickRun()
-                        },
-                        colors = AppColors.menuItemColors(),
-                    )
-                }
-            }
+            quickRunHeaderMenu(
+                state = state,
+                quickRuns = quickRuns,
+                isReady = isReady,
+                cursor = readyCursor,
+                expanded = isMenuExpanded,
+                onExpandedChange = { isMenuExpanded = it },
+                onRun = { quickRun ->
+                    state.start(quickRun.id, background, foreground)
+                    onShowQuickRuns()
+                },
+            )
         }
     }
 
@@ -229,6 +132,134 @@ internal fun quickRunControl(
             onDismiss = state::dismissManageQuickRuns,
         )
     }
+}
+
+@Composable
+private fun quickRunHeaderButton(
+    quickRun: QuickRun,
+    isReady: Boolean,
+    cursor: PointerIcon,
+    onClick: () -> Unit,
+) {
+    val runLabel = stringResource("quickRun.action.runNamed", quickRun.name)
+    var isRunLabelTruncated by remember(quickRun.name) { mutableStateOf(false) }
+    themedTooltip(text = if (isRunLabelTruncated) runLabel else "") {
+        Button(
+            onClick = onClick,
+            enabled = isReady,
+            modifier = Modifier.pointerHoverIcon(cursor).testTag("quick-run-header-run"),
+        ) {
+            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(Spacing.extraSmall))
+            Text(
+                text = runLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { isRunLabelTruncated = it.hasVisualOverflow },
+                modifier = Modifier.widthIn(max = 160.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun quickRunHeaderMenu(
+    state: QuickRunPanelState,
+    quickRuns: List<QuickRun>,
+    isReady: Boolean,
+    cursor: PointerIcon,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onRun: (QuickRun) -> Unit,
+) {
+    Box {
+        IconButton(
+            onClick = { onExpandedChange(true) },
+            enabled = isReady,
+            modifier = Modifier.size(36.dp).pointerHoverIcon(cursor).testTag("quick-run-header-menu"),
+        ) {
+            Icon(Icons.Default.ArrowDropDown, contentDescription = stringResource("quickRun.action.menu"))
+        }
+        AppComponents.dropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
+            quickRuns.forEach { quickRun ->
+                val isRunning = state.sessions.any { session ->
+                    session.quickRun.id == quickRun.id &&
+                        (session.status == QuickRunStatus.Starting || session.status == QuickRunStatus.Running)
+                }
+                quickRunHeaderMenuItem(
+                    quickRun = quickRun,
+                    isRunning = isRunning,
+                    onEdit = {
+                        onExpandedChange(false)
+                        state.requestEditQuickRun(quickRun.id)
+                    },
+                    onDelete = {
+                        onExpandedChange(false)
+                        state.requestDeleteQuickRun(quickRun.id)
+                    },
+                    onRun = {
+                        onExpandedChange(false)
+                        onRun(quickRun)
+                    },
+                )
+            }
+            HorizontalDivider()
+            AppComponents.menuItem(
+                text = { Text(stringResource("quickRun.action.add")) },
+                leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    onExpandedChange(false)
+                    state.requestAddQuickRun()
+                },
+                colors = AppColors.menuItemColors(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun quickRunHeaderMenuItem(
+    quickRun: QuickRun,
+    isRunning: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onRun: () -> Unit,
+) {
+    val activeColor = MaterialTheme.colorScheme.primary
+    AppComponents.menuItem(
+        text = { AppComponents.menuItemLabel(quickRun.name) },
+        leadingIcon = {
+            if (isRunning) {
+                Canvas(Modifier.size(8.dp)) { drawCircle(activeColor) }
+            } else {
+                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+        },
+        trailingIcon = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand).testTag("quick-run-edit-${quickRun.id}"),
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = stringResource("action.edit"), modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand).testTag("quick-run-delete-${quickRun.id}"),
+                ) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = stringResource("action.delete"),
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        },
+        onClick = onRun,
+        modifier = Modifier.testTag("quick-run-menu-item-${quickRun.id}"),
+        colors = AppColors.menuItemColors(),
+    )
 }
 
 private fun Color.toAwtColor(): AwtColor = AwtColor(toArgb(), true)

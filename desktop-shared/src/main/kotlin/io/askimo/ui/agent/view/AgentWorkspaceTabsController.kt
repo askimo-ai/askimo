@@ -5,8 +5,10 @@
 package io.askimo.ui.agent.view
 
 import io.askimo.core.agent.domain.Workspace
+import io.askimo.core.config.AppConfig
 import io.askimo.core.debug.Breakpoint
 import io.askimo.core.event.internal.OpenFileInEditorEvent
+import io.askimo.core.logging.logger
 import io.askimo.core.navigation.CodeLocation
 import io.askimo.core.search.workspace.SearchMatch
 import io.askimo.ui.agent.common.model.AgentEditorRevealOrigin
@@ -17,6 +19,8 @@ import io.askimo.ui.agent.common.state.AgentWorkspaceSaveResult
 import io.askimo.ui.agent.debug.model.ExecutionPoint
 import io.askimo.ui.agent.git.model.AgentEditorChangesRequest
 import io.askimo.ui.agent.model.AgentWorkspaceTabs
+import io.askimo.ui.agent.model.editorFileFor
+import io.askimo.ui.agent.model.isEditorReadable
 import io.askimo.ui.agent.model.workspaceFileFor
 import io.askimo.ui.agent.state.AgentWorkspaceTabSessions
 import io.askimo.ui.agent.state.AgentWorkspaceTabStore
@@ -41,7 +45,10 @@ internal class AgentWorkspaceTabsController(
     val panels: AgentPanelLayout,
     private val scope: CoroutineScope,
     private val tabStore: AgentWorkspaceTabStore = AgentWorkspaceTabSessions,
+    private val openExternally: (File) -> Unit = Platform::openWithDefaultApp,
 ) {
+    private val log = logger<AgentWorkspaceTabsController>()
+
     val tabs: AgentWorkspaceTabs get() = view.tabs
 
     /** The saved tabs, which may be newer than [tabs] while a change is being composed. */
@@ -212,22 +219,49 @@ internal class AgentWorkspaceTabsController(
     }
 
     /**
-     * Opens the file a link points at, showing its changes or revealing its lines when asked.
-     * A file outside the workspace opens in its default app instead.
+     * Opens the file a link points at, inside the workspace or not, showing its changes or revealing its lines when
+     * asked. A file outside the workspace that the editor can't show (binary, not UTF-8 or too large) opens in its
+     * default app instead. A folder or a missing file is ignored.
      */
     suspend fun openLinkedFile(event: OpenFileInEditorEvent) {
-        val workspaceFile = withContext(Dispatchers.IO) { workspaceFileFor(workDir, event.filePath) }
-        if (workspaceFile == null) {
-            Platform.openWithDefaultApp(File(event.filePath))
-            return
+        val target = withContext(Dispatchers.IO) {
+            val workspaceFile = workspaceFileFor(workDir, event.filePath)
+            when {
+                workspaceFile != null -> LinkTarget.Editor(workspaceFile)
+
+                else -> editorFileFor(workDir, event.filePath)?.let { file ->
+                    if (isEditorReadable(file, AppConfig.editor.maxEditableFileSizeKb * 1024L)) LinkTarget.Editor(file) else LinkTarget.External(file)
+                }
+            }
         }
-        val openedTabs = savedTabs().open(workspaceFile)
+        val file = when (target) {
+            null -> {
+                log.debug("Not opening a linked path that is not a file")
+                return
+            }
+
+            is LinkTarget.External -> {
+                openExternally(target.file)
+                return
+            }
+
+            is LinkTarget.Editor -> target.file
+        }
+        val openedTabs = savedTabs().open(file)
         update(openedTabs)
         val path = openedTabs.activePath ?: return
         if (event.shouldShowChanges) {
             view.editorChangesRequest = AgentEditorChangesRequest(id = ++host.lastChangesRequestId, path = path)
         }
         event.line?.let { line -> revealLine(path, line, AgentEditorRevealOrigin.LINK, event.endLine) }
+    }
+
+    private sealed interface LinkTarget {
+        val file: File
+
+        data class Editor(override val file: File) : LinkTarget
+
+        data class External(override val file: File) : LinkTarget
     }
 
     fun onChangesRequestHandled(id: Long) {

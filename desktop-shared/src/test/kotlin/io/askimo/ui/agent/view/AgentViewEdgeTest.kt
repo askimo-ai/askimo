@@ -6,16 +6,21 @@ package io.askimo.ui.agent.view
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import io.askimo.core.agent.domain.Workspace
@@ -80,6 +85,41 @@ class AgentViewEdgeTest {
                         "left edge at y=$y, $theme theme: ${pixels[0, y]} next to ${pixels[3, y]}",
                     )
                 }
+            }
+        }
+    }
+
+    @Test
+    fun `an externally owned panel layout keeps chat maximized across agent view navigation`(@TempDir root: Path) {
+        val workspace = Workspace(name = "navigation-test", path = root.toString())
+        val panels = AgentPanelLayout(true, true, workspacePanelWidth = 300.dp, chatPanelWidth = 400.dp)
+
+        runComposeUiTest {
+            val isAgentViewVisible = mutableStateOf(true)
+            setContent {
+                askimoTheme(lightColorScheme(), FontSettings()) {
+                    if (isAgentViewVisible.value) {
+                        agentsView(
+                            activeWorkspace = ActiveWorkspace(workspace),
+                            start = AgentHostStart.Open(workspace),
+                            panelLayoutState = panels,
+                        )
+                    } else {
+                        Text("Settings")
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText("Agents").fetchSemanticsNodes().isNotEmpty()
+            }
+            runOnIdle { panels.toggleChatMaximized() }
+            onNodeWithContentDescription("Restore chat panel size").assertExists()
+
+            runOnIdle { isAgentViewVisible.value = false }
+            onNodeWithText("Settings").assertExists()
+            runOnIdle { isAgentViewVisible.value = true }
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithContentDescription("Restore chat panel size").fetchSemanticsNodes().isNotEmpty()
             }
         }
     }

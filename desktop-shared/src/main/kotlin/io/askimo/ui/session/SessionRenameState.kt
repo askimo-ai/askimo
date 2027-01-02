@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
  * The rename-session dialog for [SessionsViewModel]. After a successful rename, `onRenamed`
  * runs (refreshing the lists), then the dialog closes, then `onRenameComplete` runs.
  */
-internal class SessionRenameState(
+class SessionRenameState internal constructor(
     private val scope: CoroutineScope,
     private val sessionService: ChatSessionService,
     private val ioDispatcher: CoroutineDispatcher,

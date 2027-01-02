@@ -76,6 +76,7 @@ import io.askimo.core.chat.domain.Project
 import io.askimo.core.chat.dto.ChatMessageDTO
 import io.askimo.core.chat.dto.FileAttachmentDTO
 import io.askimo.core.util.TimeUtil.formatDisplay
+import io.askimo.ui.common.components.ButtonSize
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
@@ -721,10 +722,10 @@ internal fun toolApprovalBanner(toolName: String, onApprove: () -> Unit, onDeny:
                     modifier = Modifier.weight(1f),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                    secondaryButton(onClick = onDeny) {
+                    secondaryButton(onClick = onDeny, size = ButtonSize.COMPACT) {
                         Text(stringResource("chat.tool.approval.deny"))
                     }
-                    primaryButton(onClick = onApprove) {
+                    primaryButton(onClick = onApprove, size = ButtonSize.COMPACT) {
                         Text(stringResource("chat.tool.approval.approve"))
                     }
                 }

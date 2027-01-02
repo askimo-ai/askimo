@@ -326,6 +326,7 @@ internal class AgentWorkspaceDocumentSession(
                 is WriteAttempt.Saved -> {
                     baseline = attempt.snapshot
                     externalSnapshot = null
+                    AgentWorkspaceUserWrites.record(file, attempt.snapshot.fingerprint)
                     val current = mutableState.value
                     mutableState.value = current.copy(
                         savedText = savedText,

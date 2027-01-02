@@ -16,6 +16,7 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -121,7 +122,7 @@ internal class GitCommandRunner(
 
     /** Blames [contents] as the current contents of [relativePath], without writing it to disk. */
     fun blame(repoRoot: Path, relativePath: String, contents: ByteArray, maxOutputBytes: Int): GitBlameOutcome {
-        log.debug(
+        log.trace(
             "[git-blame] running blame for {} with {} editor byte(s), output limit {} byte(s)",
             relativePath,
             contents.size,
@@ -149,7 +150,7 @@ internal class GitCommandRunner(
                 }
             }
         }
-        log.debug("[git-blame] blame command for {} returned {}", relativePath, outcome.javaClass.simpleName)
+        log.trace("[git-blame] blame command for {} returned {}", relativePath, outcome.javaClass.simpleName)
         return outcome
     }
 
@@ -198,6 +199,20 @@ internal class GitCommandRunner(
     }
 
     /**
+     * Streams stdout to [onChunk], with [env] added to git's environment and [stdin], when given, sent to it.
+     * [timeoutMillis] is a total deadline; [onChunk] returning false stops git. Unlike [write], nothing is kept,
+     * so output of any size (such as a blob) can go straight to a file.
+     */
+    fun pipe(
+        dir: Path,
+        args: List<String>,
+        timeoutMillis: Long,
+        env: Map<String, String>,
+        stdin: ByteArray? = null,
+        onChunk: (ByteArray, Int) -> Boolean,
+    ): GitStreamResult = pump(dir, args, timeoutMillis, idle = false, env = env, stdin = stdin, onChunk = onChunk)
+
+    /**
      * `git status` for the whole of [repoRoot], with the flags of [fullStatus]. Entries are counted as they arrive
      * instead of kept, so memory does not grow with the number of changes. [timeoutMillis] is a total deadline.
      */
@@ -212,7 +227,7 @@ internal class GitCommandRunner(
     }
 
     /**
-     * `git status --porcelain=v2 -z` for the whole of [repoRoot], untracked folders listed once: the entries
+     * `git status --porcelain=v2 -z` for the whole of [repoRoot], including every untracked file: the entries
      * [countStatusEntries] counts.
      */
     fun fullStatus(repoRoot: Path, timeoutMillis: Long): GitOutcome = output(repoRoot, FULL_STATUS_ARGS, timeoutMillis)
@@ -328,7 +343,7 @@ internal class GitCommandRunner(
             }
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
-            log.debug("[{}] git {} interrupted in {}: {}", logTag, subcommand, dir, e.message)
+            log.warn("[{}] git {} interrupted in {}: {}", logTag, subcommand, dir, e.message)
             GitStreamResult.Cancelled
         } catch (e: Exception) {
             run.crashed(e)
@@ -430,12 +445,12 @@ internal class GitCommandRunner(
 
         fun stopped(process: Process): GitStreamResult {
             process.destroyTree()
-            log.debug("[{}] git {} stopped by the reader after {} ms, dir={}", logTag, subcommand, elapsedMs, dir)
+            log.trace("[{}] git {} stopped by the reader after {} ms, dir={}", logTag, subcommand, elapsedMs, dir)
             return GitStreamResult.Stopped
         }
 
         fun cancelled(): GitStreamResult {
-            log.debug("[{}] git {} cancelled after {} ms, dir={}", logTag, subcommand, elapsedMs, dir)
+            log.trace("[{}] git {} cancelled after {} ms, dir={}", logTag, subcommand, elapsedMs, dir)
             return GitStreamResult.Cancelled
         }
 
@@ -455,7 +470,7 @@ internal class GitCommandRunner(
             stderrReader.join(STDERR_WAIT_MILLIS)
             val exit = process.exitValue()
             if (exit == 0) {
-                log.debug("[{}] git {} ok in {} ms, dir={}", logTag, subcommand, elapsedMs, dir)
+                log.trace("[{}] git {} ok in {} ms, dir={}", logTag, subcommand, elapsedMs, dir)
                 return GitStreamResult.Completed
             }
             val message = stderr.text().trim().abbreviate()
@@ -468,7 +483,7 @@ internal class GitCommandRunner(
     fun killAll() {
         wasKilled = true
         val processes = synchronized(running) { running.toList() }
-        if (processes.isNotEmpty()) log.debug("[git-status] killing {} running git process(es)", processes.size)
+        if (processes.isNotEmpty()) log.trace("[git-status] killing {} running git process(es)", processes.size)
         processes.forEach { process ->
             val stop = gracefulStops[process]
             if (stop != null) stop() else process.destroyForcibly()
@@ -501,11 +516,11 @@ internal class GitCommandRunner(
         val subcommand = args.subcommand()
         val git = gitExecutable
         if (git == null) {
-            log.debug("[git-status] git not found; skipping git {} in {}", subcommand, dir)
+            log.trace("[git-status] git not found; skipping git {} in {}", subcommand, dir)
             return rawFailed(GitFailure.Kind.GIT_NOT_FOUND, "git executable not found on PATH")
         }
         val command = gitCommand(git, dir, args)
-        log.debug("[git-status] exec: {}", command.joinToString(" ").abbreviate())
+        log.trace("[git-status] exec: {}", command.joinToString(" ").abbreviate())
         val startedAt = System.nanoTime()
         return try {
             val process = processBuilder(command, dir).start()
@@ -513,19 +528,7 @@ internal class GitCommandRunner(
             val timedOut = AtomicBoolean(false)
             val callerThread = Thread.currentThread()
             val processDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(commandTimeoutMillis)
-            val watchdog = timeoutScheduler.scheduleWithFixedDelay(
-                {
-                    if (callerThread.isInterrupted) {
-                        process.destroyForcibly()
-                    } else if (System.nanoTime() >= processDeadline) {
-                        timedOut.set(true)
-                        process.destroyForcibly()
-                    }
-                },
-                PROCESS_WATCHDOG_POLL_MILLIS,
-                PROCESS_WATCHDOG_POLL_MILLIS,
-                TimeUnit.MILLISECONDS,
-            )
+            val watchdog = scheduleWatchdog(process, callerThread, processDeadline, timedOut)
             try {
                 val stderr = ByteArrayOutputStream()
                 val stdinWriteFailure = AtomicReference<IOException?>()
@@ -560,39 +563,7 @@ internal class GitCommandRunner(
                 stdinWriter?.join(STDERR_WAIT_MILLIS)
                 stderrReader.join(STDERR_WAIT_MILLIS)
                 val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
-                when {
-                    wasKilled -> {
-                        log.debug("[git-status] git {} in {} stopped because the provider closed", subcommand, dir)
-                        rawFailed(GitFailure.Kind.CANCELLED, "provider closed")
-                    }
-
-                    timedOut.get() || !hasFinished -> {
-                        log.warn("[git-status] git {} timed out after {} ms in {} (limit {} ms)", subcommand, elapsedMs, dir, commandTimeoutMillis)
-                        rawFailed(GitFailure.Kind.TIMEOUT, "git ${subcommand ?: "command"} did not finish within $commandTimeoutMillis ms")
-                    }
-
-                    process.exitValue() == 0 && stdinWriteFailure.get() != null -> {
-                        val detail = stdinWriteFailure.get()?.message ?: "could not write git stdin"
-                        log.warn("[git-blame] could not send editor contents to git in {}: {}", dir, detail)
-                        rawFailed(GitFailure.Kind.CRASHED, detail)
-                    }
-
-                    process.exitValue() == 0 -> {
-                        log.debug("[git-status] git {} ok in {} ms, {} byte(s) of output, dir={}", subcommand, elapsedMs, stdout.size, dir)
-                        RawResult.Ok(stdout)
-                    }
-
-                    else -> {
-                        val message = stderr.toString(Charsets.UTF_8).trim().abbreviate()
-                        val failure = GitFailure.fromStderr(process.exitValue(), message)
-                        if (failureExpected) {
-                            log.debug("[git-status] git {} exited {} in {} ms, dir={}: {}", subcommand, process.exitValue(), elapsedMs, dir, message)
-                        } else {
-                            log.warn("[git-status] git {} failed [{}] with exit {} in {} ms, dir={}: {}", subcommand, failure.kind.id, process.exitValue(), elapsedMs, dir, message)
-                        }
-                        RawResult.Failed(failure)
-                    }
-                }
+                processResult(process, dir, subcommand, commandTimeoutMillis, elapsedMs, timedOut, hasFinished, stdinWriteFailure, stdout, stderr, failureExpected)
             } finally {
                 watchdog.cancel(false)
                 running -= process
@@ -600,12 +571,72 @@ internal class GitCommandRunner(
             }
         } catch (e: Exception) {
             if (wasKilled) {
-                log.debug("[git-status] git {} in {} interrupted by close: {}", subcommand, dir, e.message)
+                log.trace("[git-status] git {} in {} interrupted by close: {}", subcommand, dir, e.message)
                 rawFailed(GitFailure.Kind.CANCELLED, "provider closed")
             } else {
                 log.warn("[git-status] git {} could not run in {}: {}", subcommand, dir, e.message)
                 rawFailed(GitFailure.Kind.START_FAILED, e.describe())
             }
+        }
+    }
+
+    private fun scheduleWatchdog(process: Process, callerThread: Thread, deadline: Long, timedOut: AtomicBoolean): ScheduledFuture<*> = timeoutScheduler.scheduleWithFixedDelay(
+        {
+            if (callerThread.isInterrupted) {
+                process.destroyForcibly()
+            } else if (System.nanoTime() >= deadline) {
+                timedOut.set(true)
+                process.destroyForcibly()
+            }
+        },
+        PROCESS_WATCHDOG_POLL_MILLIS,
+        PROCESS_WATCHDOG_POLL_MILLIS,
+        TimeUnit.MILLISECONDS,
+    )
+
+    private fun processResult(
+        process: Process,
+        dir: Path,
+        subcommand: String?,
+        commandTimeoutMillis: Long,
+        elapsedMs: Long,
+        timedOut: AtomicBoolean,
+        hasFinished: Boolean,
+        stdinWriteFailure: AtomicReference<IOException?>,
+        stdout: ByteArray,
+        stderr: ByteArrayOutputStream,
+        failureExpected: Boolean,
+    ): RawResult = when {
+        wasKilled -> {
+            log.debug("[git-status] git {} in {} stopped because the provider closed", subcommand, dir)
+            rawFailed(GitFailure.Kind.CANCELLED, "provider closed")
+        }
+
+        timedOut.get() || !hasFinished -> {
+            log.warn("[git-status] git {} timed out after {} ms in {} (limit {} ms)", subcommand, elapsedMs, dir, commandTimeoutMillis)
+            rawFailed(GitFailure.Kind.TIMEOUT, "git ${subcommand ?: "command"} did not finish within $commandTimeoutMillis ms")
+        }
+
+        process.exitValue() == 0 && stdinWriteFailure.get() != null -> {
+            val detail = stdinWriteFailure.get()?.message ?: "could not write git stdin"
+            log.warn("[git-blame] could not send editor contents to git in {}: {}", dir, detail)
+            rawFailed(GitFailure.Kind.CRASHED, detail)
+        }
+
+        process.exitValue() == 0 -> {
+            log.debug("[git-status] git {} ok in {} ms, {} byte(s) of output, dir={}", subcommand, elapsedMs, stdout.size, dir)
+            RawResult.Ok(stdout)
+        }
+
+        else -> {
+            val message = stderr.toString(Charsets.UTF_8).trim().abbreviate()
+            val failure = GitFailure.fromStderr(process.exitValue(), message)
+            if (failureExpected) {
+                log.debug("[git-status] git {} exited {} in {} ms, dir={}: {}", subcommand, process.exitValue(), elapsedMs, dir, message)
+            } else {
+                log.warn("[git-status] git {} failed [{}] with exit {} in {} ms, dir={}: {}", subcommand, failure.kind.id, process.exitValue(), elapsedMs, dir, message)
+            }
+            RawResult.Failed(failure)
         }
     }
 
@@ -694,8 +725,8 @@ internal class GitCommandRunner(
 
         const val MAX_LOGGED_CHARS = 500
 
-        /** The whole repository's status, untracked folders listed once; see [countStatusEntries] and [fullStatus]. */
-        val FULL_STATUS_ARGS = listOf("status", "--porcelain=v2", "-z", "--untracked-files=normal")
+        /** The whole repository's status, including every untracked file; see [countStatusEntries] and [fullStatus]. */
+        val FULL_STATUS_ARGS = listOf("status", "--porcelain=v2", "-z", "--untracked-files=all")
 
         /** The git subcommand, skipping global options such as `-c key=value` and `--literal-pathspecs`. */
         fun List<String>.subcommand(): String? {

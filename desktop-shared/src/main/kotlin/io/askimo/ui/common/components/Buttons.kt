@@ -10,14 +10,18 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -27,9 +31,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.askimo.core.event.EventSeverity
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
@@ -47,6 +54,7 @@ import io.askimo.ui.common.theme.Spacing
  * @param onClick Called when the button is clicked
  * @param modifier The modifier to be applied to the button
  * @param enabled Whether the button is enabled
+ * @param size [ButtonSize.COMPACT] in cards and bars beside one-line text; [ButtonSize.REGULAR] elsewhere
  * @param content The button content (typically Text)
  */
 @Composable
@@ -54,8 +62,9 @@ fun primaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    size: ButtonSize = ButtonSize.REGULAR,
     content: @Composable RowScope.() -> Unit,
-) {
+): Unit = sized(size) {
     Button(
         onClick = onClick,
         enabled = enabled,
@@ -63,7 +72,8 @@ fun primaryButton(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
         ),
-        modifier = modifier.pointerHoverIcon(PointerIcon.Hand, overrideDescendants = true),
+        contentPadding = size.contentPadding,
+        modifier = modifier.sizeFor(size).pointerHoverIcon(PointerIcon.Hand, overrideDescendants = true),
         content = content,
     )
 }
@@ -80,6 +90,7 @@ fun primaryButton(
  * @param onClick Called when the button is clicked
  * @param modifier The modifier to be applied to the button
  * @param enabled Whether the button is enabled
+ * @param size [ButtonSize.COMPACT] in cards and bars beside one-line text; [ButtonSize.REGULAR] elsewhere
  * @param content The button content (typically Text)
  */
 @Composable
@@ -87,11 +98,13 @@ fun secondaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    size: ButtonSize = ButtonSize.REGULAR,
     content: @Composable RowScope.() -> Unit,
-) {
+): Unit = sized(size) {
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
+        contentPadding = size.contentPadding,
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -104,10 +117,44 @@ fun secondaryButton(
                 AppColors.surfaceColor(AppColors.Elevation.RECESSED)
             },
         ),
-        modifier = modifier.pointerHoverIcon(PointerIcon.Hand, overrideDescendants = true),
+        modifier = modifier.sizeFor(size).pointerHoverIcon(PointerIcon.Hand, overrideDescendants = true),
         content = content,
     )
 }
+
+/**
+ * Success button for positive, confirming actions that sit next to a [dangerButton], such as Accept all beside Deny all.
+ * Filled with the success accent (green); the label is dark or white, whichever reads better on it.
+ *
+ * @param onClick Called when the button is clicked
+ * @param modifier The modifier to be applied to the button
+ * @param enabled Whether the button is enabled
+ * @param size [ButtonSize.COMPACT] in cards and bars beside one-line text; [ButtonSize.REGULAR] elsewhere
+ * @param content The button content (typically Text)
+ */
+@Composable
+fun successButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    size: ButtonSize = ButtonSize.REGULAR,
+    content: @Composable RowScope.() -> Unit,
+): Unit = sized(size) {
+    val container = AppColors.eventSeverityAccentColor(EventSeverity.SUCCESS)
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = container,
+            contentColor = if (container.luminance() > LIGHT_CONTAINER_LUMINANCE) Color.Black else Color.White,
+        ),
+        contentPadding = size.contentPadding,
+        modifier = modifier.sizeFor(size).pointerHoverIcon(PointerIcon.Hand, overrideDescendants = true),
+        content = content,
+    )
+}
+
+private const val LIGHT_CONTAINER_LUMINANCE = 0.4f
 
 /**
  * Danger button for destructive actions.
@@ -122,6 +169,7 @@ fun secondaryButton(
  * @param onClick Called when the button is clicked
  * @param modifier The modifier to be applied to the button
  * @param enabled Whether the button is enabled
+ * @param size [ButtonSize.COMPACT] in cards and bars beside one-line text; [ButtonSize.REGULAR] elsewhere
  * @param content The button content (typically Text)
  */
 @Composable
@@ -129,8 +177,9 @@ fun dangerButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    size: ButtonSize = ButtonSize.REGULAR,
     content: @Composable RowScope.() -> Unit,
-) {
+): Unit = sized(size) {
     Button(
         onClick = onClick,
         enabled = enabled,
@@ -138,9 +187,66 @@ fun dangerButton(
             containerColor = MaterialTheme.colorScheme.error,
             contentColor = MaterialTheme.colorScheme.onError,
         ),
-        modifier = modifier.pointerHoverIcon(PointerIcon.Hand, overrideDescendants = true),
+        contentPadding = size.contentPadding,
+        modifier = modifier.sizeFor(size).pointerHoverIcon(PointerIcon.Hand, overrideDescendants = true),
         content = content,
     )
+}
+
+/**
+ * Text-only action in a compact row, such as Diff, Accept or Deny next to a file name in a card. Same label style as
+ * [TextButton], with the height and padding of [ButtonSize.COMPACT].
+ */
+@Composable
+fun compactTextButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+): Unit = sized(ButtonSize.COMPACT) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = ButtonSize.COMPACT.contentPadding,
+        modifier = modifier.sizeFor(ButtonSize.COMPACT).pointerHoverIcon(PointerIcon.Hand, overrideDescendants = true),
+        content = content,
+    )
+}
+
+/**
+ * The height and padding of the shared buttons. [REGULAR] is Material's default, for dialogs and forms. [COMPACT] is
+ * for cards and bars next to single lines of text, such as the approval and change-review cards above the agent input.
+ * The label size is the same in both.
+ */
+enum class ButtonSize {
+    REGULAR,
+    COMPACT,
+    ;
+
+    internal val contentPadding: PaddingValues
+        @Composable get() = when (this) {
+            REGULAR -> ButtonDefaults.ContentPadding
+            COMPACT -> PaddingValues(horizontal = Spacing.medium, vertical = Spacing.extraSmall)
+        }
+}
+
+private val COMPACT_MIN_WIDTH = 48.dp
+private val COMPACT_MIN_HEIGHT = 28.dp
+
+// A non-zero minimum replaces Material's 58 × 40 dp default, which only applies when the incoming minimum is 0.
+private fun Modifier.sizeFor(size: ButtonSize): Modifier = when (size) {
+    ButtonSize.REGULAR -> this
+    ButtonSize.COMPACT -> sizeIn(minWidth = COMPACT_MIN_WIDTH, minHeight = COMPACT_MIN_HEIGHT)
+}
+
+/** Drops the 48 dp touch target for a compact button, so it takes only the height it draws. */
+@Composable
+private fun sized(size: ButtonSize, content: @Composable () -> Unit) {
+    if (size == ButtonSize.COMPACT) {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified, content = content)
+    } else {
+        content()
+    }
 }
 
 /**

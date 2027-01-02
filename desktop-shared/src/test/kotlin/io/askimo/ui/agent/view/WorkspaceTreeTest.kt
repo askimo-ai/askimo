@@ -167,6 +167,38 @@ class WorkspaceTreeTest {
     }
 
     @Test
+    fun `folders and files inherit hidden-folder ancestry`() {
+        val git = folder(".git")
+        val hooks = folder(".git", "hooks")
+        val preCommit = file(".git", "hooks", "pre-commit")
+        val src = folder("src")
+        val main = file("src", "Main.kt")
+        val rootNode = folderNode(root)
+
+        val tree = buildWorkspaceTree(
+            rootNode,
+            loadWorkspaceChildren(root),
+            mapOf(
+                root.absolutePath to true,
+                git.absolutePath to true,
+                hooks.absolutePath to true,
+                src.absolutePath to true,
+            ),
+        )
+
+        assertEquals(
+            mapOf(
+                ".git" to true,
+                "hooks" to true,
+                "pre-commit" to true,
+                "src" to false,
+                "Main.kt" to false,
+            ),
+            tree.associate { it.node.displayName to it.isInsideHiddenFolder }.filterKeys { it in setOf(".git", "hooks", "pre-commit", "src", "Main.kt") },
+        )
+    }
+
+    @Test
     fun `children are listed folders first, then files, each sorted without regard to case`() {
         file("beta.txt")
         file("Alpha.txt")

@@ -50,6 +50,7 @@ import io.askimo.core.chat.dto.grouped
 import io.askimo.ui.agent.run.model.approvalCardActionOrder
 import io.askimo.ui.agent.run.model.failedTurnSetupAgent
 import io.askimo.ui.agent.run.state.AgentRunViewModel
+import io.askimo.ui.common.components.ButtonSize
 import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.i18n.stringResource
@@ -337,9 +338,9 @@ internal fun agentApprovalCard(request: AgentApprovalRequest, onResolve: (action
                     approvalCardActionOrder(request.actions).forEach { action ->
                         val onClick = { onResolve(action.id) }
                         if (action.effect == AgentApprovalEffect.ALLOW) {
-                            primaryButton(onClick = onClick) { Text(stringResource(action.labelKey)) }
+                            primaryButton(onClick = onClick, size = ButtonSize.COMPACT) { Text(stringResource(action.labelKey)) }
                         } else {
-                            secondaryButton(onClick = onClick) { Text(stringResource(action.labelKey)) }
+                            secondaryButton(onClick = onClick, size = ButtonSize.COMPACT) { Text(stringResource(action.labelKey)) }
                         }
                     }
                 }

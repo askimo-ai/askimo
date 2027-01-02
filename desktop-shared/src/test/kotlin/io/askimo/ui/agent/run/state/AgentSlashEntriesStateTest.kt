@@ -109,6 +109,28 @@ class AgentSlashEntriesStateTest {
     }
 
     @Test
+    fun `skill invalidation removes Askimo entries but preserves agent-owned entries`() = runTest {
+        val agent = DiscoveringAgent(
+            discover = {
+                Result.success(
+                    listOf(
+                        AgentSlashEntry(name = "askimo-review", source = AgentSlashSource.ASKIMO, isInvocable = true),
+                        AgentSlashEntry(name = "project-review", source = AgentSlashSource.AGENT_PROJECT, isInvocable = true),
+                        AgentSlashEntry(name = "native-command", source = AgentSlashSource.COMMAND, isInvocable = true),
+                    ),
+                )
+            },
+        )
+        val state = slashEntriesState()
+        state.refresh(agent, listOf(skill("askimo-review")))
+        runCurrent()
+
+        state.invalidateSkills()
+
+        assertEquals(listOf("project-review", "native-command"), state.entries.map { it.name })
+    }
+
+    @Test
     fun `a failed discovery is retried after five seconds`() = runTest {
         val agent = DiscoveringAgent(
             discover = { call -> if (call == 1) Result.failure(IllegalStateException("offline")) else Result.success(listOf(slashEntry("review"))) },

@@ -147,22 +147,7 @@ fun onboardingWizardDialog(
                         .padding(32.dp),
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    // ── Header ────────────────────────────────────────────────────
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            text = stringResource("onboarding.title"),
-                            style = AppTextStyles.dialogTitle,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(modifier = Modifier.height(Spacing.extraSmall))
-                        Text(
-                            text = stringResource("onboarding.step.indicator", currentStep + 1, totalSteps),
-                            style = AppTextStyles.bodySecondary,
-                        )
-                    }
+                    onboardingHeader(currentStep, totalSteps)
 
                     Spacer(modifier = Modifier.height(Spacing.large))
 
@@ -177,24 +162,17 @@ fun onboardingWizardDialog(
                                 .fillMaxWidth()
                                 .verticalScroll(scrollState),
                         ) {
-                            when (steps[currentStep]) {
-                                OnboardingStep.LANGUAGE -> onboardingStepLanguage(
-                                    selectedLocale = selectedLocale,
-                                    onLocaleChange = { selectedLocale = it },
-                                )
-
-                                OnboardingStep.PROFILE -> onboardingStepProfile(
-                                    name = name,
-                                    occupation = occupation,
-                                    onNameChange = { name = it },
-                                    onOccupationChange = { occupation = it },
-                                )
-
-                                OnboardingStep.ANALYTICS -> onboardingStepAnalytics(
-                                    analyticsAccepted = isAnalyticsAccepted,
-                                    onAnalyticsAcceptedChange = { isAnalyticsAccepted = it },
-                                )
-                            }
+                            onboardingStepContent(
+                                step = steps[currentStep],
+                                selectedLocale = selectedLocale,
+                                onLocaleChange = { selectedLocale = it },
+                                name = name,
+                                occupation = occupation,
+                                onNameChange = { name = it },
+                                onOccupationChange = { occupation = it },
+                                analyticsAccepted = isAnalyticsAccepted,
+                                onAnalyticsAcceptedChange = { isAnalyticsAccepted = it },
+                            )
                         }
 
                         VerticalScrollbar(
@@ -206,60 +184,117 @@ fun onboardingWizardDialog(
 
                     Spacer(modifier = Modifier.height(Spacing.large))
 
-                    // ── Progress dots ─────────────────────────────────────────────
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        repeat(totalSteps) { index ->
-                            Card(
-                                modifier = Modifier
-                                    .width(if (index == currentStep) 32.dp else 8.dp)
-                                    .height(8.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (index == currentStep) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        AppColors.statusAccentColor(AppColors.StatusTone.NEUTRAL)
-                                    },
-                                ),
-                            ) {}
-                            if (index < totalSteps - 1) {
-                                Spacer(modifier = Modifier.width(Spacing.small))
-                            }
-                        }
-                    }
+                    onboardingProgress(currentStep, totalSteps)
 
                     // ── Navigation ────────────────────────────────────────────────
                     Spacer(modifier = Modifier.height(Spacing.large))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // Step 0 (language) has no back — it is required
-                        if (currentStep == 0) {
-                            Spacer(modifier = Modifier.width(Spacing.micro))
-                        } else {
-                            secondaryButton(onClick = { currentStep-- }) {
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null)
-                                Text(stringResource("onboarding.previous"))
-                            }
-                        }
-
-                        if (currentStep < totalSteps - 1) {
-                            primaryButton(onClick = { currentStep++ }) {
-                                Text(stringResource("onboarding.next"))
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-                            }
-                        } else {
-                            primaryButton(onClick = { onComplete(selectedLocale, isAnalyticsAccepted, name, occupation) }) {
-                                Text(stringResource("onboarding.finish"))
-                            }
-                        }
-                    }
+                    onboardingNavigation(
+                        currentStep = currentStep,
+                        totalSteps = totalSteps,
+                        onPrevious = { currentStep-- },
+                        onNext = { currentStep++ },
+                        onFinish = { onComplete(selectedLocale, isAnalyticsAccepted, name, occupation) },
+                    )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun onboardingHeader(currentStep: Int, totalSteps: Int) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = stringResource("onboarding.title"),
+            style = AppTextStyles.dialogTitle,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(Spacing.extraSmall))
+        Text(
+            text = stringResource("onboarding.step.indicator", currentStep + 1, totalSteps),
+            style = AppTextStyles.bodySecondary,
+        )
+    }
+}
+
+@Composable
+private fun onboardingStepContent(
+    step: OnboardingStep,
+    selectedLocale: Locale,
+    onLocaleChange: (Locale) -> Unit,
+    name: String,
+    occupation: String,
+    onNameChange: (String) -> Unit,
+    onOccupationChange: (String) -> Unit,
+    analyticsAccepted: Boolean,
+    onAnalyticsAcceptedChange: (Boolean) -> Unit,
+) {
+    when (step) {
+        OnboardingStep.LANGUAGE -> onboardingStepLanguage(selectedLocale, onLocaleChange)
+        OnboardingStep.PROFILE -> onboardingStepProfile(name, occupation, onNameChange, onOccupationChange)
+        OnboardingStep.ANALYTICS -> onboardingStepAnalytics(analyticsAccepted, onAnalyticsAcceptedChange)
+    }
+}
+
+@Composable
+private fun onboardingProgress(currentStep: Int, totalSteps: Int) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(totalSteps) { index ->
+            Card(
+                modifier = Modifier
+                    .width(if (index == currentStep) 32.dp else 8.dp)
+                    .height(8.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (index == currentStep) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        AppColors.statusAccentColor(AppColors.StatusTone.NEUTRAL)
+                    },
+                ),
+            ) {}
+            if (index < totalSteps - 1) {
+                Spacer(modifier = Modifier.width(Spacing.small))
+            }
+        }
+    }
+}
+
+@Composable
+private fun onboardingNavigation(
+    currentStep: Int,
+    totalSteps: Int,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onFinish: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (currentStep == 0) {
+            Spacer(modifier = Modifier.width(Spacing.micro))
+        } else {
+            secondaryButton(onClick = onPrevious) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null)
+                Text(stringResource("onboarding.previous"))
+            }
+        }
+        if (currentStep < totalSteps - 1) {
+            primaryButton(onClick = onNext) {
+                Text(stringResource("onboarding.next"))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            }
+        } else {
+            primaryButton(onClick = onFinish) {
+                Text(stringResource("onboarding.finish"))
             }
         }
     }

@@ -65,7 +65,7 @@ class LoadingIndicator(
         thread = null
         val w = terminal.writer()
         w.print("\r")
-        w.print(" ".repeat(terminal.width))
+        w.print(" ".repeat(terminal.columns))
         w.print("\r")
         w.flush()
     }

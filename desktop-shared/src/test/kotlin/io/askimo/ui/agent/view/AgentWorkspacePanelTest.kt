@@ -31,6 +31,7 @@ import io.askimo.core.vcs.NoOpWorkspaceVcsStatusProvider
 import io.askimo.test.extensions.AskimoTestHome
 import io.askimo.ui.agent.navigation.state.CodeNavigationController
 import io.askimo.ui.agent.search.state.WorkspaceSearchController
+import io.askimo.ui.agent.search.state.WorkspaceSearchControllerTest.MemoryWorkspaceSearchHistory
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
 import kotlinx.coroutines.flow.Flow
@@ -69,7 +70,7 @@ class AgentWorkspacePanelTest {
             setContent {
                 askimoTheme(lightColorScheme(), FontSettings()) {
                     val scope = rememberCoroutineScope()
-                    search = remember { WorkspaceSearchController(root.toFile(), scope, NoSearcher, { emptyList() }, { 0L }) }
+                    search = remember { WorkspaceSearchController(root.toFile(), scope, NoSearcher, { emptyList() }, { 0L }, history = MemoryWorkspaceSearchHistory()) }
                     val navigation = remember { CodeNavigationController(root.toFile(), scope) }
                     panel(root, search, navigation, isExpanded = true, onExpandedChange = {})
                 }
@@ -101,7 +102,7 @@ class AgentWorkspacePanelTest {
             setContent {
                 askimoTheme(lightColorScheme(), FontSettings()) {
                     val scope = rememberCoroutineScope()
-                    val search = remember { WorkspaceSearchController(root.toFile(), scope, NoSearcher, { emptyList() }, { 0L }) }
+                    val search = remember { WorkspaceSearchController(root.toFile(), scope, NoSearcher, { emptyList() }, { 0L }, history = MemoryWorkspaceSearchHistory()) }
                     val navigation = remember { CodeNavigationController(root.toFile(), scope) }
                     panel(
                         root = root,

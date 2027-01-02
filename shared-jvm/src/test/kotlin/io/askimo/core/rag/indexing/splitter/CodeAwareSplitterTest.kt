@@ -104,6 +104,28 @@ class CodeAwareSplitterTest {
     }
 
     @Test
+    fun `escaped quotes and multiline comments do not hide later declarations`() {
+        val fixture = """
+            fun first() {
+                val s = "escaped \" } still string"
+                val c = '\''
+                /* comment with }
+                   and another } */
+                println(s)
+            }
+            fun second() {
+                println("done")
+            }
+        """.trimIndent()
+
+        val chunks = CodeAwareSplitter(maxCharsPerChunk = 160, chunkOverlap = 0).split(fixture)
+        assertEquals(1, chunks.count { it.text.contains("fun first") })
+        assertEquals(1, chunks.count { it.text.contains("fun second") })
+        assertTrue(chunks.single { it.text.contains("fun first") }.text.contains("println(s)"))
+        assertTrue(chunks.single { it.text.contains("fun second") }.text.contains("println(\"done\")"))
+    }
+
+    @Test
     fun `an oversized declaration falls back to recursive splitting but keeps its name`() {
         val bigBody = (1..200).joinToString("\n") { "    println(\"line $it of a very long function body\")" }
         val fixture = "fun hugeFunction(): Unit {\n$bigBody\n}\n"

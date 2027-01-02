@@ -7,8 +7,10 @@ package io.askimo.core.mcp.config
 import com.fasterxml.jackson.module.kotlin.readValue
 import io.askimo.core.logging.displayError
 import io.askimo.core.logging.logger
+import io.askimo.core.mcp.HttpConfig
 import io.askimo.core.mcp.McpServerDefinition
 import io.askimo.core.mcp.ServerDefinitionSecretManager
+import io.askimo.core.mcp.StdioConfig
 import io.askimo.core.mcp.TemplateResolver
 import io.askimo.core.mcp.TransportType
 import io.askimo.core.mcp.ValidationResult
@@ -147,44 +149,11 @@ object McpServersConfig {
 
         // Validate transport-specific config
         if (definition.transportType == TransportType.STDIO) {
-            if (definition.stdioConfig == null) {
-                errors.add("STDIO transport requires stdioConfig")
-            } else {
-                if (definition.stdioConfig.commandTemplate.isEmpty()) {
-                    errors.add("STDIO commandTemplate cannot be empty")
-                }
-                // Validate command templates
-                definition.stdioConfig.commandTemplate.forEach { template ->
-                    val result = TemplateResolver.validate(template)
-                    if (!result.isValid) {
-                        errors.addAll(result.errors.map { "Command template error: $it" })
-                    }
-                }
-            }
+            validateStdio(definition.stdioConfig, errors)
         }
 
         if (definition.transportType == TransportType.HTTP) {
-            if (definition.httpConfig == null) {
-                errors.add("HTTP transport requires httpConfig")
-            } else {
-                if (definition.httpConfig.urlTemplate.isBlank()) {
-                    errors.add("HTTP url cannot be blank")
-                } else {
-                    val result = TemplateResolver.validate(definition.httpConfig.urlTemplate)
-                    if (!result.isValid) {
-                        errors.addAll(result.errors.map { "URL error: $it" })
-                    }
-                }
-                definition.httpConfig.headersTemplate.forEach { (key, valueTemplate) ->
-                    val result = TemplateResolver.validate(valueTemplate)
-                    if (!result.isValid) {
-                        errors.addAll(result.errors.map { "Header '$key' error: $it" })
-                    }
-                }
-                if (definition.httpConfig.timeoutMs <= 0) {
-                    errors.add("HTTP timeoutMs must be positive")
-                }
-            }
+            validateHttp(definition.httpConfig, errors)
         }
 
         // Just basic validation - MCP server will validate the actual parameters
@@ -192,6 +161,46 @@ object McpServersConfig {
             isValid = errors.isEmpty(),
             errors = errors,
         )
+    }
+
+    private fun validateStdio(config: StdioConfig?, errors: MutableList<String>) {
+        if (config == null) {
+            errors.add("STDIO transport requires stdioConfig")
+            return
+        }
+        if (config.commandTemplate.isEmpty()) {
+            errors.add("STDIO commandTemplate cannot be empty")
+        }
+        config.commandTemplate.forEach { template ->
+            val result = TemplateResolver.validate(template)
+            if (!result.isValid) {
+                errors.addAll(result.errors.map { "Command template error: $it" })
+            }
+        }
+    }
+
+    private fun validateHttp(config: HttpConfig?, errors: MutableList<String>) {
+        if (config == null) {
+            errors.add("HTTP transport requires httpConfig")
+            return
+        }
+        if (config.urlTemplate.isBlank()) {
+            errors.add("HTTP url cannot be blank")
+        } else {
+            val result = TemplateResolver.validate(config.urlTemplate)
+            if (!result.isValid) {
+                errors.addAll(result.errors.map { "URL error: $it" })
+            }
+        }
+        config.headersTemplate.forEach { (key, valueTemplate) ->
+            val result = TemplateResolver.validate(valueTemplate)
+            if (!result.isValid) {
+                errors.addAll(result.errors.map { "Header '$key' error: $it" })
+            }
+        }
+        if (config.timeoutMs <= 0) {
+            errors.add("HTTP timeoutMs must be positive")
+        }
     }
 
     /**

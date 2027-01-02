@@ -58,6 +58,18 @@ class CodeSymbolsTest {
         assertEquals("a", at("|a != b", CodeLanguage.RUBY)?.name)
     }
 
+    @Test
+    fun `keeps exact boundaries for language prefixes and ruby suffixes`() {
+        assertEquals(CodeSymbol("\$name", 5, 10), at("echo \$na|me;", CodeLanguage.PHP))
+        assertEquals(CodeSymbol("@@count", 0, 7), at("@@cou|nt += 1", CodeLanguage.RUBY))
+        assertEquals(CodeSymbol("\$global", 0, 7), at("\$glo|bal", CodeLanguage.RUBY))
+        assertEquals(CodeSymbol("save!", 5, 10, true), at("user.sa|ve!", CodeLanguage.RUBY))
+        assertEquals(CodeSymbol("name", 0, 4), at("na|me!=other", CodeLanguage.RUBY))
+        assertNull(at("12na|me", CodeLanguage.RUBY))
+        assertEquals(CodeSymbol("first", 0, 5), CodeSymbols.at("first", -5, CodeLanguage.KOTLIN))
+        assertEquals(CodeSymbol("last", 0, 4), CodeSymbols.at("last", 50, CodeLanguage.KOTLIN))
+    }
+
     private fun hint(marked: String, language: CodeLanguage? = CodeLanguage.KOTLIN): SymbolHint? {
         val offset = marked.indexOf('|')
         return CodeSymbols.hintAt(marked.removeRange(offset, offset + 1), offset, language)

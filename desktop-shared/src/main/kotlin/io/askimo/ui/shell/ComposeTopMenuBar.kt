@@ -79,6 +79,8 @@ private enum class TopMenu {
     HELP,
 }
 
+private fun nextTopMenu(current: TopMenu?, selected: TopMenu): TopMenu? = if (current == selected) null else selected
+
 @Composable
 fun composeTopMenuBar(
     onShowAbout: () -> Unit,
@@ -149,64 +151,24 @@ fun composeTopMenuBar(
             menuAnchor(
                 label = stringResource("menu.file"),
                 expanded = expandedMenu == TopMenu.FILE,
-                onExpandToggle = { expandedMenu = if (expandedMenu == TopMenu.FILE) null else TopMenu.FILE },
+                onExpandToggle = { expandedMenu = nextTopMenu(expandedMenu, TopMenu.FILE) },
                 onDismiss = { expandedMenu = null },
             ) {
-                menuAction(mode.newConversationMenuKey, shortcut = "Ctrl+N") {
-                    expandedMenu = null
-                    onNewChat()
-                }
-                if (onNewAgentWindow != null) {
-                    menuAction("menu.new.agent.window") {
-                        expandedMenu = null
-                        onNewAgentWindow()
-                    }
-                }
-                if (mode == AppMode.CHAT) {
-                    menuAction("menu.new.project", shortcut = "Ctrl+Shift+N") {
-                        expandedMenu = null
-                        onNewProject()
-                    }
-                }
-                menuDivider()
-                if (agentFileEntries != null) {
-                    menuEntries(agentFileEntries, closeMenu)
-                    menuDivider()
-                }
-                if (mode == AppMode.CHAT) {
-                    menuAction("menu.search.sessions", shortcut = "Ctrl+Shift+F") {
-                        expandedMenu = null
-                        onSearchInSessions()
-                    }
-                    menuDivider()
-                }
-                menuAction("menu.export.backup", shortcut = "Ctrl+Shift+E") {
-                    expandedMenu = null
-                    onExportBackup()
-                }
-                menuAction("menu.import.backup", shortcut = "Ctrl+Shift+I") {
-                    expandedMenu = null
-                    onImportBackup()
-                }
-                menuDivider()
-                menuAction("menu.invalidate.caches") {
-                    expandedMenu = null
-                    onInvalidateCaches()
-                }
-                menuAction("menu.clear.preferences") {
-                    expandedMenu = null
-                    onClearPreferences()
-                }
-                menuDivider()
-                menuAction("settings.title", shortcut = "Ctrl+,") {
-                    expandedMenu = null
-                    onShowSettings()
-                }
-                menuDivider()
-                menuAction("shortcut.quit.application", shortcut = "Ctrl+Q") {
-                    expandedMenu = null
-                    onExit()
-                }
+                fileMenuContent(
+                    mode = mode,
+                    onNewAgentWindow = onNewAgentWindow,
+                    agentFileEntries = agentFileEntries,
+                    onNewChat = onNewChat,
+                    onNewProject = onNewProject,
+                    onSearchInSessions = onSearchInSessions,
+                    onExportBackup = onExportBackup,
+                    onImportBackup = onImportBackup,
+                    onInvalidateCaches = onInvalidateCaches,
+                    onClearPreferences = onClearPreferences,
+                    onShowSettings = onShowSettings,
+                    onExit = onExit,
+                    closeMenu = closeMenu,
+                )
             }
 
             // Edit only holds Agent items until Cut/Copy/Paste are added for both modes.
@@ -214,7 +176,7 @@ fun composeTopMenuBar(
                 menuAnchor(
                     label = stringResource("menu.edit"),
                     expanded = expandedMenu == TopMenu.EDIT,
-                    onExpandToggle = { expandedMenu = if (expandedMenu == TopMenu.EDIT) null else TopMenu.EDIT },
+                    onExpandToggle = { expandedMenu = nextTopMenu(expandedMenu, TopMenu.EDIT) },
                     onDismiss = { expandedMenu = null },
                 ) {
                     menuEntries(agentEditEntries, closeMenu)
@@ -224,79 +186,34 @@ fun composeTopMenuBar(
             menuAnchor(
                 label = stringResource("menu.view"),
                 expanded = expandedMenu == TopMenu.VIEW,
-                onExpandToggle = { expandedMenu = if (expandedMenu == TopMenu.VIEW) null else TopMenu.VIEW },
+                onExpandToggle = { expandedMenu = nextTopMenu(expandedMenu, TopMenu.VIEW) },
                 onDismiss = { expandedMenu = null },
             ) {
-                val currentTheme = ThemePreferences.themeMode.value
-                menuToggleAction("menu.view.appearance.system", currentTheme == ThemeMode.SYSTEM) {
-                    expandedMenu = null
-                    ThemePreferences.setThemeMode(ThemeMode.SYSTEM)
-                }
-                menuToggleAction("menu.view.appearance.light", currentTheme == ThemeMode.LIGHT) {
-                    expandedMenu = null
-                    ThemePreferences.setThemeMode(ThemeMode.LIGHT)
-                }
-                menuToggleAction("menu.view.appearance.dark", currentTheme == ThemeMode.DARK) {
-                    expandedMenu = null
-                    ThemePreferences.setThemeMode(ThemeMode.DARK)
-                }
-                menuDivider()
-                if (agentViewEntries != null) {
-                    menuEntries(agentViewEntries, closeMenu)
-                    menuDivider()
-                }
-                menuAction("menu.view.discover", shortcut = "Ctrl+D") {
-                    expandedMenu = null
-                    onNavigateToDiscover()
-                }
-                if (FeatureFlags.arePlansEnabled && onTogglePlans != null) {
-                    menuToggleAction("menu.view.plans", isPlansVisible) {
-                        expandedMenu = null
-                        onTogglePlans()
-                    }
-                }
-                if (FeatureFlags.areAgentsEnabled && onToggleAgents != null) {
-                    menuToggleAction("menu.view.agents.sidebar", isAgentsVisible) {
-                        expandedMenu = null
-                        onToggleAgents()
-                    }
-                }
-                if (FeatureFlags.areProjectsEnabled && onToggleProjects != null) {
-                    menuToggleAction("menu.view.projects", isProjectsVisible) {
-                        expandedMenu = null
-                        onToggleProjects()
-                    }
-                }
-                if (onToggleResourceCollections != null) {
-                    menuToggleAction("resourcecollections.title", isResourceCollectionsVisible) {
-                        expandedMenu = null
-                        onToggleResourceCollections.invoke()
-                    }
-                }
-                menuDivider()
-                // Agent windows have no sidebar.
-                if (onToggleSidebar != null) {
-                    menuAction(if (isSidebarExpanded) "menu.view.hide.sidebar" else "menu.view.show.sidebar") {
-                        expandedMenu = null
-                        onToggleSidebar()
-                    }
-                }
-                menuAction(if (isFullScreen) "menu.view.exit.fullscreen" else "menu.view.fullscreen", shortcut = "Ctrl+Alt+F") {
-                    expandedMenu = null
-                    onToggleFullScreen()
-                }
-                menuDivider()
-                menuAction("menu.view.bookmarks", shortcut = "Ctrl+Shift+B") {
-                    expandedMenu = null
-                    onNavigateToBookmarks()
-                }
+                viewMenuContent(
+                    agentViewEntries = agentViewEntries,
+                    onNavigateToDiscover = onNavigateToDiscover,
+                    onTogglePlans = onTogglePlans,
+                    onToggleAgents = onToggleAgents,
+                    onToggleProjects = onToggleProjects,
+                    onToggleResourceCollections = onToggleResourceCollections,
+                    isPlansVisible = isPlansVisible,
+                    isAgentsVisible = isAgentsVisible,
+                    isProjectsVisible = isProjectsVisible,
+                    isResourceCollectionsVisible = isResourceCollectionsVisible,
+                    onToggleSidebar = onToggleSidebar,
+                    isSidebarExpanded = isSidebarExpanded,
+                    isFullScreen = isFullScreen,
+                    onToggleFullScreen = onToggleFullScreen,
+                    onNavigateToBookmarks = onNavigateToBookmarks,
+                    closeMenu = closeMenu,
+                )
             }
 
             if (agentGitEntries != null) {
                 menuAnchor(
                     label = stringResource("menu.git"),
                     expanded = expandedMenu == TopMenu.GIT,
-                    onExpandToggle = { expandedMenu = if (expandedMenu == TopMenu.GIT) null else TopMenu.GIT },
+                    onExpandToggle = { expandedMenu = nextTopMenu(expandedMenu, TopMenu.GIT) },
                     onDismiss = { expandedMenu = null },
                 ) {
                     menuEntries(agentGitEntries, closeMenu)
@@ -307,7 +224,7 @@ fun composeTopMenuBar(
                 menuAnchor(
                     label = stringResource("menu.run"),
                     expanded = expandedMenu == TopMenu.RUN,
-                    onExpandToggle = { expandedMenu = if (expandedMenu == TopMenu.RUN) null else TopMenu.RUN },
+                    onExpandToggle = { expandedMenu = nextTopMenu(expandedMenu, TopMenu.RUN) },
                     onDismiss = { expandedMenu = null },
                 ) {
                     menuEntries(agentRunEntries, closeMenu)
@@ -317,7 +234,7 @@ fun composeTopMenuBar(
             menuAnchor(
                 label = stringResource("menu.terminal"),
                 expanded = expandedMenu == TopMenu.TERMINAL,
-                onExpandToggle = { expandedMenu = if (expandedMenu == TopMenu.TERMINAL) null else TopMenu.TERMINAL },
+                onExpandToggle = { expandedMenu = nextTopMenu(expandedMenu, TopMenu.TERMINAL) },
                 onDismiss = { expandedMenu = null },
             ) {
                 menuAction("menu.terminal.new", shortcut = "Ctrl+Shift+T") {
@@ -329,70 +246,252 @@ fun composeTopMenuBar(
             menuAnchor(
                 label = stringResource("menu.help"),
                 expanded = expandedMenu == TopMenu.HELP,
-                onExpandToggle = { expandedMenu = if (expandedMenu == TopMenu.HELP) null else TopMenu.HELP },
+                onExpandToggle = { expandedMenu = nextTopMenu(expandedMenu, TopMenu.HELP) },
                 onDismiss = { expandedMenu = null },
             ) {
-                menuAction("menu.documentation") {
-                    expandedMenu = null
-                    val _ = runCatching { if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/")) }
-                }
-                menuAction("menu.help.gettingstarted") {
-                    expandedMenu = null
-                    onShowGettingStarted()
-                }
-                menuAction("system.share.feedback") {
-                    expandedMenu = null
-                    onShareFeedback()
-                }
-                menuDivider()
-                menuAction("menu.help.release.notes") {
-                    expandedMenu = null
-                    val _ = runCatching { if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/changelogs/")) }
-                }
-                menuAction("menu.help.forum") {
-                    expandedMenu = null
-                    val _ = runCatching { if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI("https://$DOMAIN/forum/section/?s=help")) }
-                }
-                menuAction("menu.help.support.askimo") {
-                    expandedMenu = null
-                    onSupportAskimo()
-                }
-                menuDivider()
-                menuAction("menu.help.check.updates") {
-                    expandedMenu = null
-                    onCheckForUpdates()
-                }
-                menuAction("menu.help.model.capabilities") {
-                    expandedMenu = null
-                    val _ = runCatching {
-                        val file = AskimoHome.base().resolve("model-capabilities-cache.json").toFile()
-                        if (file.exists() && Desktop.isDesktopSupported()) Desktop.getDesktop().open(file)
-                    }
-                }
-                menuAction("menu.help.diagnostics") {
-                    expandedMenu = null
-                    onShowSystemDiagnostics()
-                }
-                val devConfig = AppConfig.developer
-                if (devConfig.isEnabled && devConfig.isActive && onClearAccountPreferences != null) {
-                    menuAction("menu.dev.clear.account.preferences") {
-                        expandedMenu = null
-                        onClearAccountPreferences()
-                    }
-                }
-                menuDivider()
-                menuAction("menu.help.shortcuts", shortcut = "Ctrl+/") {
-                    expandedMenu = null
-                    onShowKeyboardShortcuts()
-                }
-                menuDivider()
-                menuAction("menu.about") {
-                    expandedMenu = null
-                    onShowAbout()
-                }
+                helpMenuContent(
+                    onShowGettingStarted = onShowGettingStarted,
+                    onShareFeedback = onShareFeedback,
+                    onSupportAskimo = onSupportAskimo,
+                    onCheckForUpdates = onCheckForUpdates,
+                    onShowSystemDiagnostics = onShowSystemDiagnostics,
+                    onClearAccountPreferences = onClearAccountPreferences,
+                    onShowKeyboardShortcuts = onShowKeyboardShortcuts,
+                    onShowAbout = onShowAbout,
+                    closeMenu = closeMenu,
+                )
             }
         }
         HorizontalDivider()
+    }
+}
+
+@Composable
+private fun fileMenuContent(
+    mode: AppMode,
+    onNewAgentWindow: (() -> Unit)?,
+    agentFileEntries: List<MenuEntry>?,
+    onNewChat: () -> Unit,
+    onNewProject: () -> Unit,
+    onSearchInSessions: () -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
+    onInvalidateCaches: () -> Unit,
+    onClearPreferences: () -> Unit,
+    onShowSettings: () -> Unit,
+    onExit: () -> Unit,
+    closeMenu: () -> Unit,
+) {
+    menuAction(mode.newConversationMenuKey, shortcut = "Ctrl+N") {
+        closeMenu()
+        onNewChat()
+    }
+    if (onNewAgentWindow != null) {
+        menuAction("menu.new.agent.window") {
+            closeMenu()
+            onNewAgentWindow()
+        }
+    }
+    if (mode == AppMode.CHAT) {
+        menuAction("menu.new.project", shortcut = "Ctrl+Shift+N") {
+            closeMenu()
+            onNewProject()
+        }
+    }
+    menuDivider()
+    if (agentFileEntries != null) {
+        menuEntries(agentFileEntries, closeMenu)
+        menuDivider()
+    }
+    if (mode == AppMode.CHAT) {
+        menuAction("menu.search.sessions", shortcut = "Ctrl+Shift+F") {
+            closeMenu()
+            onSearchInSessions()
+        }
+        menuDivider()
+    }
+    menuAction("menu.export.backup", shortcut = "Ctrl+Shift+E") {
+        closeMenu()
+        onExportBackup()
+    }
+    menuAction("menu.import.backup", shortcut = "Ctrl+Shift+I") {
+        closeMenu()
+        onImportBackup()
+    }
+    menuDivider()
+    menuAction("menu.invalidate.caches") {
+        closeMenu()
+        onInvalidateCaches()
+    }
+    menuAction("menu.clear.preferences") {
+        closeMenu()
+        onClearPreferences()
+    }
+    menuDivider()
+    menuAction("settings.title", shortcut = "Ctrl+,") {
+        closeMenu()
+        onShowSettings()
+    }
+    menuDivider()
+    menuAction("shortcut.quit.application", shortcut = "Ctrl+Q") {
+        closeMenu()
+        onExit()
+    }
+}
+
+@Composable
+private fun viewMenuContent(
+    agentViewEntries: List<MenuEntry>?,
+    onNavigateToDiscover: () -> Unit,
+    onTogglePlans: (() -> Unit)?,
+    onToggleAgents: (() -> Unit)?,
+    onToggleProjects: (() -> Unit)?,
+    onToggleResourceCollections: (() -> Unit)?,
+    isPlansVisible: Boolean,
+    isAgentsVisible: Boolean,
+    isProjectsVisible: Boolean,
+    isResourceCollectionsVisible: Boolean,
+    onToggleSidebar: (() -> Unit)?,
+    isSidebarExpanded: Boolean,
+    isFullScreen: Boolean,
+    onToggleFullScreen: () -> Unit,
+    onNavigateToBookmarks: () -> Unit,
+    closeMenu: () -> Unit,
+) {
+    val currentTheme = ThemePreferences.themeMode.value
+    menuToggleAction("menu.view.appearance.system", currentTheme == ThemeMode.SYSTEM) {
+        closeMenu()
+        ThemePreferences.setThemeMode(ThemeMode.SYSTEM)
+    }
+    menuToggleAction("menu.view.appearance.light", currentTheme == ThemeMode.LIGHT) {
+        closeMenu()
+        ThemePreferences.setThemeMode(ThemeMode.LIGHT)
+    }
+    menuToggleAction("menu.view.appearance.dark", currentTheme == ThemeMode.DARK) {
+        closeMenu()
+        ThemePreferences.setThemeMode(ThemeMode.DARK)
+    }
+    menuDivider()
+    if (agentViewEntries != null) {
+        menuEntries(agentViewEntries, closeMenu)
+        menuDivider()
+    }
+    menuAction("menu.view.discover", shortcut = "Ctrl+D") {
+        closeMenu()
+        onNavigateToDiscover()
+    }
+    if (FeatureFlags.arePlansEnabled && onTogglePlans != null) {
+        menuToggleAction("menu.view.plans", isPlansVisible) {
+            closeMenu()
+            onTogglePlans()
+        }
+    }
+    if (FeatureFlags.areAgentsEnabled && onToggleAgents != null) {
+        menuToggleAction("menu.view.agents.sidebar", isAgentsVisible) {
+            closeMenu()
+            onToggleAgents()
+        }
+    }
+    if (FeatureFlags.areProjectsEnabled && onToggleProjects != null) {
+        menuToggleAction("menu.view.projects", isProjectsVisible) {
+            closeMenu()
+            onToggleProjects()
+        }
+    }
+    if (onToggleResourceCollections != null) {
+        menuToggleAction("resourcecollections.title", isResourceCollectionsVisible) {
+            closeMenu()
+            onToggleResourceCollections.invoke()
+        }
+    }
+    menuDivider()
+    // Agent windows have no sidebar.
+    if (onToggleSidebar != null) {
+        menuAction(if (isSidebarExpanded) "menu.view.hide.sidebar" else "menu.view.show.sidebar") {
+            closeMenu()
+            onToggleSidebar()
+        }
+    }
+    menuAction(if (isFullScreen) "menu.view.exit.fullscreen" else "menu.view.fullscreen", shortcut = "Ctrl+Alt+F") {
+        closeMenu()
+        onToggleFullScreen()
+    }
+    menuDivider()
+    menuAction("menu.view.bookmarks", shortcut = "Ctrl+Shift+B") {
+        closeMenu()
+        onNavigateToBookmarks()
+    }
+}
+
+@Composable
+private fun helpMenuContent(
+    onShowGettingStarted: () -> Unit,
+    onShareFeedback: () -> Unit,
+    onSupportAskimo: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onShowSystemDiagnostics: () -> Unit,
+    onClearAccountPreferences: (() -> Unit)?,
+    onShowKeyboardShortcuts: () -> Unit,
+    onShowAbout: () -> Unit,
+    closeMenu: () -> Unit,
+) {
+    menuAction("menu.documentation") {
+        closeMenu()
+        val _ = runCatching { if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/")) }
+    }
+    menuAction("menu.help.gettingstarted") {
+        closeMenu()
+        onShowGettingStarted()
+    }
+    menuAction("system.share.feedback") {
+        closeMenu()
+        onShareFeedback()
+    }
+    menuDivider()
+    menuAction("menu.help.release.notes") {
+        closeMenu()
+        val _ = runCatching { if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/changelogs/")) }
+    }
+    menuAction("menu.help.forum") {
+        closeMenu()
+        val _ = runCatching { if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI("https://$DOMAIN/forum/section/?s=help")) }
+    }
+    menuAction("menu.help.support.askimo") {
+        closeMenu()
+        onSupportAskimo()
+    }
+    menuDivider()
+    menuAction("menu.help.check.updates") {
+        closeMenu()
+        onCheckForUpdates()
+    }
+    menuAction("menu.help.model.capabilities") {
+        closeMenu()
+        val _ = runCatching {
+            val file = AskimoHome.base().resolve("model-capabilities-cache.json").toFile()
+            if (file.exists() && Desktop.isDesktopSupported()) Desktop.getDesktop().open(file)
+        }
+    }
+    menuAction("menu.help.diagnostics") {
+        closeMenu()
+        onShowSystemDiagnostics()
+    }
+    val devConfig = AppConfig.developer
+    if (devConfig.isEnabled && devConfig.isActive && onClearAccountPreferences != null) {
+        menuAction("menu.dev.clear.account.preferences") {
+            closeMenu()
+            onClearAccountPreferences()
+        }
+    }
+    menuDivider()
+    menuAction("menu.help.shortcuts", shortcut = "Ctrl+/") {
+        closeMenu()
+        onShowKeyboardShortcuts()
+    }
+    menuDivider()
+    menuAction("menu.about") {
+        closeMenu()
+        onShowAbout()
     }
 }
 

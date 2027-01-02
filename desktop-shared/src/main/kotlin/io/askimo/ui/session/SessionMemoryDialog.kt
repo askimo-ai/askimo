@@ -113,201 +113,9 @@ fun sessionMemoryDialog(
                     )
                 }
             } else {
-                val memory = loadedMemory
-
-                // Memory Summary Section
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource("developer.session.memory.summary"),
-                            style = AppTextStyles.sectionTitle,
-                        )
-                        Text(
-                            text = stringResource(
-                                "developer.session.memory.word.count",
-                                countWords(memory.memorySummary.orEmpty()),
-                            ),
-                            style = AppTextStyles.caption,
-                        )
-                    }
-
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 200.dp),
-                        colors = AppColors.cardColors(AppColors.Elevation.RAISED),
-                    ) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            val scrollState = rememberScrollState()
-                            SelectionContainer {
-                                Text(
-                                    text = formatJson(memory.memorySummary ?: stringResource("developer.session.memory.empty")),
-                                    style = AppTextStyles.bodySecondary,
-                                    modifier = Modifier
-                                        .padding(Spacing.large)
-                                        .fillMaxWidth()
-                                        .verticalScroll(scrollState),
-                                )
-                            }
-                            VerticalScrollbar(
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .padding(end = Spacing.extraSmall),
-                                adapter = rememberScrollbarAdapter(scrollState),
-                                style = AppComponents.scrollbarStyle(),
-                            )
-                        }
-                    }
-                }
-
+                memorySummarySection(loadedMemory)
                 HorizontalDivider()
-
-                // Memory Messages Section with Pagination
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                ) {
-                    // Parse messages and setup pagination - latest first
-                    val messages = remember(memory.memoryMessages) {
-                        parseMemoryMessages(memory.memoryMessages).reversed()
-                    }
-
-                    val pageSize = 5
-                    val totalPages = remember(messages.size) {
-                        if (messages.isEmpty()) 1 else (messages.size + pageSize - 1) / pageSize
-                    }
-                    var currentPage by remember(memory.memoryMessages) { mutableStateOf(1) }
-
-                    val startIndex = (currentPage - 1) * pageSize
-                    val endIndex = minOf(startIndex + pageSize, messages.size)
-                    val currentMessages = remember(currentPage, messages) {
-                        if (messages.isEmpty()) emptyList() else messages.subList(startIndex, endIndex)
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource("developer.session.memory.messages"),
-                            style = AppTextStyles.sectionTitle,
-                        )
-
-                        if (messages.isNotEmpty()) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        "developer.session.memory.word.count",
-                                        countWords(memory.memoryMessages),
-                                    ),
-                                    style = AppTextStyles.caption,
-                                )
-
-                                // Pagination controls
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    IconButton(
-                                        onClick = { currentPage = maxOf(1, currentPage - 1) },
-                                        enabled = currentPage > 1,
-                                        modifier = Modifier.size(32.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                            contentDescription = "Previous page",
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-
-                                    Text(
-                                        text = "$currentPage / $totalPages",
-                                        style = AppTextStyles.caption,
-                                    )
-
-                                    IconButton(
-                                        onClick = { currentPage = minOf(totalPages, currentPage + 1) },
-                                        enabled = currentPage < totalPages,
-                                        modifier = Modifier.size(32.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                            contentDescription = "Next page",
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            Text(
-                                text = stringResource(
-                                    "developer.session.memory.word.count",
-                                    countWords(memory.memoryMessages),
-                                ),
-                                style = AppTextStyles.caption,
-                            )
-                        }
-                    }
-
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(300.dp),
-                        colors = AppColors.cardColors(AppColors.Elevation.RAISED),
-                    ) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            val scrollState = rememberScrollState()
-                            SelectionContainer {
-                                Column(
-                                    modifier = Modifier
-                                        .padding(Spacing.large)
-                                        .fillMaxWidth()
-                                        .verticalScroll(scrollState),
-                                    verticalArrangement = Arrangement.spacedBy(Spacing.large),
-                                ) {
-                                    if (currentMessages.isEmpty()) {
-                                        Text(
-                                            text = stringResource("developer.session.memory.empty"),
-                                            style = AppTextStyles.bodySecondary,
-                                        )
-                                    } else {
-                                        currentMessages.forEach { msg ->
-                                            memoryMessageItem(msg)
-                                            if (msg != currentMessages.last()) {
-                                                HorizontalDivider(
-                                                    modifier = Modifier.padding(vertical = Spacing.small),
-                                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            VerticalScrollbar(
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .padding(end = Spacing.extraSmall),
-                                adapter = rememberScrollbarAdapter(scrollState),
-                                style = AppComponents.scrollbarStyle(),
-                            )
-                        }
-                    }
-                }
+                memoryMessagesSection(loadedMemory)
             }
         },
         actions = {
@@ -316,6 +124,213 @@ fun sessionMemoryDialog(
             }
         },
     )
+}
+
+@Composable
+private fun memorySummarySection(memory: SessionMemory) {
+    // Memory Summary Section
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(Spacing.small),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource("developer.session.memory.summary"),
+                style = AppTextStyles.sectionTitle,
+            )
+            Text(
+                text = stringResource(
+                    "developer.session.memory.word.count",
+                    countWords(memory.memorySummary.orEmpty()),
+                ),
+                style = AppTextStyles.caption,
+            )
+        }
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 200.dp),
+            colors = AppColors.cardColors(AppColors.Elevation.RAISED),
+        ) {
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                val scrollState = rememberScrollState()
+                SelectionContainer {
+                    Text(
+                        text = formatJson(memory.memorySummary ?: stringResource("developer.session.memory.empty")),
+                        style = AppTextStyles.bodySecondary,
+                        modifier = Modifier
+                            .padding(Spacing.large)
+                            .fillMaxWidth()
+                            .verticalScroll(scrollState),
+                    )
+                }
+                VerticalScrollbar(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = Spacing.extraSmall),
+                    adapter = rememberScrollbarAdapter(scrollState),
+                    style = AppComponents.scrollbarStyle(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun memoryMessagesSection(memory: SessionMemory) {
+    // Memory Messages Section with Pagination
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(Spacing.small),
+    ) {
+        // Parse messages and setup pagination - latest first
+        val messages = remember(memory.memoryMessages) {
+            parseMemoryMessages(memory.memoryMessages).reversed()
+        }
+
+        val pageSize = 5
+        val totalPages = remember(messages.size) {
+            if (messages.isEmpty()) 1 else (messages.size + pageSize - 1) / pageSize
+        }
+        var currentPage by remember(memory.memoryMessages) { mutableStateOf(1) }
+
+        val startIndex = (currentPage - 1) * pageSize
+        val endIndex = minOf(startIndex + pageSize, messages.size)
+        val currentMessages = remember(currentPage, messages) {
+            if (messages.isEmpty()) emptyList() else messages.subList(startIndex, endIndex)
+        }
+
+        memoryMessagesHeader(memory, messages.isNotEmpty(), currentPage, totalPages) { currentPage = it }
+        memoryMessagesCard(currentMessages)
+    }
+}
+
+@Composable
+private fun memoryMessagesHeader(memory: SessionMemory, hasMessages: Boolean, currentPage: Int, totalPages: Int, onPageChange: (Int) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource("developer.session.memory.messages"),
+            style = AppTextStyles.sectionTitle,
+        )
+
+        if (hasMessages) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(
+                        "developer.session.memory.word.count",
+                        countWords(memory.memoryMessages),
+                    ),
+                    style = AppTextStyles.caption,
+                )
+
+                // Pagination controls
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = { onPageChange(maxOf(1, currentPage - 1)) },
+                        enabled = currentPage > 1,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "Previous page",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
+                    Text(
+                        text = "$currentPage / $totalPages",
+                        style = AppTextStyles.caption,
+                    )
+
+                    IconButton(
+                        onClick = { onPageChange(minOf(totalPages, currentPage + 1)) },
+                        enabled = currentPage < totalPages,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Next page",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        } else {
+            Text(
+                text = stringResource(
+                    "developer.session.memory.word.count",
+                    countWords(memory.memoryMessages),
+                ),
+                style = AppTextStyles.caption,
+            )
+        }
+    }
+}
+
+@Composable
+private fun memoryMessagesCard(currentMessages: List<String>) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(300.dp),
+        colors = AppColors.cardColors(AppColors.Elevation.RAISED),
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            val scrollState = rememberScrollState()
+            SelectionContainer {
+                Column(
+                    modifier = Modifier
+                        .padding(Spacing.large)
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.large),
+                ) {
+                    if (currentMessages.isEmpty()) {
+                        Text(
+                            text = stringResource("developer.session.memory.empty"),
+                            style = AppTextStyles.bodySecondary,
+                        )
+                    } else {
+                        currentMessages.forEach { msg ->
+                            memoryMessageItem(msg)
+                            if (msg != currentMessages.last()) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = Spacing.small),
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            VerticalScrollbar(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = Spacing.extraSmall),
+                adapter = rememberScrollbarAdapter(scrollState),
+                style = AppComponents.scrollbarStyle(),
+            )
+        }
+    }
 }
 
 /**

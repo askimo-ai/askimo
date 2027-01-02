@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.askimo.core.agent.AgentSlashEntry
+import io.askimo.core.agent.AgentSlashSource
 import io.askimo.core.agent.ExternalAgent
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.logging.currentFileLogger
@@ -89,6 +90,7 @@ internal class AgentSlashEntriesState(
     /** Makes the next [refresh] rediscover, because the skill catalog changed. */
     fun invalidateSkills() {
         skillsSignature = null
+        entries = entries.filter { it.source != AgentSlashSource.ASKIMO }
     }
 
     /** Clears a failure that may have been caused by [agentId] not being signed in yet. */

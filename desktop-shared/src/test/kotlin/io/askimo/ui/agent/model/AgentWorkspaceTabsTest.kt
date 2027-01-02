@@ -5,7 +5,9 @@
 package io.askimo.ui.agent.model
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
@@ -25,6 +27,46 @@ class AgentWorkspaceTabsTest {
         assertEquals(file, workspaceFileFor(workDir, File(workDir, "src/../src/Main.kt").path))
         assertNull(workspaceFileFor(workDir, outside.path))
         assertNull(workspaceFileFor(workDir, File(workDir, "src").path))
+    }
+
+    @Test
+    fun `editor file lookup accepts any regular file`(@org.junit.jupiter.api.io.TempDir tempDir: Path) {
+        val workDir = tempDir.resolve("workspace").toFile().apply { mkdirs() }
+        val inside = File(workDir, "a.md").apply { writeText("") }
+        val outside = tempDir.resolve("session/plan.md").toFile().apply {
+            parentFile.mkdirs()
+            writeText("")
+        }
+
+        assertEquals(inside, editorFileFor(workDir, File(workDir, "x/../a.md").path))
+        assertEquals(outside.absoluteFile.normalize(), editorFileFor(workDir, tempDir.resolve("session/../session/plan.md").toString()))
+        assertNull(editorFileFor(workDir, outside.parentFile.path))
+        assertNull(editorFileFor(workDir, tempDir.resolve("missing.md").toString()))
+    }
+
+    @Test
+    fun `only UTF-8 text within the size limit is editor readable`(@org.junit.jupiter.api.io.TempDir tempDir: Path) {
+        val text = tempDir.resolve("a.md").toFile().apply { writeText("# plan") }
+        val binary = tempDir.resolve("a.bin").toFile().apply { writeBytes(byteArrayOf(1, 0, 2)) }
+        val latin1 = tempDir.resolve("a.txt").toFile().apply { writeBytes(byteArrayOf(0xE9.toByte())) }
+
+        assertTrue(isEditorReadable(text, maxBytes = 1024))
+        assertFalse(isEditorReadable(text, maxBytes = 3))
+        assertFalse(isEditorReadable(binary, maxBytes = 1024))
+        assertFalse(isEditorReadable(latin1, maxBytes = 1024))
+    }
+
+    @Test
+    fun `editor display path is relative in the workspace, home based under home, otherwise absolute`(
+        @org.junit.jupiter.api.io.TempDir tempDir: Path,
+    ) {
+        val home = tempDir.resolve("home").toFile()
+        val workDir = File(home, "projects/app")
+
+        assertEquals("src/Main.kt", agentEditorDisplayPath(File(workDir, "src/Main.kt"), workDir, home))
+        assertEquals("~/.copilot/session/plan.md", agentEditorDisplayPath(File(home, ".copilot/session/plan.md"), workDir, home))
+        val elsewhere = tempDir.resolve("other/notes.md").toFile()
+        assertEquals(elsewhere.absoluteFile.normalize().path.replace(File.separatorChar, '/'), agentEditorDisplayPath(elsewhere, workDir, home))
     }
 
     @Test

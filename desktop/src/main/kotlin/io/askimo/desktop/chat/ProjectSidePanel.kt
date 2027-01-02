@@ -57,7 +57,7 @@ import io.askimo.core.chat.domain.Project
 import io.askimo.desktop.knowledgesource.addReferenceMaterialDialog
 import io.askimo.desktop.project.reIndexConfirmDialog
 import io.askimo.ui.common.i18n.stringResource
-import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.common.preferences.PanelLayoutPreferences
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
@@ -88,7 +88,7 @@ private class SidePanelState(initialWidth: Dp) {
     }
 
     fun saveWidth() {
-        ApplicationPreferences.setProjectSidePanelWidth(panelWidth.value.toInt())
+        PanelLayoutPreferences.setProjectSidePanelWidth(panelWidth.value.toInt())
     }
 
     fun selectTab(tab: PanelTab, isExpanded: Boolean, onExpandedChange: (Boolean) -> Unit) {
@@ -122,7 +122,7 @@ fun communityProjectSidePanel(
     onAddToChat: (List<String>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val state = remember { SidePanelState(ApplicationPreferences.getProjectSidePanelWidth().dp) }
+    val state = remember { SidePanelState(PanelLayoutPreferences.getProjectSidePanelWidth().dp) }
 
     val animatedWidth by animateDpAsState(
         targetValue = if (isExpanded) state.panelWidth else COLLAPSED_PANEL_WIDTH,

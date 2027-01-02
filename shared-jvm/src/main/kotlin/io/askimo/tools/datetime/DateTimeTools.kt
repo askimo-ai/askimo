@@ -239,23 +239,7 @@ State the number of days clearly. For large numbers also show years and months.
             else -> "same day"
         }
 
-        val years = absDays / 365
-        val remainingDays = absDays % 365
-        val months = remainingDays / 30
-        val leftoverDays = remainingDays % 30
-
-        val humanReadable = buildString {
-            if (days == 0L) {
-                append("same day")
-            } else {
-                if (years > 0) append("$years year${if (years != 1L) "s" else ""}")
-                if (years > 0 && months > 0) append(", ")
-                if (months > 0) append("$months month${if (months != 1L) "s" else ""}")
-                if ((years > 0 || months > 0) && leftoverDays > 0) append(", ")
-                if (leftoverDays > 0 || (years == 0L && months == 0L)) append("$leftoverDays day${if (leftoverDays != 1L) "s" else ""}")
-                append(" $direction")
-            }
-        }
+        val humanReadable = formatDateDifference(absDays, direction)
 
         ToolResponseBuilder.successWithData(
             output = buildString {
@@ -282,6 +266,23 @@ State the number of days clearly. For large numbers also show years and months.
             metadata = mapOf("fromDate" to fromDate, "toDate" to toDate),
         )
     }
+
+    private fun formatDateDifference(absDays: Long, direction: String): String {
+        if (absDays == 0L) return "same day"
+
+        val years = absDays / 365
+        val remainingDays = absDays % 365
+        val months = remainingDays / 30
+        val days = remainingDays % 30
+        val parts = buildList {
+            if (years > 0) add(formatDateUnit(years, "year"))
+            if (months > 0) add(formatDateUnit(months, "month"))
+            if (days > 0) add(formatDateUnit(days, "day"))
+        }
+        return "${parts.joinToString(", ")} $direction"
+    }
+
+    private fun formatDateUnit(value: Long, unit: String): String = "$value $unit${if (value != 1L) "s" else ""}"
 
     @Tool(
         """Add or subtract a number of days from a given date and return the resulting date.

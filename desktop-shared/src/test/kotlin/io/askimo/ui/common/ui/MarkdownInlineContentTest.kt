@@ -186,9 +186,14 @@ class MarkdownInlineContentTest {
     }
 
     @Test
-    fun `soft and hard line breaks become newlines`() {
-        assertEquals("a\nb", render("a\nb").text)
+    fun `soft line breaks become spaces`() {
+        assertEquals("a b", render("a\nb").text)
+    }
+
+    @Test
+    fun `hard line breaks remain newlines`() {
         assertEquals("a\nb", render("a  \nb").text)
+        assertEquals("a\nb", render("a\\\nb").text)
     }
 
     @Test

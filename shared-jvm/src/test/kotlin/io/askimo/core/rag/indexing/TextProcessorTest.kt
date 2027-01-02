@@ -13,7 +13,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 
-/** Covers the contextual-prefix helpers used for embedding (not storage/citation) — see `rag.md` Section 2. */
+/** Covers plain-text chunking and contextual prefixes used for embedding. */
 @AskimoTestHome
 class TextProcessorTest {
 
@@ -28,6 +28,55 @@ class TextProcessorTest {
     @AfterEach
     fun tearDown() {
         AppContext.reset()
+    }
+
+    @Test
+    fun `plain text preserves final newlines and skips blank content`() {
+        assertEquals(emptyList(), textProcessor.chunkTextWithLineNumbers(" \n "))
+        assertEquals(
+            listOf(TextProcessor.ChunkWithLineNumbers("one\ntwo\n\n", 1, 3)),
+            textProcessor.chunkTextWithLineNumbers("one\ntwo\n"),
+        )
+    }
+
+    @Test
+    fun `plain text splits long lines after emitting buffered lines`() {
+        val long = "x".repeat(3001)
+        assertEquals(
+            listOf(
+                TextProcessor.ChunkWithLineNumbers("before\n", 1, 1),
+                TextProcessor.ChunkWithLineNumbers("x".repeat(3000), 2, 2),
+                TextProcessor.ChunkWithLineNumbers("x\n", 2, 2),
+                TextProcessor.ChunkWithLineNumbers("after\n", 3, 3),
+            ),
+            textProcessor.chunkTextWithLineNumbers("before\n$long\nafter"),
+        )
+    }
+
+    @Test
+    fun `plain text exactly at the chunk boundary is not split as a long line`() {
+        val first = "x".repeat(2999)
+        assertEquals(
+            listOf(
+                TextProcessor.ChunkWithLineNumbers("$first\n", 1, 1),
+                TextProcessor.ChunkWithLineNumbers("\ny\n", 1, 2),
+            ),
+            textProcessor.chunkTextWithLineNumbers("$first\ny"),
+        )
+    }
+
+    @Test
+    fun `plain text overlap keeps whole trailing lines and existing line numbering`() {
+        val first = "a".repeat(2950)
+        val overlap = "b".repeat(30)
+        val last = "c".repeat(40)
+        assertEquals(
+            listOf(
+                TextProcessor.ChunkWithLineNumbers("$first\n$overlap\n", 1, 2),
+                TextProcessor.ChunkWithLineNumbers("$overlap\n\n$last\n", 1, 3),
+            ),
+            textProcessor.chunkTextWithLineNumbers("$first\n$overlap\n$last"),
+        )
     }
 
     @Test

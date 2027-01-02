@@ -149,66 +149,80 @@ private fun contextMenuEntries(
             if (index > 0 && appItem?.group != (entries[index - 1] as? AppContextMenuItem)?.group) {
                 HorizontalDivider()
             }
-            val shortcut = appItem?.shortcut
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onPointerEvent(PointerEventType.Enter) {
-                        openSubmenuIndex = index.takeIf { submenu?.enabled == true }
-                    },
+            contextMenuEntry(
+                item = item,
+                hasIcons = hasIcons,
+                isSubmenuOpen = openSubmenuIndex == index,
+                onHover = { openSubmenuIndex = index.takeIf { submenu?.enabled == true } },
+                onOpenSubmenu = { openSubmenuIndex = index },
+                onItemClick = onItemClick,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun contextMenuEntry(
+    item: ContextMenuItem,
+    hasIcons: Boolean,
+    isSubmenuOpen: Boolean,
+    onHover: () -> Unit,
+    onOpenSubmenu: () -> Unit,
+    onItemClick: (ContextMenuItem) -> Unit,
+) {
+    val appItem = item as? AppContextMenuItem
+    val submenu = item as? AppContextSubmenuItem
+    val shortcut = appItem?.shortcut
+    Box(modifier = Modifier.fillMaxWidth().onPointerEvent(PointerEventType.Enter) { onHover() }) {
+        AppComponents.menuItem(
+            text = { contextMenuLabel(item.label, appItem?.description) },
+            onClick = {
+                if (submenu != null) onOpenSubmenu() else onItemClick(item)
+            },
+            leadingIcon = if (hasIcons) {
+                { menuItemIcon(appItem?.icon) }
+            } else {
+                null
+            },
+            trailingIcon = when {
+                submenu != null -> {
+                    { Icon(Icons.Default.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                }
+
+                shortcut != null -> {
+                    { Text(shortcut, style = AppTextStyles.hint, maxLines = 1, softWrap = false) }
+                }
+
+                else -> null
+            },
+            enabled = item.enabled,
+            colors = AppColors.menuItemColors(),
+        )
+        if (submenu != null && isSubmenuOpen) {
+            Popup(
+                popupPositionProvider = SubmenuPositionProvider,
+                properties = PopupProperties(focusable = false),
             ) {
-                val description = appItem?.description
-                AppComponents.menuItem(
-                    text = {
-                        if (description == null) {
-                            AppComponents.menuItemLabel(item.label)
-                        } else {
-                            Column {
-                                AppComponents.menuItemLabel(item.label)
-                                Text(
-                                    text = description,
-                                    color = LocalContentColor.current.copy(alpha = DESCRIPTION_ALPHA),
-                                )
-                            }
-                        }
-                    },
-                    onClick = {
-                        if (submenu != null) {
-                            openSubmenuIndex = index
-                        } else {
-                            onItemClick(item)
-                        }
-                    },
-                    leadingIcon = if (hasIcons) {
-                        { menuItemIcon(appItem?.icon) }
-                    } else {
-                        null
-                    },
-                    trailingIcon = when {
-                        submenu != null -> {
-                            { Icon(Icons.Default.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        }
-
-                        shortcut != null -> {
-                            { Text(shortcut, style = AppTextStyles.hint, maxLines = 1, softWrap = false) }
-                        }
-
-                        else -> null
-                    },
-                    enabled = item.enabled,
-                    colors = AppColors.menuItemColors(),
-                )
-                if (submenu != null && openSubmenuIndex == index) {
-                    Popup(
-                        popupPositionProvider = SubmenuPositionProvider,
-                        properties = PopupProperties(focusable = false),
-                    ) {
-                        menuSurface {
-                            contextMenuEntries(submenu.items, onItemClick)
-                        }
-                    }
+                menuSurface {
+                    contextMenuEntries(submenu.items, onItemClick)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun contextMenuLabel(label: String, description: String?) {
+    if (description == null) {
+        AppComponents.menuItemLabel(label)
+    } else {
+        Column {
+            AppComponents.menuItemLabel(label)
+            Text(
+                text = description,
+                color = LocalContentColor.current.copy(alpha = DESCRIPTION_ALPHA),
+            )
         }
     }
 }

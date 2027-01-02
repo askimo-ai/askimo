@@ -100,22 +100,14 @@ fun networkSettingsSection() {
 }
 
 @Composable
-private fun proxyConfigurationCard() {
+internal fun proxyConfigurationCard(
+    loadPassword: () -> String = { AppConfig.proxy.password },
+    savePassword: (String) -> Unit = { AppConfig.updateField("proxy.password", it) },
+) {
     // Read from rawProxy (no keychain I/O) so the view renders instantly.
     val raw = AppConfig.rawProxy
     var proxyType by remember { mutableStateOf(raw.type) }
-    var proxyHost by remember { mutableStateOf(raw.host) }
-    var proxyPort by remember { mutableStateOf(raw.port.toString()) }
-    var proxyUsername by remember { mutableStateOf(raw.username) }
-    // Password starts empty; loaded off the UI thread below.
-    var proxyPassword by remember { mutableStateOf("") }
     var isProxyTypeDropdownExpanded by remember { mutableStateOf(false) }
-
-    // Resolve the secure password on IO — never block the compose thread.
-    LaunchedEffect(Unit) {
-        val securePassword = withContext(Dispatchers.IO) { AppConfig.proxy.password }
-        proxyPassword = securePassword
-    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -245,97 +237,83 @@ private fun proxyConfigurationCard() {
                 }
             }
 
-            // Show configuration fields only for HTTP, HTTPS, or SOCKS5
-            if (proxyType != ProxyType.NONE && proxyType != ProxyType.SYSTEM) {
-                HorizontalDivider()
-
-                // Proxy Host
-                OutlinedTextField(
-                    value = proxyHost,
-                    onValueChange = { newValue ->
-                        proxyHost = newValue
-                        AppConfig.updateField("proxy.host", newValue)
-                    },
-                    label = { Text(stringResource("settings.proxy.host")) },
-                    placeholder = { Text("proxy.company.com") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-
-                // Proxy Port
-                OutlinedTextField(
-                    value = proxyPort,
-                    onValueChange = { newValue ->
-                        proxyPort = newValue
-                        newValue.toIntOrNull()?.let { port ->
-                            AppConfig.updateField("proxy.port", port)
-                        }
-                    },
-                    label = { Text(stringResource("settings.proxy.port")) },
-                    placeholder = { Text("8080") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-
-                // Show authentication fields only for HTTP/HTTPS (not SOCKS5)
-                // SOCKS5 authentication is not supported by java.net.http.HttpClient
-                if (proxyType == ProxyType.HTTP || proxyType == ProxyType.HTTPS) {
-                    HorizontalDivider()
-
-                    Text(
-                        text = stringResource("settings.proxy.authentication"),
-                        style = AppTextStyles.fieldLabel,
-                    )
-
-                    Text(
-                        text = stringResource("settings.proxy.authentication.description"),
-                        style = AppTextStyles.caption,
-                    )
-
-                    // Username (Optional)
-                    OutlinedTextField(
-                        value = proxyUsername,
-                        onValueChange = { newValue ->
-                            proxyUsername = newValue
-                            AppConfig.updateField("proxy.username", newValue)
-                        },
-                        label = { Text(stringResource("settings.proxy.username")) },
-                        placeholder = { Text(stringResource("settings.proxy.username.placeholder")) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
-
-                    // Password (Optional)
-                    OutlinedSecureTextField(
-                        state = rememberSyncedTextFieldState(proxyPassword) { newValue ->
-                            proxyPassword = newValue
-                            AppConfig.updateField("proxy.password", newValue)
-                        },
-                        label = { Text(stringResource("settings.proxy.password")) },
-                        placeholder = { Text(stringResource("settings.proxy.password.placeholder")) },
-                        textObfuscationMode = TextObfuscationMode.Hidden,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else if (proxyType == ProxyType.SOCKS5) {
-                    // Show info that SOCKS5 authentication is not supported
-                    HorizontalDivider()
-
-                    Text(
-                        text = stringResource("settings.proxy.socks5.no.auth.info"),
-                        style = AppTextStyles.caption,
-                    )
-                }
-            }
-
-            // Show info for SYSTEM proxy type
-            if (proxyType == ProxyType.SYSTEM) {
-                HorizontalDivider()
-
-                Text(
-                    text = stringResource("settings.proxy.system.info"),
-                    style = AppTextStyles.caption,
-                )
-            }
+            proxyConfigurationFields(proxyType, loadPassword, savePassword)
         }
+    }
+}
+
+@Composable
+private fun proxyConfigurationFields(
+    proxyType: ProxyType,
+    loadPassword: () -> String,
+    savePassword: (String) -> Unit,
+) {
+    val raw = AppConfig.rawProxy
+    var proxyHost by remember { mutableStateOf(raw.host) }
+    var proxyPort by remember { mutableStateOf(raw.port.toString()) }
+    var proxyUsername by remember { mutableStateOf(raw.username) }
+    var proxyPassword by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        proxyPassword = withContext(Dispatchers.IO) { loadPassword() }
+    }
+
+    if (proxyType != ProxyType.NONE && proxyType != ProxyType.SYSTEM) {
+        HorizontalDivider()
+        OutlinedTextField(
+            value = proxyHost,
+            onValueChange = { value ->
+                proxyHost = value
+                AppConfig.updateField("proxy.host", value)
+            },
+            label = { Text(stringResource("settings.proxy.host")) },
+            placeholder = { Text("proxy.company.com") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = proxyPort,
+            onValueChange = { value ->
+                proxyPort = value
+                value.toIntOrNull()?.let { port -> AppConfig.updateField("proxy.port", port) }
+            },
+            label = { Text(stringResource("settings.proxy.port")) },
+            placeholder = { Text("8080") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        if (proxyType == ProxyType.HTTP || proxyType == ProxyType.HTTPS) {
+            HorizontalDivider()
+            Text(text = stringResource("settings.proxy.authentication"), style = AppTextStyles.fieldLabel)
+            Text(text = stringResource("settings.proxy.authentication.description"), style = AppTextStyles.caption)
+            OutlinedTextField(
+                value = proxyUsername,
+                onValueChange = { value ->
+                    proxyUsername = value
+                    AppConfig.updateField("proxy.username", value)
+                },
+                label = { Text(stringResource("settings.proxy.username")) },
+                placeholder = { Text(stringResource("settings.proxy.username.placeholder")) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            OutlinedSecureTextField(
+                state = rememberSyncedTextFieldState(proxyPassword) { value ->
+                    proxyPassword = value
+                    savePassword(value)
+                },
+                label = { Text(stringResource("settings.proxy.password")) },
+                placeholder = { Text(stringResource("settings.proxy.password.placeholder")) },
+                textObfuscationMode = TextObfuscationMode.Hidden,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else if (proxyType == ProxyType.SOCKS5) {
+            HorizontalDivider()
+            Text(text = stringResource("settings.proxy.socks5.no.auth.info"), style = AppTextStyles.caption)
+        }
+    }
+    if (proxyType == ProxyType.SYSTEM) {
+        HorizontalDivider()
+        Text(text = stringResource("settings.proxy.system.info"), style = AppTextStyles.caption)
     }
 }

@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentSessions
+import io.askimo.ui.agent.model.agentEditorDisplayPath
 import io.askimo.ui.common.components.fileTypeIcon
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
@@ -106,7 +107,7 @@ private fun agentTabSwitcherRow(
         fileTypeIcon(fileName = file.name, size = 14.dp)
         agentTabSwitcherRowLabels(
             name = file.name,
-            relativePath = file.relativeTo(workDir).invariantSeparatorsPath,
+            relativePath = agentEditorDisplayPath(file, workDir),
             isSelected = isSelected,
             modifier = Modifier.weight(1f),
         )

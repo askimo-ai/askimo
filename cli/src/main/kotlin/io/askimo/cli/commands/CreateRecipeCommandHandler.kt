@@ -108,41 +108,83 @@ class CreateRecipeCommandHandler : CommandHandler {
         )
         val reader = BufferedReader(InputStreamReader(System.`in`))
 
-        fun ask(
-            prompt: String,
-            default: String? = null,
-        ): String {
-            val suffix = if (default != null) " [$default]" else ""
-            print("$prompt$suffix: ")
-            val line = reader.readLine()?.trim().orEmpty()
-            return if (line.isEmpty() && default != null) default else line
-        }
-
         val maybeNameArg = args.firstOrNull()?.takeIf { !it.startsWith("-") }
-        val name = ask("Name", maybeNameArg ?: "myRecipe")
-        val description = ask("Description", "Interactive recipe")
-        val versionStr = ask("Version", "1")
+        val name = ask(reader, "Name", maybeNameArg ?: "myRecipe")
+        val description = ask(reader, "Description", "Interactive recipe")
+        val versionStr = ask(reader, "Version", "1")
         val version = versionStr.toIntOrNull() ?: 1
 
-        // Tools list (empty => all allowed)
         val availableTools = ToolRegistry.defaults().keys().sorted()
+        val allowedTools = readAllowedTools(reader, availableTools)
+        val vars = readVariables(reader, availableTools)
+
+        val systemDefault = "You are an assistant."
+        val system =
+            captureMultiline(
+                reader = reader,
+                label = "system section",
+                default = systemDefault,
+                help =
+                "System section: High-level role, constraints, formatting rules.\n" +
+                    "It is prepended internally above the user prompt.\n" +
+                    "You may reference variables (e.g. {{file_content}}) or args ({{arg1}}).\n" +
+                    "Avoid user-specific transient details; keep reusable.",
+            )
+
+        val userTemplateDefault = "Input: {{arg1}}\nPlease respond."
+        val userTemplate =
+            captureMultiline(
+                reader = reader,
+                label = "userTemplate section",
+                default = userTemplateDefault,
+                help =
+                "User template: Main task content shown to the model.\n" +
+                    "Include contextual variables: e.g. \n  File path: {{arg1}}\n  Content:\n  {{file_content}}\n" +
+                    "Use placeholders {{argN}} for invocation-time arguments.\n" +
+                    "Don't include SYSTEM: or USER: headers; they are added automatically.",
+            )
+
+        val def =
+            RecipeDef(
+                name = name,
+                version = version,
+                description = description.ifBlank { null },
+                allowedTools = allowedTools,
+                vars = vars.toMap(),
+                system = system,
+                userTemplate = userTemplate,
+                postActions = emptyList<PostAction>(),
+                defaults = emptyMap(),
+            )
+
+        writeRecipe(def)
+    }
+
+    private fun ask(reader: BufferedReader, prompt: String, default: String? = null): String {
+        val suffix = if (default != null) " [$default]" else ""
+        print("$prompt$suffix: ")
+        val line = reader.readLine()?.trim().orEmpty()
+        return if (line.isEmpty() && default != null) default else line
+    }
+
+    private fun readAllowedTools(reader: BufferedReader, availableTools: List<String>): List<String> {
         log.display("Available tools: ${availableTools.joinToString(", ")}")
         log.display(
             "Allowed tools help: Leave blank for ALL tools. Provide a comma list to restrict. Example: readFile,writeFile.\n" +
                 "If you restrict and then reference a tool outside the list, execution will error.",
         )
-        val toolsInput = ask("Allowed tools (comma-separated, blank = ALL)", "")
-        val allowedTools =
-            toolsInput
-                .split(',')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .also { list ->
-                    val unknown = list.filterNot { it in availableTools }
-                    if (unknown.isNotEmpty()) log.display("⚠️ Unknown tools ignored: ${unknown.joinToString(", ")}")
-                }.filter { it in availableTools }
+        val toolsInput = ask(reader, "Allowed tools (comma-separated, blank = ALL)", "")
+        return toolsInput
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .also { list ->
+                val unknown = list.filterNot { it in availableTools }
+                if (unknown.isNotEmpty()) log.display("⚠️ Unknown tools ignored: ${unknown.joinToString(", ")}")
+            }.filter { it in availableTools }
+    }
 
-        // Variables loop
+    private fun readVariables(reader: BufferedReader, availableTools: List<String>): Map<String, VarCall> {
         val vars = mutableMapOf<String, VarCall>()
         log.display(
             "Variables section: Each variable resolves BEFORE prompts are rendered.\n" +
@@ -150,13 +192,13 @@ class CreateRecipeCommandHandler : CommandHandler {
                 "Args may include placeholders ({{arg1}}, {{otherVar}}) which are substituted before the tool runs.\n" +
                 "Enter '?' as variable name to show a quick example again.",
         )
-        while (ask("Add variable? (y/n)", if (vars.isEmpty()) "y" else "n").lowercase() == "y") {
-            var varName = ask("  Variable name", "var${vars.size + 1}")
+        while (ask(reader, "Add variable? (y/n)", if (vars.isEmpty()) "y" else "n").lowercase() == "y") {
+            var varName = ask(reader, "  Variable name", "var${vars.size + 1}")
             if (varName == "?") {
                 log.display(
                     "Example:\n  file_content:\n    tool: readFile\n    args: [\"{{arg1}}\"]\n  diff:\n    tool: stagedDiff\n    args: [\"--no-color\"]",
                 )
-                varName = ask("  Variable name", "var${vars.size + 1}")
+                varName = ask(reader, "  Variable name", "var${vars.size + 1}")
             }
             val nameError = when {
                 varName.isBlank() -> "  Skipped (blank name)."
@@ -170,9 +212,9 @@ class CreateRecipeCommandHandler : CommandHandler {
                 log.display(nameError)
                 continue
             }
-            val toolName = ask("  Tool name", availableTools.firstOrNull() ?: "readFile")
+            val toolName = ask(reader, "  Tool name", availableTools.firstOrNull() ?: "readFile")
             if (toolName in availableTools) {
-                val argsRaw = ask("  Args (comma-separated; placeholders allowed; blank = none)", "")
+                val argsRaw = ask(reader, "  Args (comma-separated; placeholders allowed; blank = none)", "")
                 val argList = argsRaw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
                 val call =
                     if (argList.isEmpty()) {
@@ -186,64 +228,20 @@ class CreateRecipeCommandHandler : CommandHandler {
                 log.display("  ❌ Unknown tool '$toolName'. Skipping.")
             }
         }
+        return vars
+    }
 
-        // Multi-line capture helper
-        fun captureMultiline(
-            label: String,
-            default: String,
-            help: String,
-        ): String {
-            log.display(help)
-            log.display("Type END on a new line to finish entering $label. Leaving blank uses default.")
-            val lines = mutableListOf<String>()
-            while (true) {
-                val ln = reader.readLine() ?: break
-                if (ln.trim() == "END") break
-                lines += ln
-            }
-            val text = lines.joinToString("\n").trim()
-            return text.ifBlank { default }
+    private fun captureMultiline(reader: BufferedReader, label: String, default: String, help: String): String {
+        log.display(help)
+        log.display("Type END on a new line to finish entering $label. Leaving blank uses default.")
+        val lines = mutableListOf<String>()
+        while (true) {
+            val ln = reader.readLine() ?: break
+            if (ln.trim() == "END") break
+            lines += ln
         }
-
-        val systemDefault = "You are an assistant."
-        val system =
-            captureMultiline(
-                label = "system section",
-                default = systemDefault,
-                help =
-                "System section: High-level role, constraints, formatting rules.\n" +
-                    "It is prepended internally above the user prompt.\n" +
-                    "You may reference variables (e.g. {{file_content}}) or args ({{arg1}}).\n" +
-                    "Avoid user-specific transient details; keep reusable.",
-            )
-
-        val userTemplateDefault = "Input: {{arg1}}\nPlease respond."
-        val userTemplate =
-            captureMultiline(
-                label = "userTemplate section",
-                default = userTemplateDefault,
-                help =
-                "User template: Main task content shown to the model.\n" +
-                    "Include contextual variables: e.g. \n  File path: {{arg1}}\n  Content:\n  {{file_content}}\n" +
-                    "Use placeholders {{argN}} for invocation-time arguments.\n" +
-                    "Don't include SYSTEM: or USER: headers; they are added automatically.",
-            )
-
-        // Assemble definition (postActions + defaults omitted for PoC)
-        val def =
-            RecipeDef(
-                name = name,
-                version = version,
-                description = description.ifBlank { null },
-                allowedTools = allowedTools, // empty list ⇒ all tools
-                vars = vars.toMap(),
-                system = system,
-                userTemplate = userTemplate,
-                postActions = emptyList<PostAction>(),
-                defaults = emptyMap(),
-            )
-
-        writeRecipe(def)
+        val text = lines.joinToString("\n").trim()
+        return text.ifBlank { default }
     }
 
     private fun writeRecipe(def: RecipeDef) {

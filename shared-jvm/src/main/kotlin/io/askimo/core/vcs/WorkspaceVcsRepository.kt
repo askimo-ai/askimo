@@ -374,14 +374,14 @@ interface WorkspaceVcsRepository {
     suspend fun tags(repoRoot: Path): VcsRepoResult<List<VcsTag>>
 
     /**
-     * Paths with uncommitted changes in the whole of [repoRoot], counted the way `git status` lists them: a path that
-     * is both staged and changed again counts once, and an untracked folder counts once.
+     * Paths with uncommitted changes in the whole of [repoRoot], counted the way `git status --untracked-files=all`
+     * lists them: a path that is both staged and changed again counts once, and each untracked file counts once.
      */
     suspend fun uncommittedCount(repoRoot: Path): VcsRepoResult<Int>
 
     /**
-     * The paths with uncommitted changes in the whole of [repoRoot], one entry per path in `git status`'s order: the
-     * paths [uncommittedCount] counts.
+     * The paths with uncommitted changes in the whole of [repoRoot], one entry per path in
+     * `git status --untracked-files=all`'s order: the paths [uncommittedCount] counts.
      */
     suspend fun worktreeStatus(repoRoot: Path): VcsRepoResult<List<VcsWorktreeEntry>>
 

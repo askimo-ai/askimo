@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
@@ -230,92 +231,7 @@ fun globalSearchDialog(
             }
         },
         content = {
-            when {
-                isSearching -> item {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(200.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            AppComponents.loadingSpinner(
-                                trackColor = AppColors.surfaceColor(AppColors.Elevation.RECESSED),
-                            )
-                            Spacer(modifier = Modifier.height(Spacing.large))
-                            Text(
-                                text = stringResource("global.search.searching"),
-                                style = AppTextStyles.bodySecondary,
-                            )
-                        }
-                    }
-                }
-
-                hasSearched && searchResults.isEmpty() -> item {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(200.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = null,
-                                modifier = Modifier.size(48.dp),
-                                tint = AppColors.tertiaryIconColor(),
-                            )
-                            Spacer(modifier = Modifier.height(Spacing.large))
-                            Text(
-                                text = stringResource("global.search.no.results"),
-                                style = AppTextStyles.sectionTitle,
-                            )
-                            Spacer(modifier = Modifier.height(Spacing.small))
-                            Text(
-                                text = stringResource("global.search.no.results.hint"),
-                                style = AppTextStyles.bodySecondary,
-                            )
-                        }
-                    }
-                }
-
-                searchResults.isNotEmpty() -> {
-                    item {
-                        Text(
-                            text = if (searchResults.size == 1) {
-                                stringResource("global.search.results.count", searchResults.size)
-                            } else {
-                                stringResource("global.search.results.count.plural", searchResults.size)
-                            },
-                            style = AppTextStyles.bodySecondary,
-                        )
-                    }
-                    items(searchResults) { result ->
-                        searchResultItem(
-                            result = result,
-                            searchQuery = searchQuery,
-                            onClick = { onNavigateToMessage(result.sessionId, result.messageId) },
-                        )
-                    }
-                }
-
-                else -> item {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(200.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = null,
-                                modifier = Modifier.size(48.dp),
-                                tint = AppColors.tertiaryIconColor(),
-                            )
-                            Spacer(modifier = Modifier.height(Spacing.large))
-                            Text(
-                                text = stringResource("global.search.initial.message"),
-                                style = AppTextStyles.bodySecondary,
-                            )
-                        }
-                    }
-                }
-            }
+            searchResultsContent(isSearching, hasSearched, searchResults, searchQuery, onNavigateToMessage)
         },
         actions = {
             secondaryButton(onClick = onDismiss) {
@@ -335,6 +251,72 @@ fun globalSearchDialog(
             }
         },
     )
+}
+
+private fun LazyListScope.searchResultsContent(
+    isSearching: Boolean,
+    hasSearched: Boolean,
+    searchResults: List<SearchResult>,
+    searchQuery: String,
+    onNavigateToMessage: (String, String) -> Unit,
+) {
+    when {
+        isSearching -> item { searchStatus(searching = true, empty = false) }
+
+        hasSearched && searchResults.isEmpty() -> item { searchStatus(searching = false, empty = true) }
+
+        searchResults.isNotEmpty() -> {
+            item {
+                Text(
+                    text = if (searchResults.size == 1) {
+                        stringResource("global.search.results.count", searchResults.size)
+                    } else {
+                        stringResource("global.search.results.count.plural", searchResults.size)
+                    },
+                    style = AppTextStyles.bodySecondary,
+                )
+            }
+            items(searchResults) { result ->
+                searchResultItem(
+                    result = result,
+                    searchQuery = searchQuery,
+                    onClick = { onNavigateToMessage(result.sessionId, result.messageId) },
+                )
+            }
+        }
+
+        else -> item { searchStatus(searching = false, empty = false) }
+    }
+}
+
+@Composable
+private fun searchStatus(searching: Boolean, empty: Boolean) {
+    Box(
+        modifier = Modifier.fillMaxWidth().height(200.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (searching) {
+                AppComponents.loadingSpinner(trackColor = AppColors.surfaceColor(AppColors.Elevation.RECESSED))
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(48.dp),
+                    tint = AppColors.tertiaryIconColor(),
+                )
+            }
+            Spacer(modifier = Modifier.height(Spacing.large))
+            if (empty) {
+                Text(text = stringResource("global.search.no.results"), style = AppTextStyles.sectionTitle)
+                Spacer(modifier = Modifier.height(Spacing.small))
+                Text(text = stringResource("global.search.no.results.hint"), style = AppTextStyles.bodySecondary)
+            } else {
+                val message = if (searching) "global.search.searching" else "global.search.initial.message"
+                Text(text = stringResource(message), style = AppTextStyles.bodySecondary)
+            }
+        }
+    }
 }
 
 /**

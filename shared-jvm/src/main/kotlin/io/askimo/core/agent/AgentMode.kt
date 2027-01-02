@@ -4,6 +4,19 @@
  */
 package io.askimo.core.agent
 
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Cancellation state shared by one agent run and its UI/caller. */
+class AgentRunCancellation {
+    private val cancelled = AtomicBoolean(false)
+
+    val isCancelled: Boolean get() = cancelled.get()
+
+    fun cancel() {
+        cancelled.set(true)
+    }
+}
+
 /**
  * How much an external agent may do on its own during a turn. The behavior is the same for
  * every agent; [AgentPermissionGate] makes the actual allow / deny / ask decision.
@@ -39,10 +52,12 @@ enum class AgentMode {
  * @property mode Askimo mode the turn runs in; controls which actions need approval.
  * @property permissionGate Decides tool permissions and holds "approve for this session" rules.
  *   Callers should keep one gate per conversation.
+ * @property cancellation Per-turn cancellation state shared with the agent implementation.
  */
 data class AgentRunOptions(
     val mode: AgentMode = AgentMode.AGENT,
     val permissionGate: AgentPermissionGate = AgentPermissionGate(),
+    val cancellation: AgentRunCancellation = AgentRunCancellation(),
 )
 
 /**

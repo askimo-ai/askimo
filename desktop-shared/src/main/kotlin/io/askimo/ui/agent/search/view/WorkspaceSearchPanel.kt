@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollbarAdapter
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.material.icons.filled.UnfoldMore
@@ -50,8 +52,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +67,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -89,10 +92,12 @@ import io.askimo.ui.agent.search.model.WorkspaceReplaceIssue
 import io.askimo.ui.agent.search.model.WorkspaceReplaceNotice
 import io.askimo.ui.agent.search.model.WorkspaceReplacePreviewStatus
 import io.askimo.ui.agent.search.model.WorkspaceReplaceProblem
+import io.askimo.ui.agent.search.model.WorkspaceSearchGlobs
 import io.askimo.ui.agent.search.model.WorkspaceSearchStatus
 import io.askimo.ui.agent.search.state.WorkspaceSearchController
 import io.askimo.ui.common.components.rememberSyncedTextFieldState
 import io.askimo.ui.common.i18n.stringResource
+import io.askimo.ui.common.keymap.onImeAwarePreviewKeyEvent
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
@@ -105,6 +110,31 @@ private const val MAX_WARNINGS_IN_TOOLTIP = 20
 
 /** Width of the replace toggle, so the replacement field lines up under the query. */
 private val REPLACE_TOGGLE_SIZE = 14.dp
+
+private val SEARCH_FILE_TYPE_PRESETS = listOf(
+    "Java" to "*.java",
+    "Kotlin" to "*.{kt,kts}",
+    "C#" to "*.cs",
+    "C/C++" to "*.{c,h,cc,cpp,cxx,hpp}",
+    "JavaScript" to "*.{js,jsx,mjs,cjs}",
+    "TypeScript" to "*.{ts,tsx}",
+    "Python" to "*.py",
+    "Go" to "*.go",
+    "Rust" to "*.rs",
+    "Swift" to "*.swift",
+    "Ruby" to "*.rb",
+    "PHP" to "*.php",
+    "Shell" to "*.{sh,bash,zsh}",
+    "Markdown" to "*.{md,markdown}",
+    "SQL" to "*.sql",
+    "Properties" to "*.properties",
+    "JSON" to "*.json",
+    "YAML" to "*.{yaml,yml}",
+    "XML" to "*.xml",
+    "HTML" to "*.{html,htm}",
+    "CSS" to "*.css",
+    "TOML" to "*.toml",
+)
 
 private sealed interface SearchResultRow {
     val key: String
@@ -174,20 +204,13 @@ private fun searchQueryRow(controller: WorkspaceSearchController) {
         searchTextField(
             state = controller.queryField,
             onTextChange = controller::onQueryChange,
+            onEnterPressed = controller::searchNow,
             placeholder = stringResource("agents.search.query.placeholder"),
             modifier = Modifier
                 .weight(1f)
                 .focusRequester(focusRequester)
-                .testTag("workspace-search-query")
-                .onPreviewKeyEvent { event ->
-                    val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
-                    if (isEnter && event.type == KeyEventType.KeyDown) {
-                        controller.searchNow()
-                        true
-                    } else {
-                        false
-                    }
-                },
+                .testTag("workspace-search-query"),
+            leading = { searchHistoryPicker(controller) },
         ) {
             searchOptionToggle(
                 label = "Aa",
@@ -215,6 +238,60 @@ private fun searchQueryRow(controller: WorkspaceSearchController) {
             onClick = controller::toggleDetails,
             isSelected = controller.isDetailsVisible,
         )
+    }
+}
+
+@Composable
+private fun searchHistoryPicker(controller: WorkspaceSearchController) {
+    var isExpanded by remember(controller) { mutableStateOf(false) }
+    Box {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = null,
+                tint = AppColors.secondaryIconColor(),
+                modifier = Modifier.size(16.dp).testTag("workspace-search-icon"),
+            )
+            searchIconAction(
+                icon = Icons.Default.KeyboardArrowDown,
+                description = stringResource("agents.editor.gitDialog.history"),
+                onClick = {
+                    controller.refreshSearchHistory()
+                    isExpanded = controller.searchHistory.isNotEmpty()
+                },
+                showInteractionIndication = false,
+                modifier = Modifier.testTag("workspace-search-history-dropdown"),
+            )
+        }
+        AppComponents.dropdownMenu(
+            expanded = isExpanded,
+            onDismissRequest = { isExpanded = false },
+            modifier = Modifier.widthIn(max = 320.dp),
+        ) {
+            controller.searchHistory.forEachIndexed { index, query ->
+                AppComponents.themedDropdownMenuItem(
+                    text = {
+                        themedTooltip(text = query, placement = TooltipPlacement.RIGHT) {
+                            AppComponents.menuItemLabel(query)
+                        }
+                    },
+                    onClick = {
+                        controller.selectSearchHistory(query)
+                        isExpanded = false
+                    },
+                    showDivider = index == controller.searchHistory.lastIndex,
+                )
+            }
+            if (controller.searchHistory.isNotEmpty()) {
+                AppComponents.themedDropdownMenuItem(
+                    text = { AppComponents.menuItemLabel(stringResource("agents.search.history.clear")) },
+                    onClick = {
+                        controller.clearSearchHistory()
+                        isExpanded = false
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -264,7 +341,13 @@ private fun searchDetails(controller: WorkspaceSearchController) {
             onValueChange = controller::onIncludeChange,
             placeholder = stringResource("agents.search.include.placeholder"),
             modifier = Modifier.fillMaxWidth().testTag("workspace-search-include"),
-        )
+        ) {
+            searchFileTypePresets(
+                value = controller.includeText,
+                onValueChange = controller::onIncludeChange,
+                testTag = "workspace-search-include-presets",
+            )
+        }
         Text(
             stringResource("agents.search.exclude.label"),
             style = AppTextStyles.caption,
@@ -276,7 +359,48 @@ private fun searchDetails(controller: WorkspaceSearchController) {
             onValueChange = controller::onExcludeChange,
             placeholder = stringResource("agents.search.exclude.placeholder"),
             modifier = Modifier.fillMaxWidth().testTag("workspace-search-exclude"),
+        ) {
+            searchFileTypePresets(
+                value = controller.excludeText,
+                onValueChange = controller::onExcludeChange,
+                testTag = "workspace-search-exclude-presets",
+            )
+        }
+    }
+}
+
+@Composable
+private fun searchFileTypePresets(value: String, onValueChange: (String) -> Unit, testTag: String) {
+    var isExpanded by remember { mutableStateOf(false) }
+    Box {
+        searchIconAction(
+            icon = Icons.Default.KeyboardArrowDown,
+            description = stringResource("agents.search.fileTypePresets"),
+            onClick = { isExpanded = true },
+            showInteractionIndication = false,
+            modifier = Modifier.testTag(testTag),
         )
+        AppComponents.dropdownMenu(expanded = isExpanded, onDismissRequest = { isExpanded = false }) {
+            SEARCH_FILE_TYPE_PRESETS.forEach { (name, mask) ->
+                val label = when (name) {
+                    "Shell" -> stringResource("agents.search.fileType.shell")
+                    "Properties" -> stringResource("agents.search.fileType.properties")
+                    else -> name
+                }
+                AppComponents.themedDropdownMenuItem(
+                    text = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.medium)) {
+                            AppComponents.menuItemLabel(label)
+                            AppComponents.menuItemLabel(mask)
+                        }
+                    },
+                    onClick = {
+                        onValueChange(WorkspaceSearchGlobs.appendPreset(value, mask))
+                        isExpanded = false
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -388,62 +512,72 @@ private fun searchStatusText(controller: WorkspaceSearchController): String {
 
 @Composable
 private fun searchNotices(controller: WorkspaceSearchController) {
-    val completion = controller.completion
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
         verticalArrangement = Arrangement.spacedBy(Spacing.micro),
     ) {
-        if (controller.backend == SearchBackend.JVM_FALLBACK) {
-            val reason = controller.fallbackReason ?: "-"
-            searchNotice(
-                text = stringResource("agents.search.fallback"),
-                kind = SearchNoticeKind.INFO,
-                tooltip = stringResource("agents.search.fallback.details", reason),
-            )
-        }
-        controller.failure?.let { failure ->
-            val text = when (failure.reason) {
-                WorkspaceSearchFailure.INVALID_PATTERN -> stringResource("agents.search.failed.invalidPattern", failure.message)
-                WorkspaceSearchFailure.MULTILINE_NOT_SUPPORTED -> stringResource("agents.search.failed.multiline")
-                WorkspaceSearchFailure.INVALID_SCOPE -> stringResource("agents.search.failed.invalidScope", failure.message)
-                WorkspaceSearchFailure.ERROR -> stringResource("agents.search.failed.error", failure.message)
-            }
-            searchNotice(text = text, kind = SearchNoticeKind.ERROR)
-        }
-        if (controller.status == WorkspaceSearchStatus.STOPPED) {
-            searchNotice(text = stringResource("agents.search.status.stopped"), kind = SearchNoticeKind.INFO)
-        }
-        if (completion?.isTruncated == true) {
-            val key = if (controller.isReplaceMode) "agents.search.replace.truncated" else "agents.search.truncated"
-            searchNotice(text = stringResource(key), kind = SearchNoticeKind.WARNING)
-        }
-        if (controller.isReplaceMode && controller.previewStatus == WorkspaceReplacePreviewStatus.INVALID_PATTERN) {
-            searchNotice(text = stringResource("agents.search.replace.invalidPattern"), kind = SearchNoticeKind.WARNING)
-        }
+        searchStatusNotices(controller)
         controller.replaceNotice?.let { replaceNotices(controller, it) }
-        val regexTimeouts = completion?.regexTimeouts ?: 0
-        if (regexTimeouts > 0) {
-            searchNotice(text = stringResource("agents.search.regexTimeouts", regexTimeouts), kind = SearchNoticeKind.WARNING)
+        searchCompletionNotices(controller)
+    }
+}
+
+@Composable
+private fun searchStatusNotices(controller: WorkspaceSearchController) {
+    if (controller.backend == SearchBackend.JVM_FALLBACK) {
+        val reason = controller.fallbackReason ?: "-"
+        searchNotice(
+            text = stringResource("agents.search.fallback"),
+            kind = SearchNoticeKind.INFO,
+            tooltip = stringResource("agents.search.fallback.details", reason),
+        )
+    }
+    controller.failure?.let { failure ->
+        val text = when (failure.reason) {
+            WorkspaceSearchFailure.INVALID_PATTERN -> stringResource("agents.search.failed.invalidPattern", failure.message)
+            WorkspaceSearchFailure.MULTILINE_NOT_SUPPORTED -> stringResource("agents.search.failed.multiline")
+            WorkspaceSearchFailure.INVALID_SCOPE -> stringResource("agents.search.failed.invalidScope", failure.message)
+            WorkspaceSearchFailure.ERROR -> stringResource("agents.search.failed.error", failure.message)
         }
-        if (completion?.areOpenBuffersSkipped == true) {
-            searchNotice(text = stringResource("agents.search.openBuffersSkipped"), kind = SearchNoticeKind.INFO)
-        }
-        val warnings = completion?.warnings.orEmpty()
-        if (warnings.isNotEmpty()) {
-            searchNotice(
-                text = stringResource("agents.search.warnings", warnings.size),
-                kind = SearchNoticeKind.WARNING,
-                tooltip = warnings.take(MAX_WARNINGS_IN_TOOLTIP).joinToString("\n"),
-            )
-        }
-        if (controller.hasStaleResults) {
-            searchNotice(
-                text = stringResource("agents.search.stale"),
-                kind = SearchNoticeKind.WARNING,
-                actionLabel = stringResource("action.refresh"),
-                onAction = controller::searchNow,
-            )
-        }
+        searchNotice(text = text, kind = SearchNoticeKind.ERROR)
+    }
+    if (controller.status == WorkspaceSearchStatus.STOPPED) {
+        searchNotice(text = stringResource("agents.search.status.stopped"), kind = SearchNoticeKind.INFO)
+    }
+    if (controller.completion?.isTruncated == true) {
+        val key = if (controller.isReplaceMode) "agents.search.replace.truncated" else "agents.search.truncated"
+        searchNotice(text = stringResource(key), kind = SearchNoticeKind.WARNING)
+    }
+    if (controller.isReplaceMode && controller.previewStatus == WorkspaceReplacePreviewStatus.INVALID_PATTERN) {
+        searchNotice(text = stringResource("agents.search.replace.invalidPattern"), kind = SearchNoticeKind.WARNING)
+    }
+}
+
+@Composable
+private fun searchCompletionNotices(controller: WorkspaceSearchController) {
+    val completion = controller.completion
+    val regexTimeouts = completion?.regexTimeouts ?: 0
+    if (regexTimeouts > 0) {
+        searchNotice(text = stringResource("agents.search.regexTimeouts", regexTimeouts), kind = SearchNoticeKind.WARNING)
+    }
+    if (completion?.areOpenBuffersSkipped == true) {
+        searchNotice(text = stringResource("agents.search.openBuffersSkipped"), kind = SearchNoticeKind.INFO)
+    }
+    val warnings = completion?.warnings.orEmpty()
+    if (warnings.isNotEmpty()) {
+        searchNotice(
+            text = stringResource("agents.search.warnings", warnings.size),
+            kind = SearchNoticeKind.WARNING,
+            tooltip = warnings.take(MAX_WARNINGS_IN_TOOLTIP).joinToString("\n"),
+        )
+    }
+    if (controller.hasStaleResults) {
+        searchNotice(
+            text = stringResource("agents.search.stale"),
+            kind = SearchNoticeKind.WARNING,
+            actionLabel = stringResource("action.refresh"),
+            onAction = controller::searchNow,
+        )
     }
 }
 
@@ -536,49 +670,8 @@ private fun searchResults(
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(vertical = Spacing.extraSmall)) {
             items(rows, key = { it.key }, contentType = { it::class }) { row ->
                 when (row) {
-                    is SearchFileRow -> {
-                        val path = row.result.path
-                        val issue = if (isReplaceMode) controller.replaceIssue(path) else null
-                        searchFileRow(
-                            result = row.result,
-                            isCollapsed = path in collapsed,
-                            isStale = path in controller.stalePaths,
-                            isSelected = controller.selectedRowKey == row.key,
-                            onClick = {
-                                controller.selectedRowKey = row.key
-                                // In replace mode a file row shows its diff; the chevron still collapses it.
-                                if (isReplaceMode) controller.showDiff(row.result) else controller.toggleCollapsed(path)
-                            },
-                            onToggleCollapsed = {
-                                controller.selectedRowKey = row.key
-                                controller.toggleCollapsed(path)
-                            },
-                            replaceState = if (isReplaceMode) {
-                                FileReplaceState(
-                                    isIncluded = path !in controller.excludedPaths && issue == null,
-                                    issue = issue?.let { replaceIssueText(it) },
-                                    onToggleIncluded = { controller.toggleIncluded(path) },
-                                )
-                            } else {
-                                null
-                            },
-                        )
-                    }
-
-                    is SearchMatchRow -> {
-                        val path = row.result.path
-                        val willReplace = isReplaceMode && path !in controller.excludedPaths && controller.replaceIssue(path) == null
-                        searchMatchRow(
-                            relativePath = row.result.relativePath,
-                            match = row.match,
-                            replacement = if (willReplace) controller.replacementFor(row.result, row.index) else null,
-                            isSelected = controller.selectedRowKey == row.key,
-                            onClick = {
-                                controller.selectedRowKey = row.key
-                                onOpenMatch(row.result, row.match)
-                            },
-                        )
-                    }
+                    is SearchFileRow -> searchFileResultRow(controller, row, collapsed, isReplaceMode)
+                    is SearchMatchRow -> searchMatchResultRow(controller, row, isReplaceMode, onOpenMatch)
                 }
             }
         }
@@ -591,11 +684,68 @@ private fun searchResults(
 }
 
 @Composable
+private fun searchFileResultRow(
+    controller: WorkspaceSearchController,
+    row: SearchFileRow,
+    collapsed: Set<String>,
+    isReplaceMode: Boolean,
+) {
+    val path = row.result.path
+    val issue = if (isReplaceMode) controller.replaceIssue(path) else null
+    searchFileRow(
+        result = row.result,
+        isCollapsed = path in collapsed,
+        isStale = path in controller.stalePaths,
+        isSelected = controller.selectedRowKey == row.key,
+        onClick = {
+            controller.selectedRowKey = row.key
+            // In replace mode a file row shows its diff; the chevron still collapses it.
+            if (isReplaceMode) controller.showDiff(row.result) else controller.toggleCollapsed(path)
+        },
+        onToggleCollapsed = {
+            controller.selectedRowKey = row.key
+            controller.toggleCollapsed(path)
+        },
+        replaceState = if (isReplaceMode) {
+            FileReplaceState(
+                isIncluded = path !in controller.excludedPaths && issue == null,
+                issue = issue?.let { replaceIssueText(it) },
+                onToggleIncluded = { controller.toggleIncluded(path) },
+            )
+        } else {
+            null
+        },
+    )
+}
+
+@Composable
+private fun searchMatchResultRow(
+    controller: WorkspaceSearchController,
+    row: SearchMatchRow,
+    isReplaceMode: Boolean,
+    onOpenMatch: (WorkspaceSearchFileResult, SearchMatch) -> Unit,
+) {
+    val path = row.result.path
+    val willReplace = isReplaceMode && path !in controller.excludedPaths && controller.replaceIssue(path) == null
+    searchMatchRow(
+        relativePath = row.result.relativePath,
+        match = row.match,
+        replacement = if (willReplace) controller.replacementFor(row.result, row.index) else null,
+        isSelected = controller.selectedRowKey == row.key,
+        onClick = {
+            controller.selectedRowKey = row.key
+            onOpenMatch(row.result, row.match)
+        },
+    )
+}
+
+@Composable
 private fun searchTextField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
+    trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val state = rememberSyncedTextFieldState(value, onValueChange)
@@ -607,7 +757,7 @@ private fun searchTextField(
         interactionSource = interactionSource,
         modifier = modifier,
         decorator = { inner ->
-            searchFieldDecoration(state.text.isEmpty(), placeholder, interactionSource, inner) {}
+            searchFieldDecoration(state.text.isEmpty(), placeholder, interactionSource, inner, trailing = trailing)
         },
     )
 }
@@ -616,8 +766,10 @@ private fun searchTextField(
 private fun searchTextField(
     state: TextFieldState,
     onTextChange: (String) -> Unit,
+    onEnterPressed: () -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
+    leading: @Composable RowScope.() -> Unit = {},
     trailing: @Composable RowScope.() -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -633,7 +785,23 @@ private fun searchTextField(
         interactionSource = interactionSource,
         modifier = modifier,
         decorator = { inner ->
-            searchFieldDecoration(state.text.isEmpty(), placeholder, interactionSource, inner, trailing)
+            searchFieldDecoration(
+                isEmpty = state.text.isEmpty(),
+                placeholder = placeholder,
+                interactionSource = interactionSource,
+                innerTextField = inner,
+                leading = leading,
+                trailing = trailing,
+                innerTextFieldModifier = Modifier.onImeAwarePreviewKeyEvent(state.composition) { event ->
+                    val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
+                    if (isEnter && event.type == KeyEventType.KeyDown) {
+                        onEnterPressed()
+                        true
+                    } else {
+                        false
+                    }
+                },
+            )
         },
     )
 }
@@ -644,6 +812,8 @@ private fun searchFieldDecoration(
     placeholder: String,
     interactionSource: MutableInteractionSource,
     innerTextField: @Composable () -> Unit,
+    leading: @Composable RowScope.() -> Unit = {},
+    innerTextFieldModifier: Modifier = Modifier,
     trailing: @Composable RowScope.() -> Unit,
 ) {
     val isFocused by interactionSource.collectIsFocusedAsState()
@@ -657,7 +827,11 @@ private fun searchFieldDecoration(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.micro),
     ) {
-        Box(modifier = Modifier.weight(1f).padding(vertical = Spacing.micro), contentAlignment = Alignment.CenterStart) {
+        leading()
+        Box(
+            modifier = Modifier.weight(1f).padding(vertical = Spacing.micro).then(innerTextFieldModifier),
+            contentAlignment = Alignment.CenterStart,
+        ) {
             if (isEmpty) {
                 Text(placeholder, style = AppTextStyles.caption, color = AppColors.tertiaryIconColor(), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

@@ -223,58 +223,68 @@ private fun indentBlockEndLine(
 }
 
 private fun indentationCodeLines(lines: List<String>, language: CodeLanguage): List<String> {
-    val lineComment = language.comments?.line
-    var multilineDelimiter: String? = null
-    return lines.map { line ->
+    val scanner = IndentationCodeScanner(language)
+    return lines.map(scanner::codeLine)
+}
+
+private class IndentationCodeScanner(private val language: CodeLanguage) {
+    private val lineComment = language.comments?.line
+    private var multilineDelimiter: String? = null
+
+    fun codeLine(line: String): String {
         val code = StringBuilder()
         var index = 0
         while (index < line.length) {
             val multiline = multilineDelimiter
             if (multiline != null) {
-                val closingIndex = line.indexOf(multiline, index)
-                if (closingIndex < 0) {
-                    code.append(" ".repeat(line.length - index))
-                    index = line.length
-                } else {
-                    val skipped = closingIndex + multiline.length - index
-                    code.append(" ".repeat(skipped))
-                    index = closingIndex + multiline.length
-                    multilineDelimiter = null
-                }
+                index = maskMultiline(line, index, multiline, code)
                 continue
             }
 
             val char = line[index]
             if (lineComment != null && line.startsWith(lineComment, index)) break
             if (char == '"' || char == '\'') {
-                val triple = "$char$char$char"
-                if (language == CodeLanguage.PYTHON && line.startsWith(triple, index)) {
-                    val closingIndex = line.indexOf(triple, index + triple.length)
-                    if (closingIndex < 0) {
-                        multilineDelimiter = triple
-                        code.append(" ".repeat(line.length - index))
-                        index = line.length
-                    } else {
-                        val skipped = closingIndex + triple.length - index
-                        code.append(" ".repeat(skipped))
-                        index = closingIndex + triple.length
-                    }
-                } else {
-                    val end = skipQuotedText(
-                        text = line,
-                        openingIndex = index,
-                        delimiter = char.toString(),
-                        doubledSingleQuoteEscapes = language == CodeLanguage.YAML,
-                    )
-                    code.append(" ".repeat(end - index))
-                    index = end
-                }
+                index = maskQuote(line, index, char, code)
             } else {
                 code.append(char)
                 index++
             }
         }
-        code.toString()
+        return code.toString()
+    }
+
+    private fun maskMultiline(line: String, index: Int, delimiter: String, code: StringBuilder): Int {
+        val closingIndex = line.indexOf(delimiter, index)
+        if (closingIndex < 0) {
+            code.append(" ".repeat(line.length - index))
+            return line.length
+        }
+        val end = closingIndex + delimiter.length
+        code.append(" ".repeat(end - index))
+        multilineDelimiter = null
+        return end
+    }
+
+    private fun maskQuote(line: String, index: Int, char: Char, code: StringBuilder): Int {
+        val triple = "$char$char$char"
+        val end = if (language == CodeLanguage.PYTHON && line.startsWith(triple, index)) {
+            val closingIndex = line.indexOf(triple, index + triple.length)
+            if (closingIndex < 0) {
+                multilineDelimiter = triple
+                line.length
+            } else {
+                closingIndex + triple.length
+            }
+        } else {
+            skipQuotedText(
+                text = line,
+                openingIndex = index,
+                delimiter = char.toString(),
+                doubledSingleQuoteEscapes = language == CodeLanguage.YAML,
+            )
+        }
+        code.append(" ".repeat(end - index))
+        return end
     }
 }
 
@@ -354,26 +364,31 @@ internal fun foldEditImpact(
     }
 }
 
+// A block on a collapsed bracket's closing line shares that visual line and cannot be toggled separately.
+private fun EditorFoldRegion.isNestedIn(outer: EditorFoldRegion): Boolean = outer.id != id && startLine > outer.startLine && startLine <= outer.endLine
+
+private fun outerCollapsedRegions(regions: List<EditorFoldRegion>, foldedRegionIds: Set<String>): List<EditorFoldRegion> {
+    val collapsed = regions.filter { it.id in foldedRegionIds }
+    return collapsed.filterNot { candidate ->
+        collapsed.any { outer -> candidate.isNestedIn(outer) }
+    }.sortedBy(EditorFoldRegion::replaceStartOffset)
+}
+
+private fun visibleFoldRegions(regions: List<EditorFoldRegion>, outerCollapsed: List<EditorFoldRegion>): List<EditorFoldRegion> = regions.filterNot { candidate ->
+    outerCollapsed.any { outer -> candidate.isNestedIn(outer) }
+}.groupBy(EditorFoldRegion::startLine)
+    .values
+    .map { sameLine -> sameLine.maxBy(EditorFoldRegion::endLine) }
+    .sortedBy(EditorFoldRegion::startLine)
+
 internal fun foldEditorText(
     source: AnnotatedString,
     regions: List<EditorFoldRegion>,
     foldedRegionIds: Set<String>,
     placeholderStyle: SpanStyle,
 ): EditorFoldingTransformation {
-    val collapsed = regions.filter { it.id in foldedRegionIds }
-
-    // Line-based nesting: a block opening on a collapsed bracket's closing line (e.g. `} else {`)
-    // shares the collapsed visual line, so it cannot be shown or toggled separately.
-    fun EditorFoldRegion.isNestedIn(outer: EditorFoldRegion): Boolean = outer.id != id && startLine > outer.startLine && startLine <= outer.endLine
-    val outerCollapsed = collapsed.filterNot { candidate ->
-        collapsed.any { outer -> candidate.isNestedIn(outer) }
-    }.sortedBy(EditorFoldRegion::replaceStartOffset)
-    val visibleRegions = regions.filterNot { candidate ->
-        outerCollapsed.any { outer -> candidate.isNestedIn(outer) }
-    }.groupBy(EditorFoldRegion::startLine)
-        .values
-        .map { sameLine -> sameLine.maxBy(EditorFoldRegion::endLine) }
-        .sortedBy(EditorFoldRegion::startLine)
+    val outerCollapsed = outerCollapsedRegions(regions, foldedRegionIds)
+    val visibleRegions = visibleFoldRegions(regions, outerCollapsed)
 
     if (outerCollapsed.isEmpty()) {
         return EditorFoldingTransformation(
@@ -390,61 +405,7 @@ internal fun foldEditorText(
     val transformedToOriginal = mutableListOf<Int>()
     val placeholderOffsets = mutableMapOf<String, Int>()
     val replacements = mutableListOf<EditorFoldReplacement>()
-    val output = buildAnnotatedString {
-        fun setReverse(index: Int, sourceOffset: Int) {
-            while (transformedToOriginal.size <= index) transformedToOriginal += sourceOffset
-            transformedToOriginal[index] = sourceOffset
-        }
-
-        fun appendSourceRange(start: Int, end: Int) {
-            val outputStart = length
-            for (offset in start..end) {
-                originalToTransformed[offset] = outputStart + offset - start
-                setReverse(outputStart + offset - start, offset)
-            }
-            append(source.subSequence(start, end))
-        }
-
-        var sourceOffset = 0
-        for (region in outerCollapsed) {
-            val replaceStart = region.replaceStartOffset.coerceIn(sourceOffset, source.length)
-            val replaceEnd = region.hiddenEndOffset.coerceIn(replaceStart, source.length)
-            if (replaceStart < sourceOffset || replaceEnd <= replaceStart) continue
-            appendSourceRange(sourceOffset, replaceStart)
-
-            val outputStart = length
-            val markerOffset = outputStart + 1
-            placeholderOffsets[region.id] = markerOffset
-            for (offset in replaceStart until replaceEnd) {
-                originalToTransformed[offset] = markerOffset
-            }
-            setReverse(outputStart, replaceStart)
-            val placeholder = if (region.shouldKeepClosingDelimiter) " ⋯ " else " ⋯"
-            withStyle(placeholderStyle) {
-                append(placeholder)
-            }
-            setReverse(outputStart + 1, region.hiddenStartOffset)
-            setReverse(outputStart + 2, region.hiddenStartOffset)
-            val hasLineBreak = !region.shouldKeepClosingDelimiter &&
-                replaceEnd > replaceStart &&
-                source.text[replaceEnd - 1] == '\n'
-            if (hasLineBreak) {
-                append('\n')
-            }
-            replacements += EditorFoldReplacement(
-                regionId = region.id,
-                start = replaceStart,
-                end = replaceEnd,
-                text = if (hasLineBreak) "$placeholder\n" else placeholder,
-                shouldKeepClosingDelimiter = region.shouldKeepClosingDelimiter,
-            )
-            setReverse(length, replaceEnd)
-            originalToTransformed[replaceEnd] = length
-            sourceOffset = replaceEnd
-        }
-        appendSourceRange(sourceOffset, source.length)
-    }
-
+    val output = buildFoldedText(source, outerCollapsed, placeholderStyle, originalToTransformed, transformedToOriginal, placeholderOffsets, replacements)
     val mapping = object : EditorFoldOffsetMapping {
         override fun originalToTransformed(offset: Int): Int = originalToTransformed[offset.coerceIn(0, originalToTransformed.lastIndex)]
 
@@ -458,4 +419,82 @@ internal fun foldEditorText(
         visibleRegions = visibleRegions,
         placeholderOffsets = placeholderOffsets,
     )
+}
+
+private fun buildFoldedText(
+    source: AnnotatedString,
+    outerCollapsed: List<EditorFoldRegion>,
+    placeholderStyle: SpanStyle,
+    originalToTransformed: IntArray,
+    transformedToOriginal: MutableList<Int>,
+    placeholderOffsets: MutableMap<String, Int>,
+    replacements: MutableList<EditorFoldReplacement>,
+): AnnotatedString = buildAnnotatedString {
+    fun appendSourceRange(start: Int, end: Int) {
+        val outputStart = length
+        for (offset in start..end) {
+            originalToTransformed[offset] = outputStart + offset - start
+            setFoldReverse(transformedToOriginal, outputStart + offset - start, offset)
+        }
+        append(source.subSequence(start, end))
+    }
+
+    var sourceOffset = 0
+    for (region in outerCollapsed) {
+        val replaceStart = region.replaceStartOffset.coerceIn(sourceOffset, source.length)
+        val replaceEnd = region.hiddenEndOffset.coerceIn(replaceStart, source.length)
+        if (replaceStart < sourceOffset || replaceEnd <= replaceStart) continue
+        appendSourceRange(sourceOffset, replaceStart)
+
+        appendFoldPlaceholder(
+            source, region, replaceStart, replaceEnd, placeholderStyle,
+            originalToTransformed, transformedToOriginal, placeholderOffsets, replacements,
+        )
+        sourceOffset = replaceEnd
+    }
+    appendSourceRange(sourceOffset, source.length)
+}
+
+private fun setFoldReverse(mapping: MutableList<Int>, index: Int, sourceOffset: Int) {
+    while (mapping.size <= index) mapping += sourceOffset
+    mapping[index] = sourceOffset
+}
+
+private fun AnnotatedString.Builder.appendFoldPlaceholder(
+    source: AnnotatedString,
+    region: EditorFoldRegion,
+    replaceStart: Int,
+    replaceEnd: Int,
+    placeholderStyle: SpanStyle,
+    originalToTransformed: IntArray,
+    transformedToOriginal: MutableList<Int>,
+    placeholderOffsets: MutableMap<String, Int>,
+    replacements: MutableList<EditorFoldReplacement>,
+) {
+    val outputStart = length
+    val markerOffset = outputStart + 1
+    placeholderOffsets[region.id] = markerOffset
+    for (offset in replaceStart until replaceEnd) {
+        originalToTransformed[offset] = markerOffset
+    }
+    setFoldReverse(transformedToOriginal, outputStart, replaceStart)
+    val placeholder = if (region.shouldKeepClosingDelimiter) " ⋯ " else " ⋯"
+    withStyle(placeholderStyle) {
+        append(placeholder)
+    }
+    setFoldReverse(transformedToOriginal, outputStart + 1, region.hiddenStartOffset)
+    setFoldReverse(transformedToOriginal, outputStart + 2, region.hiddenStartOffset)
+    val hasLineBreak = !region.shouldKeepClosingDelimiter &&
+        replaceEnd > replaceStart &&
+        source.text[replaceEnd - 1] == '\n'
+    if (hasLineBreak) append('\n')
+    replacements += EditorFoldReplacement(
+        regionId = region.id,
+        start = replaceStart,
+        end = replaceEnd,
+        text = if (hasLineBreak) "$placeholder\n" else placeholder,
+        shouldKeepClosingDelimiter = region.shouldKeepClosingDelimiter,
+    )
+    setFoldReverse(transformedToOriginal, length, replaceEnd)
+    originalToTransformed[replaceEnd] = length
 }

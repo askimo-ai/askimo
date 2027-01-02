@@ -28,7 +28,7 @@ import java.time.format.DateTimeFormatter
  * confirmation, the export itself and the success message. Errors go to `onError`; each
  * export uses a fresh exporter from `createExporter`.
  */
-internal class SessionExportState(
+class SessionExportState internal constructor(
     private val scope: CoroutineScope,
     private val sessionService: ChatSessionService,
     private val ioDispatcher: CoroutineDispatcher,

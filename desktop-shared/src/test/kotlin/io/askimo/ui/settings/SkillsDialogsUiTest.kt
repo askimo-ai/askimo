@@ -35,7 +35,7 @@ import androidx.compose.ui.unit.dp
 import io.askimo.core.agent.repository.SkillRepository
 import io.askimo.core.util.AskimoHome
 import io.askimo.test.extensions.AskimoTestHome
-import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.common.preferences.PanelLayoutPreferences
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
 import kotlinx.coroutines.runBlocking
@@ -343,12 +343,12 @@ class SkillsDialogsUiTest {
         onNodeWithContentDescription("Expand skills panel").assertExists()
         onNodeWithText(stringResource("agents.view.search.placeholder")).assertDoesNotExist()
         waitForIdle()
-        assertFalse(ApplicationPreferences.getSkillsSidePanelExpanded())
+        assertFalse(PanelLayoutPreferences.getSkillsSidePanelExpanded())
 
         onNodeWithContentDescription("Expand skills panel").performClick()
         onNodeWithText(stringResource("agents.view.search.placeholder")).assertExists()
         waitForIdle()
-        assertTrue(ApplicationPreferences.getSkillsSidePanelExpanded())
+        assertTrue(PanelLayoutPreferences.getSkillsSidePanelExpanded())
     }
 
     @Test

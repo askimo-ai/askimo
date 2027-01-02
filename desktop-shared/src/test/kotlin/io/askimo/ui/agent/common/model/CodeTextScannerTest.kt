@@ -79,4 +79,20 @@ class CodeTextScannerTest {
             nonCode("\"abc\n{ }", CodeLanguage.KOTLIN),
         )
     }
+
+    @Test
+    fun `tracks prefixed literals and nested template expressions without emitting their inner spans`() {
+        val text = "val x = \"\${listOf(\"}\", mapOf(\"x\" to 1))}\"; val y = 2"
+        assertEquals(listOf("STRING \"\${listOf(\"}\", mapOf(\"x\" to 1))}\""), nonCode(text, CodeLanguage.KOTLIN))
+
+        val raw = "let value = r##\"unclosed"
+        assertEquals(CodeSpan(CodeSpanKind.STRING, 12, raw.length), scanCodeText(raw, CodeLanguage.RUST).unclosed)
+        assertEquals(listOf("STRING r##\"unclosed"), nonCode(raw, CodeLanguage.RUST))
+    }
+
+    @Test
+    fun `keywords and comments preserve expression context for regular expressions`() {
+        val text = "return /* comment */ /a/; value / divisor; return /b/"
+        assertEquals(listOf("COMMENT /* comment */", "STRING /a/", "STRING /b/"), nonCode(text, CodeLanguage.JAVASCRIPT))
+    }
 }

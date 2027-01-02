@@ -33,6 +33,38 @@ import org.junit.jupiter.api.Test
 @OptIn(ExperimentalTestApi::class)
 class NavigationSidebarRowHeightTest {
     @Test
+    fun `sidebar content icons use the navigation row size`() {
+        assertEquals(24.dp, sidebarContentIconSize(1f))
+        assertEquals(30.dp, sidebarContentIconSize(1.25f))
+    }
+
+    @Test
+    fun `pinned session rows draw the chat type icon`() {
+        var icon: PixelMap? = null
+        runComposeUiTest {
+            setContent {
+                askimoTheme(lightColorScheme(), FontSettings()) {
+                    Box(Modifier.width(280.dp)) {
+                        pinnedSessionItem(
+                            session = ChatSession(id = "pinnedChat", title = "Pinned chat"),
+                            isSelected = false,
+                            isChatInProgress = false,
+                            onResumeSession = {},
+                            onUnpin = {},
+                            onDelete = {},
+                            onRename = {},
+                            onExport = {},
+                        )
+                    }
+                }
+            }
+            icon = onNodeWithTag(PINNED_CHAT_ICON_TEST_TAG, useUnmergedTree = true).captureToImage().toPixelMap()
+        }
+
+        assertTrue(icon!!.hasInkOf(AppColors.ContentType.CHAT.hue.colors(false).fill))
+    }
+
+    @Test
     fun `an unselected nav row draws its type's icon in the type's color`() {
         AppColors.ContentType.entries.forEach { type ->
             listOf(false, true).forEach { isDark ->

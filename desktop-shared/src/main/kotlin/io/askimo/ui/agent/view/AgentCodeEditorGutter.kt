@@ -7,12 +7,14 @@ package io.askimo.ui.agent.view
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -21,8 +23,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +50,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -67,6 +73,7 @@ import io.askimo.core.vcs.VcsBlame
 import io.askimo.core.vcs.VcsBlameLine
 import io.askimo.core.vcs.diff.LineChange
 import io.askimo.core.vcs.diff.LineChangeType
+import io.askimo.core.vcs.diff.LineHunk
 import io.askimo.ui.agent.common.model.logicalLineAt
 import io.askimo.ui.agent.common.view.awaitPrimaryClickPosition
 import io.askimo.ui.agent.debug.model.BreakpointEntry
@@ -294,9 +301,14 @@ internal fun editorGutter(
     model: EditorGutterModel,
     debug: EditorDebugMarkers,
     blame: EditorGitBlameActions,
+    hunkActions: AgentHunkActions? = null,
 ) {
     val state = editor.state
     val density = LocalDensity.current
+    val agentHunks = hunkActions?.takeIf { it.hunks.isNotEmpty() }
+    val gutterWidthPx = with(density) { model.gutterWidth.toPx() }
+    val markerStripStartPx = if (agentHunks != null) gutterWidthPx - with(density) { AGENT_MARKER_STRIP_WIDTH.toPx() } else Float.POSITIVE_INFINITY
+    var openHunk by remember { mutableStateOf<OpenAgentHunk?>(null) }
     val contentColor = AppColors.codeBlockContentColor()
     val colors = GutterColors(
         lineNumber = contentColor.copy(alpha = 0.4f),
@@ -335,8 +347,15 @@ internal fun editorGutter(
             .width(model.gutterWidth)
             .fillMaxHeight()
             .testTag(AGENT_EDITOR_GUTTER_TEST_TAG)
-            .breakpointGutterInput(debug.gutter, numberAreaStartPx) { y -> editor.gutterLogicalLineAt(y) }
-            .then(if (blame.onToggle != null) Modifier.gitBlameMenuInput(state) else Modifier)
+            .breakpointGutterInput(debug.gutter, numberAreaStartPx, markerStripStartPx) { y -> editor.gutterLogicalLineAt(y) }
+            .then(
+                if (agentHunks != null) {
+                    Modifier.agentHunkMarkerInput(editor, agentHunks.hunks, markerStripStartPx) { openHunk = it }
+                } else {
+                    Modifier
+                },
+            )
+            .gutterMenuInput(state)
             .then(if (blame.isEnabled && model.blameLines.isNotEmpty()) Modifier.blameGutterInput(editor, model, blame, blameColumnWidthPx) else Modifier)
             .drawBehind {
                 drawLine(
@@ -350,20 +369,71 @@ internal fun editorGutter(
             .drawBehind { drawGutter(painter) },
     ) {
         if (debug.gutter != null) breakpointGutterCursor(debug.gutter, numberAreaStartPx)
-        gitBlameMenu(state, blame)
+        gutterMenu(state, blame)
         val hoveredAnnotation = state.hoveredBlameLine
             ?.let(model.blameLines::get)
             ?.takeIf { !it.isUncommitted && it.commitId != null }
-        if (blame.isEnabled && state.isBlameTooltipVisible && !state.isGitBlameMenuExpanded && hoveredAnnotation != null) {
+        if (blame.isEnabled && state.isBlameTooltipVisible && !state.isGutterMenuExpanded && hoveredAnnotation != null) {
             gitBlameTooltip(annotation = hoveredAnnotation, offset = state.hoveredBlamePosition)
         }
         if (debug.gutter != null) breakpointGutterTooltips(debug.gutter, debug.breakpointLines)
         foldArrows(editor, offsetX = blameColumnWidthPx, width = model.foldIndicatorWidth, tint = colors.lineNumber)
+        if (agentHunks != null) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .width(AGENT_MARKER_STRIP_WIDTH)
+                    .fillMaxHeight()
+                    .pointerHoverIcon(PointerIcon.Hand),
+            )
+            openHunk?.takeIf { it.hunk in agentHunks.hunks }?.let { open ->
+                agentHunkPopup(
+                    hunk = open.hunk,
+                    actions = agentHunks,
+                    offset = IntOffset(gutterWidthPx.roundToInt(), open.y.roundToInt()),
+                    onUndo = {
+                        editor.undoAgentHunk(open.hunk)
+                        agentHunks.onUndone()
+                    },
+                    onDismiss = { openHunk = null },
+                )
+            }
+        }
     }
 }
 
-/** A right-click in the gutter opens the menu that shows or hides Git blame. */
-private fun Modifier.gitBlameMenuInput(state: AgentEditorState): Modifier = pointerInput(Unit) {
+/** The width at the gutter's right edge where a click on an agent change marker opens its popup. */
+private val AGENT_MARKER_STRIP_WIDTH = 10.dp
+
+private class OpenAgentHunk(val hunk: LineHunk, val y: Float)
+
+/** The part of an agent's change whose gutter marker is on 0-based [line]; a deletion's is on the line after it. */
+internal fun agentHunkAtLine(hunks: List<LineHunk>, line: Int, lineCount: Int): LineHunk? = hunks.firstOrNull { hunk ->
+    val change = hunk.change
+    if (change.type == LineChangeType.DELETED) {
+        change.startLine.coerceAtMost(lineCount - 1).coerceAtLeast(0) == line
+    } else {
+        line in change.startLine until change.endLine
+    }
+}
+
+/** A click on a change marker, right of [stripStart], opens that part of the agent's change. */
+private fun Modifier.agentHunkMarkerInput(
+    editor: AgentEditorController,
+    hunks: List<LineHunk>,
+    stripStart: Float,
+    onOpen: (OpenAgentHunk) -> Unit,
+): Modifier = pointerInput(hunks, stripStart) {
+    fun lineAt(click: Offset): Int? = editor.gutterLogicalLineAt(click.y)
+    awaitEachGesture {
+        val click = awaitPrimaryClickPosition()?.takeIf { it.x >= stripStart }
+        val hunk = click?.let(::lineAt)?.let { line -> agentHunkAtLine(hunks, line, editor.editorLineStarts.size) }
+        if (click != null && hunk != null) onOpen(OpenAgentHunk(hunk, click.y))
+    }
+}
+
+/** A right-click in the gutter opens the editor's gutter menu. */
+private fun Modifier.gutterMenuInput(state: AgentEditorState): Modifier = pointerInput(Unit) {
     awaitEachGesture {
         var event = awaitPointerEvent(PointerEventPass.Initial)
         while (event.type != PointerEventType.Press) {
@@ -371,8 +441,8 @@ private fun Modifier.gitBlameMenuInput(state: AgentEditorState): Modifier = poin
         }
         val change = event.changes.firstOrNull()
         if (event.buttons.isSecondaryPressed && change != null) {
-            state.gitBlameMenuPosition = IntOffset(change.position.x.roundToInt(), change.position.y.roundToInt())
-            state.isGitBlameMenuExpanded = true
+            state.gutterMenuPosition = IntOffset(change.position.x.roundToInt(), change.position.y.roundToInt())
+            state.isGutterMenuExpanded = true
             change.consume()
         }
     }
@@ -427,18 +497,38 @@ private fun openBlameAnnotation(state: AgentEditorState, annotation: VcsBlameLin
 }
 
 @Composable
-private fun gitBlameMenu(state: AgentEditorState, blame: EditorGitBlameActions) {
+private fun gutterMenu(state: AgentEditorState, blame: EditorGitBlameActions) {
     val label = stringResource(if (blame.isEnabled) "agents.editor.gitBlame.hide" else "agents.editor.gitBlame.annotate")
-    Box(modifier = Modifier.offset { state.gitBlameMenuPosition }.size(0.dp)) {
+    Box(modifier = Modifier.offset { state.gutterMenuPosition }.size(0.dp)) {
         AppComponents.dropdownMenu(
-            expanded = state.isGitBlameMenuExpanded,
-            onDismissRequest = { state.isGitBlameMenuExpanded = false },
+            expanded = state.isGutterMenuExpanded,
+            onDismissRequest = { state.isGutterMenuExpanded = false },
         ) {
+            AppComponents.menuItem(
+                text = { Text(stringResource("agents.editor.softWrap")) },
+                modifier = Modifier.semantics {
+                    role = Role.Checkbox
+                    toggleableState = ToggleableState(state.isSoftWrapEnabled)
+                },
+                leadingIcon = {
+                    if (state.isSoftWrapEnabled) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    } else {
+                        Spacer(Modifier.size(16.dp))
+                    }
+                },
+                onClick = {
+                    state.isGutterMenuExpanded = false
+                    state.isSoftWrapEnabled = !state.isSoftWrapEnabled
+                },
+                colors = AppColors.menuItemColors(),
+            )
             blame.onToggle?.let { toggle ->
                 AppComponents.menuItem(
                     text = { Text(label) },
+                    leadingIcon = { Spacer(Modifier.size(16.dp)) },
                     onClick = {
-                        state.isGitBlameMenuExpanded = false
+                        state.isGutterMenuExpanded = false
                         toggle()
                     },
                     colors = AppColors.menuItemColors(),

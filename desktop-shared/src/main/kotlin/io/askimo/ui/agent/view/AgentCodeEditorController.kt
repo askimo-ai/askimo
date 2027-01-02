@@ -29,6 +29,9 @@ import io.askimo.core.run.RunService
 import io.askimo.core.run.RunTarget
 import io.askimo.core.search.workspace.TextEdit
 import io.askimo.core.search.workspace.WorkspaceReplaceEdits
+import io.askimo.core.vcs.diff.LineDiff
+import io.askimo.core.vcs.diff.LineHunk
+import io.askimo.ui.agent.common.model.lineStartOffsets
 import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentSession
 import io.askimo.ui.agent.format.model.FormatResult
 import io.askimo.ui.agent.format.model.ShownFormatFailure
@@ -194,9 +197,29 @@ internal class AgentEditorController(
     fun currentSelection(): AgentEditorSelection? = editorSelectionOf(
         path = path,
         text = textState.text.toString(),
-        start = textState.selection.start,
-        end = textState.selection.end,
+        start = (if (textState.selection.collapsed) state.view.retainedSelection?.start else textState.selection.start)
+            ?: textState.selection.start,
+        end = (if (textState.selection.collapsed) state.view.retainedSelection?.end else textState.selection.end)
+            ?: textState.selection.end,
     )
+
+    fun onTextFocusChanged(isFocused: Boolean) {
+        state.view.isTextFieldFocused = isFocused
+        if (!isFocused) {
+            if (!textState.selection.collapsed) {
+                state.view.retainedSelection = textState.selection
+            }
+            state.view.retainedSelection?.let { retained ->
+                val length = textState.text.length
+                textState.edit {
+                    selection = TextRange(
+                        retained.start.coerceIn(0, length),
+                        retained.end.coerceIn(0, length),
+                    )
+                }
+            }
+        }
+    }
 
     fun addSelectionToAgent(): Boolean {
         val callback = onAddSelectionToAgent ?: return false
@@ -391,6 +414,7 @@ internal class AgentEditorController(
         val matchCount = searchResults.matches.size
         if (matchCount == 0) return
         state.currentSearchMatchIndex = (activeSearchMatchIndex + direction + matchCount) % matchCount
+        state.searchMatchRevealRequest++
     }
 
     /** The text layout and the fold plan that produced it, or null while the two disagree. */
@@ -441,6 +465,16 @@ internal class AgentEditorController(
             callback(action, AgentEditorNavigationTarget(path, textState.text.toString(), offset, anchor ?: anchorInWindow(offset)))
         }
         return true
+    }
+
+    /** Puts back the lines one part of an agent's change replaced, as one edit that Undo reverts. */
+    fun undoAgentHunk(hunk: LineHunk) {
+        val before = textState.text.toString()
+        val after = LineDiff.undoHunk(before, hunk)
+        if (after == before) return
+        val caret = lineStartOffsets(after).getOrElse(hunk.change.startLine) { after.length }
+        replaceTextAsOneEdit(after, TextRange(caret))
+        state.caretRevealRequest++
     }
 
     /** Replaces the whole text in one undo step, which restores the current text and selection. */
@@ -533,6 +567,7 @@ internal class AgentEditorController(
             limit = editorConfig.maxSearchMatches,
         ).matches
         state.currentSearchMatchIndex = matches.indexOfFirst { it.start >= nextFrom }.coerceAtLeast(0)
+        state.searchMatchRevealRequest++
     }
 
     // Replaces every occurrence, including those past the find bar's match limit.
@@ -551,6 +586,7 @@ internal class AgentEditorController(
             )
         } ?: return
         state.currentSearchMatchIndex = 0
+        state.searchMatchRevealRequest++
     }
 
     /** Root-level shortcuts. On macOS ⇧⌥F also types Ï as a separate typed event, which is swallowed. */
@@ -601,4 +637,13 @@ internal class AgentEditorController(
             else -> false
         }
     }
+}
+internal fun retainEditorSelection(
+    retained: TextRange?,
+    current: TextRange,
+    isTextFieldFocused: Boolean,
+): TextRange? = when {
+    !current.collapsed -> current
+    isTextFieldFocused -> null
+    else -> retained
 }

@@ -67,7 +67,45 @@ class AppConfigTest {
 
     @Test
     fun `missing editor section uses editor defaults`() {
+        val path = AskimoHome.base().resolve("askimo.yml")
+        Files.writeString(
+            path,
+            Files.readString(path).replace("editor:\n  soft_wrap_extensions: [md, txt, rst, adoc]\n\n", ""),
+        )
+        AppConfig.reset()
         assertEquals(EditorConfig(), AppConfig.editor)
+    }
+
+    @Test
+    fun `soft wrap defaults match the configured file extensions`() {
+        val config = AppConfig.editor
+        for (file in listOf("readme.md", "notes.TXT", "guide.rst", "book.adoc")) {
+            assertTrue(config.isSoftWrapDefault(file), file)
+        }
+        for (file in listOf("source.kt", "README", "notes.md.bak")) {
+            assertFalse(config.isSoftWrapDefault(file), file)
+        }
+        val custom = config.copy(softWrapExtensions = listOf("log"))
+        assertTrue(custom.isSoftWrapDefault("output.LOG"))
+        assertFalse(custom.isSoftWrapDefault("notes.txt"))
+    }
+
+    @Test
+    fun `soft wrap extension overrides survive configuration updates`() {
+        val path = AskimoHome.base().resolve("askimo.yml")
+        val yaml = Files.readString(path).replace(
+            "soft_wrap_extensions: [md, txt, rst, adoc]",
+            "soft_wrap_extensions: [log, rst]",
+        )
+        Files.writeString(path, yaml)
+        AppConfig.reset()
+        assertTrue(AppConfig.editor.isSoftWrapDefault("server.LOG"))
+        assertFalse(AppConfig.editor.isSoftWrapDefault("notes.txt"))
+
+        AppConfig.updateField("editor.maxSearchMatches", 500)
+        AppConfig.reset()
+        assertTrue(AppConfig.editor.isSoftWrapDefault("server.log"))
+        assertFalse(AppConfig.editor.isSoftWrapDefault("notes.txt"))
     }
 
     @Test
