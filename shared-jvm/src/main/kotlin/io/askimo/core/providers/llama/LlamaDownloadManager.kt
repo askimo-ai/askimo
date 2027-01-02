@@ -15,6 +15,7 @@ import io.askimo.core.event.user.LlamaModelDownloadFailedEvent
 import io.askimo.core.event.user.LlamaModelDownloadStartedEvent
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.logging.logger
+import io.askimo.core.providers.mlx.MlxModelDownloader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -162,12 +163,13 @@ object LlamaDownloadManager {
         val job = scope.launch {
             EventBus.emit(LlamaModelDownloadStartedEvent(fileName, label))
             try {
-                LlamaModelDownloader.download(entry) { done, total ->
+                val onProgress = { done: Long, total: Long ->
                     _modelDownloads.update { map ->
                         val current = map[fileName] ?: ModelDownloadState(entry)
                         map + (fileName to current.copy(downloadedBytes = done, totalBytes = total))
                     }
                 }
+                if (entry.isMlx) MlxModelDownloader.download(entry, onProgress) else LlamaModelDownloader.download(entry, onProgress)
                 _modelDownloads.update { it - fileName }
                 EventBus.emit(LlamaModelDownloadCompletedEvent(fileName, label))
             } catch (e: CancellationException) {

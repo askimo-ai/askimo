@@ -10,7 +10,6 @@ import io.askimo.core.config.AppConfig
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.error.LlamaServerStartFailedEvent
 import io.askimo.core.logging.logger
-import io.askimo.core.providers.llama.LlamaBackend
 import io.askimo.core.providers.llama.LlamaModelEntry
 import io.askimo.core.util.appJson
 import kotlinx.coroutines.CancellationException
@@ -34,7 +33,6 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
-import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ExecutorService
@@ -46,8 +44,10 @@ import kotlin.time.Duration.Companion.milliseconds
  * `OpenAiCompatibleTemplate.ASKIMO_LOCAL_LLM`) — one host for all models, Ollama/LM
  * Studio-style, without requiring either to be installed.
  *
- * The engine behind it is a [LocalAIBackend] (today always [LlamaBackend]): the backend knows its
- * models and how to start and stop a server for one, this class owns everything else.
+ * The engines behind it are [LocalAIBackend]s, picked by [LocalAIBackendSelector]: llama.cpp
+ * everywhere, plus MLX on Apple Silicon. A request runs on the first engine that has the model it
+ * names, so each slot can switch engine when it switches model. An engine knows its models and how
+ * to start and stop a server for one; this class owns everything else.
  *
  * Runs up to two server child processes — one [ChildSlot] for chat, one for
  * embeddings — each with its own mutex/port/lifecycle, so a chat request and an embedding
@@ -73,8 +73,16 @@ object LocalAIProcessManager {
 
     private val log = logger<LocalAIProcessManager>()
 
-    /** Engine that runs the models. Only replaced by tests, while no model is loaded. */
-    @Volatile internal var backend: LocalAIBackend = LlamaBackend
+    /** Replaces [LocalAIBackendSelector]'s engines. Only set by tests, while no model is loaded. */
+    @Volatile internal var backendsOverride: List<LocalAIBackend>? = null
+
+    /** Engines to look a model up in, in order. */
+    private val backends: List<LocalAIBackend> get() = backendsOverride ?: LocalAIBackendSelector.backends()
+
+    /** A downloaded model and the engine that runs it. */
+    private class ResolvedModel(val backend: LocalAIBackend, val file: LocalAIModelFile)
+
+    private fun resolve(lookup: (LocalAIBackend) -> LocalAIModelFile?): ResolvedModel? = backends.firstNotNullOfOrNull { backend -> lookup(backend)?.let { ResolvedModel(backend, it) } }
 
     /** How long an idle child process is left resident before being stopped to free RAM. */
     const val IDLE_UNLOAD_TIMEOUT_MINUTES: Long = 10
@@ -119,6 +127,8 @@ object LocalAIProcessManager {
         val isLoading: Boolean = false,
         /** Which model is being loaded while [isLoading] is true; null otherwise. */
         val loadingModelFileName: String? = null,
+        /** [LocalAIBackend.engineName] of the running process (e.g. `mlx`), or null if none runs. */
+        val engineName: String? = null,
     )
 
     /**
@@ -129,6 +139,9 @@ object LocalAIProcessManager {
         val mutex = Mutex()
 
         @Volatile var server: LocalAIServer? = null
+
+        /** Engine that started [server]. */
+        @Volatile var backend: LocalAIBackend? = null
 
         @Volatile var modelFileName: String? = null
 
@@ -149,9 +162,9 @@ object LocalAIProcessManager {
          * too, so a catalog change to a model's launch setting (e.g. its pooling type) forces a
          * real restart instead of reusing a stale process started with the old one.
          */
-        fun isServing(fileName: String, launchVariant: String?): Boolean {
+        fun isServing(model: ResolvedModel, fileName: String): Boolean {
             val current = server ?: return false
-            return current.isAlive && modelFileName == fileName && current.launchVariant == launchVariant
+            return current.isAlive && backend === model.backend && modelFileName == fileName && current.launchVariant == model.file.launchVariant
         }
     }
 
@@ -292,7 +305,7 @@ object LocalAIProcessManager {
                 if (slot.server != null && isStillIdle && slot.activeRequestCount.get() == 0) {
                     log.info(
                         "{} ({}) idle for {} minutes — stopping to free memory",
-                        backend.serverName,
+                        slot.backend?.serverName,
                         if (slot.isEmbeddingMode) "embedding" else "chat",
                         idleFor.toMinutes(),
                     )
@@ -322,15 +335,15 @@ object LocalAIProcessManager {
      * become healthy — see [ensureModelLoaded] for the equivalent on-demand-request path.
      */
     suspend fun loadModel(entry: LlamaModelEntry) {
-        val model = backend.findModel(entry) ?: error("Model \"${entry.fileName}\" is not downloaded.")
-        model.validationError?.let { error(it) }
+        val model = resolve { it.findModel(entry) } ?: error("Model \"${entry.fileName}\" is not downloaded.")
+        model.file.validationError?.let { error(it) }
         val slot = slotFor(entry.isEmbedding)
         slot.mutex.withLock {
-            if (!slot.isServing(entry.fileName, model.launchVariant)) {
+            if (!slot.isServing(model, entry.fileName)) {
                 slot.status.value = slot.status.value.copy(isLoading = true, loadingModelFileName = entry.fileName)
                 try {
                     stopSlotLocked(slot)
-                    startSlotLocked(slot, model.path, entry.isEmbedding)
+                    startSlotLocked(slot, model, entry.isEmbedding)
                 } catch (e: CancellationException) {
                     // Not a real startup failure — the Settings page's last-used-model warm-up runs
                     // this from a LaunchedEffect (see localLlmBinaryCard), so leaving/recomposing
@@ -385,7 +398,8 @@ object LocalAIProcessManager {
                 if (slot.modelFileName == entry.fileName) stopSlotLocked(slot)
             }
         }
-        backend.deleteModel(entry)
+        // Each engine deletes only its own files, so asking every one needs no lookup.
+        backends.forEach { it.deleteModel(entry) }
     }
 
     // ── Request handling ─────────────────────────────────────────────────────────────────────
@@ -432,7 +446,7 @@ object LocalAIProcessManager {
                 return
             }
 
-            val model = backend.findModel(modelFileName, isEmbeddingRequest)
+            val model = resolve { it.findModel(modelFileName, isEmbeddingRequest) }
             if (model == null) {
                 writeError(
                     exchange,
@@ -442,7 +456,7 @@ object LocalAIProcessManager {
                 return
             }
 
-            model.validationError?.let { message ->
+            model.file.validationError?.let { message ->
                 writeError(exchange, 500, message)
                 return
             }
@@ -451,7 +465,7 @@ object LocalAIProcessManager {
             val targetPort = try {
                 runBlocking { ensureModelLoaded(slot, model, isEmbeddingRequest) }
             } catch (e: Exception) {
-                log.warn("{} failed to load model \"{}\": {}", backend.serverName, modelFileName, e.message, e)
+                log.warn("{} failed to load model \"{}\": {}", model.backend.serverName, modelFileName, e.message, e)
                 EventBus.post(
                     LlamaServerStartFailedEvent(
                         modelFileName = modelFileName,
@@ -478,9 +492,10 @@ object LocalAIProcessManager {
      * see [LocalAIBackend.listDownloadedModelNames].
      */
     private fun writeModelsList(exchange: HttpExchange) {
-        val data = backend.listDownloadedModelNames().joinToString(",") { fileName ->
-            """{"id":"${escapeJsonString(fileName)}","object":"model","created":0,"owned_by":"${backend.engineName}"}"""
-        }
+        val data = backends.flatMap { backend -> backend.listDownloadedModelNames().map { it to backend.engineName } }
+            .joinToString(",") { (fileName, engineName) ->
+                """{"id":"${escapeJsonString(fileName)}","object":"model","created":0,"owned_by":"$engineName"}"""
+            }
         val body = """{"object":"list","data":[$data]}""".toByteArray(Charsets.UTF_8)
         exchange.responseHeaders.add("Content-Type", "application/json")
         exchange.sendResponseHeaders(200, body.size.toLong())
@@ -549,15 +564,15 @@ object LocalAIProcessManager {
      * currently-loaded model in that slot first. Returns the child process's internal port once
      * ready. Only ever contends with other requests targeting the *same* slot — see class doc.
      */
-    private suspend fun ensureModelLoaded(slot: ChildSlot, model: LocalAIModelFile, embeddingMode: Boolean): Int = slot.mutex.withLock {
+    private suspend fun ensureModelLoaded(slot: ChildSlot, model: ResolvedModel, embeddingMode: Boolean): Int = slot.mutex.withLock {
         slot.lastUsedAt = Instant.now()
-        val fileName = model.path.fileName.toString()
+        val fileName = model.file.path.fileName.toString()
 
-        if (!slot.isServing(fileName, model.launchVariant)) {
+        if (!slot.isServing(model, fileName)) {
             slot.status.value = slot.status.value.copy(isLoading = true, loadingModelFileName = fileName)
             try {
                 stopSlotLocked(slot)
-                startSlotLocked(slot, model.path, embeddingMode)
+                startSlotLocked(slot, model, embeddingMode)
             } finally {
                 if (slot.status.value.isLoading) {
                     slot.status.value = slot.status.value.copy(isLoading = false, loadingModelFileName = null)
@@ -579,33 +594,36 @@ object LocalAIProcessManager {
                 log.warn(
                     "Stopping {} ({}) with {} still-active request(s) after waiting {}s — " +
                         "forcing stop anyway (in-flight connection(s) may be interrupted)",
-                    backend.serverName,
+                    slot.backend?.serverName,
                     if (slot.isEmbeddingMode) "embedding" else "chat",
                     slot.activeRequestCount.get(),
                     DRAIN_TIMEOUT_SECONDS,
                 )
             }
         }
-        log.info("Stopping {} child process (was serving {})", backend.serverName, slot.modelFileName)
-        backend.stopServer(server)
+        log.info("Stopping {} child process (was serving {})", slot.backend?.serverName, slot.modelFileName)
+        checkNotNull(slot.backend).stopServer(server)
         slot.server = null
+        slot.backend = null
         slot.modelFileName = null
         // Preserve loading/loadingModelFileName (set by the caller swapping models) instead of
         // resetting status — otherwise the "loading" indicator would flicker off between the
         // stop-old-process phase and the new process starting to load.
-        slot.status.value = slot.status.value.copy(isRunning = false, modelFileName = null, port = null)
+        slot.status.value = slot.status.value.copy(isRunning = false, modelFileName = null, port = null, engineName = null)
         logSlotStatuses()
     }
 
-    private suspend fun startSlotLocked(slot: ChildSlot, modelPath: Path, embeddingMode: Boolean) {
-        val server = backend.startServer(modelPath, embeddingMode)
+    private suspend fun startSlotLocked(slot: ChildSlot, model: ResolvedModel, embeddingMode: Boolean) {
+        val server = model.backend.startServer(model.file.path, embeddingMode)
         slot.server = server
-        slot.modelFileName = modelPath.fileName.toString()
+        slot.backend = model.backend
+        slot.modelFileName = model.file.path.fileName.toString()
         slot.status.value = LocalAIServerStatus(
             isRunning = true,
             modelFileName = slot.modelFileName,
             isEmbeddingMode = embeddingMode,
             port = server.port,
+            engineName = model.backend.engineName,
         )
         logSlotStatuses()
         // Persists whichever model actually became resident in this slot — covers both manual
@@ -618,14 +636,15 @@ object LocalAIProcessManager {
     /** Logs the current status of both the chat and embedding slots together — call after any state change worth observing. */
     private fun logSlotStatuses() {
         log.info(
-            "{} slots — chat: running={}, model={}, port={}, loading={} (loadingModel={}); " +
-                "embedding: running={}, model={}, port={}, loading={} (loadingModel={})",
-            backend.serverName,
+            "Local LLM slots — chat: engine={}, running={}, model={}, port={}, loading={} (loadingModel={}); " +
+                "embedding: engine={}, running={}, model={}, port={}, loading={} (loadingModel={})",
+            chatSlot.status.value.engineName,
             chatSlot.status.value.isRunning,
             chatSlot.status.value.modelFileName,
             chatSlot.status.value.port,
             chatSlot.status.value.isLoading,
             chatSlot.status.value.loadingModelFileName,
+            embeddingSlot.status.value.engineName,
             embeddingSlot.status.value.isRunning,
             embeddingSlot.status.value.modelFileName,
             embeddingSlot.status.value.port,

@@ -5,6 +5,7 @@
 package io.askimo.core.providers.local
 
 import io.askimo.core.providers.llama.LlamaModelEntry
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.file.Path
 
@@ -53,7 +54,7 @@ interface LocalAIBackend {
     fun stopServer(server: LocalAIServer)
 }
 
-/** A downloaded model file, as found by [LocalAIBackend.findModel]. */
+/** A downloaded model — a file, or for MLX a directory — as found by [LocalAIBackend.findModel]. */
 class LocalAIModelFile(
     val path: Path,
     /** The [LocalAIServer.launchVariant] this model needs — a running server with another one is restarted. */
@@ -76,4 +77,6 @@ interface LocalAIServer {
     val isAlive: Boolean
 }
 
-internal fun findFreePort(): Int = ServerSocket(0).use { it.localPort }
+// Bound on loopback like the servers: a wildcard bind with SO_REUSEADDR can be given a port
+// another process already listens on at 127.0.0.1 (seen on macOS).
+internal fun findFreePort(): Int = ServerSocket(0, 0, InetAddress.getLoopbackAddress()).use { it.localPort }
