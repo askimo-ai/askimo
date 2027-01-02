@@ -119,7 +119,13 @@ class McpClientFactory(
     fun inferToolCategory(toolSpec: ToolSpecification): ToolCategory {
         val name = toolSpec.name().lowercase()
         val description = toolSpec.description()?.lowercase().orEmpty()
+        return inferReadCategory(name, description) ?: inferActionCategory(name, description) ?: run {
+            log.trace("Tool '${toolSpec.name()}' classified as OTHER (unrecognized category)")
+            ToolCategory.OTHER
+        }
+    }
 
+    private fun inferReadCategory(name: String, description: String): ToolCategory? {
         // Database operations
         if (
             name.containsAny("database", "db", "sql", "query", "postgres", "mysql", "mongo", "redis") ||
@@ -161,7 +167,10 @@ class McpClientFactory(
         ) {
             return ToolCategory.FILE_READ
         }
+        return null
+    }
 
+    private fun inferActionCategory(name: String, description: String): ToolCategory? {
         // File write operations
         if (
             name.containsAny("write_file", "create_file", "delete_file", "save_file", "remove_file", "mkdir") ||
@@ -210,8 +219,7 @@ class McpClientFactory(
             return ToolCategory.EXECUTE
         }
 
-        log.trace("Tool '${toolSpec.name()}' classified as OTHER (unrecognized category)")
-        return ToolCategory.OTHER
+        return null
     }
 
     /**

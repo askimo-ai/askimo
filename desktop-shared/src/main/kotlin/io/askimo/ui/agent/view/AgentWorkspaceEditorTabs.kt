@@ -73,6 +73,7 @@ import io.askimo.ui.agent.common.view.AGENT_COLUMN_HEADER_HEIGHT
 import io.askimo.ui.agent.git.view.gitStatusColor
 import io.askimo.ui.agent.git.view.workspaceGitStatusBadge
 import io.askimo.ui.agent.model.AgentWorkspaceTabs
+import io.askimo.ui.agent.model.agentEditorDisplayPath
 import io.askimo.ui.common.components.fileTypeIcon
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
@@ -453,7 +454,7 @@ private fun agentEditorOpenTabsMenu(
                     key(path) {
                         agentEditorOpenTabsMenuItem(
                             path = path,
-                            relativePath = File(path).relativeTo(workDir).invariantSeparatorsPath,
+                            relativePath = agentEditorDisplayPath(File(path), workDir),
                             isActive = path == tabs.activePath,
                             gitStatus = vcsSnapshot.statusOf(File(path).toPath().toAbsolutePath().normalize()),
                             onClick = { actions.selectFromOpenTabsMenu(path) },

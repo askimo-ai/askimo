@@ -174,6 +174,10 @@ interface PinnedSidebarState {
 
 private val NAVIGATION_SIDEBAR_MIN_WIDTH = 200.dp
 private val MAIN_CONTENT_MIN_WIDTH = 360.dp
+internal val COLLAPSED_NAVIGATION_SIDEBAR_WIDTH = 72.dp
+internal const val PINNED_CHAT_ICON_TEST_TAG = "pinnedChatIcon"
+internal const val SIDEBAR_CONTENT_ICON_SIZE_DP = 24
+internal fun sidebarContentIconSize(fontScale: Float): Dp = (SIDEBAR_CONTENT_ICON_SIZE_DP * fontScale).dp
 
 /** Widest the expanded sidebar can be in [shellWidth] while keeping the main content usable. */
 fun navigationSidebarMaxWidth(shellWidth: Dp): Dp = (shellWidth - MAIN_CONTENT_MIN_WIDTH).coerceAtLeast(NAVIGATION_SIDEBAR_MIN_WIDTH)
@@ -237,7 +241,7 @@ fun navigationSidebar(
     // Slot: the caller renders the bottom user-profile row (avatar + menu)
     userProfileContent: @Composable () -> Unit,
 ) {
-    val targetWidth = if (isExpanded) width else 72.dp
+    val targetWidth = if (isExpanded) width else COLLAPSED_NAVIGATION_SIDEBAR_WIDTH
     val animatedWidth by key(widthAnimationKey) {
         animateDpAsState(
             targetValue = targetWidth,
@@ -422,7 +426,13 @@ private fun expandedNavigationSidebar(
                     // New Chat
                     themedTooltip(text = stringResource("chat.new.tooltip", Platform.modifierKey)) {
                         sidebarItem(
-                            icon = { Icon(Icons.Default.EditNote, contentDescription = null) },
+                            icon = {
+                                Icon(
+                                    Icons.Default.EditNote,
+                                    contentDescription = null,
+                                    tint = AppColors.contentTypeColors(AppColors.ContentType.CHAT).fill,
+                                )
+                            },
                             label = { Text(stringResource("chat.new"), style = AppTextStyles.groupTitle) },
                             selected = false,
                             onClick = onNewChat,
@@ -477,106 +487,11 @@ private fun expandedNavigationSidebar(
                 }
 
                 stickyHeader {
-                    Column(modifier = Modifier.background(AppColors.sidebarSurfaceColor())) {
-                        // Sessions header (collapsible)
-                        sidebarItem(
-                            icon = {
-                                contentTypeIcon(AppColors.ContentType.CHAT, size = (16 * fontScale).dp)
-                            },
-                            label = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        stringResource("chat.sessions").uppercase(),
-                                        style = AppTextStyles.sidebarSectionHeader,
-                                    )
-                                    Icon(
-                                        imageVector = if (isSessionsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                        contentDescription = if (isSessionsExpanded) "Collapse" else "Expand",
-                                        modifier = Modifier.size((18 * fontScale).dp),
-                                    )
-                                }
-                            },
-                            selected = isSessionsSelected,
-                            onClick = onToggleSessions,
-                            selectedContainerColor = AppColors.contentTypeColors(AppColors.ContentType.CHAT).softContainer,
-                            selectedContentColor = AppColors.contentTypeColors(AppColors.ContentType.CHAT).fill,
-                            badge = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                                ) {
-                                    if (!isSessionsExpanded && sessionsViewModel.totalSessionCount > 0) {
-                                        val count = sessionsViewModel.totalSessionCount
-                                        Text(
-                                            text = if (count > 99) "99+" else "$count",
-                                            style = AppTextStyles.hint,
-                                        )
-                                    }
-                                    if (isSessionsExpanded) {
-                                        themedTooltip(text = stringResource("sidebar.sessions.search.tooltip")) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size((22 * fontScale).dp)
-                                                    .clip(CircleShape)
-                                                    .clickable {
-                                                        isSessionsSearchFieldVisible = !isSessionsSearchFieldVisible
-                                                        if (!isSessionsSearchFieldVisible) {
-                                                            sessionsViewModel.sidebarSearchQuery = ""
-                                                        }
-                                                    }
-                                                    .pointerHoverIcon(PointerIcon.Hand),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.Search,
-                                                    contentDescription = stringResource("sidebar.sessions.search.tooltip"),
-                                                    modifier = Modifier.size((16 * fontScale).dp),
-                                                    tint = AppTextStyles.secondaryContent,
-                                                )
-                                            }
-                                        }
-                                        sessionsOrganizeMenu(
-                                            sortOption = sessionsViewModel.sortOption,
-                                            onSelectSort = sessionsViewModel::selectSortOption,
-                                            groupOption = sessionsViewModel.groupOption,
-                                            onSelectGroup = sessionsViewModel::selectGroupOption,
-                                            selectionMode = sessionsViewModel.isSelectionMode,
-                                            onToggleSelectionMode = sessionsViewModel::toggleSelectionMode,
-                                            allLabels = sessionsViewModel.allLabels,
-                                            selectedLabelFilterIds = sessionsViewModel.selectedLabelFilterIds,
-                                            onToggleLabelFilter = sessionsViewModel::toggleLabelFilter,
-                                            onClearLabelFilter = sessionsViewModel::clearLabelFilter,
-                                        )
-                                    }
-                                }
-                            },
-                            modifier = Modifier
-                                .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall)
-                                .pointerHoverIcon(PointerIcon.Hand),
-                        )
-
-                        if (isSessionsExpanded) {
-                            if (isSessionsSearchFieldVisible) {
-                                sessionsSearchField(
-                                    query = sessionsViewModel.sidebarSearchQuery,
-                                    onQueryChange = { sessionsViewModel.sidebarSearchQuery = it },
-                                    onClear = {
-                                        sessionsViewModel.sidebarSearchQuery = ""
-                                        isSessionsSearchFieldVisible = false
-                                    },
-                                )
-                            }
-
-                            if (sessionsViewModel.isSelectionMode) {
-                                sessionsBulkActionBar(
-                                    sessionsViewModel = sessionsViewModel,
-                                    availableProjects = projectsState.projects,
-                                    onMoveSessionToNewProject = { onMoveSessionToNewProject(it) },
-                                    showMoveToProject = showMoveToProject,
-                                )
-                            }
-                        }
-                    }
+                    sessionsStickyHeader(
+                        isSessionsExpanded, isSessionsSelected, sessionsViewModel, projectsState,
+                        onToggleSessions, onMoveSessionToNewProject, showMoveToProject,
+                        isSessionsSearchFieldVisible, { visible -> isSessionsSearchFieldVisible = visible },
+                    )
                 }
 
                 if (isSessionsExpanded) {
@@ -619,7 +534,136 @@ private fun expandedNavigationSidebar(
     }
 }
 
-// ──────────────────────────────────────────────────────────────────────────��──
+@Composable
+private fun sessionsStickyHeader(
+    isSessionsExpanded: Boolean,
+    isSessionsSelected: Boolean,
+    sessionsViewModel: SessionsViewModel,
+    projectsState: ProjectsSidebarState,
+    onToggleSessions: () -> Unit,
+    onMoveSessionToNewProject: (String) -> Unit,
+    showMoveToProject: Boolean,
+    isSessionsSearchFieldVisible: Boolean,
+    onSearchVisibilityChange: (Boolean) -> Unit,
+) {
+    val fontScale = LocalFontScale.current
+    Column(modifier = Modifier.background(AppColors.sidebarSurfaceColor())) {
+        // Sessions header (collapsible)
+        sidebarItem(
+            icon = {
+                contentTypeIcon(AppColors.ContentType.CHAT, size = sidebarContentIconSize(fontScale))
+            },
+            label = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource("chat.sessions").uppercase(),
+                        style = AppTextStyles.sidebarSectionHeader,
+                    )
+                    Icon(
+                        imageVector = if (isSessionsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (isSessionsExpanded) "Collapse" else "Expand",
+                        modifier = Modifier.size((18 * fontScale).dp),
+                    )
+                }
+            },
+            selected = isSessionsSelected,
+            onClick = onToggleSessions,
+            selectedContainerColor = AppColors.contentTypeColors(AppColors.ContentType.CHAT).softContainer,
+            selectedContentColor = AppColors.contentTypeColors(AppColors.ContentType.CHAT).fill,
+            badge = {
+                sessionsHeaderBadge(
+                    isSessionsExpanded,
+                    sessionsViewModel,
+                    isSessionsSearchFieldVisible,
+                    onSearchVisibilityChange,
+                )
+            },
+            modifier = Modifier
+                .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall)
+                .pointerHoverIcon(PointerIcon.Hand),
+        )
+
+        if (isSessionsExpanded && isSessionsSearchFieldVisible) {
+            sessionsSearchField(
+                query = sessionsViewModel.sidebarSearchQuery,
+                onQueryChange = { sessionsViewModel.sidebarSearchQuery = it },
+                onClear = {
+                    sessionsViewModel.sidebarSearchQuery = ""
+                    onSearchVisibilityChange(false)
+                },
+            )
+        }
+
+        if (isSessionsExpanded && sessionsViewModel.isSelectionMode) {
+            sessionsBulkActionBar(
+                sessionsViewModel = sessionsViewModel,
+                availableProjects = projectsState.projects,
+                onMoveSessionToNewProject = { onMoveSessionToNewProject(it) },
+                showMoveToProject = showMoveToProject,
+            )
+        }
+    }
+}
+
+@Composable
+private fun sessionsHeaderBadge(
+    isSessionsExpanded: Boolean,
+    sessionsViewModel: SessionsViewModel,
+    isSessionsSearchFieldVisible: Boolean,
+    onSearchVisibilityChange: (Boolean) -> Unit,
+) {
+    val fontScale = LocalFontScale.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+    ) {
+        if (!isSessionsExpanded && sessionsViewModel.totalSessionCount > 0) {
+            val count = sessionsViewModel.totalSessionCount
+            Text(
+                text = if (count > 99) "99+" else "$count",
+                style = AppTextStyles.hint,
+            )
+        }
+        if (isSessionsExpanded) {
+            themedTooltip(text = stringResource("sidebar.sessions.search.tooltip")) {
+                Box(
+                    modifier = Modifier
+                        .size((22 * fontScale).dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            onSearchVisibilityChange(!isSessionsSearchFieldVisible)
+                            if (isSessionsSearchFieldVisible) {
+                                sessionsViewModel.sidebarSearchQuery = ""
+                            }
+                        }
+                        .pointerHoverIcon(PointerIcon.Hand),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = stringResource("sidebar.sessions.search.tooltip"),
+                        modifier = Modifier.size((16 * fontScale).dp),
+                        tint = AppTextStyles.secondaryContent,
+                    )
+                }
+            }
+            sessionsOrganizeMenu(
+                sortOption = sessionsViewModel.sortOption,
+                onSelectSort = sessionsViewModel::selectSortOption,
+                groupOption = sessionsViewModel.groupOption,
+                onSelectGroup = sessionsViewModel::selectGroupOption,
+                selectionMode = sessionsViewModel.isSelectionMode,
+                onToggleSelectionMode = sessionsViewModel::toggleSelectionMode,
+                allLabels = sessionsViewModel.allLabels,
+                selectedLabelFilterIds = sessionsViewModel.selectedLabelFilterIds,
+                onToggleLabelFilter = sessionsViewModel::toggleLabelFilter,
+                onClearLabelFilter = sessionsViewModel::clearLabelFilter,
+            )
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Collapsed sidebar
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -700,7 +744,13 @@ internal fun collapsedNavigationSidebar(
         ) {
             themedTooltip(text = stringResource("chat.new.tooltip", Platform.modifierKey)) {
                 NavigationRailItem(
-                    icon = { Icon(Icons.Default.EditNote, contentDescription = stringResource("chat.new")) },
+                    icon = {
+                        Icon(
+                            Icons.Default.EditNote,
+                            contentDescription = stringResource("chat.new"),
+                            tint = AppColors.contentTypeColors(AppColors.ContentType.CHAT).fill,
+                        )
+                    },
                     label = null,
                     selected = false,
                     onClick = onNewChat,
@@ -1157,7 +1207,7 @@ private fun pinnedProjectItem(
 }
 
 @Composable
-private fun pinnedSessionItem(
+internal fun pinnedSessionItem(
     session: ChatSession,
     isSelected: Boolean,
     isChatInProgress: Boolean,
@@ -1202,6 +1252,14 @@ private fun pinnedSessionItem(
             onMenuClick = { isMenuVisible = true },
             bookmarkCount = bookmarkCount,
             labels = labels,
+            leadingIcon = {
+                contentTypeIcon(
+                    AppColors.ContentType.CHAT,
+                    contentDescription = stringResource("chat.sessions"),
+                    size = (16 * LocalFontScale.current).dp,
+                    modifier = Modifier.testTag(PINNED_CHAT_ICON_TEST_TAG),
+                )
+            },
         )
 
         Box(modifier = Modifier.align(Alignment.CenterEnd).padding(end = Spacing.small)) {
@@ -1410,7 +1468,7 @@ private fun SessionGroupKey.label(): String = when (this) {
  * (mirrors the [moveToProjectMenuItem] submenu pattern).
  */
 @Composable
-private fun sessionsOrganizeMenu(
+internal fun sessionsOrganizeMenu(
     sortOption: SessionSortOption,
     onSelectSort: (SessionSortOption) -> Unit,
     groupOption: SessionGroupOption,
@@ -1422,71 +1480,12 @@ private fun sessionsOrganizeMenu(
     onToggleLabelFilter: (labelId: String) -> Unit = {},
     onClearLabelFilter: () -> Unit = {},
 ) {
-    var isMenuVisible by remember { mutableStateOf(false) }
-    var isSortSubmenuVisible by remember { mutableStateOf(false) }
-    var isGroupSubmenuVisible by remember { mutableStateOf(false) }
-    var isLabelFilterSubmenuVisible by remember { mutableStateOf(false) }
-    var sortItemWidth by remember { mutableStateOf(0.dp) }
-    var groupItemWidth by remember { mutableStateOf(0.dp) }
-    var labelFilterItemWidth by remember { mutableStateOf(0.dp) }
-    val density = LocalDensity.current
-    val fontScale = LocalFontScale.current
-
-    fun closeAll() {
-        isMenuVisible = false
-        isSortSubmenuVisible = false
-        isLabelFilterSubmenuVisible = false
-        isGroupSubmenuVisible = false
-    }
-
-    @Composable
-    fun sortLabelFor(option: SessionSortOption): String = when (option) {
-        SessionSortOption.LAST_UPDATED -> stringResource("sidebar.sessions.sort.lastUpdated")
-        SessionSortOption.CREATED -> stringResource("sidebar.sessions.sort.created")
-        SessionSortOption.TITLE_ASC -> stringResource("sidebar.sessions.sort.titleAsc")
-        SessionSortOption.TITLE_DESC -> stringResource("sidebar.sessions.sort.titleDesc")
-    }
-
-    @Composable
-    fun groupLabelFor(option: SessionGroupOption): String = when (option) {
-        SessionGroupOption.NONE -> stringResource("sidebar.sessions.group.none")
-        SessionGroupOption.BY_DATE -> stringResource("sidebar.sessions.group.byDate")
-        SessionGroupOption.BY_LABEL -> stringResource("sidebar.sessions.group.byLabel")
-    }
+    val state = remember { SessionsOrganizeMenuState() }
 
     Box {
-        themedTooltip(text = stringResource("sidebar.sessions.organize.tooltip")) {
-            Box(
-                modifier = Modifier
-                    .size((22 * fontScale).dp)
-                    .clip(CircleShape)
-                    .clickable { isMenuVisible = true }
-                    .pointerHoverIcon(PointerIcon.Hand),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Default.FilterList,
-                    contentDescription = stringResource("sidebar.sessions.organize.tooltip"),
-                    modifier = Modifier.size((16 * fontScale).dp),
-                    tint = if (selectedLabelFilterIds.isNotEmpty()) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        AppTextStyles.secondaryContent
-                    },
-                )
-                if (selectedLabelFilterIds.isNotEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .size((6 * fontScale).dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
-                }
-            }
-        }
+        sessionsOrganizeTrigger(state, selectedLabelFilterIds)
 
-        dropdownMenu(expanded = isMenuVisible, onDismissRequest = { closeAll() }) {
+        dropdownMenu(expanded = state.isMenuVisible, onDismissRequest = { state.closeAll() }) {
             Column {
                 AppComponents.menuItem(
                     text = { Text(stringResource("sidebar.sessions.select")) },
@@ -1499,178 +1498,274 @@ private fun sessionsOrganizeMenu(
                         }
                     },
                     onClick = {
-                        closeAll()
+                        state.closeAll()
                         onToggleSelectionMode()
                     },
                 )
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.extraSmall))
 
-                Box {
-                    AppComponents.menuItem(
-                        text = { Text(stringResource("sidebar.sessions.sortBy")) },
-                        onClick = {
-                            isSortSubmenuVisible = !isSortSubmenuVisible
-                            isGroupSubmenuVisible = false
-                        },
-                        leadingIcon = {
-                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null)
-                        },
-                        trailingIcon = {
-                            Icon(
-                                Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                modifier = Modifier.size((20 * fontScale).dp),
-                            )
-                        },
-                        modifier = Modifier.onGloballyPositioned { coordinates ->
-                            sortItemWidth = with(density) { coordinates.size.width.toDp() }
-                        },
-                    )
-
-                    if (isSortSubmenuVisible) {
-                        Box(modifier = Modifier.offset(x = sortItemWidth, y = -Spacing.small)) {
-                            dropdownMenu(expanded = isSortSubmenuVisible, onDismissRequest = { isSortSubmenuVisible = false }) {
-                                SessionSortOption.entries.forEach { option ->
-                                    AppComponents.menuItem(
-                                        text = { Text(sortLabelFor(option)) },
-                                        leadingIcon = {
-                                            if (option == sortOption) {
-                                                Icon(Icons.Default.Check, contentDescription = null)
-                                            }
-                                        },
-                                        onClick = {
-                                            closeAll()
-                                            onSelectSort(option)
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                sessionsSortMenu(state, sortOption, onSelectSort)
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.extraSmall))
 
-                Box {
-                    AppComponents.menuItem(
-                        text = { Text(stringResource("sidebar.sessions.groupBy")) },
-                        onClick = {
-                            isGroupSubmenuVisible = !isGroupSubmenuVisible
-                            isSortSubmenuVisible = false
-                        },
-                        leadingIcon = {
-                            Icon(Icons.Default.Category, contentDescription = null)
-                        },
-                        trailingIcon = {
-                            Icon(
-                                Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                modifier = Modifier.size((20 * fontScale).dp),
-                            )
-                        },
-                        modifier = Modifier.onGloballyPositioned { coordinates ->
-                            groupItemWidth = with(density) { coordinates.size.width.toDp() }
-                        },
-                    )
-
-                    if (isGroupSubmenuVisible) {
-                        Box(modifier = Modifier.offset(x = groupItemWidth, y = -Spacing.small)) {
-                            dropdownMenu(expanded = isGroupSubmenuVisible, onDismissRequest = { isGroupSubmenuVisible = false }) {
-                                SessionGroupOption.entries.forEach { option ->
-                                    AppComponents.menuItem(
-                                        text = { Text(groupLabelFor(option)) },
-                                        leadingIcon = {
-                                            if (option == groupOption) {
-                                                Icon(Icons.Default.Check, contentDescription = null)
-                                            }
-                                        },
-                                        onClick = {
-                                            closeAll()
-                                            onSelectGroup(option)
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                sessionsGroupMenu(state, groupOption, onSelectGroup)
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.extraSmall))
 
-                Box {
-                    AppComponents.menuItem(
-                        text = { Text(stringResource("sidebar.sessions.filterByLabel")) },
-                        onClick = {
-                            isLabelFilterSubmenuVisible = !isLabelFilterSubmenuVisible
-                            isSortSubmenuVisible = false
-                            isGroupSubmenuVisible = false
-                        },
-                        leadingIcon = {
-                            Icon(Icons.AutoMirrored.Filled.Label, contentDescription = null)
-                        },
-                        trailingIcon = {
-                            if (selectedLabelFilterIds.isNotEmpty()) {
-                                Text(
-                                    "${selectedLabelFilterIds.size}",
-                                    style = AppTextStyles.caption,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            Icon(
-                                Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                modifier = Modifier.size((20 * fontScale).dp),
-                            )
-                        },
-                        modifier = Modifier.onGloballyPositioned { coordinates ->
-                            labelFilterItemWidth = with(density) { coordinates.size.width.toDp() }
-                        },
-                    )
+                sessionsLabelFilterMenu(state, allLabels, selectedLabelFilterIds, onToggleLabelFilter, onClearLabelFilter)
+            }
+        }
+    }
+}
 
-                    if (isLabelFilterSubmenuVisible) {
-                        Box(modifier = Modifier.offset(x = labelFilterItemWidth, y = -Spacing.small)) {
-                            dropdownMenu(
-                                expanded = isLabelFilterSubmenuVisible,
-                                onDismissRequest = { isLabelFilterSubmenuVisible = false },
-                            ) {
-                                Column {
-                                    AppComponents.menuItem(
-                                        text = { Text(stringResource("sidebar.sessions.filterByLabel.all")) },
-                                        leadingIcon = {
-                                            if (selectedLabelFilterIds.isEmpty()) {
-                                                Icon(Icons.Default.Check, contentDescription = null)
-                                            }
-                                        },
-                                        onClick = {
-                                            closeAll()
-                                            onClearLabelFilter()
-                                        },
-                                    )
+private class SessionsOrganizeMenuState {
+    var isMenuVisible by mutableStateOf(false)
+    var isSortSubmenuVisible by mutableStateOf(false)
+    var isGroupSubmenuVisible by mutableStateOf(false)
+    var isLabelFilterSubmenuVisible by mutableStateOf(false)
+    var sortItemWidth by mutableStateOf(0.dp)
+    var groupItemWidth by mutableStateOf(0.dp)
+    var labelFilterItemWidth by mutableStateOf(0.dp)
 
-                                    if (allLabels.isNotEmpty()) {
-                                        HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.extraSmall))
-                                        allLabels.forEach { label ->
-                                            val isSelected = label.id in selectedLabelFilterIds
-                                            AppComponents.menuItem(
-                                                text = { Text(label.name) },
-                                                leadingIcon = {
-                                                    labelColorDot(colorHex = label.color, size = (10 * fontScale).dp)
-                                                },
-                                                trailingIcon = {
-                                                    if (isSelected) {
-                                                        Icon(Icons.Default.Check, contentDescription = null)
-                                                    }
-                                                },
-                                                onClick = { onToggleLabelFilter(label.id) },
-                                            )
-                                        }
-                                    }
+    fun closeAll() {
+        isMenuVisible = false
+        isSortSubmenuVisible = false
+        isLabelFilterSubmenuVisible = false
+        isGroupSubmenuVisible = false
+    }
+}
+
+@Composable
+private fun sortLabelFor(option: SessionSortOption): String = when (option) {
+    SessionSortOption.LAST_UPDATED -> stringResource("sidebar.sessions.sort.lastUpdated")
+    SessionSortOption.CREATED -> stringResource("sidebar.sessions.sort.created")
+    SessionSortOption.TITLE_ASC -> stringResource("sidebar.sessions.sort.titleAsc")
+    SessionSortOption.TITLE_DESC -> stringResource("sidebar.sessions.sort.titleDesc")
+}
+
+@Composable
+private fun groupLabelFor(option: SessionGroupOption): String = when (option) {
+    SessionGroupOption.NONE -> stringResource("sidebar.sessions.group.none")
+    SessionGroupOption.BY_DATE -> stringResource("sidebar.sessions.group.byDate")
+    SessionGroupOption.BY_LABEL -> stringResource("sidebar.sessions.group.byLabel")
+}
+
+@Composable
+private fun sessionsOrganizeTrigger(state: SessionsOrganizeMenuState, selectedLabelFilterIds: Set<String>) {
+    val fontScale = LocalFontScale.current
+    themedTooltip(text = stringResource("sidebar.sessions.organize.tooltip")) {
+        Box(
+            modifier = Modifier
+                .size((22 * fontScale).dp)
+                .clip(CircleShape)
+                .clickable { state.isMenuVisible = true }
+                .pointerHoverIcon(PointerIcon.Hand),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Default.FilterList,
+                contentDescription = stringResource("sidebar.sessions.organize.tooltip"),
+                modifier = Modifier.size((16 * fontScale).dp),
+                tint = if (selectedLabelFilterIds.isNotEmpty()) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    AppTextStyles.secondaryContent
+                },
+            )
+            if (selectedLabelFilterIds.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size((6 * fontScale).dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun sessionsSortMenu(state: SessionsOrganizeMenuState, sortOption: SessionSortOption, onSelectSort: (SessionSortOption) -> Unit) {
+    val fontScale = LocalFontScale.current
+    val density = LocalDensity.current
+    Box {
+        AppComponents.menuItem(
+            text = { Text(stringResource("sidebar.sessions.sortBy")) },
+            onClick = {
+                state.isSortSubmenuVisible = !state.isSortSubmenuVisible
+                state.isGroupSubmenuVisible = false
+            },
+            leadingIcon = {
+                Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null)
+            },
+            trailingIcon = {
+                Icon(
+                    Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    modifier = Modifier.size((20 * fontScale).dp),
+                )
+            },
+            modifier = Modifier.onGloballyPositioned { coordinates ->
+                state.sortItemWidth = with(density) { coordinates.size.width.toDp() }
+            },
+        )
+
+        if (state.isSortSubmenuVisible) {
+            Box(modifier = Modifier.offset(x = state.sortItemWidth, y = -Spacing.small)) {
+                dropdownMenu(expanded = state.isSortSubmenuVisible, onDismissRequest = { state.isSortSubmenuVisible = false }) {
+                    SessionSortOption.entries.forEach { option ->
+                        AppComponents.menuItem(
+                            text = { Text(sortLabelFor(option)) },
+                            leadingIcon = {
+                                if (option == sortOption) {
+                                    Icon(Icons.Default.Check, contentDescription = null)
                                 }
-                            }
-                        }
+                            },
+                            onClick = {
+                                state.closeAll()
+                                onSelectSort(option)
+                            },
+                        )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun sessionsGroupMenu(state: SessionsOrganizeMenuState, groupOption: SessionGroupOption, onSelectGroup: (SessionGroupOption) -> Unit) {
+    val fontScale = LocalFontScale.current
+    val density = LocalDensity.current
+    Box {
+        AppComponents.menuItem(
+            text = { Text(stringResource("sidebar.sessions.groupBy")) },
+            onClick = {
+                state.isGroupSubmenuVisible = !state.isGroupSubmenuVisible
+                state.isSortSubmenuVisible = false
+            },
+            leadingIcon = {
+                Icon(Icons.Default.Category, contentDescription = null)
+            },
+            trailingIcon = {
+                Icon(
+                    Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    modifier = Modifier.size((20 * fontScale).dp),
+                )
+            },
+            modifier = Modifier.onGloballyPositioned { coordinates ->
+                state.groupItemWidth = with(density) { coordinates.size.width.toDp() }
+            },
+        )
+
+        if (state.isGroupSubmenuVisible) {
+            Box(modifier = Modifier.offset(x = state.groupItemWidth, y = -Spacing.small)) {
+                dropdownMenu(expanded = state.isGroupSubmenuVisible, onDismissRequest = { state.isGroupSubmenuVisible = false }) {
+                    SessionGroupOption.entries.forEach { option ->
+                        AppComponents.menuItem(
+                            text = { Text(groupLabelFor(option)) },
+                            leadingIcon = {
+                                if (option == groupOption) {
+                                    Icon(Icons.Default.Check, contentDescription = null)
+                                }
+                            },
+                            onClick = {
+                                state.closeAll()
+                                onSelectGroup(option)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun sessionsLabelFilterMenu(state: SessionsOrganizeMenuState, allLabels: List<Label>, selectedLabelFilterIds: Set<String>, onToggleLabelFilter: (String) -> Unit, onClearLabelFilter: () -> Unit) {
+    val fontScale = LocalFontScale.current
+    val density = LocalDensity.current
+    Box {
+        AppComponents.menuItem(
+            text = { Text(stringResource("sidebar.sessions.filterByLabel")) },
+            onClick = {
+                state.isLabelFilterSubmenuVisible = !state.isLabelFilterSubmenuVisible
+                state.isSortSubmenuVisible = false
+                state.isGroupSubmenuVisible = false
+            },
+            leadingIcon = {
+                Icon(Icons.AutoMirrored.Filled.Label, contentDescription = null)
+            },
+            trailingIcon = {
+                if (selectedLabelFilterIds.isNotEmpty()) {
+                    Text(
+                        "${selectedLabelFilterIds.size}",
+                        style = AppTextStyles.caption,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Icon(
+                    Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    modifier = Modifier.size((20 * fontScale).dp),
+                )
+            },
+            modifier = Modifier.onGloballyPositioned { coordinates ->
+                state.labelFilterItemWidth = with(density) { coordinates.size.width.toDp() }
+            },
+        )
+
+        if (state.isLabelFilterSubmenuVisible) {
+            Box(modifier = Modifier.offset(x = state.labelFilterItemWidth, y = -Spacing.small)) {
+                dropdownMenu(
+                    expanded = state.isLabelFilterSubmenuVisible,
+                    onDismissRequest = { state.isLabelFilterSubmenuVisible = false },
+                ) {
+                    sessionsLabelFilterItems(state, allLabels, selectedLabelFilterIds, onToggleLabelFilter, onClearLabelFilter)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun sessionsLabelFilterItems(
+    state: SessionsOrganizeMenuState,
+    allLabels: List<Label>,
+    selectedLabelFilterIds: Set<String>,
+    onToggleLabelFilter: (String) -> Unit,
+    onClearLabelFilter: () -> Unit,
+) {
+    val fontScale = LocalFontScale.current
+    Column {
+        AppComponents.menuItem(
+            text = { Text(stringResource("sidebar.sessions.filterByLabel.all")) },
+            leadingIcon = {
+                if (selectedLabelFilterIds.isEmpty()) {
+                    Icon(Icons.Default.Check, contentDescription = null)
+                }
+            },
+            onClick = {
+                state.closeAll()
+                onClearLabelFilter()
+            },
+        )
+        if (allLabels.isNotEmpty()) {
+            HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.extraSmall))
+            allLabels.forEach { label ->
+                AppComponents.menuItem(
+                    text = { Text(label.name) },
+                    leadingIcon = { labelColorDot(colorHex = label.color, size = (10 * fontScale).dp) },
+                    trailingIcon = {
+                        if (label.id in selectedLabelFilterIds) {
+                            Icon(Icons.Default.Check, contentDescription = null)
+                        }
+                    },
+                    onClick = { onToggleLabelFilter(label.id) },
+                )
             }
         }
     }
@@ -1962,6 +2057,7 @@ internal fun sessionDrawerItemContent(
     isSessionSelected: Boolean = false,
     onToggleSessionSelected: (String) -> Unit = {},
     labels: List<Label> = emptyList(),
+    leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     val fontScale = LocalFontScale.current
 
@@ -1984,7 +2080,7 @@ internal fun sessionDrawerItemContent(
                     )
                 }
             } else {
-                null
+                leadingIcon
             },
             label = {
                 navigationItemLabelWithMenu(

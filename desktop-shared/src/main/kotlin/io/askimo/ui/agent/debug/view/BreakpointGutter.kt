@@ -98,23 +98,26 @@ internal fun DrawScope.drawBreakpointDot(left: Float, centerY: Float, dot: Break
 /**
  * Toggles a breakpoint when the gutter's line-number area is clicked, and tracks the line under the pointer for the
  * hover dot. [lineAt] gives the 0-based line that starts at a y position, or null where none does (a wrapped or folded
- * line). Only a click at or right of [numberAreaStart] counts, so the fold arrows and the Git blame column keep theirs.
+ * line). Only a click from [numberAreaStart] to [numberAreaEnd] counts, so the fold arrows, the Git blame column and the
+ * agent change markers keep theirs.
  * Does nothing when [state] is null.
  */
 @Composable
 internal fun Modifier.breakpointGutterInput(
     state: BreakpointGutterState?,
     numberAreaStart: Float,
+    numberAreaEnd: Float = Float.POSITIVE_INFINITY,
     lineAt: (y: Float) -> Int?,
 ): Modifier {
     if (state == null) return this
     val currentLineAt by rememberUpdatedState(lineAt)
     val currentStart by rememberUpdatedState(numberAreaStart)
+    val currentEnd by rememberUpdatedState(numberAreaEnd)
     return this
         .pointerInput(state) {
             awaitEachGesture {
                 val click = awaitPrimaryClickPosition()
-                val line = click?.takeIf { it.x >= currentStart }?.let { currentLineAt(it.y) }
+                val line = click?.takeIf { it.x >= currentStart && it.x < currentEnd }?.let { currentLineAt(it.y) }
                 if (click != null && line != null) {
                     state.toggle(line + 1, IntOffset(click.x.roundToInt(), click.y.roundToInt()))
                 }
@@ -126,7 +129,7 @@ internal fun Modifier.breakpointGutterInput(
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val position = event.changes.firstOrNull()?.position
                     if (position != null) {
-                        val isOver = event.type != PointerEventType.Exit && position.x >= currentStart
+                        val isOver = event.type != PointerEventType.Exit && position.x >= currentStart && position.x < currentEnd
                         state.hover(
                             line = if (isOver) currentLineAt(position.y)?.plus(1) else null,
                             position = IntOffset(position.x.roundToInt(), position.y.roundToInt()),

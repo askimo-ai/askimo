@@ -134,35 +134,9 @@ internal fun searchFileRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
     ) {
-        val toggleDescription = stringResource(if (isCollapsed) "agents.search.file.expand" else "agents.search.file.collapse")
-        Icon(
-            if (isCollapsed) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Default.KeyboardArrowDown,
-            contentDescription = toggleDescription,
-            tint = AppColors.secondaryIconColor(),
-            modifier = Modifier
-                .size(14.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .clickable(role = Role.Button, onClick = onToggleCollapsed)
-                .testTag("workspace-search-collapse:${result.relativePath}"),
-        )
+        searchFileCollapseButton(result.relativePath, isCollapsed, onToggleCollapsed)
         if (replaceState != null) {
-            val description = stringResource("agents.search.replace.include")
-            themedTooltip(text = description, placement = TooltipPlacement.BOTTOM) {
-                Icon(
-                    if (replaceState.isIncluded) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                    contentDescription = description,
-                    tint = if (replaceState.isIncluded) MaterialTheme.colorScheme.primary else AppColors.secondaryIconColor(),
-                    modifier = Modifier
-                        .size(14.dp)
-                        .toggleable(
-                            value = replaceState.isIncluded,
-                            enabled = replaceState.issue == null,
-                            role = Role.Checkbox,
-                            onValueChange = { replaceState.onToggleIncluded() },
-                        )
-                        .testTag("workspace-search-include:${result.relativePath}"),
-                )
-            }
+            searchFileReplaceCheckbox(result.relativePath, replaceState)
         }
         fileTypeIcon(fileName = name, size = 14.dp)
         overflowTooltipText(
@@ -180,26 +154,7 @@ internal fun searchFileRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        replaceState?.issue?.let { issue ->
-            themedTooltip(text = issue) {
-                Icon(
-                    Icons.Outlined.ErrorOutline,
-                    contentDescription = issue,
-                    tint = AppColors.warningColor(),
-                    modifier = Modifier.size(12.dp).testTag("workspace-search-issue:${result.relativePath}"),
-                )
-            }
-        }
-        if (isStale) {
-            themedTooltip(text = stringResource("agents.search.stale.file")) {
-                Icon(
-                    Icons.Outlined.WarningAmber,
-                    contentDescription = stringResource("agents.search.stale.file"),
-                    tint = AppColors.warningColor(),
-                    modifier = Modifier.size(12.dp),
-                )
-            }
-        }
+        searchFileStatusIcons(result.relativePath, replaceState?.issue, isStale)
         Text(
             text = result.matches.size.toString(),
             style = AppTextStyles.badge,
@@ -208,6 +163,66 @@ internal fun searchFileRow(
                 .background(AppColors.surfaceColor(AppColors.Elevation.EMPHASIS), RoundedCornerShape(8.dp))
                 .padding(horizontal = Spacing.extraSmall),
         )
+    }
+}
+
+@Composable
+private fun searchFileCollapseButton(relativePath: String, isCollapsed: Boolean, onToggleCollapsed: () -> Unit) {
+    val toggleDescription = stringResource(if (isCollapsed) "agents.search.file.expand" else "agents.search.file.collapse")
+    Icon(
+        if (isCollapsed) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Default.KeyboardArrowDown,
+        contentDescription = toggleDescription,
+        tint = AppColors.secondaryIconColor(),
+        modifier = Modifier
+            .size(14.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .clickable(role = Role.Button, onClick = onToggleCollapsed)
+            .testTag("workspace-search-collapse:$relativePath"),
+    )
+}
+
+@Composable
+private fun searchFileReplaceCheckbox(relativePath: String, replaceState: FileReplaceState) {
+    val description = stringResource("agents.search.replace.include")
+    themedTooltip(text = description, placement = TooltipPlacement.BOTTOM) {
+        Icon(
+            if (replaceState.isIncluded) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+            contentDescription = description,
+            tint = if (replaceState.isIncluded) MaterialTheme.colorScheme.primary else AppColors.secondaryIconColor(),
+            modifier = Modifier
+                .size(14.dp)
+                .toggleable(
+                    value = replaceState.isIncluded,
+                    enabled = replaceState.issue == null,
+                    role = Role.Checkbox,
+                    onValueChange = { replaceState.onToggleIncluded() },
+                )
+                .testTag("workspace-search-include:$relativePath"),
+        )
+    }
+}
+
+@Composable
+private fun searchFileStatusIcons(relativePath: String, issue: String?, isStale: Boolean) {
+    issue?.let { issueText ->
+        themedTooltip(text = issueText) {
+            Icon(
+                Icons.Outlined.ErrorOutline,
+                contentDescription = issueText,
+                tint = AppColors.warningColor(),
+                modifier = Modifier.size(12.dp).testTag("workspace-search-issue:$relativePath"),
+            )
+        }
+    }
+    if (isStale) {
+        themedTooltip(text = stringResource("agents.search.stale.file")) {
+            Icon(
+                Icons.Outlined.WarningAmber,
+                contentDescription = stringResource("agents.search.stale.file"),
+                tint = AppColors.warningColor(),
+                modifier = Modifier.size(12.dp),
+            )
+        }
     }
 }
 
@@ -306,10 +321,17 @@ internal fun searchIconAction(
     onClick: () -> Unit,
     isEnabled: Boolean = true,
     isSelected: Boolean = false,
+    showInteractionIndication: Boolean = true,
     iconSize: Dp = 16.dp,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(4.dp)
+    val clickModifier =
+        if (showInteractionIndication) {
+            Modifier.clickable(enabled = isEnabled, role = Role.Button, onClick = onClick)
+        } else {
+            Modifier.clickable(interactionSource = null, indication = null, enabled = isEnabled, role = Role.Button, onClick = onClick)
+        }
     themedTooltip(text = description, placement = TooltipPlacement.BOTTOM) {
         // A plain Box instead of IconButton, which draws a circular press/focus highlight.
         Box(
@@ -317,7 +339,7 @@ internal fun searchIconAction(
                 .size(iconSize + 10.dp)
                 .clip(shape)
                 .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .clickable(enabled = isEnabled, role = Role.Button, onClick = onClick)
+                .then(clickModifier)
                 .pointerHoverIcon(if (isEnabled) PointerIcon.Hand else PointerIcon.Default),
             contentAlignment = Alignment.Center,
         ) {

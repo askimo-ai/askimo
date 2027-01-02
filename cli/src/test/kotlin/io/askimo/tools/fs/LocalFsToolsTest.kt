@@ -310,6 +310,35 @@ class LocalFsToolsTest {
     }
 
     @Test
+    fun `search preserves ranking deduplication hidden handling and invalid patterns`(@TempDir tmp: Path) {
+        LocalFsTools.setTestRoot(tmp)
+        tmp.resolve("Target").createFile()
+        tmp.resolve("Target.kt").createFile()
+        tmp.resolve(".Target.txt").createFile()
+        tmp.resolve("nested").createDirectories().resolve("Target.kt").createFile()
+
+        val result = parseToolResponse(LocalFsTools.searchFilesByGlob(tmp.toString(), "Target"))
+        val files = result["files"] as List<*>
+        assertEquals(true, result["success"])
+        assertEquals(tmp.toString(), result["searchPath"])
+        assertEquals("Target", result["glob"])
+        assertTrue((result["patterns"] as List<*>).size > 1)
+        assertEquals(3L, result["count"])
+        assertEquals("Target", files.first())
+        assertEquals(files.size, files.distinct().size)
+        assertFalse(files.any { it.toString().startsWith(".") })
+
+        val includingHidden = parseToolResponse(LocalFsTools.searchFilesByGlob(tmp.toString(), "Target", includeHidden = true))
+        assertTrue((includingHidden["files"] as List<*>).contains(".Target.txt"))
+
+        val invalid = parseToolResponse(LocalFsTools.searchFilesByGlob(tmp.toString(), "[", smartMatch = false))
+        assertEquals(true, invalid["success"])
+        assertEquals(listOf("["), invalid["patterns"])
+        assertEquals(emptyList<Any>(), invalid["files"])
+        assertEquals(0L, invalid["count"])
+    }
+
+    @Test
     @DisplayName("runCommand: executes shell commands with proper output and error handling")
     fun testRunCommand(
         @TempDir tmp: Path,

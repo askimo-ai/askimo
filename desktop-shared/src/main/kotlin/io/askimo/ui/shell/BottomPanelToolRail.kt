@@ -57,10 +57,11 @@ internal fun bottomPanelToolRail(
     val quickRunsLabel = stringResource("quickRun.tool.quickRuns")
     Column(
         modifier = Modifier
-            .width(44.dp)
+            .width(COLLAPSED_NAVIGATION_SIDEBAR_WIDTH)
             .fillMaxHeight()
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(vertical = Spacing.small),
+            .padding(vertical = Spacing.small)
+            .testTag("bottom-panel-tool-rail"),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Spacing.small),
     ) {

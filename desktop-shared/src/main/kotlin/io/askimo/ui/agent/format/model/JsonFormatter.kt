@@ -25,7 +25,7 @@ internal fun formatJson(text: String): FormatterOutput {
 
         tokens.all { it.isComment } -> FormatterOutput.Text(text)
 
-        else -> validateJson(text, tokens)?.let { FormatterOutput.Failed(it) }
+        else -> JsonValidator(text).validate(tokens)?.let { FormatterOutput.Failed(it) }
             ?: FormatterOutput.Text(JsonPrinter(text, tokens, jsonIndentUnit(text, tokens)).print(text.substring(0, start)))
     }
 }
@@ -155,73 +155,68 @@ private fun String.truncated(): String = if (length > DETAIL_LIMIT) take(DETAIL_
 
 private enum class JsonExpectation { ROOT, VALUE, VALUE_OR_ARRAY_END, KEY_OR_OBJECT_END, COLON, COMMA_OR_END, DONE }
 
-/** The first token that breaks JSON's grammar, allowing comments and trailing commas, or null when it's valid. */
 private fun closerOf(opener: Char): Char = if (opener == '[') ']' else '}'
 
-private fun validateJson(text: String, tokens: List<JsonToken>): FormatProblemAt? {
-    val stack = ArrayDeque<Char>()
-    var expectation = JsonExpectation.ROOT
-    var problem: FormatProblemAt? = null
-    val valueTokens = tokens.filterNot { it.isComment }
-    for (token in valueTokens) {
-        if (problem != null) break
-        val char = text[token.start]
-        val afterValue = { if (stack.isEmpty()) JsonExpectation.DONE else JsonExpectation.COMMA_OR_END }
-        val next: JsonExpectation? = when (expectation) {
-            JsonExpectation.ROOT, JsonExpectation.VALUE, JsonExpectation.VALUE_OR_ARRAY_END -> when {
-                token.kind == JsonTokenKind.OPEN -> {
-                    stack.addLast(char)
-                    if (char == '[') JsonExpectation.VALUE_OR_ARRAY_END else JsonExpectation.KEY_OR_OBJECT_END
-                }
+private class JsonValidator(private val text: String) {
+    private val stack = ArrayDeque<Char>()
+    private var expectation = JsonExpectation.ROOT
 
-                token.kind == JsonTokenKind.STRING || token.kind == JsonTokenKind.LITERAL -> afterValue()
-
-                expectation == JsonExpectation.VALUE_OR_ARRAY_END && char == ']' -> {
-                    stack.removeLast()
-                    afterValue()
-                }
-
-                else -> null
-            }
-
-            JsonExpectation.KEY_OR_OBJECT_END -> when {
-                token.kind == JsonTokenKind.STRING -> JsonExpectation.COLON
-
-                char == '}' -> {
-                    stack.removeLast()
-                    afterValue()
-                }
-
-                else -> null
-            }
-
-            JsonExpectation.COLON -> if (token.kind == JsonTokenKind.COLON) JsonExpectation.VALUE else null
-
-            JsonExpectation.COMMA_OR_END -> when {
-                token.kind == JsonTokenKind.COMMA ->
-                    if (stack.last() == '[') JsonExpectation.VALUE_OR_ARRAY_END else JsonExpectation.KEY_OR_OBJECT_END
-
-                token.kind == JsonTokenKind.CLOSE && char == closerOf(stack.last()) -> {
-                    stack.removeLast()
-                    afterValue()
-                }
-
-                else -> null
-            }
-
-            JsonExpectation.DONE -> null
-        }
-        if (next == null) {
-            problem = FormatProblemAt(token.start, FormatProblemKind.UNEXPECTED, text.substring(token.start, token.end).truncated())
-        } else {
+    /** The first token that breaks JSON's grammar, allowing comments and trailing commas, or null when valid. */
+    fun validate(tokens: List<JsonToken>): FormatProblemAt? {
+        for (token in tokens) {
+            if (token.isComment) continue
+            val next = nextExpectation(token)
+                ?: return FormatProblemAt(token.start, FormatProblemKind.UNEXPECTED, text.substring(token.start, token.end).truncated())
             expectation = next
         }
+        return if (expectation != JsonExpectation.DONE) FormatProblemAt(text.length, FormatProblemKind.UNEXPECTED_END) else null
     }
-    return when {
-        problem != null -> problem
-        expectation != JsonExpectation.DONE -> FormatProblemAt(text.length, FormatProblemKind.UNEXPECTED_END)
+
+    private fun nextExpectation(token: JsonToken): JsonExpectation? = when (expectation) {
+        JsonExpectation.ROOT, JsonExpectation.VALUE, JsonExpectation.VALUE_OR_ARRAY_END -> readValue(token)
+        JsonExpectation.KEY_OR_OBJECT_END -> readObjectKey(token)
+        JsonExpectation.COLON -> if (token.kind == JsonTokenKind.COLON) JsonExpectation.VALUE else null
+        JsonExpectation.COMMA_OR_END -> readCommaOrEnd(token)
+        JsonExpectation.DONE -> null
+    }
+
+    private fun readValue(token: JsonToken): JsonExpectation? {
+        val char = text[token.start]
+        return when {
+            token.kind == JsonTokenKind.OPEN -> {
+                stack.addLast(char)
+                if (char == '[') JsonExpectation.VALUE_OR_ARRAY_END else JsonExpectation.KEY_OR_OBJECT_END
+            }
+
+            token.kind == JsonTokenKind.STRING || token.kind == JsonTokenKind.LITERAL -> afterValue()
+
+            expectation == JsonExpectation.VALUE_OR_ARRAY_END && char == ']' -> closeContainer()
+
+            else -> null
+        }
+    }
+
+    private fun readObjectKey(token: JsonToken): JsonExpectation? = when {
+        token.kind == JsonTokenKind.STRING -> JsonExpectation.COLON
+        text[token.start] == '}' -> closeContainer()
         else -> null
     }
+
+    private fun readCommaOrEnd(token: JsonToken): JsonExpectation? = when {
+        token.kind == JsonTokenKind.COMMA ->
+            if (stack.last() == '[') JsonExpectation.VALUE_OR_ARRAY_END else JsonExpectation.KEY_OR_OBJECT_END
+
+        token.kind == JsonTokenKind.CLOSE && text[token.start] == closerOf(stack.last()) -> closeContainer()
+
+        else -> null
+    }
+
+    private fun closeContainer(): JsonExpectation {
+        stack.removeLast()
+        return afterValue()
+    }
+
+    private fun afterValue(): JsonExpectation = if (stack.isEmpty()) JsonExpectation.DONE else JsonExpectation.COMMA_OR_END
 }
 
 /** The file's own indent unit, from lines that don't start inside a block comment. */

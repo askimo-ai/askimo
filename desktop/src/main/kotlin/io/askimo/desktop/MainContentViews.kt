@@ -90,10 +90,10 @@ internal fun projectDetailContent(
         onResumeSession = onResumeSession,
         onDeleteSession = deleteSessionCommand::execute,
         onRenameSession = { sessionId, _ ->
-            sessionsViewModel.showRenameDialog(sessionId)
+            sessionsViewModel.rename.showRenameDialog(sessionId)
         },
         onExportSession = { sessionId ->
-            sessionsViewModel.exportSession(sessionId)
+            sessionsViewModel.export.exportSession(sessionId)
         },
         onEditProject = onEditProject,
         onDeleteProject = { projectId ->

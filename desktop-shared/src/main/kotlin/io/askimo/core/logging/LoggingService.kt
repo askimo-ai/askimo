@@ -8,17 +8,20 @@ import co.touchlab.kermit.Severity
 import co.touchlab.kermit.io.RollingFileLogWriter
 import co.touchlab.kermit.io.RollingFileLogWriterConfig
 import co.touchlab.kermit.platformLogWriter
+import io.askimo.core.config.AppConfig
 import io.askimo.core.util.AskimoHome
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import co.touchlab.kermit.Logger as KermitLogger
 import kotlinx.io.files.Path as KxPath
 
 /**
- * Desktop-specific LoggingService that integrates Kermit with Logback.
- * Used only by Desktop applications that can use logback-classic.
+ * Desktop-specific LoggingService that configures Kermit's rolling file writer.
  *
- * Manages log levels for both Kermit and Logback loggers dynamically at runtime.
- * File logging is configured via logback.xml and can be reconfigured dynamically.
+ * Archives the previous session at startup only in developer mode.
+ * Otherwise appends across sessions, retaining size-based rolling in both modes.
+ * Manages Kermit's log level dynamically at runtime.
  */
 object LoggingService {
     private val log = Logger("LoggingService")
@@ -28,21 +31,26 @@ object LoggingService {
     /**
      * Initializes the logging service.
      * Should be called early in application startup, after AskimoHome is registered.
+     * Starts a fresh active log only when developer mode is enabled and active.
      *
      * @param logsDir Path to the directory where logs should be written.
      *                Defaults to AskimoHome.logsDir() if not specified.
      */
     fun initialize(logsDir: Path? = null) {
         val resolvedLogsDir = logsDir ?: AskimoHome.logsDir()
-        logDirectory = resolvedLogsDir
-        resolvedLogsDir.toFile().mkdirs()
+        Files.createDirectories(resolvedLogsDir)
 
         val fileConfig = RollingFileLogWriterConfig(
             logFileName = "askimo-desktop",
             logFilePath = KxPath(resolvedLogsDir.toString()),
         )
 
+        val developer = AppConfig.developer
+        if (developer.isEnabled && developer.isActive) {
+            archivePreviousSession(resolvedLogsDir, fileConfig)
+        }
         val fileWriter = RollingFileLogWriter(config = fileConfig)
+        logDirectory = resolvedLogsDir
 
         KermitLogger.setLogWriters(
             platformLogWriter(), // Keeps Logcat (Android) / OSLog (iOS) / Console (JS) active
@@ -52,9 +60,27 @@ object LoggingService {
         log.info("Logging service initialized. Log directory: $resolvedLogsDir")
     }
 
+    private fun archivePreviousSession(directory: Path, config: RollingFileLogWriterConfig) {
+        fun logPath(index: Int): Path = directory.resolve(
+            if (index == 0) "${config.logFileName}.log" else "${config.logFileName}-$index.log",
+        )
+
+        val activeLog = logPath(0)
+        if (!Files.exists(activeLog) || Files.size(activeLog) == 0L) {
+            return
+        }
+
+        Files.deleteIfExists(logPath(config.maxLogFiles - 1))
+        for (index in config.maxLogFiles - 2 downTo 0) {
+            val source = logPath(index)
+            if (Files.exists(source)) {
+                Files.move(source, logPath(index + 1), StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+    }
+
     /**
-     * Updates the log level for io.askimo loggers.
-     * Affects both Kermit and Logback logging.
+     * Updates the log level for Kermit loggers.
      *
      * @param level The desired log level
      */
@@ -77,7 +103,7 @@ object LoggingService {
 
     /**
      * Gets the path to the current log file.
-     * Returns the path to the daily log file.
+     * Returns the path to the active log file, restricted to the current session in developer mode.
      * Uses AskimoHome.logsDir() if not yet initialized.
      *
      * @return Path to the log file

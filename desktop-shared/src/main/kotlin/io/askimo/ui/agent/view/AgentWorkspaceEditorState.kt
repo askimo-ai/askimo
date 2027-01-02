@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import io.askimo.core.agent.domain.AgentAttachment
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.vcs.VcsCommit
+import io.askimo.ui.agent.common.model.AgentEditorRevealOrigin
 import io.askimo.ui.agent.common.model.AgentEditorRevealRequest
 import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentSession
 import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentSessions
@@ -30,6 +31,7 @@ import io.askimo.ui.agent.git.state.AgentGitDialogRequest
 import io.askimo.ui.agent.git.state.AgentGitDialogView
 import io.askimo.ui.agent.model.AgentEditorSearchRequest
 import io.askimo.ui.agent.model.AgentWorkspaceTabs
+import io.askimo.ui.agent.model.agentEditorDisplayPath
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
@@ -77,7 +79,7 @@ internal fun openTabsMatching(paths: List<String>, workDir: File, filter: String
     return paths.filter { path ->
         val file = File(path)
         file.name.contains(filter, ignoreCase = true) ||
-            file.relativeTo(workDir).invariantSeparatorsPath.contains(filter, ignoreCase = true)
+            agentEditorDisplayPath(file, workDir).contains(filter, ignoreCase = true)
     }
 }
 
@@ -95,6 +97,9 @@ internal data class AgentGitRevertRequest(
     val baseline: String,
     val isConflicted: Boolean = false,
 )
+
+// Agent-change reveals use ids far below the Git dialog's (which count down from -1) and the caller's (positive).
+private const val AGENT_CHANGE_REVEAL_IDS = Long.MIN_VALUE / 2
 
 /**
  * The workspace editor's state across tabs: each tab's editor mode and Git blame toggle, the pending find request, the
@@ -124,6 +129,9 @@ internal class AgentWorkspaceEditorState(
         private set
 
     private val gitBlameEnabledPaths = mutableStateMapOf<String, Boolean>()
+    private var agentChangeReveal by mutableStateOf<AgentEditorRevealRequest?>(null)
+    private var lastAgentChangeRevealId = 0L
+    private val agentChangeShownPaths = mutableSetOf<String>()
     private var searchRequest by mutableStateOf<Pair<String, AgentEditorSearchRequest>?>(null)
     private var knownTabPaths = initialTabPaths.toSet()
 
@@ -173,6 +181,7 @@ internal class AgentWorkspaceEditorState(
         (knownTabPaths - currentPaths).forEach(removeSavedState)
         editorModes = editorModes.filterKeys { it in currentPaths }
         (gitBlameEnabledPaths.keys - currentPaths).forEach(gitBlameEnabledPaths::remove)
+        agentChangeShownPaths.retainAll(currentPaths)
         knownTabPaths = currentPaths
     }
 
@@ -182,11 +191,36 @@ internal class AgentWorkspaceEditorState(
         gitBlameEnabledPaths[path] = !isGitBlameEnabled(path)
     }
 
-    /** A line opened from the Git dialog is revealed here, without going through the caller. */
-    fun revealRequest(callerRequest: AgentEditorRevealRequest?): AgentEditorRevealRequest? = gitDialog.revealRequest ?: callerRequest
+    /** A line opened from the Git dialog or an agent change is revealed here, without going through the caller. */
+    fun revealRequest(callerRequest: AgentEditorRevealRequest?): AgentEditorRevealRequest? = gitDialog.revealRequest ?: agentChangeReveal ?: callerRequest
 
     fun onRevealHandled(id: Long, isRevealed: Boolean, onCallerRevealHandled: (Long, Boolean) -> Unit) {
-        if (!gitDialog.onRevealHandled(id)) onCallerRevealHandled(id, isRevealed)
+        when {
+            gitDialog.onRevealHandled(id) -> Unit
+            id == agentChangeReveal?.id -> agentChangeReveal = null
+            else -> onCallerRevealHandled(id, isRevealed)
+        }
+    }
+
+    /** Puts the caret on 1-based [line] of [path], for moving between an agent's changes. */
+    fun revealAgentChange(path: String, line: Int) {
+        agentChangeReveal = AgentEditorRevealRequest(
+            id = AGENT_CHANGE_REVEAL_IDS + ++lastAgentChangeRevealId,
+            path = path,
+            line = line,
+            startColumn = 0,
+            endColumn = 0,
+            matchedText = "",
+            origin = AgentEditorRevealOrigin.GO_TO_LINE,
+        )
+    }
+
+    /**
+     * Reveals 1-based [line], the agent's first change in [path], the first time the tab shows that change; later
+     * visits keep the caret where the user left it. Closing the tab forgets it.
+     */
+    fun revealFirstAgentChangeOnce(path: String, line: Int) {
+        if (agentChangeShownPaths.add(path)) revealAgentChange(path, line)
     }
 
     /** Selects [path] once [activePath] is saved; it stays active when it cannot be saved. */

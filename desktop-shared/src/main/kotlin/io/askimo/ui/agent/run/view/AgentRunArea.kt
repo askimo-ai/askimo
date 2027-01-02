@@ -19,9 +19,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import io.askimo.core.agent.AgentReadiness
+import io.askimo.core.agent.AgentSlashEntry
 import io.askimo.core.agent.domain.AgentRunRecord
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.Workspace
+import io.askimo.core.event.EventBus
+import io.askimo.core.event.internal.OpenFileInEditorEvent
 import io.askimo.ui.agent.run.model.AgentAttachmentContext
 import io.askimo.ui.agent.run.state.AgentRunViewModel
 import io.askimo.ui.agent.run.state.agentConversationResetEffects
@@ -30,6 +33,7 @@ import io.askimo.ui.agent.run.state.agentVoiceInputEffects
 import io.askimo.ui.agent.run.state.rememberAgentInputPickersState
 import io.askimo.ui.agent.run.state.rememberAgentRunInputController
 import io.askimo.ui.common.theme.AppColors
+import io.askimo.ui.common.window.LocalAskimoWindowId
 import io.askimo.ui.voice.rememberVoiceRecordingController
 import io.askimo.ui.voice.voiceModelRequiredDialog
 import kotlinx.coroutines.CoroutineScope
@@ -64,11 +68,12 @@ internal fun agenticRunArea(
     onTogglePinHistoryRecord: (AgentRunRecord) -> Unit = {},
     onRefreshHistory: () -> Unit = {},
     onNavigateToSkillsSettings: () -> Unit = {},
-    onAgentSkillCountChanged: (Int) -> Unit = {},
+    onAgentSkillsChanged: (List<AgentSlashEntry>) -> Unit = {},
     attachmentContext: AgentAttachmentContext,
     homeHeader: (@Composable () -> Unit)? = null,
+    onShowAgentChangeDiff: (String) -> Unit = {},
 ) {
-    agentSkillsEffects(viewModel, skills, skillsLoaded, onAgentSkillCountChanged)
+    agentSkillsEffects(viewModel, skills, skillsLoaded, onAgentSkillsChanged)
     val pickers = rememberAgentInputPickersState(viewModel, attachmentContext)
     val input = rememberAgentRunInputController(viewModel, attachmentContext)
     val voice = rememberVoiceRecordingController(busy = viewModel.isRunning, onTranscript = input::onVoiceTranscript)
@@ -117,6 +122,13 @@ internal fun agenticRunArea(
             onRefreshHistory = onRefreshHistory,
             homeHeader = homeHeader,
             modifier = Modifier.weight(1f).fillMaxWidth(),
+        )
+        val windowId = LocalAskimoWindowId.current.value
+        agentChangeReviewCard(
+            review = viewModel.changeReview,
+            onShowDiff = onShowAgentChangeDiff,
+            onOpenFile = { file -> EventBus.post(OpenFileInEditorEvent(file.path, windowId = windowId)) },
+            onDeny = viewModel::stopAndDeny,
         )
         viewModel.pendingAgentApprovals.firstOrNull()?.let { request ->
             agentApprovalCard(request = request, onResolve = { actionId -> viewModel.resolveAgentApproval(request.requestId, actionId) })

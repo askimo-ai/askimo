@@ -146,4 +146,57 @@ class LineDiffTest {
         assertEquals(GitDiffTruncation(shownLines = 3, added = 900, removed = 12), cut.truncation())
         assertNull(cut.copy(isTruncated = false).truncation())
     }
+
+    @Test
+    fun `hunks keep the baseline lines each change replaced`() {
+        val hunks = LineDiff.computeHunks(
+            baseline = "a\r\nold1\r\nold2\r\nb\r\ngone\r\nc\r\n",
+            current = "new\na\nnew1\nb\nc\n",
+        )
+
+        assertEquals(
+            listOf(
+                LineHunk(LineChange(LineChangeType.ADDED, 0, 1), emptyList()),
+                LineHunk(LineChange(LineChangeType.MODIFIED, 2, 3), listOf("old1", "old2")),
+                LineHunk(LineChange(LineChangeType.DELETED, 4, 4), listOf("gone")),
+            ),
+            hunks,
+        )
+        assertEquals(listOf(1, 1, 0), hunks?.map { it.addedCount })
+        assertEquals(emptyList(), LineDiff.computeHunks("same\n", "same"))
+        assertNull(LineDiff.computeHunks("a\nb\nc", "x\ny\nz", maxLines = 2))
+    }
+
+    @Test
+    fun `undoing every hunk, last first, gives back the baseline, line endings and last newline kept`() {
+        val cases = listOf(
+            "a\nb\nc\n" to "x\na\nB\nc\nd\n",
+            "a\nb\nc" to "a\nc",
+            "a\nb" to "a\nc",
+            "a" to "a\nb",
+            "a\nb" to "a",
+            "one\r\ntwo\r\nthree\r\n" to "zero\r\none\r\nthree\r\nfour\r\n",
+            "" to "new\n",
+            "gone\n" to "",
+        )
+        for ((baseline, current) in cases) {
+            val hunks = checkNotNull(LineDiff.computeHunks(baseline, current))
+            val undone = hunks.asReversed().fold(current) { text, hunk -> LineDiff.undoHunk(text, hunk) }
+            assertEquals(LineDiff.splitLines(baseline), LineDiff.splitLines(undone), "$baseline -> $current")
+            if (current.isNotEmpty()) assertEquals(current.endsWith('\n'), undone.isEmpty() || undone.endsWith('\n'), current)
+            assertEquals(current.contains("\r\n"), undone.contains("\r\n"))
+        }
+    }
+
+    @Test
+    fun `undoing one hunk leaves the others`() {
+        val baseline = "a\nb\nc\nd\ne\n"
+        val current = "a\nB\nc\nd\nE\nf\n"
+        val hunks = checkNotNull(LineDiff.computeHunks(baseline, current))
+
+        val undone = LineDiff.undoHunk(current, hunks.first())
+
+        assertEquals("a\nb\nc\nd\nE\nf\n", undone)
+        assertEquals(hunks.size - 1, LineDiff.computeHunks(baseline, undone)?.size)
+    }
 }

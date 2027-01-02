@@ -28,6 +28,17 @@ data class LineChange(
 )
 
 /**
+ * A [change] with the lines it replaced: [removedLines] were in the baseline where [change] is now
+ * (empty for [LineChangeType.ADDED]).
+ */
+data class LineHunk(
+    val change: LineChange,
+    val removedLines: List<String>,
+) {
+    val addedCount: Int get() = change.endLine - change.startLine
+}
+
+/**
  * A unified patch and its line changes. When [isTruncated], [patch] was cut at the last full line
  * within the patch limits; [added] and [removed] always count the whole change.
  */
@@ -67,6 +78,25 @@ object LineDiff {
         maxLines: Int = DEFAULT_MAX_LINES,
         maxEdits: Int = DEFAULT_MAX_EDITS,
     ): List<LineChange>? {
+        val (patch, prefix) = trimmedPatch(baseline, current, maxLines, maxEdits) ?: return null
+        return lineChanges(patch, prefix)
+    }
+
+    /**
+     * Like [compute], with the baseline lines each change replaced, or null over the same limits.
+     */
+    fun computeHunks(
+        baseline: String,
+        current: String,
+        maxLines: Int = DEFAULT_MAX_LINES,
+        maxEdits: Int = DEFAULT_MAX_EDITS,
+    ): List<LineHunk>? {
+        val (patch, prefix) = trimmedPatch(baseline, current, maxLines, maxEdits) ?: return null
+        return lineChanges(patch, prefix).zip(patch.deltas) { change, delta -> LineHunk(change, delta.source.lines.toList()) }
+    }
+
+    /** The patch of the lines between the common prefix and suffix, and the prefix's length. */
+    private fun trimmedPatch(baseline: String, current: String, maxLines: Int, maxEdits: Int): Pair<Patch<String>, Int>? {
         val oldLines = splitLines(baseline)
         val newLines = splitLines(current)
         if (oldLines.size > maxLines || newLines.size > maxLines) return null
@@ -81,8 +111,6 @@ object LineDiff {
         ) {
             suffix++
         }
-        if (prefix == oldLines.size && prefix == newLines.size) return emptyList()
-
         val oldMiddle = oldLines.subList(prefix, oldLines.size - suffix)
         val newMiddle = newLines.subList(prefix, newLines.size - suffix)
         val patch = try {
@@ -90,8 +118,7 @@ object LineDiff {
         } catch (_: DiffLimitExceeded) {
             return null
         }
-
-        return lineChanges(patch, prefix)
+        return patch to prefix
     }
 
     /**
@@ -136,6 +163,42 @@ object LineDiff {
             added = patch.deltas.sumOf { it.target.lines.size },
             removed = patch.deltas.sumOf { it.source.lines.size },
         )
+    }
+
+    /**
+     * [text] with [hunk] undone: its current lines replaced by the lines it removed. [hunk] must come from a diff
+     * against [text]. Keeps [text]'s line ending (CRLF when it has one) and whether it ends with a newline.
+     */
+    fun undoHunk(text: String, hunk: LineHunk): String {
+        val eol = if (text.contains("\r\n")) "\r\n" else "\n"
+        val lineCount = splitLines(text).size
+        val starts = lineStarts(text)
+        fun offsetOf(line: Int) = if (line < lineCount) starts[line] else text.length
+        var start = offsetOf(hunk.change.startLine)
+        val end = offsetOf(hunk.change.endLine)
+        val removed = hunk.removedLines
+        var replacement = removed.joinToString("") { it + eol }
+        // The last line has no newline: what now ends the text must not gain one, and must not leave one behind.
+        if (end == text.length && text.isNotEmpty() && !text.endsWith('\n')) {
+            when {
+                start == text.length -> replacement = eol + removed.joinToString(eol)
+                removed.isEmpty() -> start = withoutNewlineBefore(text, start)
+                else -> replacement = replacement.removeSuffix(eol)
+            }
+        }
+        return text.substring(0, start) + replacement + text.substring(end)
+    }
+
+    private fun lineStarts(text: String): IntArray {
+        val starts = mutableListOf(0)
+        text.forEachIndexed { index, char -> if (char == '\n') starts += index + 1 }
+        return starts.toIntArray()
+    }
+
+    private fun withoutNewlineBefore(text: String, offset: Int): Int = when {
+        offset >= 2 && text[offset - 1] == '\n' && text[offset - 2] == '\r' -> offset - 2
+        offset >= 1 && text[offset - 1] == '\n' -> offset - 1
+        else -> offset
     }
 
     /** Every existing line in [text] is added when there is no committed version. */

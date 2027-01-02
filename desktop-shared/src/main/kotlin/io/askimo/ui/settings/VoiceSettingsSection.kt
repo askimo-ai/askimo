@@ -75,526 +75,546 @@ fun voiceConfigCard(
     sttProviders: List<VoiceProvider>,
     ttsProviders: List<VoiceProvider>,
 ) {
-    var isEnabled by remember { mutableStateOf(AppConfig.rawVoice.isEnabled) }
-    // Clamp to the first entry this edition actually offers if the persisted value isn't allowed.
-    var sttProvider by remember {
-        mutableStateOf(AppConfig.rawVoice.sttProvider.takeIf { it in sttProviders } ?: sttProviders.first())
-    }
-    var ttsProvider by remember {
-        mutableStateOf(AppConfig.rawVoice.ttsProvider.takeIf { it in ttsProviders } ?: ttsProviders.first())
-    }
-    var sttModel by remember { mutableStateOf(AppConfig.rawVoice.sttModel) }
-    var ttsModel by remember { mutableStateOf(AppConfig.rawVoice.ttsModel) }
-    var ttsVoice by remember { mutableStateOf(AppConfig.rawVoice.ttsVoice) }
-    var ttsSpeed by remember { mutableStateOf(AppConfig.rawVoice.ttsSpeed) }
-    var localSttEndpoint by remember { mutableStateOf(AppConfig.rawVoice.localSttEndpoint) }
-    var localWhisperModelPath by remember { mutableStateOf(AppConfig.rawVoice.localWhisperModelPath) }
-    var localTtsEndpoint by remember { mutableStateOf(AppConfig.rawVoice.localTtsEndpoint) }
-    var shouldAutoSendTranscript by remember { mutableStateOf(AppConfig.rawVoice.shouldAutoSendTranscript) }
-    var shouldAutoPlayResponses by remember { mutableStateOf(AppConfig.rawVoice.shouldAutoPlayResponses) }
-    var shouldAutoStopOnSilence by remember { mutableStateOf(AppConfig.rawVoice.shouldAutoStopOnSilence) }
-    var autoStopSilenceDurationMs by remember { mutableStateOf(AppConfig.rawVoice.autoStopSilenceDurationMs) }
-    var isLiveTranscriptionEnabled by remember { mutableStateOf(AppConfig.rawVoice.isLiveTranscriptionEnabled) }
-    var ttsCacheMaxMessages by remember { mutableStateOf(AppConfig.rawVoice.ttsCacheMaxMessages) }
-    // Stored in bytes in config; displayed/edited in whole MB for a friendlier UI.
-    var ttsCacheMaxMb by remember { mutableStateOf((AppConfig.rawVoice.ttsCacheMaxBytes / (1024 * 1024)).toInt().coerceAtLeast(1)) }
+    voiceConfigCardContent(
+        sttProviders = sttProviders,
+        ttsProviders = ttsProviders,
+        loadVoice = { AppConfig.voice },
+        saveApiKey = { AppConfig.updateField("voice.openAiApiKey", it) },
+    )
+}
+
+private class VoiceSettingsState(sttProviders: List<VoiceProvider>, ttsProviders: List<VoiceProvider>) {
+    var isEnabled by mutableStateOf(AppConfig.rawVoice.isEnabled)
+    var sttProvider by mutableStateOf(AppConfig.rawVoice.sttProvider.takeIf { it in sttProviders } ?: sttProviders.first())
+    var ttsProvider by mutableStateOf(AppConfig.rawVoice.ttsProvider.takeIf { it in ttsProviders } ?: ttsProviders.first())
+    var sttModel by mutableStateOf(AppConfig.rawVoice.sttModel)
+    var ttsModel by mutableStateOf(AppConfig.rawVoice.ttsModel)
+    var ttsVoice by mutableStateOf(AppConfig.rawVoice.ttsVoice)
+    var ttsSpeed by mutableStateOf(AppConfig.rawVoice.ttsSpeed)
+    var localSttEndpoint by mutableStateOf(AppConfig.rawVoice.localSttEndpoint)
+    var localWhisperModelPath by mutableStateOf(AppConfig.rawVoice.localWhisperModelPath)
+    var localTtsEndpoint by mutableStateOf(AppConfig.rawVoice.localTtsEndpoint)
+    var shouldAutoSendTranscript by mutableStateOf(AppConfig.rawVoice.shouldAutoSendTranscript)
+    var shouldAutoPlayResponses by mutableStateOf(AppConfig.rawVoice.shouldAutoPlayResponses)
+    var shouldAutoStopOnSilence by mutableStateOf(AppConfig.rawVoice.shouldAutoStopOnSilence)
+    var autoStopSilenceDurationMs by mutableStateOf(AppConfig.rawVoice.autoStopSilenceDurationMs)
+    var isLiveTranscriptionEnabled by mutableStateOf(AppConfig.rawVoice.isLiveTranscriptionEnabled)
+    var ttsCacheMaxMessages by mutableStateOf(AppConfig.rawVoice.ttsCacheMaxMessages)
+    var ttsCacheMaxMb by mutableStateOf((AppConfig.rawVoice.ttsCacheMaxBytes / (1024 * 1024)).toInt().coerceAtLeast(1))
+    var openAiApiKey by mutableStateOf("")
+    var isApiKeyLoaded by mutableStateOf(false)
+    var isSttProviderDropdownExpanded by mutableStateOf(false)
+    var isTtsProviderDropdownExpanded by mutableStateOf(false)
+    var isTtsVoiceDropdownExpanded by mutableStateOf(false)
+    var reuseKeyStatus by mutableStateOf<String?>(null)
+    var systemVoices by mutableStateOf<List<String>?>(null)
+    var isSystemVoiceDropdownExpanded by mutableStateOf(false)
+}
+
+@Composable
+internal fun voiceConfigCardContent(
+    sttProviders: List<VoiceProvider>,
+    ttsProviders: List<VoiceProvider>,
+    loadVoice: () -> VoiceConfig,
+    saveApiKey: (String) -> Unit,
+) {
+    val state = remember { VoiceSettingsState(sttProviders, ttsProviders) }
     // Sourced from askimo.yml (voice.open_ai_tts_voices) so new OpenAI voices can be added
     // without an Askimo release. Falls back to built-in defaults if ever emptied out.
     val openAiTtsVoices = AppConfig.rawVoice.openAiTtsVoices.ifEmpty { VoiceConfig().openAiTtsVoices }
-    // Loaded async from keychain — starts blank, same pattern as web search / proxy.
-    var openAiApiKey by remember { mutableStateOf("") }
-    // Guards the debounced save below from firing before the keychain lookup completes — else a
-    // slow lookup could let the debounce persist "" first and erase the user's stored key.
-    var isApiKeyLoaded by remember { mutableStateOf(false) }
-    var isSttProviderDropdownExpanded by remember { mutableStateOf(false) }
-    var isTtsProviderDropdownExpanded by remember { mutableStateOf(false) }
-    var isTtsVoiceDropdownExpanded by remember { mutableStateOf(false) }
-    var reuseKeyStatus by remember { mutableStateOf<String?>(null) }
-    // Voices installed on this machine for VoiceProvider.SYSTEM, lazily fetched once (shelling
-    // out has noticeable latency) — null = not fetched yet, empty = fetched, none found.
-    var systemVoices by remember { mutableStateOf<List<String>?>(null) }
-    var isSystemVoiceDropdownExpanded by remember { mutableStateOf(false) }
-
-    // Persist the clamp applied above (if any) so the on-disk config matches what's shown here
-    // instead of silently diverging on every load.
-    LaunchedEffect(Unit) {
-        if (sttProvider != AppConfig.rawVoice.sttProvider) {
-            withContext(Dispatchers.IO) { AppConfig.updateField("voice.sttProvider", sttProvider) }
+    with(state) {
+        // Persist the clamp applied above (if any) so the on-disk config matches what's shown here
+        // instead of silently diverging on every load.
+        LaunchedEffect(Unit) {
+            if (sttProvider != AppConfig.rawVoice.sttProvider) {
+                withContext(Dispatchers.IO) { AppConfig.updateField("voice.sttProvider", sttProvider) }
+            }
+            if (ttsProvider != AppConfig.rawVoice.ttsProvider) {
+                withContext(Dispatchers.IO) { AppConfig.updateField("voice.ttsProvider", ttsProvider) }
+            }
         }
-        if (ttsProvider != AppConfig.rawVoice.ttsProvider) {
-            withContext(Dispatchers.IO) { AppConfig.updateField("voice.ttsProvider", ttsProvider) }
-        }
-    }
 
-    LaunchedEffect(ttsProvider) {
-        if (ttsProvider == VoiceProvider.SYSTEM && systemVoices == null) {
-            systemVoices = withContext(Dispatchers.IO) {
-                SystemTextToSpeechService(VoiceConfig()).listAvailableVoices()
+        LaunchedEffect(ttsProvider) {
+            if (ttsProvider == VoiceProvider.SYSTEM && systemVoices == null) {
+                systemVoices = withContext(Dispatchers.IO) {
+                    SystemTextToSpeechService(VoiceConfig()).listAvailableVoices()
+                }
+            }
+        }
+
+        LaunchedEffect(Unit) {
+            val resolved = withContext(Dispatchers.IO) { loadVoice() }
+            openAiApiKey = if (VoiceConfig.isActualKey(resolved.openAiApiKey)) resolved.openAiApiKey else ""
+            isApiKeyLoaded = true
+        }
+
+        // ── Debounced saves for typed fields (keychain I/O for the API key — must NOT block the UI) ──
+        LaunchedEffect(openAiApiKey) {
+            if (isApiKeyLoaded) {
+                delay(500.milliseconds)
+                withContext(Dispatchers.IO) { saveApiKey(openAiApiKey) }
+            }
+        }
+        LaunchedEffect(sttModel) {
+            delay(500.milliseconds)
+            withContext(Dispatchers.IO) { AppConfig.updateField("voice.sttModel", sttModel) }
+        }
+        LaunchedEffect(ttsModel) {
+            delay(500.milliseconds)
+            withContext(Dispatchers.IO) { AppConfig.updateField("voice.ttsModel", ttsModel) }
+        }
+        LaunchedEffect(ttsVoice) {
+            delay(500.milliseconds)
+            withContext(Dispatchers.IO) { AppConfig.updateField("voice.ttsVoice", ttsVoice) }
+        }
+        LaunchedEffect(ttsSpeed) {
+            delay(500.milliseconds)
+            withContext(Dispatchers.IO) { AppConfig.updateField("voice.ttsSpeed", ttsSpeed) }
+        }
+        LaunchedEffect(localSttEndpoint) {
+            delay(500.milliseconds)
+            withContext(Dispatchers.IO) { AppConfig.updateField("voice.localSttEndpoint", localSttEndpoint) }
+        }
+        LaunchedEffect(localTtsEndpoint) {
+            delay(500.milliseconds)
+            withContext(Dispatchers.IO) { AppConfig.updateField("voice.localTtsEndpoint", localTtsEndpoint) }
+        }
+        LaunchedEffect(autoStopSilenceDurationMs) {
+            delay(500.milliseconds)
+            withContext(Dispatchers.IO) { AppConfig.updateField("voice.autoStopSilenceDurationMs", autoStopSilenceDurationMs) }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.large)) {
+            generalVoiceCard()
+            if (isEnabled) {
+                speechToTextCard(sttProviders)
+                textToSpeechCard(ttsProviders, openAiTtsVoices)
+                voiceCacheCard()
             }
         }
     }
+}
 
-    LaunchedEffect(Unit) {
-        val resolved = withContext(Dispatchers.IO) { AppConfig.voice }
-        openAiApiKey = if (VoiceConfig.isActualKey(resolved.openAiApiKey)) resolved.openAiApiKey else ""
-        isApiKeyLoaded = true
-    }
+@Composable
+private fun VoiceSettingsState.generalVoiceCard() {
+    // ── General: title + enabled toggle ───────────────────────────────────
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = AppColors.cardColors(AppColors.Elevation.RAISED),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(Spacing.large),
+            verticalArrangement = Arrangement.spacedBy(Spacing.small),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource("settings.voice.title"),
+                    style = AppTextStyles.sectionTitle,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                ) {
+                    Text(
+                        text = stringResource("settings.voice.enabled"),
+                        style = AppTextStyles.caption,
+                    )
+                    Switch(
+                        checked = isEnabled,
+                        onCheckedChange = { newValue ->
+                            isEnabled = newValue
+                            AppConfig.updateField("voice.enabled", newValue)
+                        },
+                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                    )
+                }
+            }
 
-    // ── Debounced saves for typed fields (keychain I/O for the API key — must NOT block the UI) ──
-    LaunchedEffect(openAiApiKey) {
-        if (isApiKeyLoaded) {
-            delay(500.milliseconds)
-            withContext(Dispatchers.IO) { AppConfig.updateField("voice.openAiApiKey", openAiApiKey) }
+            Text(
+                text = stringResource("settings.voice.description"),
+                style = AppTextStyles.caption,
+            )
         }
     }
-    LaunchedEffect(sttModel) {
-        delay(500.milliseconds)
-        withContext(Dispatchers.IO) { AppConfig.updateField("voice.sttModel", sttModel) }
-    }
-    LaunchedEffect(ttsModel) {
-        delay(500.milliseconds)
-        withContext(Dispatchers.IO) { AppConfig.updateField("voice.ttsModel", ttsModel) }
-    }
-    LaunchedEffect(ttsVoice) {
-        delay(500.milliseconds)
-        withContext(Dispatchers.IO) { AppConfig.updateField("voice.ttsVoice", ttsVoice) }
-    }
-    LaunchedEffect(ttsSpeed) {
-        delay(500.milliseconds)
-        withContext(Dispatchers.IO) { AppConfig.updateField("voice.ttsSpeed", ttsSpeed) }
-    }
-    LaunchedEffect(localSttEndpoint) {
-        delay(500.milliseconds)
-        withContext(Dispatchers.IO) { AppConfig.updateField("voice.localSttEndpoint", localSttEndpoint) }
-    }
-    LaunchedEffect(localTtsEndpoint) {
-        delay(500.milliseconds)
-        withContext(Dispatchers.IO) { AppConfig.updateField("voice.localTtsEndpoint", localTtsEndpoint) }
-    }
-    LaunchedEffect(autoStopSilenceDurationMs) {
-        delay(500.milliseconds)
-        withContext(Dispatchers.IO) { AppConfig.updateField("voice.autoStopSilenceDurationMs", autoStopSilenceDurationMs) }
-    }
+}
 
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.large)) {
-        // ── General: title + enabled toggle ───────────────────────────────────
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = AppColors.cardColors(AppColors.Elevation.RAISED),
+@Composable
+private fun VoiceSettingsState.speechToTextCard(sttProviders: List<VoiceProvider>) {
+    // ── Speech-to-Text card ────────────────────────────────────────────────
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = AppColors.cardColors(AppColors.Elevation.RAISED),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(Spacing.large),
+            verticalArrangement = Arrangement.spacedBy(Spacing.medium),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(Spacing.large),
-                verticalArrangement = Arrangement.spacedBy(Spacing.small),
-            ) {
+            Text(
+                text = stringResource("settings.voice.section.stt"),
+                style = AppTextStyles.sectionTitle,
+            )
+
+            voiceProviderSelector(
+                label = stringResource("settings.voice.stt_provider"),
+                providers = sttProviders,
+                selected = sttProvider,
+                expanded = isSttProviderDropdownExpanded,
+                onExpandedChange = { isSttProviderDropdownExpanded = it },
+                onSelect = { newValue ->
+                    sttProvider = newValue
+                    AppConfig.updateField("voice.sttProvider", newValue)
+                    isSttProviderDropdownExpanded = false
+                },
+            )
+
+            when (sttProvider) {
+                VoiceProvider.LOCAL_WHISPER_CPP -> endpointField(
+                    label = stringResource("settings.voice.local_stt_endpoint"),
+                    value = localSttEndpoint,
+                    onValueChange = { localSttEndpoint = it },
+                )
+
+                VoiceProvider.LOCAL_WHISPER_FFM -> whisperModelDownloadSection(
+                    modelPath = localWhisperModelPath,
+                    onModelPathChange = { newPath ->
+                        localWhisperModelPath = newPath
+                        AppConfig.updateField("voice.localWhisperModelPath", newPath)
+                    },
+                )
+
+                VoiceProvider.OPENAI, VoiceProvider.LOCAL_PIPER, VoiceProvider.SYSTEM -> {}
+            }
+
+            // Only applies when dictation is actually configured.
+            if (sttProvider != VoiceProvider.LOCAL_WHISPER_FFM) {
+                OutlinedTextField(
+                    value = sttModel,
+                    onValueChange = { sttModel = it },
+                    label = { Text(stringResource("settings.voice.stt_model")) },
+                    placeholder = { Text(stringResource("settings.voice.stt_model.placeholder")) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    colors = AppColors.outlinedTextFieldColors(),
+                )
+            }
+
+            // Shown only when STT uses OpenAI (TTS's matching condition below avoids a duplicate).
+            if (sttProvider == VoiceProvider.OPENAI) {
+                voiceApiKeyField()
+            }
+
+            // Auto-send: what happens with the transcript once it's ready.
+            voiceToggleRow(
+                label = stringResource("settings.voice.auto_send"),
+                description = stringResource("settings.voice.auto_send.description"),
+                checked = shouldAutoSendTranscript,
+                onCheckedChange = { newValue ->
+                    shouldAutoSendTranscript = newValue
+                    AppConfig.updateField("voice.autoSendTranscript", newValue)
+                },
+            )
+
+            // Auto-stops recording on silence (Siri/Alexa-style), no manual stop needed.
+            voiceToggleRow(
+                label = stringResource("settings.voice.auto_stop_silence"),
+                description = stringResource("settings.voice.auto_stop_silence.description"),
+                checked = shouldAutoStopOnSilence,
+                onCheckedChange = { newValue ->
+                    shouldAutoStopOnSilence = newValue
+                    AppConfig.updateField("voice.autoStopOnSilence", newValue)
+                },
+            )
+
+            if (shouldAutoStopOnSilence) {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource("settings.voice.auto_stop_silence.duration"),
+                            style = AppTextStyles.fieldLabel,
+                        )
+                        Text(
+                            text = String.format(java.util.Locale.ROOT, "%.1fs", autoStopSilenceDurationMs / 1000f),
+                            style = AppTextStyles.caption,
+                            color = AppTextStyles.secondaryContent,
+                        )
+                    }
+                    valueSlider(
+                        value = autoStopSilenceDurationMs.toFloat(),
+                        onValueChange = { autoStopSilenceDurationMs = it.toLong() },
+                        valueRange = 1_000f..6_000f,
+                        modifier = Modifier.fillMaxWidth().pointerHoverIcon(PointerIcon.Hand),
+                    )
+                    Text(
+                        text = stringResource("settings.voice.auto_stop_silence.duration.hint"),
+                        style = AppTextStyles.caption,
+                    )
+                }
+            }
+
+            // Only relevant for a streaming-capable STT provider (currently LOCAL_WHISPER_FFM).
+            if (sttProvider == VoiceProvider.LOCAL_WHISPER_FFM) {
+                voiceToggleRow(
+                    label = stringResource("settings.voice.live_transcription"),
+                    description = stringResource("settings.voice.live_transcription.description"),
+                    checked = isLiveTranscriptionEnabled,
+                    onCheckedChange = { newValue ->
+                        isLiveTranscriptionEnabled = newValue
+                        AppConfig.updateField("voice.liveTranscriptionEnabled", newValue)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceSettingsState.textToSpeechCard(ttsProviders: List<VoiceProvider>, openAiTtsVoices: List<String>) {
+    // ── Text-to-Speech card ────────────────────────────────────────────────
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = AppColors.cardColors(AppColors.Elevation.RAISED),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(Spacing.large),
+            verticalArrangement = Arrangement.spacedBy(Spacing.medium),
+        ) {
+            Text(
+                text = stringResource("settings.voice.section.tts"),
+                style = AppTextStyles.sectionTitle,
+            )
+
+            voiceProviderSelector(
+                label = stringResource("settings.voice.tts_provider"),
+                providers = ttsProviders,
+                selected = ttsProvider,
+                expanded = isTtsProviderDropdownExpanded,
+                onExpandedChange = { isTtsProviderDropdownExpanded = it },
+                onSelect = { newValue ->
+                    ttsProvider = newValue
+                    AppConfig.updateField("voice.ttsProvider", newValue)
+                    isTtsProviderDropdownExpanded = false
+                    // Normalize the voice when switching provider — a Piper/OS voice id isn't
+                    // a valid OpenAI voice name, and vice versa.
+                    if (newValue == VoiceProvider.OPENAI && ttsVoice !in openAiTtsVoices) {
+                        ttsVoice = "alloy"
+                        AppConfig.updateField("voice.ttsVoice", "alloy")
+                    } else if (newValue == VoiceProvider.SYSTEM) {
+                        // SYSTEM always uses the OS default voice; clear any leftover
+                        // OpenAI/Piper voice name, which the OS command would reject.
+                        ttsVoice = ""
+                        AppConfig.updateField("voice.ttsVoice", "")
+                    }
+                },
+            )
+
+            when (ttsProvider) {
+                VoiceProvider.LOCAL_PIPER -> endpointField(
+                    label = stringResource("settings.voice.local_tts_endpoint"),
+                    value = localTtsEndpoint,
+                    onValueChange = { localTtsEndpoint = it },
+                )
+
+                VoiceProvider.OPENAI,
+                VoiceProvider.LOCAL_WHISPER_CPP,
+                VoiceProvider.LOCAL_WHISPER_FFM,
+                VoiceProvider.SYSTEM,
+                -> {}
+            }
+
+            // SYSTEM has no remote "model" concept (it's a local OS binary) — irrelevant there.
+            if (ttsProvider != VoiceProvider.SYSTEM) {
+                OutlinedTextField(
+                    value = ttsModel,
+                    onValueChange = { ttsModel = it },
+                    label = { Text(stringResource("settings.voice.tts_model")) },
+                    placeholder = { Text(stringResource("settings.voice.tts_model.placeholder")) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    colors = AppColors.outlinedTextFieldColors(),
+                )
+            }
+
+            ttsVoiceControl(openAiTtsVoices)
+
+            // 0.25x-4.0x (OpenAI's range); applies to OpenAI, Piper, and SYSTEM (see
+            // SystemTextToSpeechService.speedArgs for the per-OS mapping).
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Text(text = stringResource("settings.voice.tts_speed"), style = AppTextStyles.fieldLabel)
                     Text(
-                        text = stringResource("settings.voice.title"),
-                        style = AppTextStyles.sectionTitle,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                    ) {
-                        Text(
-                            text = stringResource("settings.voice.enabled"),
-                            style = AppTextStyles.caption,
-                        )
-                        Switch(
-                            checked = isEnabled,
-                            onCheckedChange = { newValue ->
-                                isEnabled = newValue
-                                AppConfig.updateField("voice.enabled", newValue)
-                            },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                        )
-                    }
-                }
-
-                Text(
-                    text = stringResource("settings.voice.description"),
-                    style = AppTextStyles.caption,
-                )
-            }
-        }
-
-        if (isEnabled) {
-            // ── Speech-to-Text card ────────────────────────────────────────────────
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = AppColors.cardColors(AppColors.Elevation.RAISED),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(Spacing.large),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.medium),
-                ) {
-                    Text(
-                        text = stringResource("settings.voice.section.stt"),
-                        style = AppTextStyles.sectionTitle,
-                    )
-
-                    voiceProviderSelector(
-                        label = stringResource("settings.voice.stt_provider"),
-                        providers = sttProviders,
-                        selected = sttProvider,
-                        expanded = isSttProviderDropdownExpanded,
-                        onExpandedChange = { isSttProviderDropdownExpanded = it },
-                        onSelect = { newValue ->
-                            sttProvider = newValue
-                            AppConfig.updateField("voice.sttProvider", newValue)
-                            isSttProviderDropdownExpanded = false
-                        },
-                    )
-
-                    when (sttProvider) {
-                        VoiceProvider.LOCAL_WHISPER_CPP -> endpointField(
-                            label = stringResource("settings.voice.local_stt_endpoint"),
-                            value = localSttEndpoint,
-                            onValueChange = { localSttEndpoint = it },
-                        )
-
-                        VoiceProvider.LOCAL_WHISPER_FFM -> whisperModelDownloadSection(
-                            modelPath = localWhisperModelPath,
-                            onModelPathChange = { newPath ->
-                                localWhisperModelPath = newPath
-                                AppConfig.updateField("voice.localWhisperModelPath", newPath)
-                            },
-                        )
-
-                        VoiceProvider.OPENAI, VoiceProvider.LOCAL_PIPER, VoiceProvider.SYSTEM -> {}
-                    }
-
-                    // Only applies when dictation is actually configured.
-                    if (sttProvider != VoiceProvider.LOCAL_WHISPER_FFM) {
-                        OutlinedTextField(
-                            value = sttModel,
-                            onValueChange = { sttModel = it },
-                            label = { Text(stringResource("settings.voice.stt_model")) },
-                            placeholder = { Text(stringResource("settings.voice.stt_model.placeholder")) },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            colors = AppColors.outlinedTextFieldColors(),
-                        )
-                    }
-
-                    // Shown only when STT uses OpenAI (TTS's matching condition below avoids a duplicate).
-                    if (sttProvider == VoiceProvider.OPENAI) {
-                        openAiApiKeyField(
-                            apiKey = openAiApiKey,
-                            onApiKeyChange = { newValue ->
-                                openAiApiKey = newValue
-                                reuseKeyStatus = null
-                            },
-                            reuseKeyStatus = reuseKeyStatus,
-                            onReuseKeyClick = {
-                                val existingKey = findExistingOpenAiProviderKey()
-                                if (existingKey != null) {
-                                    openAiApiKey = existingKey
-                                    reuseKeyStatus = "success"
-                                } else {
-                                    reuseKeyStatus = "none_found"
-                                }
-                            },
-                        )
-                    }
-
-                    // Auto-send: what happens with the transcript once it's ready.
-                    voiceToggleRow(
-                        label = stringResource("settings.voice.auto_send"),
-                        description = stringResource("settings.voice.auto_send.description"),
-                        checked = shouldAutoSendTranscript,
-                        onCheckedChange = { newValue ->
-                            shouldAutoSendTranscript = newValue
-                            AppConfig.updateField("voice.autoSendTranscript", newValue)
-                        },
-                    )
-
-                    // Auto-stops recording on silence (Siri/Alexa-style), no manual stop needed.
-                    voiceToggleRow(
-                        label = stringResource("settings.voice.auto_stop_silence"),
-                        description = stringResource("settings.voice.auto_stop_silence.description"),
-                        checked = shouldAutoStopOnSilence,
-                        onCheckedChange = { newValue ->
-                            shouldAutoStopOnSilence = newValue
-                            AppConfig.updateField("voice.autoStopOnSilence", newValue)
-                        },
-                    )
-
-                    if (shouldAutoStopOnSilence) {
-                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource("settings.voice.auto_stop_silence.duration"),
-                                    style = AppTextStyles.fieldLabel,
-                                )
-                                Text(
-                                    text = String.format(java.util.Locale.ROOT, "%.1fs", autoStopSilenceDurationMs / 1000f),
-                                    style = AppTextStyles.caption,
-                                    color = AppTextStyles.secondaryContent,
-                                )
-                            }
-                            valueSlider(
-                                value = autoStopSilenceDurationMs.toFloat(),
-                                onValueChange = { autoStopSilenceDurationMs = it.toLong() },
-                                valueRange = 1_000f..6_000f,
-                                modifier = Modifier.fillMaxWidth().pointerHoverIcon(PointerIcon.Hand),
-                            )
-                            Text(
-                                text = stringResource("settings.voice.auto_stop_silence.duration.hint"),
-                                style = AppTextStyles.caption,
-                            )
-                        }
-                    }
-
-                    // Only relevant for a streaming-capable STT provider (currently LOCAL_WHISPER_FFM).
-                    if (sttProvider == VoiceProvider.LOCAL_WHISPER_FFM) {
-                        voiceToggleRow(
-                            label = stringResource("settings.voice.live_transcription"),
-                            description = stringResource("settings.voice.live_transcription.description"),
-                            checked = isLiveTranscriptionEnabled,
-                            onCheckedChange = { newValue ->
-                                isLiveTranscriptionEnabled = newValue
-                                AppConfig.updateField("voice.liveTranscriptionEnabled", newValue)
-                            },
-                        )
-                    }
-                }
-            }
-
-            // ── Text-to-Speech card ────────────────────────────────────────────────
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = AppColors.cardColors(AppColors.Elevation.RAISED),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(Spacing.large),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.medium),
-                ) {
-                    Text(
-                        text = stringResource("settings.voice.section.tts"),
-                        style = AppTextStyles.sectionTitle,
-                    )
-
-                    voiceProviderSelector(
-                        label = stringResource("settings.voice.tts_provider"),
-                        providers = ttsProviders,
-                        selected = ttsProvider,
-                        expanded = isTtsProviderDropdownExpanded,
-                        onExpandedChange = { isTtsProviderDropdownExpanded = it },
-                        onSelect = { newValue ->
-                            ttsProvider = newValue
-                            AppConfig.updateField("voice.ttsProvider", newValue)
-                            isTtsProviderDropdownExpanded = false
-                            // Normalize the voice when switching provider — a Piper/OS voice id isn't
-                            // a valid OpenAI voice name, and vice versa.
-                            if (newValue == VoiceProvider.OPENAI && ttsVoice !in openAiTtsVoices) {
-                                ttsVoice = "alloy"
-                                AppConfig.updateField("voice.ttsVoice", "alloy")
-                            } else if (newValue == VoiceProvider.SYSTEM) {
-                                // SYSTEM always uses the OS default voice; clear any leftover
-                                // OpenAI/Piper voice name, which the OS command would reject.
-                                ttsVoice = ""
-                                AppConfig.updateField("voice.ttsVoice", "")
-                            }
-                        },
-                    )
-
-                    when (ttsProvider) {
-                        VoiceProvider.LOCAL_PIPER -> endpointField(
-                            label = stringResource("settings.voice.local_tts_endpoint"),
-                            value = localTtsEndpoint,
-                            onValueChange = { localTtsEndpoint = it },
-                        )
-
-                        VoiceProvider.OPENAI,
-                        VoiceProvider.LOCAL_WHISPER_CPP,
-                        VoiceProvider.LOCAL_WHISPER_FFM,
-                        VoiceProvider.SYSTEM,
-                        -> {}
-                    }
-
-                    // SYSTEM has no remote "model" concept (it's a local OS binary) — irrelevant there.
-                    if (ttsProvider != VoiceProvider.SYSTEM) {
-                        OutlinedTextField(
-                            value = ttsModel,
-                            onValueChange = { ttsModel = it },
-                            label = { Text(stringResource("settings.voice.tts_model")) },
-                            placeholder = { Text(stringResource("settings.voice.tts_model.placeholder")) },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            colors = AppColors.outlinedTextFieldColors(),
-                        )
-                    }
-
-                    // OpenAI voices are a fixed enum (dropdown); Piper ids are free text (user-installed
-                    // model names); SYSTEM gets its own dropdown of voices actually installed, plus an
-                    // "OS default" entry for a blank ttsVoice.
-                    when (ttsProvider) {
-                        VoiceProvider.OPENAI -> voiceOptionSelector(
-                            label = stringResource("settings.voice.tts_voice"),
-                            options = openAiTtsVoices,
-                            selected = ttsVoice.ifBlank { "alloy" },
-                            expanded = isTtsVoiceDropdownExpanded,
-                            onExpandedChange = { isTtsVoiceDropdownExpanded = it },
-                            onSelect = { newValue ->
-                                ttsVoice = newValue
-                                AppConfig.updateField("voice.ttsVoice", newValue)
-                                isTtsVoiceDropdownExpanded = false
-                            },
-                        )
-
-                        VoiceProvider.SYSTEM -> {
-                            val systemDefaultLabel = stringResource("settings.voice.tts_voice.system_default")
-                            voiceOptionSelector(
-                                label = stringResource("settings.voice.tts_voice"),
-                                options = listOf(systemDefaultLabel) + systemVoices.orEmpty(),
-                                selected = ttsVoice.ifBlank { systemDefaultLabel },
-                                expanded = isSystemVoiceDropdownExpanded,
-                                onExpandedChange = { isSystemVoiceDropdownExpanded = it },
-                                onSelect = { newValue ->
-                                    val resolved = if (newValue == systemDefaultLabel) "" else newValue
-                                    ttsVoice = resolved
-                                    AppConfig.updateField("voice.ttsVoice", resolved)
-                                    isSystemVoiceDropdownExpanded = false
-                                },
-                            )
-                        }
-
-                        VoiceProvider.LOCAL_WHISPER_CPP,
-                        VoiceProvider.LOCAL_WHISPER_FFM,
-                        VoiceProvider.LOCAL_PIPER,
-                        -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
-                            OutlinedTextField(
-                                value = ttsVoice,
-                                onValueChange = { ttsVoice = it },
-                                label = { Text(stringResource("settings.voice.tts_voice")) },
-                                placeholder = { Text(stringResource("settings.voice.tts_voice.placeholder_piper")) },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                colors = AppColors.outlinedTextFieldColors(),
-                            )
-                            Text(
-                                text = stringResource("settings.voice.tts_voice.piper_hint"),
-                                style = AppTextStyles.caption,
-                            )
-                        }
-                    }
-
-                    // 0.25x-4.0x (OpenAI's range); applies to OpenAI, Piper, and SYSTEM (see
-                    // SystemTextToSpeechService.speedArgs for the per-OS mapping).
-                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(text = stringResource("settings.voice.tts_speed"), style = AppTextStyles.fieldLabel)
-                            Text(
-                                text = String.format(java.util.Locale.ROOT, "%.2fx", ttsSpeed),
-                                style = AppTextStyles.caption,
-                                color = AppTextStyles.secondaryContent,
-                            )
-                        }
-                        valueSlider(
-                            value = ttsSpeed.toFloat(),
-                            onValueChange = { ttsSpeed = it.toDouble() },
-                            valueRange = 0.25f..4.0f,
-                            modifier = Modifier.fillMaxWidth().pointerHoverIcon(PointerIcon.Hand),
-                        )
-                        Text(text = stringResource("settings.voice.tts_speed.hint"), style = AppTextStyles.caption)
-                    }
-
-                    // Auto-play: whether a response is read aloud once it's ready.
-                    voiceToggleRow(
-                        label = stringResource("settings.voice.auto_play"),
-                        description = stringResource("settings.voice.auto_play.description"),
-                        checked = shouldAutoPlayResponses,
-                        onCheckedChange = { newValue ->
-                            shouldAutoPlayResponses = newValue
-                            AppConfig.updateField("voice.autoPlayResponses", newValue)
-                        },
-                    )
-
-                    // Shown only when TTS uses OpenAI and STT doesn't (avoids a duplicate).
-                    if (ttsProvider == VoiceProvider.OPENAI && sttProvider != VoiceProvider.OPENAI) {
-                        openAiApiKeyField(
-                            apiKey = openAiApiKey,
-                            onApiKeyChange = { newValue ->
-                                openAiApiKey = newValue
-                                reuseKeyStatus = null
-                            },
-                            reuseKeyStatus = reuseKeyStatus,
-                            onReuseKeyClick = {
-                                val existingKey = findExistingOpenAiProviderKey()
-                                if (existingKey != null) {
-                                    openAiApiKey = existingKey
-                                    reuseKeyStatus = "success"
-                                } else {
-                                    reuseKeyStatus = "none_found"
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-
-            // ── Playback cache card — bounds the in-memory TTS audio cache used by the "replay
-            // last response" shortcut / repeated 🔊 clicks, so replays skip a fresh synthesis call. ──
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = AppColors.cardColors(AppColors.Elevation.RAISED),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(Spacing.large),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                ) {
-                    Text(
-                        text = stringResource("settings.voice.cache.title"),
-                        style = AppTextStyles.sectionTitle,
-                    )
-                    Text(
-                        text = stringResource("settings.voice.cache.description"),
+                        text = String.format(java.util.Locale.ROOT, "%.2fx", ttsSpeed),
                         style = AppTextStyles.caption,
                         color = AppTextStyles.secondaryContent,
                     )
-                    AppComponents.settingsIntField(
-                        label = stringResource("settings.voice.cache.max_messages"),
-                        hint = stringResource("settings.voice.cache.max_messages.hint"),
-                        value = ttsCacheMaxMessages,
-                        minValue = 1,
-                        onValueChange = { newValue ->
-                            ttsCacheMaxMessages = newValue
-                            AppConfig.updateField("voice.ttsCacheMaxMessages", newValue)
-                        },
-                    )
-                    AppComponents.settingsIntField(
-                        label = stringResource("settings.voice.cache.max_mb"),
-                        hint = stringResource("settings.voice.cache.max_mb.hint"),
-                        value = ttsCacheMaxMb,
-                        minValue = 1,
-                        onValueChange = { newValue ->
-                            ttsCacheMaxMb = newValue
-                            AppConfig.updateField("voice.ttsCacheMaxBytes", newValue.toLong() * 1024 * 1024)
-                        },
-                    )
                 }
+                valueSlider(
+                    value = ttsSpeed.toFloat(),
+                    onValueChange = { ttsSpeed = it.toDouble() },
+                    valueRange = 0.25f..4.0f,
+                    modifier = Modifier.fillMaxWidth().pointerHoverIcon(PointerIcon.Hand),
+                )
+                Text(text = stringResource("settings.voice.tts_speed.hint"), style = AppTextStyles.caption)
             }
+
+            // Auto-play: whether a response is read aloud once it's ready.
+            voiceToggleRow(
+                label = stringResource("settings.voice.auto_play"),
+                description = stringResource("settings.voice.auto_play.description"),
+                checked = shouldAutoPlayResponses,
+                onCheckedChange = { newValue ->
+                    shouldAutoPlayResponses = newValue
+                    AppConfig.updateField("voice.autoPlayResponses", newValue)
+                },
+            )
+
+            // Shown only when TTS uses OpenAI and STT doesn't (avoids a duplicate).
+            if (ttsProvider == VoiceProvider.OPENAI && sttProvider != VoiceProvider.OPENAI) {
+                voiceApiKeyField()
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceSettingsState.ttsVoiceControl(openAiTtsVoices: List<String>) {
+    // OpenAI voices are a fixed enum (dropdown); Piper ids are free text (user-installed
+    // model names); SYSTEM gets its own dropdown of voices actually installed, plus an
+    // "OS default" entry for a blank ttsVoice.
+    when (ttsProvider) {
+        VoiceProvider.OPENAI -> voiceOptionSelector(
+            label = stringResource("settings.voice.tts_voice"),
+            options = openAiTtsVoices,
+            selected = ttsVoice.ifBlank { "alloy" },
+            expanded = isTtsVoiceDropdownExpanded,
+            onExpandedChange = { isTtsVoiceDropdownExpanded = it },
+            onSelect = { newValue ->
+                ttsVoice = newValue
+                AppConfig.updateField("voice.ttsVoice", newValue)
+                isTtsVoiceDropdownExpanded = false
+            },
+        )
+
+        VoiceProvider.SYSTEM -> {
+            val systemDefaultLabel = stringResource("settings.voice.tts_voice.system_default")
+            voiceOptionSelector(
+                label = stringResource("settings.voice.tts_voice"),
+                options = listOf(systemDefaultLabel) + systemVoices.orEmpty(),
+                selected = ttsVoice.ifBlank { systemDefaultLabel },
+                expanded = isSystemVoiceDropdownExpanded,
+                onExpandedChange = { isSystemVoiceDropdownExpanded = it },
+                onSelect = { newValue ->
+                    val resolved = if (newValue == systemDefaultLabel) "" else newValue
+                    ttsVoice = resolved
+                    AppConfig.updateField("voice.ttsVoice", resolved)
+                    isSystemVoiceDropdownExpanded = false
+                },
+            )
+        }
+
+        VoiceProvider.LOCAL_WHISPER_CPP,
+        VoiceProvider.LOCAL_WHISPER_FFM,
+        VoiceProvider.LOCAL_PIPER,
+        -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
+            OutlinedTextField(
+                value = ttsVoice,
+                onValueChange = { ttsVoice = it },
+                label = { Text(stringResource("settings.voice.tts_voice")) },
+                placeholder = { Text(stringResource("settings.voice.tts_voice.placeholder_piper")) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                colors = AppColors.outlinedTextFieldColors(),
+            )
+            Text(
+                text = stringResource("settings.voice.tts_voice.piper_hint"),
+                style = AppTextStyles.caption,
+            )
+        }
+    }
+}
+
+@Composable
+private fun VoiceSettingsState.voiceApiKeyField() {
+    openAiApiKeyField(
+        apiKey = openAiApiKey,
+        onApiKeyChange = { newValue ->
+            openAiApiKey = newValue
+            reuseKeyStatus = null
+        },
+        reuseKeyStatus = reuseKeyStatus,
+        onReuseKeyClick = {
+            val existingKey = findExistingOpenAiProviderKey()
+            if (existingKey != null) {
+                openAiApiKey = existingKey
+                reuseKeyStatus = "success"
+            } else {
+                reuseKeyStatus = "none_found"
+            }
+        },
+    )
+}
+
+@Composable
+private fun VoiceSettingsState.voiceCacheCard() {
+    // ── Playback cache card — bounds the in-memory TTS audio cache used by the "replay
+    // last response" shortcut / repeated 🔊 clicks, so replays skip a fresh synthesis call. ──
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = AppColors.cardColors(AppColors.Elevation.RAISED),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(Spacing.large),
+            verticalArrangement = Arrangement.spacedBy(Spacing.small),
+        ) {
+            Text(
+                text = stringResource("settings.voice.cache.title"),
+                style = AppTextStyles.sectionTitle,
+            )
+            Text(
+                text = stringResource("settings.voice.cache.description"),
+                style = AppTextStyles.caption,
+                color = AppTextStyles.secondaryContent,
+            )
+            AppComponents.settingsIntField(
+                label = stringResource("settings.voice.cache.max_messages"),
+                hint = stringResource("settings.voice.cache.max_messages.hint"),
+                value = ttsCacheMaxMessages,
+                minValue = 1,
+                onValueChange = { newValue ->
+                    ttsCacheMaxMessages = newValue
+                    AppConfig.updateField("voice.ttsCacheMaxMessages", newValue)
+                },
+            )
+            AppComponents.settingsIntField(
+                label = stringResource("settings.voice.cache.max_mb"),
+                hint = stringResource("settings.voice.cache.max_mb.hint"),
+                value = ttsCacheMaxMb,
+                minValue = 1,
+                onValueChange = { newValue ->
+                    ttsCacheMaxMb = newValue
+                    AppConfig.updateField("voice.ttsCacheMaxBytes", newValue.toLong() * 1024 * 1024)
+                },
+            )
         }
     }
 }

@@ -222,6 +222,26 @@ class AgentWorkspaceEditorStateTest {
     }
 
     @Test
+    fun `an agent's first change is revealed once per open tab and is handled without the caller`() {
+        val state = newState()
+        val callerHandled = mutableListOf<Long>()
+
+        state.revealFirstAgentChangeOnce("/w/a.kt", 12)
+        val first = state.revealRequest(null)
+        assertEquals(12, first?.line)
+        state.onRevealHandled(first!!.id, true) { id, _ -> callerHandled += id }
+        assertNull(state.revealRequest(null))
+
+        state.revealFirstAgentChangeOnce("/w/a.kt", 12)
+        assertNull(state.revealRequest(null), "a later visit keeps the caret where the user left it")
+
+        state.forgetClosedTabs(emptyList())
+        state.revealFirstAgentChangeOnce("/w/a.kt", 3)
+        assertEquals(3, state.revealRequest(null)?.line)
+        assertEquals(emptyList<Long>(), callerHandled)
+    }
+
+    @Test
     fun `closing saved tabs removes their documents and saved state before telling the caller`() {
         val state = newState()
         val first = file("first.txt", "one\n")

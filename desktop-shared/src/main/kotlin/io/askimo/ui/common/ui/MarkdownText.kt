@@ -1587,7 +1587,9 @@ private fun AnnotatedString.Builder.appendInlineNode(node: Node, style: InlineCo
 
         is HtmlInline -> append(buildHtmlInlineContent(node.literal, style.linkColor, style.codeFontFamily, style.onLinkClick))
 
-        is HardLineBreak, is SoftLineBreak -> append("\n")
+        is SoftLineBreak -> append(" ")
+
+        is HardLineBreak -> append("\n")
 
         else -> appendInlineChildren(node, style)
     }

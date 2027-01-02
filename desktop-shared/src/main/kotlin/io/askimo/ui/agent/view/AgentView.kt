@@ -23,6 +23,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,8 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.askimo.core.agent.domain.SkillDefinition
-import io.askimo.core.agent.repository.SkillRepository
 import io.askimo.core.util.AskimoHome
 import io.askimo.ui.agent.common.view.AGENT_COLUMN_HEADER_HEIGHT
 import io.askimo.ui.agent.debug.state.BreakpointStore
@@ -49,6 +48,7 @@ import io.askimo.ui.agent.quickrun.model.QuickRunMenuState
 import io.askimo.ui.agent.quickrun.state.QuickRunPanelState
 import io.askimo.ui.agent.quickrun.state.quickRunMenuState
 import io.askimo.ui.agent.state.AgentHostStart
+import io.askimo.ui.agent.state.AgentSkillsCatalog
 import io.askimo.ui.agent.state.AgentsViewModel
 import io.askimo.ui.common.dialog.chooseWorkspaceDirectory
 import io.askimo.ui.common.footer.provideFooterContent
@@ -57,8 +57,6 @@ import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.appShellHeaderHeight
 import io.askimo.ui.common.workspace.ActiveWorkspace
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.File
 import javax.swing.SwingUtilities
 
@@ -80,19 +78,14 @@ fun agentsView(
     debugPanelState: DebugPanelState? = null,
     onShowQuickRuns: () -> Unit = {},
     onMenuStateChange: (AgentMenuState) -> Unit = {},
+    panelLayoutState: AgentPanelLayout? = null,
 ) {
-    val skillRepository = remember { SkillRepository() }
     val scope = rememberCoroutineScope()
     val viewModel = remember(activeWorkspace) { AgentsViewModel(scope, activeWorkspace, start) }
     val repoDialog = remember { AgentGitRepoDialogController() }
-    var skills by remember { mutableStateOf<List<SkillDefinition>>(emptyList()) }
-    var areSkillsLoaded by remember { mutableStateOf(false) }
-    LaunchedEffect(skillRepository) {
-        skills = withContext(Dispatchers.IO) { skillRepository.getSkillsOnly() }
-        areSkillsLoaded = true
-    }
+    val skillCatalog by AgentSkillsCatalog.snapshot.collectAsState()
     val currentWorkspace = viewModel.workspace
-    val panels = rememberAgentPanelLayout()
+    val panels = panelLayoutState ?: rememberAgentPanelLayout()
 
     // Bumped when the header switcher adds, renames, pins or removes a workspace.
     var recentMenuWorkspacesRefreshKey by remember { mutableIntStateOf(0) }
@@ -120,8 +113,8 @@ fun agentsView(
         viewModel = viewModel,
         repoDialog = repoDialog,
         panels = panels,
-        skills = skills,
-        areSkillsLoaded = areSkillsLoaded,
+        skills = skillCatalog.skills,
+        areSkillsLoaded = skillCatalog.isLoaded,
         recentMenuWorkspaces = recentMenuWorkspaces,
         quickRunMenu = quickRunMenu,
         onWorkspacesChanged = { recentMenuWorkspacesRefreshKey++ },

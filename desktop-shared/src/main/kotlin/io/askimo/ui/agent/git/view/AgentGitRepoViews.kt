@@ -44,7 +44,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -69,6 +68,7 @@ import io.askimo.ui.agent.git.state.GitHistoryStatus
 import io.askimo.ui.agent.git.state.GitRepoChangesState
 import io.askimo.ui.agent.git.state.GitRepoCompareState
 import io.askimo.ui.agent.git.state.GitRepoLogState
+import io.askimo.ui.agent.git.state.GitUntrackedFilePreview
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppContextMenuItem
@@ -747,17 +747,40 @@ internal suspend fun PointerInputScope.detectDoubleClick(onDoubleClick: () -> Un
 
 /**
  * The Diff column for the uncommitted change [state] selected. Double-clicking a diff line opens the file at that line
- * only when the diff's new side is the working tree: Not staged and Conflicts, not Staged. [onOpenFile] closes the
- * dialog and opens a working-tree file.
+ * only when the diff's new side is the working tree: Not staged, Conflicts and Untracked, not Staged. [onOpenFile]
+ * closes the dialog and opens a working-tree file.
  */
 @Composable
 internal fun ColumnScope.gitRepoChangeDiff(state: GitRepoChangesState, onOpenFile: (Path, line: Int?) -> Unit) {
     val row = state.selected ?: return
     val path = state.repoRoot.resolve(row.path)
     gitRepoDiffTitle(text = row.shownPath, onOpenFile = { onOpenFile(path, null) }.takeIf { row.canOpen })
-    if (row.group == GitChangeGroup.UNTRACKED) {
-        val key = if (row.entry.isDirectory) "agents.workspace.gitRepo.changes.newFolder" else "agents.workspace.gitRepo.changes.newFile"
-        gitHistoryMessage(stringResource(key))
+    if (row.group == GitChangeGroup.UNTRACKED && row.entry.isDirectory) {
+        gitHistoryMessage(stringResource("agents.workspace.gitRepo.changes.newFolder"))
+    } else if (row.group == GitChangeGroup.UNTRACKED) {
+        when (val preview = state.untrackedPreview) {
+            null -> gitHistoryMessage(stringResource("agents.editor.gitHistory.loading"), loading = true)
+
+            is GitUntrackedFilePreview.Text -> gitRepoPatch(
+                filePath = row.path,
+                patch = preview.patch,
+                onRetry = state::retryPatch,
+                onOpenLine = if (row.canOpen) { line -> onOpenFile(path, line) } else null,
+                blankMessageKey = "agents.workspace.gitRepo.changes.newFile",
+            )
+
+            GitUntrackedFilePreview.Binary -> gitHistoryMessage(stringResource("file.viewer.binary"))
+
+            GitUntrackedFilePreview.TooLarge -> gitHistoryMessage(
+                text = stringResource("chat.attachment.preview.too.large"),
+                action = stringResource("agents.editor.gitHistory.retry") to state::retryPatch,
+            )
+
+            is GitUntrackedFilePreview.Failed -> gitHistoryMessage(
+                text = stringResource("file.viewer.error", preview.reason),
+                action = stringResource("agents.editor.gitHistory.retry") to state::retryPatch,
+            )
+        }
     } else {
         gitRepoPatch(
             filePath = row.path,

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -122,270 +123,301 @@ fun manageDirectivesDialog(
             )
         },
         content = {
-            // Directives list
-            if (directives.isEmpty()) {
-                item {
-                    Text(
-                        text = stringResource("directive.manage.empty"),
-                        style = AppTextStyles.bodySecondary,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 32.dp),
-                    )
-                }
-            } else {
-                items(directives, key = { it.id }) { directive ->
-                    val isExpanded = directive.id in expandedDirectives
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = AppColors.sidebarCardColors(),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(Spacing.large),
-                            verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Surface(
-                                        shape = MaterialTheme.shapes.small,
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        modifier = Modifier.size(36.dp),
-                                    ) {
-                                        Icon(
-                                            Icons.Outlined.Description,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.padding(Spacing.small),
-                                        )
-                                    }
-                                    Text(
-                                        text = directive.name,
-                                        style = AppTextStyles.sectionTitle,
-                                    )
-                                    if (directive.scope == DirectiveScope.TEAM) {
-                                        AssistChip(
-                                            onClick = {},
-                                            label = {
-                                                Text(
-                                                    text = stringResource("directive.scope.team"),
-                                                    style = AppTextStyles.hint,
-                                                )
-                                            },
-                                            modifier = Modifier.height(24.dp),
-                                            colors = AssistChipDefaults.assistChipColors(
-                                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                                labelColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                                            ),
-                                            border = AssistChipDefaults.assistChipBorder(
-                                                enabled = true,
-                                                borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                            ),
-                                        )
-                                    }
-                                }
-
-                                if (directive.scope != DirectiveScope.TEAM) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
-                                        val isDefault = directive.id == defaultDirectiveId
-                                        themedTooltip(
-                                            text = if (isDefault) {
-                                                stringResource("directive.default.unset")
-                                            } else {
-                                                stringResource("directive.default.set")
-                                            },
-                                        ) {
-                                            IconButton(
-                                                onClick = { onSetDefault(if (isDefault) null else directive.id) },
-                                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                            ) {
-                                                Icon(
-                                                    if (isDefault) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                                                    contentDescription = stringResource("directive.default.set"),
-                                                    tint = if (isDefault) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        AppTextStyles.primaryContent
-                                                    },
-                                                )
-                                            }
-                                        }
-                                        IconButton(
-                                            onClick = { editingDirective = directive },
-                                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                        ) {
-                                            Icon(Icons.Default.Edit, contentDescription = stringResource("action.edit"), tint = AppTextStyles.primaryContent)
-                                        }
-                                        IconButton(
-                                            onClick = { onDelete(directive.id) },
-                                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                        ) {
-                                            Icon(Icons.Default.Delete, contentDescription = stringResource("action.delete"), tint = MaterialTheme.colorScheme.error)
-                                        }
-                                    }
-                                }
-                            }
-
-                            Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                                Text(
-                                    text = directive.content,
-                                    style = AppTextStyles.bodySecondary,
-                                    maxLines = if (isExpanded) Int.MAX_VALUE else 3,
-                                    overflow = if (isExpanded) TextOverflow.Clip else TextOverflow.Ellipsis,
-                                )
-                                if (directive.content.length > 120 || directive.content.lines().size > 3) {
-                                    Text(
-                                        text = if (isExpanded) stringResource("action.show.less") else stringResource("action.show.more"),
-                                        style = AppTextStyles.hint,
-                                        modifier = Modifier
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                            .clickable {
-                                                expandedDirectives = if (isExpanded) {
-                                                    expandedDirectives - directive.id
-                                                } else {
-                                                    expandedDirectives + directive.id
-                                                }
-                                            },
-                                    )
-                                }
-                                AssistChip(
-                                    onClick = {},
-                                    label = {
-                                        Text(
-                                            text = stringResource("directive.created", TimeUtil.formatDisplay(directive.createdAt)),
-                                            style = AppTextStyles.hint,
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    },
-                                    modifier = Modifier.height(28.dp),
-                                    colors = AssistChipDefaults.assistChipColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        leadingIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    ),
-                                    border = AssistChipDefaults.assistChipBorder(
-                                        enabled = true,
-                                        borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Import result / error banner
-            val result = importResult
-            if (result != null || hasImportError) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (hasImportError) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            },
-                        ),
-                    ) {
-                        Text(
-                            text = if (hasImportError || result == null) {
-                                importErrorText
-                            } else {
-                                stringResource(
-                                    "directive.import.result",
-                                    result.imported,
-                                    result.renamed,
-                                    result.skipped,
-                                )
-                            },
-                            style = AppTextStyles.caption,
-                            color = if (hasImportError) MaterialTheme.colorScheme.onErrorContainer else Color.Unspecified,
-                            modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
-                        )
-                    }
-                }
-            }
+            directiveList(
+                directives = directives,
+                expandedDirectives = expandedDirectives,
+                defaultDirectiveId = defaultDirectiveId,
+                importResult = importResult,
+                hasImportError = hasImportError,
+                importErrorText = importErrorText,
+                onToggleExpanded = { id, isExpanded ->
+                    expandedDirectives = if (isExpanded) expandedDirectives - id else expandedDirectives + id
+                },
+                onEdit = { editingDirective = it },
+                onDelete = onDelete,
+                onSetDefault = onSetDefault,
+            )
         },
         actions = {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                primaryButton(onClick = { isNewDirectiveDialogVisible = true }) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(stringResource("directive.new.title"))
-                }
-
-                themedTooltip(text = stringResource("directive.import.tooltip")) {
-                    secondaryButton(
-                        onClick = {
-                            importResult = null
-                            hasImportError = false
-                            scope.launch {
-                                val path = FileDialogUtils.pickFilePath(
-                                    title = importDialogTitle,
-                                    extensions = listOf("json"),
-                                )
-                                if (path != null) {
-                                    try {
-                                        val json = withContext(Dispatchers.IO) {
-                                            File(path).readText()
-                                        }
-                                        val result = withContext(Dispatchers.IO) { onImport(json) }
-                                        importResult = result
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (_: Exception) {
-                                        hasImportError = true
-                                    }
-                                }
-                            }
-                        },
-                    ) {
-                        Icon(Icons.Outlined.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(stringResource("directive.import"))
+            directiveDialogActions(
+                onNew = { isNewDirectiveDialogVisible = true },
+                onImport = {
+                    importResult = null
+                    hasImportError = false
+                    scope.launch {
+                        when (
+                            val outcome = importDirectiveFile(
+                                pickPath = { FileDialogUtils.pickFilePath(title = importDialogTitle, extensions = listOf("json")) },
+                                onImport = onImport,
+                            )
+                        ) {
+                            is DirectiveImportOutcome.Success -> importResult = outcome.result
+                            DirectiveImportOutcome.Failure -> hasImportError = true
+                            DirectiveImportOutcome.Cancelled -> Unit
+                        }
                     }
-                }
-
-                themedTooltip(text = stringResource("directive.export.tooltip")) {
-                    secondaryButton(
-                        onClick = {
-                            scope.launch {
-                                val targetFile = FileDialogUtils.pickSavePath(
-                                    suggestedName = exportFilename,
-                                    extension = "json",
-                                )
-                                if (targetFile != null) {
-                                    withContext(Dispatchers.IO) {
-                                        targetFile.writeText(onExport())
-                                    }
-                                }
-                            }
-                        },
-                    ) {
-                        Icon(Icons.Outlined.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(stringResource("directive.export"))
+                },
+                onExport = {
+                    scope.launch {
+                        exportDirectives(
+                            pickFile = { FileDialogUtils.pickSavePath(suggestedName = exportFilename, extension = "json") },
+                            onExport = onExport,
+                        )
                     }
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                secondaryButton(onClick = onDismiss) {
-                    Text(stringResource("action.close"))
-                }
-            }
+                },
+                onDismiss = onDismiss,
+            )
         },
     )
+}
+
+private fun LazyListScope.directiveList(
+    directives: List<ChatDirective>,
+    expandedDirectives: Set<String>,
+    defaultDirectiveId: String?,
+    importResult: DirectiveImportResult?,
+    hasImportError: Boolean,
+    importErrorText: String,
+    onToggleExpanded: (String, Boolean) -> Unit,
+    onEdit: (ChatDirective) -> Unit,
+    onDelete: (String) -> Unit,
+    onSetDefault: (String?) -> Unit,
+) {
+    if (directives.isEmpty()) {
+        item {
+            Text(
+                text = stringResource("directive.manage.empty"),
+                style = AppTextStyles.bodySecondary,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+            )
+        }
+    } else {
+        items(directives, key = { it.id }) { directive ->
+            val isExpanded = directive.id in expandedDirectives
+            directiveCard(
+                directive = directive,
+                isExpanded = isExpanded,
+                isDefault = directive.id == defaultDirectiveId,
+                onToggleExpanded = { onToggleExpanded(directive.id, isExpanded) },
+                onEdit = { onEdit(directive) },
+                onDelete = { onDelete(directive.id) },
+                onSetDefault = { onSetDefault(if (it) directive.id else null) },
+            )
+        }
+    }
+    if (importResult != null || hasImportError) {
+        item { directiveImportBanner(importResult, hasImportError, importErrorText) }
+    }
+}
+
+@Composable
+private fun directiveCard(
+    directive: ChatDirective,
+    isExpanded: Boolean,
+    isDefault: Boolean,
+    onToggleExpanded: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onSetDefault: (Boolean) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth(), colors = AppColors.sidebarCardColors()) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(Spacing.large),
+            verticalArrangement = Arrangement.spacedBy(Spacing.small),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.medium),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            Icons.Outlined.Description,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(Spacing.small),
+                        )
+                    }
+                    Text(text = directive.name, style = AppTextStyles.sectionTitle)
+                    if (directive.scope == DirectiveScope.TEAM) directiveTeamChip()
+                }
+                if (directive.scope != DirectiveScope.TEAM) {
+                    directiveCardActions(isDefault, onEdit, onDelete, onSetDefault)
+                }
+            }
+            directiveCardContent(directive, isExpanded, onToggleExpanded)
+        }
+    }
+}
+
+@Composable
+private fun directiveTeamChip() {
+    AssistChip(
+        onClick = {},
+        label = { Text(text = stringResource("directive.scope.team"), style = AppTextStyles.hint) },
+        modifier = Modifier.height(24.dp),
+        colors = AssistChipDefaults.assistChipColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            labelColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        ),
+        border = AssistChipDefaults.assistChipBorder(
+            enabled = true,
+            borderColor = MaterialTheme.colorScheme.outlineVariant,
+        ),
+    )
+}
+
+@Composable
+private fun directiveCardActions(
+    isDefault: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onSetDefault: (Boolean) -> Unit,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
+        themedTooltip(
+            text = if (isDefault) stringResource("directive.default.unset") else stringResource("directive.default.set"),
+        ) {
+            IconButton(
+                onClick = { onSetDefault(!isDefault) },
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            ) {
+                Icon(
+                    if (isDefault) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                    contentDescription = stringResource("directive.default.set"),
+                    tint = if (isDefault) MaterialTheme.colorScheme.primary else AppTextStyles.primaryContent,
+                )
+            }
+        }
+        IconButton(onClick = onEdit, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
+            Icon(Icons.Default.Edit, contentDescription = stringResource("action.edit"), tint = AppTextStyles.primaryContent)
+        }
+        IconButton(onClick = onDelete, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
+            Icon(Icons.Default.Delete, contentDescription = stringResource("action.delete"), tint = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+@Composable
+private fun directiveCardContent(directive: ChatDirective, isExpanded: Boolean, onToggleExpanded: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+        Text(
+            text = directive.content,
+            style = AppTextStyles.bodySecondary,
+            maxLines = if (isExpanded) Int.MAX_VALUE else 3,
+            overflow = if (isExpanded) TextOverflow.Clip else TextOverflow.Ellipsis,
+        )
+        if (directive.content.length > 120 || directive.content.lines().size > 3) {
+            Text(
+                text = if (isExpanded) stringResource("action.show.less") else stringResource("action.show.more"),
+                style = AppTextStyles.hint,
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).clickable(onClick = onToggleExpanded),
+            )
+        }
+        AssistChip(
+            onClick = {},
+            label = {
+                Text(
+                    text = stringResource("directive.created", TimeUtil.formatDisplay(directive.createdAt)),
+                    style = AppTextStyles.hint,
+                )
+            },
+            leadingIcon = {
+                Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(14.dp))
+            },
+            modifier = Modifier.height(28.dp),
+            colors = AssistChipDefaults.assistChipColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                leadingIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+            border = AssistChipDefaults.assistChipBorder(
+                enabled = true,
+                borderColor = MaterialTheme.colorScheme.outlineVariant,
+            ),
+        )
+    }
+}
+
+@Composable
+internal fun directiveImportBanner(result: DirectiveImportResult?, hasError: Boolean, errorText: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = if (hasError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+        ),
+    ) {
+        Text(
+            text = if (hasError || result == null) {
+                errorText
+            } else {
+                stringResource("directive.import.result", result.imported, result.renamed, result.skipped)
+            },
+            style = AppTextStyles.caption,
+            color = if (hasError) MaterialTheme.colorScheme.onErrorContainer else Color.Unspecified,
+            modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
+        )
+    }
+}
+
+@Composable
+private fun directiveDialogActions(onNew: () -> Unit, onImport: () -> Unit, onExport: () -> Unit, onDismiss: () -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        primaryButton(onClick = onNew) {
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+            Text(stringResource("directive.new.title"))
+        }
+        themedTooltip(text = stringResource("directive.import.tooltip")) {
+            secondaryButton(onClick = onImport) {
+                Icon(Icons.Outlined.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                Text(stringResource("directive.import"))
+            }
+        }
+        themedTooltip(text = stringResource("directive.export.tooltip")) {
+            secondaryButton(onClick = onExport) {
+                Icon(Icons.Outlined.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                Text(stringResource("directive.export"))
+            }
+        }
+        Spacer(modifier = Modifier.weight(1f))
+        secondaryButton(onClick = onDismiss) { Text(stringResource("action.close")) }
+    }
+}
+
+internal sealed interface DirectiveImportOutcome {
+    data class Success(val result: DirectiveImportResult) : DirectiveImportOutcome
+    data object Failure : DirectiveImportOutcome
+    data object Cancelled : DirectiveImportOutcome
+}
+
+internal suspend fun importDirectiveFile(
+    pickPath: suspend () -> String?,
+    onImport: (String) -> DirectiveImportResult,
+): DirectiveImportOutcome {
+    val path = pickPath() ?: return DirectiveImportOutcome.Cancelled
+    return try {
+        val json = withContext(Dispatchers.IO) { File(path).readText() }
+        DirectiveImportOutcome.Success(withContext(Dispatchers.IO) { onImport(json) })
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        DirectiveImportOutcome.Failure
+    }
+}
+
+internal suspend fun exportDirectives(pickFile: suspend () -> File?, onExport: () -> String) {
+    val targetFile = pickFile() ?: return
+    withContext(Dispatchers.IO) { targetFile.writeText(onExport()) }
 }

@@ -148,6 +148,74 @@ class QuickRunDialogTest {
     }
 
     @Test
+    fun `canceling delete returns to edited form but direct delete cancel closes dialog`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newQuickRunHarness(tempDir, this@QuickRunDialogTest)
+        try {
+            awaitCondition { harness.quickRunStore.isReady.value && harness.panel.activeWorkspaceContext != null }
+            val quickRun = QuickRun("build", "Build", "echo")
+            harness.quickRunStore.save(listOf(quickRun))
+            awaitCondition { harness.quickRunStore.state.value.items == listOf(quickRun) }
+            harness.panel.requestEditQuickRun(quickRun.id)
+
+            runComposeUiTest {
+                setContent {
+                    askimoTheme(lightColorScheme(), FontSettings()) {
+                        quickRunControl(harness.panel, onShowQuickRuns = {})
+                    }
+                }
+
+                onNodeWithTag("quick-run-name").performTextClearance()
+                onNodeWithTag("quick-run-name").performTextInput("Changed")
+                onNodeWithTag("quick-run-delete").performClick()
+                onNodeWithTag("quick-run-cancel-delete").performClick()
+                onNodeWithTag("quick-run-name").assert(hasText("Changed"))
+                assertEquals(listOf(quickRun), harness.quickRunStore.state.value.items)
+
+                onNodeWithTag("quick-run-cancel").performClick()
+                harness.panel.requestDeleteQuickRun(quickRun.id)
+                onNodeWithTag("quick-run-cancel-delete").performClick()
+                waitForIdle()
+                assertEquals(null, harness.panel.dialogRequest)
+                assertEquals(listOf(quickRun), harness.quickRunStore.state.value.items)
+            }
+        } finally {
+            closeQuickRunHarness(harness)
+        }
+    }
+
+    @Test
+    fun `duplicate name prevents saving until changed`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newQuickRunHarness(tempDir, this@QuickRunDialogTest)
+        try {
+            awaitCondition { harness.quickRunStore.isReady.value && harness.panel.activeWorkspaceContext != null }
+            val quickRun = QuickRun("build", "Build", "echo")
+            harness.quickRunStore.save(listOf(quickRun))
+            awaitCondition { harness.quickRunStore.state.value.items == listOf(quickRun) }
+            harness.panel.requestAddQuickRun()
+
+            runComposeUiTest {
+                setContent {
+                    askimoTheme(lightColorScheme(), FontSettings()) {
+                        quickRunControl(harness.panel, onShowQuickRuns = {})
+                    }
+                }
+
+                onNodeWithTag("quick-run-name").performTextInput(" build ")
+                onNodeWithTag("quick-run-command").performTextInput("echo")
+                onNodeWithText("Names must be unique within the workspace.").assertExists()
+                onNodeWithTag("quick-run-save").assertIsNotEnabled()
+                onNodeWithTag("quick-run-name").performTextClearance()
+                onNodeWithTag("quick-run-name").performTextInput("Test")
+                onNodeWithTag("quick-run-save").performClick()
+                waitUntil(timeoutMillis = 5_000) { harness.quickRunStore.state.value.items.size == 2 }
+                assertEquals(listOf("Build", "Test"), harness.quickRunStore.state.value.items.map { it.name })
+            }
+        } finally {
+            closeQuickRunHarness(harness)
+        }
+    }
+
+    @Test
     fun `close button dismisses the add dialog and the delete confirmation`(@TempDir tempDir: Path) = runBlocking {
         val harness = newQuickRunHarness(tempDir, this@QuickRunDialogTest)
         try {

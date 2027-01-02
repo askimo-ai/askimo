@@ -56,10 +56,8 @@ class AgentRunAreaTest {
 
     @Test
     fun `typing a slash lists the agent's entries and arrow keys with Enter insert the chosen one`() {
-        val skillCounts = CopyOnWriteArrayList<Int>()
-        withRunArea(onAgentSkillCountChanged = { skillCounts += it }) { viewModel, _ ->
+        withRunArea { viewModel, _ ->
             waitUntil(timeoutMillis = 5_000) { viewModel.slashEntries.size == 3 }
-            waitUntil(timeoutMillis = 5_000) { skillCounts.lastOrNull() == 3 }
 
             input().performTextInput("/")
             waitUntilShown(string("agents.slash.title"))
@@ -103,6 +101,31 @@ class AgentRunAreaTest {
             assertTrue(agent.started.await(5, TimeUnit.SECONDS))
             assertEquals(listOf("hello"), agent.inputs)
             waitUntil(timeoutMillis = 5_000) { viewModel.draftInput.text.isEmpty() }
+        }
+    }
+
+    @Test
+    fun `the draft stays editable but Enter cannot send while a run is active`() {
+        val agent = FakeAgent(holdRun = true)
+        withRunArea(agent = agent) { viewModel, _ ->
+            input().performTextInput("first")
+            runButton().performClick()
+            assertTrue(agent.started.await(5, TimeUnit.SECONDS))
+
+            try {
+                input().assertIsEnabled()
+                input().performTextInput("next")
+                input().performKeyInput { pressKey(Key.Enter) }
+
+                assertEquals("next", viewModel.draftInput.text)
+                assertEquals(listOf("first"), agent.inputs)
+            } finally {
+                agent.releaseRun.countDown()
+            }
+
+            waitUntil(timeoutMillis = 5_000) { !viewModel.isRunning }
+            assertEquals("next", viewModel.draftInput.text)
+            assertEquals(listOf("first"), agent.inputs)
         }
     }
 
@@ -207,7 +230,11 @@ class AgentRunAreaTest {
             askimoTheme(lightColorScheme(), FontSettings()) {
                 skillsContextPill(
                     skills = listOf(skill("lint", "Runs the linter")),
-                    agentSkillCount = 3,
+                    agentSkills = listOf(
+                        AgentSlashEntry(name = "review", source = AgentSlashSource.AGENT_PROJECT, isInvocable = true),
+                        AgentSlashEntry(name = "plan", source = AgentSlashSource.AGENT_PERSONAL, isInvocable = true),
+                        AgentSlashEntry(name = "test", source = AgentSlashSource.AGENT_PLUGIN, isInvocable = true),
+                    ),
                     onNavigateToSkillsSettings = { navigations++ },
                     maxVisibleSkills = 0,
                 )
@@ -219,10 +246,36 @@ class AgentRunAreaTest {
 
         onNodeWithText(string("agents.agentic.skills.available", 1)).performClick()
         waitUntilShown("Runs the linter")
+        onNodeWithText("review").assertExists()
+        onNodeWithText("plan").assertExists()
+        onNodeWithText("test").assertExists()
         onNodeWithText(string("agents.view.manage")).performClick()
 
         assertEquals(1, navigations)
         waitUntilGone("Runs the linter")
+    }
+
+    @Test
+    fun `the skills dropdown lists agent-owned entries when there are no Askimo skills`() = runComposeUiTest {
+        setContent {
+            askimoTheme(lightColorScheme(), FontSettings()) {
+                skillsContextPill(
+                    skills = emptyList(),
+                    agentSkills = listOf(
+                        AgentSlashEntry(name = "workspace-review", source = AgentSlashSource.AGENT_PROJECT, isInvocable = true),
+                        AgentSlashEntry(name = "native-helper", source = AgentSlashSource.AGENT_BUILTIN, isInvocable = false),
+                    ),
+                    onNavigateToSkillsSettings = {},
+                )
+            }
+        }
+
+        waitUntilShown(string("agents.agentic.agent.skills.available", 2))
+        onNodeWithText(string("agents.agentic.agent.skills.available", 2)).performClick()
+        waitUntilShown("workspace-review")
+        onNodeWithText("native-helper").assertExists()
+        onNodeWithText(string("agents.slash.source.project")).assertExists()
+        onNodeWithText(string("agents.slash.source.builtin")).assertExists()
     }
 
     @Test
@@ -244,7 +297,6 @@ class AgentRunAreaTest {
         agent: FakeAgent = FakeAgent(),
         attachmentContext: AgentAttachmentContext? = null,
         workDir: Path = AskimoHome.base(),
-        onAgentSkillCountChanged: (Int) -> Unit = {},
         block: ComposeUiTest.(AgentRunViewModel, FakeAgent) -> Unit,
     ) {
         val database = DatabaseManager.getInMemoryTestInstance(this)
@@ -263,7 +315,6 @@ class AgentRunAreaTest {
                             skills = emptyList(),
                             workspace = workspace,
                             viewModel = viewModel,
-                            onAgentSkillCountChanged = onAgentSkillCountChanged,
                             attachmentContext = attachmentContext ?: AgentAttachmentContext(AgentAttachmentSet(workDir.toFile())),
                         )
                     }
@@ -300,6 +351,7 @@ class AgentRunAreaTest {
     private class FakeAgent(
         override val supportedModes: Set<AgentMode> = AgentMode.entries.toSet(),
         private val askApproval: Boolean = false,
+        private val holdRun: Boolean = false,
     ) : ExternalAgent {
         override val kind = AgentKind.CLAUDE
         override val name = "Claude"
@@ -308,6 +360,7 @@ class AgentRunAreaTest {
         val decisions = CopyOnWriteArrayList<String>()
         val started = CountDownLatch(1)
         val resolved = CountDownLatch(1)
+        val releaseRun = CountDownLatch(1)
 
         override fun isBinaryAvailable() = true
 
@@ -336,6 +389,7 @@ class AgentRunAreaTest {
         ): Result<String> {
             inputs += userInput
             started.countDown()
+            if (holdRun) releaseRun.await(10, TimeUnit.SECONDS)
             if (askApproval) {
                 onApprovalRequest?.invoke(
                     AgentApprovalRequest(

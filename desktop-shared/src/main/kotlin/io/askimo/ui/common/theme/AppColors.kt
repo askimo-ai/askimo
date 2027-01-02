@@ -413,48 +413,48 @@ object AppColors {
         CUSTOM,
     }
 
-    enum class FileTypeTone {
-        JAVA,
-        KOTLIN,
-        TYPESCRIPT,
-        JAVASCRIPT,
-        PYTHON,
-        GO,
-        RUST,
-        C_FAMILY,
-        C_SHARP,
-        PHP,
-        RUBY,
-        SWIFT,
-        DART,
-        SCALA,
-        WEB_FRAMEWORK,
-        HTML,
-        XML,
-        SVG,
-        CSS,
-        JSON,
-        YAML,
-        TOML,
-        SQL,
-        SCRIPT,
-        MARKDOWN,
-        TEXT,
-        CONFIG,
-        DOCKER,
-        NODE,
-        LOCK,
-        GIT,
-        ENV,
-        BUILD,
-        PDF,
-        WORD,
-        SPREADSHEET,
-        PRESENTATION,
-        IMAGE,
-        AUDIO,
-        VIDEO,
-        ARCHIVE,
+    enum class FileTypeTone(internal val light: Color, internal val dark: Color) {
+        JAVA(Color(0xFFA85D00), Color(0xFFFFB74D)),
+        KOTLIN(Color(0xFF6435B8), Color(0xFFB39DFF)),
+        TYPESCRIPT(Color(0xFF145DA0), Color(0xFF75B7FF)),
+        JAVASCRIPT(Color(0xFF8A6A00), Color(0xFFF5D547)),
+        PYTHON(Color(0xFF1E5B8F), Color(0xFF7CB9F2)),
+        GO(Color(0xFF00788A), Color(0xFF75D9E8)),
+        RUST(Color(0xFFA63820), Color(0xFFFF8A65)),
+        C_FAMILY(Color(0xFF00599C), Color(0xFF8BC1FF)),
+        C_SHARP(Color(0xFF5A3D91), Color(0xFFBFA7FF)),
+        PHP(Color(0xFF654399), Color(0xFFC6A7FF)),
+        RUBY(Color(0xFFA51D38), Color(0xFFFF9AAF)),
+        SWIFT(Color(0xFFA84C00), Color(0xFFFFB36B)),
+        DART(Color(0xFF006B91), Color(0xFF77D4FF)),
+        SCALA(Color(0xFF9C2424), Color(0xFFFF9999)),
+        WEB_FRAMEWORK(Color(0xFF00796B), Color(0xFF73E0C1)),
+        HTML(Color(0xFFB6411F), Color(0xFFFF9470)),
+        XML(Color(0xFF6E4592), Color(0xFFD4ADFF)),
+        SVG(Color(0xFF985E00), Color(0xFFFFD266)),
+        CSS(Color(0xFF3043A1), Color(0xFF9AA9FF)),
+        JSON(Color(0xFF2D6A3F), Color(0xFF8FE19E)),
+        YAML(Color(0xFF7C5D00), Color(0xFFF4D36D)),
+        TOML(Color(0xFF7A4E00), Color(0xFFEDB466)),
+        SQL(Color(0xFF285A9E), Color(0xFF91B9FF)),
+        SCRIPT(Color(0xFFA8490C), Color(0xFFFFAE6B)),
+        MARKDOWN(Color(0xFF556B7A), Color(0xFFB0C7D6)),
+        TEXT(Color(0xFF59636B), Color(0xFFB6C0C9)),
+        CONFIG(Color(0xFF00695C), Color(0xFF80CBC4)),
+        DOCKER(Color(0xFF0B6C9E), Color(0xFF78CCF2)),
+        NODE(Color(0xFF2E7D32), Color(0xFF93D889)),
+        LOCK(Color(0xFF6B5A1A), Color(0xFFE0CC73)),
+        GIT(Color(0xFFA04A69), Color(0xFFF5A0BC)),
+        ENV(Color(0xFF786000), Color(0xFFF0D561)),
+        BUILD(Color(0xFF455A64), Color(0xFFB0BEC5)),
+        PDF(Color(0xFFB3261E), Color(0xFFFF8A80)),
+        WORD(Color(0xFF185ABD), Color(0xFF82B1FF)),
+        SPREADSHEET(Color(0xFF217346), Color(0xFF81C784)),
+        PRESENTATION(Color(0xFFC43E1C), Color(0xFFFFAB91)),
+        IMAGE(Color(0xFF7B1FA2), Color(0xFFE1BEE7)),
+        AUDIO(Color(0xFF9A5B00), Color(0xFFFFCC80)),
+        VIDEO(Color(0xFF006874), Color(0xFF80DEEA)),
+        ARCHIVE(Color(0xFF5D4037), Color(0xFFBCAAA4)),
     }
 
     /**
@@ -462,52 +462,7 @@ object AppColors {
      * user's accent palette so file badges remain distinct in neutral themes.
      */
     @Composable
-    fun fileTypeBadgeColor(tone: FileTypeTone): Color {
-        val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-        return when (tone) {
-            FileTypeTone.JAVA -> if (isDark) Color(0xFFFFB74D) else Color(0xFFA85D00)
-            FileTypeTone.KOTLIN -> if (isDark) Color(0xFFB39DFF) else Color(0xFF6435B8)
-            FileTypeTone.TYPESCRIPT -> if (isDark) Color(0xFF75B7FF) else Color(0xFF145DA0)
-            FileTypeTone.JAVASCRIPT -> if (isDark) Color(0xFFF5D547) else Color(0xFF8A6A00)
-            FileTypeTone.PYTHON -> if (isDark) Color(0xFF7CB9F2) else Color(0xFF1E5B8F)
-            FileTypeTone.GO -> if (isDark) Color(0xFF75D9E8) else Color(0xFF00788A)
-            FileTypeTone.RUST -> if (isDark) Color(0xFFFF8A65) else Color(0xFFA63820)
-            FileTypeTone.C_FAMILY -> if (isDark) Color(0xFF8BC1FF) else Color(0xFF00599C)
-            FileTypeTone.C_SHARP -> if (isDark) Color(0xFFBFA7FF) else Color(0xFF5A3D91)
-            FileTypeTone.PHP -> if (isDark) Color(0xFFC6A7FF) else Color(0xFF654399)
-            FileTypeTone.RUBY -> if (isDark) Color(0xFFFF9AAF) else Color(0xFFA51D38)
-            FileTypeTone.SWIFT -> if (isDark) Color(0xFFFFB36B) else Color(0xFFA84C00)
-            FileTypeTone.DART -> if (isDark) Color(0xFF77D4FF) else Color(0xFF006B91)
-            FileTypeTone.SCALA -> if (isDark) Color(0xFFFF9999) else Color(0xFF9C2424)
-            FileTypeTone.WEB_FRAMEWORK -> if (isDark) Color(0xFF73E0C1) else Color(0xFF00796B)
-            FileTypeTone.HTML -> if (isDark) Color(0xFFFF9470) else Color(0xFFB6411F)
-            FileTypeTone.XML -> if (isDark) Color(0xFFD4ADFF) else Color(0xFF6E4592)
-            FileTypeTone.SVG -> if (isDark) Color(0xFFFFD266) else Color(0xFF985E00)
-            FileTypeTone.CSS -> if (isDark) Color(0xFF9AA9FF) else Color(0xFF3043A1)
-            FileTypeTone.JSON -> if (isDark) Color(0xFF8FE19E) else Color(0xFF2D6A3F)
-            FileTypeTone.YAML -> if (isDark) Color(0xFFF4D36D) else Color(0xFF7C5D00)
-            FileTypeTone.TOML -> if (isDark) Color(0xFFEDB466) else Color(0xFF7A4E00)
-            FileTypeTone.SQL -> if (isDark) Color(0xFF91B9FF) else Color(0xFF285A9E)
-            FileTypeTone.SCRIPT -> if (isDark) Color(0xFFFFAE6B) else Color(0xFFA8490C)
-            FileTypeTone.MARKDOWN -> if (isDark) Color(0xFFB0C7D6) else Color(0xFF556B7A)
-            FileTypeTone.TEXT -> if (isDark) Color(0xFFB6C0C9) else Color(0xFF59636B)
-            FileTypeTone.CONFIG -> if (isDark) Color(0xFF80CBC4) else Color(0xFF00695C)
-            FileTypeTone.DOCKER -> if (isDark) Color(0xFF78CCF2) else Color(0xFF0B6C9E)
-            FileTypeTone.NODE -> if (isDark) Color(0xFF93D889) else Color(0xFF2E7D32)
-            FileTypeTone.LOCK -> if (isDark) Color(0xFFE0CC73) else Color(0xFF6B5A1A)
-            FileTypeTone.GIT -> if (isDark) Color(0xFFF5A0BC) else Color(0xFFA04A69)
-            FileTypeTone.ENV -> if (isDark) Color(0xFFF0D561) else Color(0xFF786000)
-            FileTypeTone.BUILD -> if (isDark) Color(0xFFB0BEC5) else Color(0xFF455A64)
-            FileTypeTone.PDF -> if (isDark) Color(0xFFFF8A80) else Color(0xFFB3261E)
-            FileTypeTone.WORD -> if (isDark) Color(0xFF82B1FF) else Color(0xFF185ABD)
-            FileTypeTone.SPREADSHEET -> if (isDark) Color(0xFF81C784) else Color(0xFF217346)
-            FileTypeTone.PRESENTATION -> if (isDark) Color(0xFFFFAB91) else Color(0xFFC43E1C)
-            FileTypeTone.IMAGE -> if (isDark) Color(0xFFE1BEE7) else Color(0xFF7B1FA2)
-            FileTypeTone.AUDIO -> if (isDark) Color(0xFFFFCC80) else Color(0xFF9A5B00)
-            FileTypeTone.VIDEO -> if (isDark) Color(0xFF80DEEA) else Color(0xFF006874)
-            FileTypeTone.ARCHIVE -> if (isDark) Color(0xFFBCAAA4) else Color(0xFF5D4037)
-        }
-    }
+    fun fileTypeBadgeColor(tone: FileTypeTone): Color = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) tone.dark else tone.light
 
     private fun contrastRatio(first: Color, second: Color): Float {
         val lighter = maxOf(first.luminance(), second.luminance())

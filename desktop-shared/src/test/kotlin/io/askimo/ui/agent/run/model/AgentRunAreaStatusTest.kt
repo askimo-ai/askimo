@@ -65,13 +65,16 @@ class AgentRunAreaStatusTest {
     }
 
     @Test
-    fun `only the agent's own slash entries count as agent skills`() {
+    fun `agent-owned slash entries are distinguished from Askimo skills and commands`() {
         val entries = AgentSlashSource.entries.map { AgentSlashEntry(name = it.name, source = it, isInvocable = true) }
 
         assertEquals(
-            listOf(AgentSlashSource.AGENT_PROJECT, AgentSlashSource.AGENT_PERSONAL, AgentSlashSource.AGENT_PLUGIN, AgentSlashSource.AGENT_BUILTIN).size,
-            agentOwnedSkillCount(entries),
+            listOf(AgentSlashSource.AGENT_PROJECT, AgentSlashSource.AGENT_PERSONAL, AgentSlashSource.AGENT_PLUGIN, AgentSlashSource.AGENT_BUILTIN),
+            agentOwnedSkills(entries).map { it.source },
         )
-        assertEquals(0, agentOwnedSkillCount(entries.filter { it.source == AgentSlashSource.ASKIMO || it.source == AgentSlashSource.COMMAND }))
+        assertEquals(
+            emptyList<AgentSlashEntry>(),
+            agentOwnedSkills(entries.filter { it.source == AgentSlashSource.ASKIMO || it.source == AgentSlashSource.COMMAND }),
+        )
     }
 }

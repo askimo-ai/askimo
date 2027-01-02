@@ -72,135 +72,9 @@ fun planEditorView(
         modifier = modifier
             .fillMaxSize(),
     ) {
-        // ── Header bar ────────────────────────────────────────────────────────
-        Surface(
-            color = if (LocalBackgroundActive.current) Color.Transparent else MaterialTheme.colorScheme.surface,
-            shadowElevation = 2.dp,
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.medium, vertical = Spacing.small),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                ) {
-                    IconButton(
-                        onClick = {
-                            viewModel.cancelEdit()
-                            onBack()
-                        },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource("action.back"),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    Text(
-                        text = if (isNewPlan) {
-                            stringResource("plans.editor.title.new")
-                        } else {
-                            stringResource("plans.editor.title.edit")
-                        },
-                        style = AppTextStyles.pageTitle,
-                    )
-                }
+        planEditorHeader(viewModel, isNewPlan, onBack)
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    secondaryButton(
-                        onClick = {
-                            viewModel.cancelEdit()
-                            onBack()
-                        },
-                    ) {
-                        Text(text = stringResource("action.cancel"))
-                    }
-                    primaryButton(
-                        onClick = { viewModel.savePlan(onBack) },
-                        enabled = viewModel.editorValidationError == null && !viewModel.isSaving,
-                    ) {
-                        if (viewModel.isSaving) {
-                            AppComponents.loadingSpinner(size = 16.dp)
-                        } else {
-                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                        }
-                        Spacer(modifier = Modifier.size(Spacing.small))
-                        Text(stringResource("action.save"))
-                    }
-                }
-            }
-        }
-
-        // ── Validation banner ─────────────────────────────────────────────────
-        val validationError = viewModel.editorValidationError
-        val saveError = viewModel.saveError
-
-        when {
-            saveError != null -> {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                ) {
-                    SelectionContainer {
-                        Text(
-                            text = saveError,
-                            modifier = Modifier.padding(horizontal = Spacing.extraLarge, vertical = Spacing.small),
-                            style = AppTextStyles.caption,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    }
-                }
-            }
-
-            validationError != null -> {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                ) {
-                    SelectionContainer {
-                        Text(
-                            text = "❌ $validationError",
-                            modifier = Modifier.padding(horizontal = Spacing.extraLarge, vertical = Spacing.small),
-                            style = AppTextStyles.caption,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    }
-                }
-            }
-
-            viewModel.editorYaml.isNotBlank() -> {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = Spacing.extraLarge, vertical = Spacing.small),
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = stringResource("plans.editor.valid"),
-                            style = AppTextStyles.caption,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    }
-                }
-            }
-        }
+        planEditorValidationBanner(viewModel)
 
         HorizontalDivider()
 
@@ -300,6 +174,129 @@ fun planEditorView(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun planEditorHeader(viewModel: PlansViewModel, isNewPlan: Boolean, onBack: () -> Unit) {
+    Surface(
+        color = if (LocalBackgroundActive.current) Color.Transparent else MaterialTheme.colorScheme.surface,
+        shadowElevation = 2.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Spacing.medium, vertical = Spacing.small),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+            ) {
+                IconButton(
+                    onClick = {
+                        viewModel.cancelEdit()
+                        onBack()
+                    },
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource("action.back"),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Text(
+                    text = if (isNewPlan) {
+                        stringResource("plans.editor.title.new")
+                    } else {
+                        stringResource("plans.editor.title.edit")
+                    },
+                    style = AppTextStyles.pageTitle,
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                secondaryButton(
+                    onClick = {
+                        viewModel.cancelEdit()
+                        onBack()
+                    },
+                ) {
+                    Text(text = stringResource("action.cancel"))
+                }
+                primaryButton(
+                    onClick = { viewModel.savePlan(onBack) },
+                    enabled = viewModel.editorValidationError == null && !viewModel.isSaving,
+                ) {
+                    if (viewModel.isSaving) {
+                        AppComponents.loadingSpinner(size = 16.dp)
+                    } else {
+                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(modifier = Modifier.size(Spacing.small))
+                    Text(stringResource("action.save"))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun planEditorValidationBanner(viewModel: PlansViewModel) {
+    val validationError = viewModel.editorValidationError
+    val saveError = viewModel.saveError
+
+    when {
+        saveError != null -> planEditorErrorBanner(saveError)
+
+        validationError != null -> planEditorErrorBanner("❌ $validationError")
+
+        viewModel.editorYaml.isNotBlank() -> {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.primaryContainer,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = Spacing.extraLarge, vertical = Spacing.small),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = stringResource("plans.editor.valid"),
+                        style = AppTextStyles.caption,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun planEditorErrorBanner(message: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.errorContainer,
+    ) {
+        SelectionContainer {
+            Text(
+                text = message,
+                modifier = Modifier.padding(horizontal = Spacing.extraLarge, vertical = Spacing.small),
+                style = AppTextStyles.caption,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
         }
     }
 }

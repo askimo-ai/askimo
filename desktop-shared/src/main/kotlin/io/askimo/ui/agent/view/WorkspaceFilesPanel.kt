@@ -643,6 +643,7 @@ private fun workspaceRowModel(
     return WorkspaceRowModel(
         node = node,
         depth = item.depth,
+        isInsideHiddenFolder = item.isInsideHiddenFolder,
         isExpanded = state.expandedPaths[path] == true,
         isWorkspaceRoot = isWorkspaceRoot,
         isSelected = state.isRowSelected(node, openFilePath),

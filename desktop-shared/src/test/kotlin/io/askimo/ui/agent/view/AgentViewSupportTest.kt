@@ -33,9 +33,10 @@ import io.askimo.ui.agent.run.model.AgentAttachmentSet
 import io.askimo.ui.agent.run.model.AgentEditorSelection
 import io.askimo.ui.agent.run.model.MAX_AGENT_ATTACHMENTS
 import io.askimo.ui.agent.search.state.WorkspaceSearchController
+import io.askimo.ui.agent.search.state.WorkspaceSearchControllerTest.MemoryWorkspaceSearchHistory
 import io.askimo.ui.agent.state.AgentWorkspaceTabStore
 import io.askimo.ui.common.keymap.KeyMapManager.AppShortcut
-import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.common.preferences.PanelLayoutPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -121,9 +122,71 @@ class AgentViewSupportTest {
         panels.updateChatPanelExpanded(false)
 
         assertTrue(panels.isWorkspaceExpanded)
-        assertTrue(ApplicationPreferences.getAgentWorkspacePanelExpanded())
+        assertTrue(PanelLayoutPreferences.getAgentWorkspacePanelExpanded())
         assertFalse(panels.isChatPanelExpanded)
-        assertFalse(ApplicationPreferences.getAgentChatPanelExpanded())
+        assertFalse(PanelLayoutPreferences.getAgentChatPanelExpanded())
+    }
+
+    @Test
+    fun `maximizing chat collapses editor to zero and restores previous panel layout`() {
+        val panels = AgentPanelLayout(true, true, workspacePanelWidth = 300.dp, chatPanelWidth = 400.dp)
+
+        panels.toggleChatMaximized()
+
+        val maximized = panels.widths(1200.dp)
+        assertFalse(panels.isWorkspaceExpanded)
+        assertTrue(panels.isChatPanelExpanded)
+        assertEquals(COLLAPSED_PANEL_WIDTH, maximized.workspace)
+        assertEquals(maximized.maxChatDrag, maximized.chat)
+        assertEquals(0.dp, 1200.dp - maximized.workspace - PANEL_RESIZE_HANDLE_WIDTH - maximized.chat)
+
+        val wider = panels.widths(1600.dp)
+        assertEquals(wider.maxChatDrag, wider.chat, "maximized chat should use newly available width")
+
+        panels.resizeChat(300.dp, maxWidth = wider.maxChatDrag)
+        val resized = panels.widths(1600.dp)
+        assertEquals(300.dp, 1600.dp - resized.workspace - PANEL_RESIZE_HANDLE_WIDTH - resized.chat)
+
+        panels.toggleChatMaximized()
+
+        assertTrue(panels.isWorkspaceExpanded)
+        assertTrue(panels.isChatPanelExpanded)
+        assertEquals(300.dp, panels.workspacePanelWidth)
+        assertEquals(400.dp, panels.chatPanelWidth)
+    }
+
+    @Test
+    fun `restoring maximized chat preserves previously collapsed panels`() {
+        val panels = AgentPanelLayout(false, false, workspacePanelWidth = 300.dp, chatPanelWidth = 400.dp)
+
+        panels.toggleChatMaximized()
+        assertFalse(panels.isWorkspaceExpanded)
+        assertTrue(panels.isChatPanelExpanded)
+
+        panels.toggleChatMaximized()
+
+        assertFalse(panels.isWorkspaceExpanded)
+        assertFalse(panels.isChatPanelExpanded)
+    }
+
+    @Test
+    fun `opening a history item does not exit maximized chat`() {
+        val panels = AgentPanelLayout(true, true, workspacePanelWidth = 300.dp, chatPanelWidth = 400.dp)
+        panels.toggleChatMaximized()
+
+        panels.updateChatPanelExpanded(true)
+
+        assertTrue(panels.isChatMaximized)
+        assertFalse(panels.isWorkspaceExpanded)
+        assertTrue(panels.isChatPanelExpanded)
+        val maximized = panels.widths(1200.dp)
+        assertEquals(maximized.maxChatDrag, maximized.chat)
+
+        panels.toggleChatMaximized()
+
+        assertTrue(panels.isWorkspaceExpanded)
+        assertEquals(300.dp, panels.workspacePanelWidth)
+        assertEquals(400.dp, panels.chatPanelWidth)
     }
 
     @Test
@@ -475,6 +538,30 @@ class AgentViewSupportTest {
     }
 
     @Test
+    fun `a link to a text file outside the workspace opens it in the editor`() = runBlocking {
+        val fixture = fixture()
+        val plan = Files.writeString(Files.createDirectories(tempDir.resolve("session")).resolve("plan.md"), "# Plan\n\nstep\n").toFile()
+
+        fixture.tabs.openLinkedFile(OpenFileInEditorEvent(plan.path, line = 3))
+
+        assertEquals(plan.absoluteFile.normalize().path, fixture.view.tabs.activePath)
+        assertEquals(3, fixture.view.editorRevealRequest?.line)
+        assertTrue(fixture.externallyOpened.isEmpty())
+    }
+
+    @Test
+    fun `a link outside the workspace the editor can't show opens in the default app, and a folder is ignored`() = runBlocking {
+        val fixture = fixture()
+        val image = Files.write(tempDir.resolve("image.png"), byteArrayOf(0x89.toByte(), 0, 1)).toFile()
+
+        fixture.tabs.openLinkedFile(OpenFileInEditorEvent(image.path))
+        fixture.tabs.openLinkedFile(OpenFileInEditorEvent(tempDir.toString()))
+
+        assertEquals(listOf(image.absoluteFile.normalize()), fixture.externallyOpened)
+        assertTrue(fixture.view.tabs.paths.isEmpty())
+    }
+
+    @Test
     fun `deleting a folder closes the tabs below it`() {
         val fixture = fixture()
         val nested = Files.createDirectories(fixture.root.resolve("src"))
@@ -498,8 +585,9 @@ class AgentViewSupportTest {
         val host = AgentEditorHostState()
         val panels = AgentPanelLayout(false, false, 300.dp, 300.dp)
         val tabStore = MemoryTabStore()
-        val tabs = AgentWorkspaceTabsController(workspace, root.toFile(), view, host, panels, tabScope, tabStore)
-        val search = WorkspaceSearchController(root.toFile(), scope, NoSearcher, { emptyList() }, { 0L })
+        val externallyOpened = mutableListOf<File>()
+        val tabs = AgentWorkspaceTabsController(workspace, root.toFile(), view, host, panels, tabScope, tabStore) { externallyOpened += it }
+        val search = WorkspaceSearchController(root.toFile(), scope, NoSearcher, { emptyList() }, { 0L }, history = MemoryWorkspaceSearchHistory())
         val newConversationRequestKey = mutableIntStateOf(0)
         val hostCalls = mutableListOf<String>()
         val controller = AgentViewController(

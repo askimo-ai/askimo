@@ -64,44 +64,59 @@ internal fun validateQuickRunState(
     val ids = mutableSetOf<String>()
     val names = mutableSetOf<String>()
     state.items.forEach { quickRun ->
-        if (quickRun.id.isBlank()) {
-            error(quickRun.id, "id", "Quick Run id is required.")
-        } else if (!ids.add(quickRun.id)) {
-            error(quickRun.id, "id", "Quick Run ids must be unique.")
-        }
-
-        val trimmedName = quickRun.name.trim()
-        if (trimmedName.isEmpty()) {
-            error(quickRun.id, "name", "Name is required.")
-        } else {
-            if (trimmedName.length > QUICK_RUN_MAX_NAME_LENGTH) {
-                error(quickRun.id, "name", "Name must be at most $QUICK_RUN_MAX_NAME_LENGTH characters.")
-            }
-            if (!names.add(trimmedName.lowercase(Locale.ROOT))) {
-                error(quickRun.id, "name", "Names must be unique within the workspace.")
-            }
-        }
-
-        if (quickRun.command.trim().isEmpty()) {
-            error(quickRun.id, "command", "Command is required.")
-        } else if (quickRun.command.trim().length > QUICK_RUN_MAX_COMMAND_LENGTH) {
-            error(quickRun.id, "command", "Command must be at most $QUICK_RUN_MAX_COMMAND_LENGTH characters.")
-        }
-
-        val workingDirectory = try {
-            resolveQuickRunWorkingDirectory(quickRun.workingDirectory, workspaceRoot)
-        } catch (_: InvalidPathException) {
-            null
-        } catch (_: SecurityException) {
-            null
-        }
-        if (workingDirectory == null || !workingDirectory.isDirectory) {
-            error(quickRun.id, "workingDirectory", "Working directory must be an existing folder.")
-        }
-
-        errors += validateQuickRunEnv(quickRun.id, quickRun.env)
+        errors += validateQuickRun(quickRun, workspaceRoot, ids, names)
     }
     return QuickRunValidationResult(errors)
+}
+
+private fun validateQuickRun(
+    quickRun: QuickRun,
+    workspaceRoot: File,
+    ids: MutableSet<String>,
+    names: MutableSet<String>,
+): List<QuickRunValidationError> {
+    val errors = mutableListOf<QuickRunValidationError>()
+    fun error(field: String, message: String) {
+        errors += QuickRunValidationError(quickRun.id, field, message)
+    }
+
+    if (quickRun.id.isBlank()) {
+        error("id", "Quick Run id is required.")
+    } else if (!ids.add(quickRun.id)) {
+        error("id", "Quick Run ids must be unique.")
+    }
+
+    val trimmedName = quickRun.name.trim()
+    if (trimmedName.isEmpty()) {
+        error("name", "Name is required.")
+    } else {
+        if (trimmedName.length > QUICK_RUN_MAX_NAME_LENGTH) {
+            error("name", "Name must be at most $QUICK_RUN_MAX_NAME_LENGTH characters.")
+        }
+        if (!names.add(trimmedName.lowercase(Locale.ROOT))) {
+            error("name", "Names must be unique within the workspace.")
+        }
+    }
+
+    if (quickRun.command.trim().isEmpty()) {
+        error("command", "Command is required.")
+    } else if (quickRun.command.trim().length > QUICK_RUN_MAX_COMMAND_LENGTH) {
+        error("command", "Command must be at most $QUICK_RUN_MAX_COMMAND_LENGTH characters.")
+    }
+
+    val workingDirectory = try {
+        resolveQuickRunWorkingDirectory(quickRun.workingDirectory, workspaceRoot)
+    } catch (_: InvalidPathException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
+    if (workingDirectory == null || !workingDirectory.isDirectory) {
+        error("workingDirectory", "Working directory must be an existing folder.")
+    }
+
+    errors += validateQuickRunEnv(quickRun.id, quickRun.env)
+    return errors
 }
 
 /** Errors use the field `env` for the variable count and `env.NAME` for a single variable. */

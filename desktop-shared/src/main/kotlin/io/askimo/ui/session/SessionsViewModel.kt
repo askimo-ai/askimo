@@ -34,6 +34,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
 
+private fun renamedSessions(sessions: List<ChatSession>, event: SessionTitleUpdatedEvent): List<ChatSession> = sessions.map { session ->
+    if (session.id == event.sessionId) session.copy(title = event.newTitle) else session
+}
+
 /**
  * ViewModel for managing sessions view state and operations.
  */
@@ -73,14 +77,14 @@ class SessionsViewModel(
         onError = { errorMessage = it },
     )
 
-    private val export = SessionExportState(
+    val export = SessionExportState(
         scope = scope,
         sessionService = sessionService,
         ioDispatcher = ioDispatcher,
         onError = { errorMessage = it },
     )
 
-    private val rename = SessionRenameState(
+    val rename = SessionRenameState(
         scope = scope,
         sessionService = sessionService,
         ioDispatcher = ioDispatcher,
@@ -356,20 +360,11 @@ class SessionsViewModel(
                 .filterIsInstance<SessionTitleUpdatedEvent>()
                 .collect { event ->
                     log.debug("Session ${event.sessionId} title updated to: ${event.newTitle}, updating in-place")
-                    val updated = recentSessions.map { session ->
-                        if (session.id == event.sessionId) session.copy(title = event.newTitle) else session
-                    }
-                    if (updated != recentSessions) {
-                        recentSessions = updated
-                    }
-                    // Also update paged list if visible
+                    val updated = renamedSessions(recentSessions, event)
+                    if (updated != recentSessions) recentSessions = updated
                     pagedSessions?.let { paged ->
-                        val updatedItems = paged.items.map { session ->
-                            if (session.id == event.sessionId) session.copy(title = event.newTitle) else session
-                        }
-                        if (updatedItems != paged.items) {
-                            pagedSessions = paged.copy(items = updatedItems)
-                        }
+                        val updatedItems = renamedSessions(paged.items, event)
+                        if (updatedItems != paged.items) pagedSessions = paged.copy(items = updatedItems)
                     }
                 }
         }
@@ -398,12 +393,7 @@ class SessionsViewModel(
                     } else {
                         bookmarkCountsBySession + (event.sessionId to updated)
                     }
-                    log.debug(
-                        "Bookmark badge updated for session {}: {} → {}",
-                        event.sessionId,
-                        current,
-                        updated,
-                    )
+                    log.debug("Bookmark badge updated for session {}: {} → {}", event.sessionId, current, updated)
                 }
         }
     }
@@ -653,58 +643,5 @@ class SessionsViewModel(
                 )
             }
         }
-    }
-
-    /** Show the rename dialog for a session. */
-    fun showRenameDialog(sessionId: String) {
-        rename.showRenameDialog(sessionId)
-    }
-
-    /** Dismiss the rename dialog. */
-    fun dismissRenameDialog() {
-        rename.dismissRenameDialog()
-    }
-
-    /** Execute the actual rename after user confirms new title. */
-    fun executeRename(newTitle: String) {
-        rename.executeRename(newTitle)
-    }
-
-    /**
-     * Export a session in the selected format.
-     * Shows a styled export dialog to choose format and location.
-     */
-    fun exportSession(sessionId: String) {
-        export.exportSession(sessionId)
-    }
-
-    /** Update the export format and refresh the default filename. */
-    fun updateExportFormat(format: ExportFormat) {
-        export.updateExportFormat(format)
-    }
-
-    /** Dismiss the export dialog. */
-    fun dismissExportDialog() {
-        export.dismissExportDialog()
-    }
-
-    /** Execute the actual export after user confirms file location. */
-    fun executeExport(fullPath: String) {
-        export.executeExport(fullPath)
-    }
-
-    /** Confirm overwrite and proceed with export. */
-    fun confirmOverwrite() {
-        export.confirmOverwrite()
-    }
-
-    /** Cancel overwrite confirmation. */
-    fun cancelOverwrite() {
-        export.cancelOverwrite()
-    }
-
-    /** Dismiss the success message. */
-    fun dismissSuccessMessage() {
-        export.dismissSuccessMessage()
     }
 }

@@ -38,7 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -65,9 +67,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.askimo.core.event.EventSeverity
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.run.RunService
 import io.askimo.core.run.RunTarget
+import io.askimo.core.vcs.diff.LineChangeType
 import io.askimo.ui.agent.common.model.logicalLineAt
 import io.askimo.ui.agent.debug.model.BreakpointMarker
 import io.askimo.ui.agent.debug.state.BreakpointGutterState
@@ -76,6 +80,7 @@ import io.askimo.ui.agent.model.editorUnderlineSegments
 import io.askimo.ui.agent.navigation.model.AgentEditorNavigationAction
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
+import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppContextMenuItem
 import io.askimo.ui.common.theme.Spacing
 import java.io.File
@@ -133,12 +138,18 @@ internal fun editorTextArea(
     menuActions: EditorTextMenuActions,
     textStyle: TextStyle,
     modifier: Modifier = Modifier,
+    changedLines: Map<Int, LineChangeType> = emptyMap(),
 ) {
     val labels = editorMenuLabels()
+    val addedLineColor = AppColors.eventSeverityAccentColor(EventSeverity.SUCCESS).copy(alpha = CHANGED_LINE_ALPHA)
+    val modifiedLineColor = AppColors.eventSeverityAccentColor(EventSeverity.WARNING).copy(alpha = CHANGED_LINE_ALPHA)
     Box(
         modifier = modifier
             .fillMaxHeight()
-            .drawBehind { drawExecutionLine(editor, debug) },
+            .drawBehind {
+                drawChangedLines(editor, changedLines, addedLineColor, modifiedLineColor)
+                drawExecutionLine(editor, debug)
+            },
     ) {
         ContextMenuDataProvider(items = { editorContextMenuItems(editor, debug, menuActions, labels) }) {
             editorTextField(editor, textStyle, canTrackContextClick = editor.isNavigationEnabled || menuActions.onRunTarget != null)
@@ -152,6 +163,27 @@ internal fun editorTextArea(
                 pointerInWindow = IntOffset(navigationPointer.x.roundToInt(), navigationPointer.y.roundToInt()),
                 definitionPreview = editor.state.definitionPreview,
             )
+        }
+    }
+}
+
+private const val CHANGED_LINE_ALPHA = 0.12f
+
+/** Tints the 0-based lines an agent added or changed; a deletion has no line of its own, only its gutter marker. */
+private fun DrawScope.drawChangedLines(
+    editor: AgentEditorController,
+    changedLines: Map<Int, LineChangeType>,
+    addedColor: Color,
+    modifiedColor: Color,
+) {
+    if (changedLines.isEmpty()) return
+    val (layout, folding) = editor.currentLayout() ?: return
+    val state = editor.state
+    val shift = EDITOR_VERTICAL_PADDING.toPx() - state.scrollState.value
+    changedLines.filterValues { it != LineChangeType.DELETED }.forEach { (line, type) ->
+        val color = if (type == LineChangeType.ADDED) addedColor else modifiedColor
+        executionLineSpan(layout, folding, editor.editorLineStarts, state.editorText.length, line + 1)?.let { (top, bottom) ->
+            drawRect(color, topLeft = Offset(0f, top + shift), size = Size(size.width, bottom - top))
         }
     }
 }
@@ -180,7 +212,7 @@ private fun editorTextField(editor: AgentEditorController, textStyle: TextStyle,
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(state.scrollState)
-            .horizontalScroll(state.horizontalScrollState)
+            .then(if (state.isSoftWrapEnabled) Modifier else Modifier.horizontalScroll(state.horizontalScrollState))
             .padding(
                 start = Spacing.small,
                 end = Spacing.medium,
@@ -198,6 +230,7 @@ private fun editorTextField(editor: AgentEditorController, textStyle: TextStyle,
             // Remembers where a right-click landed, for the menu's navigation and Run items.
             .then(if (canTrackContextClick) Modifier.contextClickInput(editor) else Modifier)
             .focusRequester(view.editorFocusRequester)
+            .onFocusChanged { editor.onTextFocusChanged(it.isFocused) }
             .testTag("agent-editor-text")
             .onPreviewKeyEvent(editor::onTextPreviewKey),
         inputTransformation = inputTransformation,
@@ -430,8 +463,9 @@ private fun foldPlaceholders(editor: AgentEditorController) {
         Box(
             modifier = Modifier
                 .offset {
+                    val horizontalScroll = if (state.isSoftWrapEnabled) 0 else state.horizontalScrollState.value
                     IntOffset(
-                        (editor.editorHorizontalStartPaddingPx + bounds.left - state.horizontalScrollState.value).roundToInt(),
+                        (editor.editorHorizontalStartPaddingPx + bounds.left - horizontalScroll).roundToInt(),
                         (EDITOR_VERTICAL_PADDING.toPx() + bounds.top - state.scrollState.value).roundToInt(),
                     )
                 }

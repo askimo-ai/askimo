@@ -25,7 +25,11 @@ internal data class WorkspaceFileNode(override val file: File) : WorkspaceNode {
     override val displayName: String = file.name
 }
 
-internal data class WorkspaceRenderItem(val node: WorkspaceNode, val depth: Int)
+internal data class WorkspaceRenderItem(
+    val node: WorkspaceNode,
+    val depth: Int,
+    val isInsideHiddenFolder: Boolean = false,
+)
 
 // ── Multi-selection helpers ───────────────────────────────────────────────────
 
@@ -90,12 +94,20 @@ private fun buildWorkspaceRenderList(
     nodes: List<WorkspaceNode>,
     depth: Int,
     expandedPaths: Map<String, Boolean>,
+    isInsideHiddenFolder: Boolean,
 ): List<WorkspaceRenderItem> {
     val result = mutableListOf<WorkspaceRenderItem>()
     for (node in nodes) {
-        result += WorkspaceRenderItem(node, depth)
+        val isInsideHiddenFolderForNode = isInsideHiddenFolder ||
+            (node is WorkspaceFolderNode && node.file.name.startsWith('.'))
+        result += WorkspaceRenderItem(node, depth, isInsideHiddenFolderForNode)
         if (node is WorkspaceFolderNode && expandedPaths[node.file.absolutePath] == true) {
-            result += buildWorkspaceRenderList(loadWorkspaceChildren(node.file), depth + 1, expandedPaths)
+            result += buildWorkspaceRenderList(
+                loadWorkspaceChildren(node.file),
+                depth + 1,
+                expandedPaths,
+                isInsideHiddenFolderForNode,
+            )
         }
     }
     return result
@@ -107,9 +119,16 @@ internal fun buildWorkspaceTree(
     rootChildren: List<WorkspaceNode>,
     expandedPaths: Map<String, Boolean>,
 ): List<WorkspaceRenderItem> = buildList {
-    add(WorkspaceRenderItem(root, depth = 0))
+    add(WorkspaceRenderItem(root, depth = 0, isInsideHiddenFolder = root.file.name.startsWith('.')))
     if (expandedPaths[root.file.absolutePath] == true) {
-        addAll(buildWorkspaceRenderList(rootChildren, depth = 1, expandedPaths = expandedPaths))
+        addAll(
+            buildWorkspaceRenderList(
+                rootChildren,
+                depth = 1,
+                expandedPaths = expandedPaths,
+                isInsideHiddenFolder = root.file.name.startsWith('.'),
+            ),
+        )
     }
 }
 

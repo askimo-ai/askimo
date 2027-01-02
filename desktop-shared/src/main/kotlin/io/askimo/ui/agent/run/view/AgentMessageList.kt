@@ -68,71 +68,94 @@ internal fun agentMessageList(
         val isGitStatusEnabled by WorkspaceVcsStatus.enabled.collectAsState()
         val toolCallFiles = remember(workspaceRoot, isGitStatusEnabled, windowId) { agentToolCallFiles(workspaceRoot, isGitStatusEnabled, windowId) }
         messages.forEachIndexed { index, turn ->
-            val message = turn.toRenderableMessage()
-            val isStreamingMessage = !message.isUser && message.id == null
-            val resolvedGroups: List<TurnTimelineGroup> = if (message.isUser) {
-                emptyList()
-            } else {
-                message.id?.let { completedGroupsByMessageId[it] }.orEmpty()
-            }
-            val hasToolCalls = resolvedGroups.any { it is TurnTimelineGroup.ToolGroup }
-            val fallbackThinkingContent = if (!hasToolCalls) {
-                resolvedGroups
-                    .filterIsInstance<TurnTimelineGroup.ThinkingGroup>()
-                    .joinToString("") { it.text }
-            } else {
-                ""
-            }
-            messageBubble(
-                message = message,
-                showAttachmentSize = false,
-                showAvatars = false,
-                addTopPadding = index == 0,
-                isStreaming = isStreamingMessage,
-                thinkingContent = fallbackThinkingContent,
-                onLinkClick = onLinkClick,
-                customBody = if (!message.isUser && hasToolCalls) {
-                    {
-                        turnTimelineView(
-                            resolvedGroups,
-                            isStreaming = isStreamingMessage,
-                            messageId = message.id,
-                            onLinkClick = onLinkClick,
-                            toolCallFiles = toolCallFiles,
-                        )
-                    }
-                } else {
-                    null
-                },
-            )
+            agentTranscriptMessage(turn, index == 0, completedGroupsByMessageId, onLinkClick, toolCallFiles)
         }
 
         setupAgent?.let { agent -> agentSetupButton(agent) }
 
         if (isRunning) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = if (messages.isEmpty()) Spacing.extraLarge else 0.dp, bottom = Spacing.small),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.Start,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    if (isWaitingForFirstEvent || liveTimelineGroups.isEmpty()) {
-                        Text(
-                            text = stringResource("message.thinking", thinkingElapsedSeconds),
-                            style = AppTextStyles.bodySecondary,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        turnTimelineView(
-                            liveTimelineGroups,
-                            isStreaming = true,
-                            onLinkClick = onLinkClick,
-                            toolCallFiles = toolCallFiles,
-                        )
-                    }
-                }
+            agentLiveTimeline(messages.isEmpty(), isWaitingForFirstEvent, thinkingElapsedSeconds, liveTimelineGroups, onLinkClick, toolCallFiles)
+        }
+    }
+}
+
+@Composable
+private fun agentTranscriptMessage(
+    turn: AgentTurnMessageDTO,
+    isFirst: Boolean,
+    completedGroupsByMessageId: Map<String, List<TurnTimelineGroup>>,
+    onLinkClick: LocalFileLinkClickHandler,
+    toolCallFiles: ToolCallFiles,
+) {
+    val message = turn.toRenderableMessage()
+    val isStreamingMessage = !message.isUser && message.id == null
+    val resolvedGroups: List<TurnTimelineGroup> = if (message.isUser) {
+        emptyList()
+    } else {
+        message.id?.let { completedGroupsByMessageId[it] }.orEmpty()
+    }
+    val hasToolCalls = resolvedGroups.any { it is TurnTimelineGroup.ToolGroup }
+    val fallbackThinkingContent = if (!hasToolCalls) {
+        resolvedGroups
+            .filterIsInstance<TurnTimelineGroup.ThinkingGroup>()
+            .joinToString("") { it.text }
+    } else {
+        ""
+    }
+    messageBubble(
+        message = message,
+        showAttachmentSize = false,
+        showAvatars = false,
+        addTopPadding = isFirst,
+        isStreaming = isStreamingMessage,
+        thinkingContent = fallbackThinkingContent,
+        onLinkClick = onLinkClick,
+        customBody = if (!message.isUser && hasToolCalls) {
+            {
+                turnTimelineView(
+                    resolvedGroups,
+                    isStreaming = isStreamingMessage,
+                    messageId = message.id,
+                    onLinkClick = onLinkClick,
+                    toolCallFiles = toolCallFiles,
+                )
+            }
+        } else {
+            null
+        },
+    )
+}
+
+@Composable
+private fun agentLiveTimeline(
+    noMessages: Boolean,
+    isWaitingForFirstEvent: Boolean,
+    thinkingElapsedSeconds: Int,
+    liveTimelineGroups: List<TurnTimelineGroup>,
+    onLinkClick: LocalFileLinkClickHandler,
+    toolCallFiles: ToolCallFiles,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = if (noMessages) Spacing.extraLarge else 0.dp, bottom = Spacing.small),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.Start,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            if (isWaitingForFirstEvent || liveTimelineGroups.isEmpty()) {
+                Text(
+                    text = stringResource("message.thinking", thinkingElapsedSeconds),
+                    style = AppTextStyles.bodySecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                turnTimelineView(
+                    liveTimelineGroups,
+                    isStreaming = true,
+                    onLinkClick = onLinkClick,
+                    toolCallFiles = toolCallFiles,
+                )
             }
         }
     }

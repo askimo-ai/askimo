@@ -75,6 +75,9 @@ object AskimoHome {
     fun projectsDir(): Path = base().resolve("projects")
     fun attachmentsDir(): Path = base().resolve("attachments")
     fun logsDir(): Path = base().resolve("logs")
+
+    /** Snapshots taken to review the files an agent changes; temporary, removed at startup. */
+    fun agentChangesDir(): Path = base().resolve("agent-changes")
     fun encryptionKeyFile(): Path = base().resolve(".key")
 
     /**

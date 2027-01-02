@@ -95,6 +95,34 @@ class QuickRunTest {
     }
 
     @Test
+    fun `validation retains all errors in item and field order`(@TempDir tempDir: Path) {
+        val name = "N".repeat(QUICK_RUN_MAX_NAME_LENGTH + 1)
+        val state = QuickRunState(
+            listOf(
+                QuickRun("id", name, "echo"),
+                QuickRun("id", " ${name.lowercase()} ", " ", "\u0000", env = listOf(EnvVar("BAD-NAME", ""))),
+                QuickRun(" ", " ", " "),
+            ),
+        )
+
+        assertEquals(
+            listOf(
+                QuickRunValidationError("id", "name", "Name must be at most $QUICK_RUN_MAX_NAME_LENGTH characters."),
+                QuickRunValidationError("id", "id", "Quick Run ids must be unique."),
+                QuickRunValidationError("id", "name", "Name must be at most $QUICK_RUN_MAX_NAME_LENGTH characters."),
+                QuickRunValidationError("id", "name", "Names must be unique within the workspace."),
+                QuickRunValidationError("id", "command", "Command is required."),
+                QuickRunValidationError("id", "workingDirectory", "Working directory must be an existing folder."),
+                QuickRunValidationError("id", "env.BAD-NAME", "Use a valid environment variable name."),
+                QuickRunValidationError(" ", "id", "Quick Run id is required."),
+                QuickRunValidationError(" ", "name", "Name is required."),
+                QuickRunValidationError(" ", "command", "Command is required."),
+            ),
+            validateQuickRunState(state, tempDir.toFile()).errors,
+        )
+    }
+
+    @Test
     fun `sorting by last run puts recent runs first and keeps saved order for the rest`() {
         val items = listOf("a", "b", "c", "d").map { QuickRun(it, it, "make") }
 

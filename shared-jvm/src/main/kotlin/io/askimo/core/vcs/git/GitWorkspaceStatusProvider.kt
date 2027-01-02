@@ -107,7 +107,7 @@ internal class GitWorkspaceStatusProvider(
     override val snapshot: StateFlow<VcsStatusSnapshot> = snapshotState
 
     init {
-        log.debug(
+        log.trace(
             "[git-status] provider started for {} (maxConcurrent={}, timeout={} ms)",
             workspaceRoot,
             maxConcurrent,
@@ -142,7 +142,7 @@ internal class GitWorkspaceStatusProvider(
         return try {
             runInterruptible(dispatcher) { loadBaseline(path, maxBytes) }
         } catch (e: RejectedExecutionException) {
-            log.debug("[git-diff] baseline request rejected; provider closed", e)
+            log.warn("[git-diff] baseline request rejected; provider closed", e)
             VcsBaseline.Unavailable
         }
     }
@@ -153,7 +153,7 @@ internal class GitWorkspaceStatusProvider(
         return try {
             runInterruptible(dispatcher) { loadBlame(path, contents, maxBytes.coerceAtLeast(0)) }
         } catch (e: RejectedExecutionException) {
-            log.debug("[git-blame] request rejected; provider closed", e)
+            log.warn("[git-blame] request rejected; provider closed", e)
             VcsBlame.Unavailable
         }
     }
@@ -183,7 +183,7 @@ internal class GitWorkspaceStatusProvider(
         return try {
             runInterruptible(historyDispatcher) { block() }
         } catch (e: RejectedExecutionException) {
-            log.debug("[git-history] request rejected; provider closed", e)
+            log.warn("[git-history] request rejected; provider closed", e)
             unavailable
         }
     }
@@ -197,7 +197,7 @@ internal class GitWorkspaceStatusProvider(
         val snapshot = snapshotState.value
         val status = snapshot.statusOf(path)
         if (status == VcsFileStatus.UNTRACKED || status == VcsFileStatus.ADDED) {
-            log.debug("[git-history] {} is {}; no history", path, status)
+            log.trace("[git-history] {} is {}; no history", path, status)
             return GitHistoryTarget.NotTracked
         }
         val repoInfo = snapshot.repos[repoRoot]
@@ -210,12 +210,12 @@ internal class GitWorkspaceStatusProvider(
     private fun loadBlame(path: Path, contents: String, maxBytes: Int): VcsBlame {
         val startedAt = System.nanoTime()
         val repoRoot = locator.repoFor(path) ?: return VcsBlame.Unavailable.also {
-            log.debug("[git-blame] {} is not inside a Git repository", path)
+            log.trace("[git-blame] {} is not inside a Git repository", path)
         }
         val fileStatus = snapshotState.value.statusOf(path)
         when (fileStatus) {
             VcsFileStatus.UNTRACKED, VcsFileStatus.ADDED, VcsFileStatus.DELETED -> {
-                log.debug("[git-blame] {} has status {}; no committed file to annotate", path, fileStatus)
+                log.trace("[git-blame] {} has status {}; no committed file to annotate", path, fileStatus)
                 return VcsBlame.NotTracked
             }
 
@@ -223,13 +223,13 @@ internal class GitWorkspaceStatusProvider(
         }
         val repoInfo = snapshotState.value.repos[repoRoot]
         if (repoInfo?.headOid == null && repoInfo != null) {
-            log.debug("[git-blame] {} repository has no HEAD commit", repoRoot)
+            log.trace("[git-blame] {} repository has no HEAD commit", repoRoot)
             return VcsBlame.NotTracked
         }
 
         val bytes = contents.toByteArray(StandardCharsets.UTF_8)
         if (bytes.size > maxBytes) {
-            log.debug("[git-blame] {} editor contents exceed limit: {} > {} byte(s)", path, bytes.size, maxBytes)
+            log.warn("[git-blame] {} editor contents exceed limit: {} > {} byte(s)", path, bytes.size, maxBytes)
             return VcsBlame.TooLarge
         }
         if (runner.gitExecutable == null) {
@@ -245,7 +245,7 @@ internal class GitWorkspaceStatusProvider(
         val result = when (val outcome = runner.blame(repoRoot, relative, bytes, maxOutputBytes)) {
             is GitBlameOutcome.Content -> try {
                 val lines = GitBlamePorcelainParser.parse(outcome.output)
-                log.debug("[git-blame] parsed {} annotation line(s) for {}", lines.size, path)
+                log.trace("[git-blame] parsed {} annotation line(s) for {}", lines.size, path)
                 VcsBlame.Lines(repoRoot, lines)
             } catch (e: IllegalArgumentException) {
                 log.warn("[git-blame] could not parse blame output for {}: {}", path, e.message)
@@ -253,12 +253,12 @@ internal class GitWorkspaceStatusProvider(
             }
 
             GitBlameOutcome.NotInHead -> {
-                log.debug("[git-blame] {} is not present in HEAD", path)
+                log.trace("[git-blame] {} is not present in HEAD", path)
                 VcsBlame.NotTracked
             }
 
             GitBlameOutcome.TooLarge -> {
-                log.debug("[git-blame] blame output for {} exceeded {} byte(s)", path, maxOutputBytes)
+                log.trace("[git-blame] blame output for {} exceeded {} byte(s)", path, maxOutputBytes)
                 VcsBlame.TooLarge
             }
 
@@ -269,7 +269,7 @@ internal class GitWorkspaceStatusProvider(
                 VcsBlame.Unavailable
             }
         }
-        log.debug(
+        log.trace(
             "[git-blame] {}: {} line(s) for {} in {} ms",
             path,
             (result as? VcsBlame.Lines)?.run { lines.size } ?: 0,
@@ -282,22 +282,22 @@ internal class GitWorkspaceStatusProvider(
     private fun loadBaseline(path: Path, maxBytes: Int): VcsBaseline {
         val startedAt = System.nanoTime()
         val repoRoot = locator.repoFor(path) ?: return VcsBaseline.Unavailable.also {
-            log.debug("[git-diff] {} is not inside a repository; no baseline", path)
+            log.trace("[git-diff] {} is not inside a repository; no baseline", path)
         }
         val snapshot = snapshotState.value
         val status = snapshot.statusOf(path)
         if (status == VcsFileStatus.UNTRACKED || status == VcsFileStatus.ADDED) {
-            log.debug("[git-diff] {} is {}; no committed version", path, status)
+            log.trace("[git-diff] {} is {}; no committed version", path, status)
             return VcsBaseline.NotTracked
         }
         val repoInfo = snapshot.repos[repoRoot]
         if (repoInfo != null && repoInfo.headOid == null) {
-            log.debug("[git-diff] {} has no commits yet; no baseline for {}", repoRoot, path)
+            log.trace("[git-diff] {} has no commits yet; no baseline for {}", repoRoot, path)
             return VcsBaseline.NotTracked
         }
         val key = repoInfo?.headOid?.let { BaselineKey(path, it, maxBytes) }
         key?.let { baselineCache.get(it) }?.let { cached ->
-            log.debug("[git-diff] baseline for {} from cache (HEAD {})", path, key.headOid.take(SHORT_OID))
+            log.trace("[git-diff] baseline for {} from cache (HEAD {})", path, key.headOid.take(SHORT_OID))
             return cached
         }
         if (runner.gitExecutable == null) return VcsBaseline.Unavailable
@@ -360,7 +360,7 @@ internal class GitWorkspaceStatusProvider(
                 val batches = scheduler.nextBatches(maxConcurrent - runningBatches)
                 batches.forEach { batch ->
                     runningBatches++
-                    log.debug(
+                    log.trace(
                         "[git-status] queued batch: repo={}, {} path(s), running {}/{}",
                         batch.repoRoot,
                         batch.paths.size,
@@ -378,7 +378,7 @@ internal class GitWorkspaceStatusProvider(
                 }
                 if (batches.isEmpty() && runningBatches == 0) log.debug("[git-status] idle: {}", scheduler.describe())
             }
-            log.debug("[git-status] worker stopped for {}", workspaceRoot)
+            log.trace("[git-status] worker stopped for {}", workspaceRoot)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -399,17 +399,17 @@ internal class GitWorkspaceStatusProvider(
     private fun apply(command: Command) {
         when (command) {
             is Command.SetVisible -> {
-                log.debug("[git-status] visible rows: {} file(s), {} folder(s)", command.files.size, command.folders.size)
+                log.trace("[git-status] visible rows: {} file(s), {} folder(s)", command.files.size, command.folders.size)
                 scheduler.setVisible(command.files, command.folders)
             }
 
             is Command.SetOpenFiles -> {
-                log.debug("[git-status] open tabs: {} file(s), active={}", command.paths.size, command.active)
+                log.trace("[git-status] open tabs: {} file(s), active={}", command.paths.size, command.active)
                 scheduler.setOpenFiles(command.paths, command.active)
             }
 
             is Command.Stale -> {
-                log.debug("[git-status] file events: {} path(s) changed, e.g. {}", command.paths.size, command.paths.sample())
+                log.trace("[git-status] file events: {} path(s) changed, e.g. {}", command.paths.size, command.paths.sample())
                 command.paths.forEach { path ->
                     when (path.name) {
                         GitRepoLocator.GIT_DIR_NAME -> locator.invalidate()
@@ -420,12 +420,12 @@ internal class GitWorkspaceStatusProvider(
             }
 
             is Command.RepoChanged -> {
-                log.debug("[git-status] .git index/HEAD changed in {}; re-checking that repository", command.repoRoot)
+                log.trace("[git-status] .git index/HEAD changed in {}; re-checking that repository", command.repoRoot)
                 scheduler.markRepoStale(command.repoRoot)
             }
 
             Command.Invalidate -> {
-                log.debug("[git-status] invalidate (window focus or refresh): re-checking everything visible")
+                log.trace("[git-status] invalidate (window focus or refresh): re-checking everything visible")
                 locator.invalidate()
                 scheduler.invalidateAll()
             }
@@ -433,7 +433,7 @@ internal class GitWorkspaceStatusProvider(
             is Command.Completed -> {
                 runningBatches--
                 val failure = command.failure
-                log.debug("[git-status] batch finished: repo={}, success={}", command.batch.repoRoot, failure == null)
+                log.trace("[git-status] batch finished: repo={}, success={}", command.batch.repoRoot, failure == null)
                 val isPausedNow = scheduler.complete(command.batch, success = failure == null, failure = failure)
                 if (isPausedNow && failure != null) reportPaused(command.batch.repoRoot, failure)
             }
@@ -443,7 +443,7 @@ internal class GitWorkspaceStatusProvider(
     /** Runs one batch; returns null on success, or why it failed. */
     private fun execute(batch: GitStatusScheduler.Batch): GitFailure? {
         val pathspecs = batch.paths.map { pathspecOf(batch.repoRoot, it) }
-        log.debug("[git-status] git status in {} for {} pathspec(s), e.g. {}", batch.repoRoot, pathspecs.size, pathspecs.sample())
+        log.trace("[git-status] git status in {} for {} pathspec(s), e.g. {}", batch.repoRoot, pathspecs.size, pathspecs.sample())
         val startedAt = System.nanoTime()
         val output = when (val outcome = runner.status(batch.repoRoot, pathspecs)) {
             is GitOutcome.Success -> outcome.output
@@ -455,7 +455,7 @@ internal class GitWorkspaceStatusProvider(
         }
         val parsed = GitPorcelainV2Parser.parse(output)
         val snapshot = store.apply(batch.repoRoot, batch.paths, parsed)
-        log.debug(
+        log.trace(
             "[git-status] status of {}: branch={}, {} changed entr(ies), e.g. {}; {} ms",
             batch.repoRoot,
             parsed.branch,
@@ -463,7 +463,7 @@ internal class GitWorkspaceStatusProvider(
             parsed.entries.sample { "${it.status} ${it.path}" },
             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt),
         )
-        log.debug(
+        log.trace(
             "[git-status] snapshot published: {} changed file(s), {} untracked folder(s), {} dirty folder(s), {} repo(s)",
             snapshot.files.size,
             snapshot.untrackedFolders.size,

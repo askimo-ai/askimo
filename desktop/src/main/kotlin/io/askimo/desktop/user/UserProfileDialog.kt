@@ -166,55 +166,15 @@ fun userProfileDialog(
             }
         },
         stickyHeader = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(Spacing.small),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(96.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer)
-                        .border(3.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                        .clickable {
-                            scope.launch {
-                                val pickedAvatar = avatarService.pickAndSaveUserAvatar()
-                                if (pickedAvatar != null) {
-                                    val (path, bitmap) = pickedAvatar
-                                    avatarPath = path
-                                    avatarImage = bitmap
-                                }
-                            }
-                        }
-                        .pointerHoverIcon(PointerIcon.Hand),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val currentAvatarImage = avatarImage
-                    if (currentAvatarImage != null) {
-                        Image(
-                            bitmap = currentAvatarImage,
-                            contentDescription = stringResource("user.profile.avatar"),
-                            modifier = Modifier.size(96.dp),
-                            contentScale = ContentScale.Crop,
-                        )
-                    } else {
-                        val initials = name.split(" ")
-                            .mapNotNull { it.firstOrNull()?.uppercase() }
-                            .take(2)
-                            .joinToString("")
-                            .ifBlank { "?" }
-                        Text(
-                            text = initials,
-                            style = AppTextStyles.avatarInitialsLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
+            profileAvatarHeader(name, avatarImage) {
+                scope.launch {
+                    val pickedAvatar = avatarService.pickAndSaveUserAvatar()
+                    if (pickedAvatar != null) {
+                        val (path, bitmap) = pickedAvatar
+                        avatarPath = path
+                        avatarImage = bitmap
                     }
                 }
-                Text(
-                    text = stringResource("user.profile.avatar.click_to_change"),
-                    style = AppTextStyles.caption,
-                )
             }
         },
         showSectionDividers = true,
@@ -271,49 +231,109 @@ fun userProfileDialog(
             )
 
             HorizontalDivider()
+            profileInterests(
+                selectedInterests = selectedInterests,
+                customInterests = customInterests,
+                onSelectedChange = { selectedInterests = it },
+                onCustomChange = { customInterests = it },
+            )
+        },
+    )
+}
 
-            // ── Interests ─────────────────────────────────────────────────────
-            Text(
-                text = stringResource("user.profile.interests"),
-                style = AppTextStyles.sectionTitle,
-            )
-            Text(
-                text = stringResource("user.profile.interests.description"),
-                style = AppTextStyles.caption,
-            )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                verticalArrangement = Arrangement.spacedBy(Spacing.small),
-            ) {
-                UserInterestCategory.entries.forEach { category ->
-                    FilterChip(
-                        selected = category.key in selectedInterests,
-                        onClick = {
-                            selectedInterests = if (category.key in selectedInterests) {
-                                selectedInterests - category.key
-                            } else {
-                                selectedInterests + category.key
-                            }
-                        },
-                        label = { Text(stringResource(category.displayKey)) },
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    )
-                }
+@Composable
+private fun profileAvatarHeader(name: String, avatarImage: ImageBitmap?, onPickAvatar: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Spacing.small),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(96.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer)
+                .border(3.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                .clickable(onClick = onPickAvatar)
+                .pointerHoverIcon(PointerIcon.Hand),
+            contentAlignment = Alignment.Center,
+        ) {
+            val currentAvatarImage = avatarImage
+            if (currentAvatarImage != null) {
+                Image(
+                    bitmap = currentAvatarImage,
+                    contentDescription = stringResource("user.profile.avatar"),
+                    modifier = Modifier.size(96.dp),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                val initials = name.split(" ")
+                    .mapNotNull { it.firstOrNull()?.uppercase() }
+                    .take(2)
+                    .joinToString("")
+                    .ifBlank { "?" }
+                Text(
+                    text = initials,
+                    style = AppTextStyles.avatarInitialsLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
             }
-            OutlinedTextField(
-                value = customInterests,
-                onValueChange = { customInterests = it },
-                label = { Text(stringResource("user.profile.interests.custom")) },
-                placeholder = { Text(stringResource("user.profile.interests.custom.placeholder")) },
-                colors = AppColors.outlinedTextFieldColors(),
-                modifier = Modifier.fillMaxWidth(),
-                supportingText = {
-                    Text(
-                        text = stringResource("user.profile.interests.custom.hint"),
-                        style = AppTextStyles.caption,
+        }
+        Text(
+            text = stringResource("user.profile.avatar.click_to_change"),
+            style = AppTextStyles.caption,
+        )
+    }
+}
+
+@Composable
+private fun profileInterests(
+    selectedInterests: Set<String>,
+    customInterests: String,
+    onSelectedChange: (Set<String>) -> Unit,
+    onCustomChange: (String) -> Unit,
+) {
+    Text(
+        text = stringResource("user.profile.interests"),
+        style = AppTextStyles.sectionTitle,
+    )
+    Text(
+        text = stringResource("user.profile.interests.description"),
+        style = AppTextStyles.caption,
+    )
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+        verticalArrangement = Arrangement.spacedBy(Spacing.small),
+    ) {
+        UserInterestCategory.entries.forEach { category ->
+            FilterChip(
+                selected = category.key in selectedInterests,
+                onClick = {
+                    onSelectedChange(
+                        if (category.key in selectedInterests) {
+                            selectedInterests - category.key
+                        } else {
+                            selectedInterests + category.key
+                        },
                     )
                 },
+                label = { Text(stringResource(category.displayKey)) },
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            )
+        }
+    }
+    OutlinedTextField(
+        value = customInterests,
+        onValueChange = onCustomChange,
+        label = { Text(stringResource("user.profile.interests.custom")) },
+        placeholder = { Text(stringResource("user.profile.interests.custom.placeholder")) },
+        colors = AppColors.outlinedTextFieldColors(),
+        modifier = Modifier.fillMaxWidth(),
+        supportingText = {
+            Text(
+                text = stringResource("user.profile.interests.custom.hint"),
+                style = AppTextStyles.caption,
             )
         },
     )

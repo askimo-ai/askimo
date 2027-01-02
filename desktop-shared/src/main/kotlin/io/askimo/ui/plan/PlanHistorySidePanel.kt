@@ -58,7 +58,7 @@ import androidx.compose.ui.unit.dp
 import io.askimo.core.plan.domain.PlanExecution
 import io.askimo.core.util.TimeUtil
 import io.askimo.ui.common.i18n.stringResource
-import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.common.preferences.PanelLayoutPreferences
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
@@ -81,7 +81,7 @@ fun planHistorySidePanel(
     modifier: Modifier = Modifier,
 ) {
     var panelWidth by remember {
-        mutableStateOf(ApplicationPreferences.getPlanHistorySidePanelWidth().dp)
+        mutableStateOf(PanelLayoutPreferences.getPlanHistorySidePanelWidth().dp)
     }
 
     val targetWidth = if (isExpanded) panelWidth else PLAN_HISTORY_COLLAPSED_WIDTH
@@ -102,7 +102,7 @@ fun planHistorySidePanel(
             if (isExpanded) {
                 planHistoryResizeHandle(
                     onResize = { dragDelta -> panelWidth = resizedPlanHistoryPanelWidth(panelWidth, dragDelta) },
-                    onResizeEnd = { ApplicationPreferences.setPlanHistorySidePanelWidth(panelWidth.value.toInt()) },
+                    onResizeEnd = { PanelLayoutPreferences.setPlanHistorySidePanelWidth(panelWidth.value.toInt()) },
                 )
                 planHistoryContent(
                     executions = executions,

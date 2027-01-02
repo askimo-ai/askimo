@@ -21,9 +21,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,7 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -46,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.askimo.core.agent.AgentSlashEntry
 import io.askimo.core.agent.domain.AgentRunRecord
 import io.askimo.core.agent.domain.SkillDefinition
 import io.askimo.core.agent.domain.Workspace
@@ -54,10 +59,12 @@ import io.askimo.ui.agent.run.model.AgentAttachmentContext
 import io.askimo.ui.agent.run.state.AgentRunViewModel
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.theme.AppColors
+import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.TooltipPlacement
 import io.askimo.ui.common.ui.themedTooltip
+import io.askimo.ui.common.window.LocalAgentWindowLauncher
 import java.awt.Cursor
 
 /**
@@ -67,6 +74,7 @@ import java.awt.Cursor
 @Composable
 internal fun agentRunPanel(
     isExpanded: Boolean,
+    isChatMaximized: Boolean,
     panelWidth: Dp,
     skills: List<SkillDefinition>,
     skillsLoaded: Boolean = true,
@@ -83,11 +91,13 @@ internal fun agentRunPanel(
     onNewConversation: () -> Unit,
     attachmentContext: AgentAttachmentContext,
     onExpandedChange: (Boolean) -> Unit,
+    onToggleChatMaximized: () -> Unit,
     onPanelWidthChange: (Dp) -> Unit,
     onPanelWidthChangeEnd: () -> Unit,
     onNavigateToSkillsSettings: () -> Unit,
+    onShowAgentChangeDiff: (String) -> Unit = {},
 ) {
-    var agentSkillCount by remember { mutableIntStateOf(0) }
+    var agentSkills by remember { mutableStateOf<List<AgentSlashEntry>>(emptyList()) }
 
     Row(modifier = Modifier.fillMaxHeight()) {
         if (isExpanded) {
@@ -98,7 +108,9 @@ internal fun agentRunPanel(
                 Column(modifier = Modifier.fillMaxSize()) {
                     agentRunPanelHeader(
                         hasActiveConversation = viewModel.hasActiveConversation,
+                        isChatMaximized = isChatMaximized,
                         onNewChat = onNewConversation,
+                        onToggleChatMaximized = onToggleChatMaximized,
                         onCollapse = { onExpandedChange(false) },
                     )
                     HorizontalDivider(color = AppColors.codeBlockBorderColor())
@@ -117,15 +129,16 @@ internal fun agentRunPanel(
                             onTogglePinHistoryRecord = onTogglePinHistoryRecord,
                             onRefreshHistory = onRefreshHistory,
                             onNavigateToSkillsSettings = onNavigateToSkillsSettings,
-                            onAgentSkillCountChanged = { agentSkillCount = it },
+                            onAgentSkillsChanged = { agentSkills = it },
                             attachmentContext = attachmentContext,
                             homeHeader = {
                                 agentRunHomeIntro(
                                     skills = skills,
-                                    agentSkillCount = agentSkillCount,
+                                    agentSkills = agentSkills,
                                     onNavigateToSkillsSettings = onNavigateToSkillsSettings,
                                 )
                             },
+                            onShowAgentChangeDiff = onShowAgentChangeDiff,
                         )
                     }
                 }
@@ -140,11 +153,16 @@ internal fun agentRunPanel(
 }
 
 @Composable
-private fun agentRunPanelHeader(
+internal fun agentRunPanelHeader(
     hasActiveConversation: Boolean,
+    isChatMaximized: Boolean,
     onNewChat: () -> Unit,
+    onToggleChatMaximized: () -> Unit,
     onCollapse: () -> Unit,
 ) {
+    val windowLauncher = LocalAgentWindowLauncher.current
+    var isNewActionMenuExpanded by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -172,6 +190,56 @@ private fun agentRunPanelHeader(
             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(Spacing.extraSmall))
             Text(text = stringResource("chat.new"), maxLines = 1)
+        }
+        if (windowLauncher != null) {
+            Box {
+                IconButton(
+                    onClick = { isNewActionMenuExpanded = true },
+                    modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ArrowDropDown,
+                        contentDescription = stringResource("menu.new.agent.window"),
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                AppComponents.dropdownMenu(
+                    expanded = isNewActionMenuExpanded,
+                    onDismissRequest = { isNewActionMenuExpanded = false },
+                ) {
+                    AppComponents.menuItem(
+                        text = { Text(stringResource("menu.new.agent.window")) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        onClick = {
+                            isNewActionMenuExpanded = false
+                            windowLauncher.openInNewWindow(null)
+                        },
+                    )
+                }
+            }
+        }
+        val maximizeLabel = stringResource(
+            if (isChatMaximized) "agents.view.panel.restore" else "agents.view.panel.maximize",
+        )
+        themedTooltip(text = maximizeLabel, placement = TooltipPlacement.LEFT) {
+            IconButton(
+                onClick = onToggleChatMaximized,
+                modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
+            ) {
+                Icon(
+                    imageVector = if (isChatMaximized) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                    contentDescription = maximizeLabel,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         themedTooltip(text = stringResource("agents.view.panel.collapse"), placement = TooltipPlacement.LEFT) {
             IconButton(
@@ -237,13 +305,13 @@ private fun agentCollapsedRunRail(
 @Composable
 private fun agentRunHomeIntro(
     skills: List<SkillDefinition>,
-    agentSkillCount: Int,
+    agentSkills: List<AgentSlashEntry>,
     onNavigateToSkillsSettings: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
         skillsContextPill(
             skills = skills,
-            agentSkillCount = agentSkillCount,
+            agentSkills = agentSkills,
             onNavigateToSkillsSettings = onNavigateToSkillsSettings,
             maxVisibleSkills = 0,
         )

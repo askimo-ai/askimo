@@ -4,7 +4,9 @@
  */
 package io.askimo.ui.agent.git.model
 
+import io.askimo.core.config.GitDiffConfig
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class GitDiffLinesTest {
@@ -88,5 +90,41 @@ class GitDiffLinesTest {
         assertEquals(1, lines[1].oldLine)
         assertEquals("aaaaa…", lines[1].text)
         assertEquals("short", lines[2].text)
+    }
+
+    @Test
+    fun `untracked file contents become added lines and preserve blank lines`() {
+        val patch = untrackedFilePatch("first\r\n\nlast", GitDiffConfig())
+
+        assertEquals(
+            listOf(
+                GitDiffLineKind.HEADER,
+                GitDiffLineKind.HEADER,
+                GitDiffLineKind.HEADER,
+                GitDiffLineKind.HEADER,
+                GitDiffLineKind.HUNK,
+                GitDiffLineKind.ADDED,
+                GitDiffLineKind.ADDED,
+                GitDiffLineKind.ADDED,
+            ),
+            parseGitDiffLines(patch.patch).map { it.kind },
+        )
+        assertEquals(listOf("first", "", "last"), parseGitDiffLines(patch.patch).takeLast(3).map { it.text })
+        assertEquals(listOf(1, 2, 3), parseGitDiffLines(patch.patch).takeLast(3).map { it.newLine })
+    }
+
+    @Test
+    fun `untracked file patches honor line and byte limits and count all additions`() {
+        val lineLimited = untrackedFilePatch("line\n".repeat(2_000), GitDiffConfig(maxPatchLines = 1_000))
+
+        assertTrue(lineLimited.isTruncated)
+        assertEquals(2_000, lineLimited.added)
+        assertEquals(0, lineLimited.removed)
+        assertEquals(995, parseGitDiffLines(lineLimited.patch).count { it.kind == GitDiffLineKind.ADDED })
+
+        val byteLimited = untrackedFilePatch("x".repeat(1_000), GitDiffConfig(maxPatchBytes = 128))
+        assertTrue(byteLimited.isTruncated)
+        assertEquals(1, byteLimited.added)
+        assertEquals("", untrackedFilePatch("", GitDiffConfig()).patch)
     }
 }

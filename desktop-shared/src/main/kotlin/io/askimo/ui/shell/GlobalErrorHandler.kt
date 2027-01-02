@@ -6,6 +6,7 @@ package io.askimo.ui.shell
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import io.askimo.core.AppConstants
+import io.askimo.core.event.Event
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.error.AppErrorEvent
 import io.askimo.core.event.error.IndexingErrorEvent
@@ -57,170 +58,100 @@ fun globalErrorHandler(onStateChange: (ErrorDialogState) -> Unit) {
     val windowController = LocalAgentWindowController.current
     LaunchedEffect(Unit) {
         EventBus.errorEvents.filter { windowController?.presents(window, it) != false }.collect { event ->
-            when (event) {
-                is IndexingErrorEvent -> {
-                    when (event.errorType) {
-                        IndexingErrorType.EMBEDDING_MODEL_NOT_FOUND -> {
-                            val modelName = event.details["modelName"] ?: "unknown"
-                            val provider = event.details["provider"] ?: "AI provider"
-                            onStateChange(
-                                ErrorDialogState(
-                                    isVisible = true,
-                                    title = LocalizationManager.getString("error.indexing.model_not_found.title"),
-                                    message = withForumHint(
-                                        LocalizationManager.getString(
-                                            "error.indexing.model_not_found.message",
-                                            modelName,
-                                            provider,
-                                        ),
-                                    ),
-                                ),
-                            )
-                        }
-
-                        IndexingErrorType.EMBEDDING_INPUT_TOO_LARGE -> {
-                            val files = event.details["files"] ?: "unknown"
-                            onStateChange(
-                                ErrorDialogState(
-                                    isVisible = true,
-                                    title = LocalizationManager.getString("error.indexing.input_too_large.title"),
-                                    message = withForumHint(
-                                        LocalizationManager.getString(
-                                            "error.indexing.input_too_large.message",
-                                            files,
-                                        ),
-                                    ),
-                                    details = event.details["message"],
-                                ),
-                            )
-                        }
-
-                        IndexingErrorType.IO_ERROR -> {
-                            onStateChange(
-                                ErrorDialogState(
-                                    isVisible = true,
-                                    title = LocalizationManager.getString("error.indexing.io_error.title"),
-                                    message = withForumHint(
-                                        event.details["message"]
-                                            ?: LocalizationManager.getString("error.indexing.io_error.message"),
-                                    ),
-                                ),
-                            )
-                        }
-
-                        IndexingErrorType.UNKNOWN_ERROR -> {
-                            onStateChange(
-                                ErrorDialogState(
-                                    isVisible = true,
-                                    title = LocalizationManager.getString("error.indexing.unknown.title"),
-                                    message = withForumHint(
-                                        event.details["message"]
-                                            ?: LocalizationManager.getString("error.indexing.unknown.message"),
-                                    ),
-                                ),
-                            )
-                        }
-                    }
-                }
-
-                is ModelNotAvailableEvent -> {
-                    onStateChange(
-                        ErrorDialogState(
-                            isVisible = true,
-                            title = if (event.isEmbedding) {
-                                LocalizationManager.getString("error.model.not_available.title.embedding")
-                            } else {
-                                LocalizationManager.getString("error.model.not_available.title.chat")
-                            },
-                            message = if (event.isEmbedding) {
-                                withForumHint(
-                                    LocalizationManager.getString(
-                                        "error.model.not_available.message.embedding",
-                                        event.modelName,
-                                    ),
-                                )
-                            } else {
-                                withForumHint(
-                                    LocalizationManager.getString(
-                                        "error.model.not_available.message.chat",
-                                        event.modelName,
-                                    ),
-                                )
-                            },
-                            linkText = if (event.isEmbedding) {
-                                LocalizationManager.getString("error.model.not_available.config_link")
-                            } else {
-                                null
-                            },
-                            linkUrl = if (event.isEmbedding) {
-                                LocalizationManager.getString("error.model.not_available.config_url")
-                            } else {
-                                null
-                            },
-                        ),
-                    )
-                }
-
-                is LlamaServerStartFailedEvent -> {
-                    onStateChange(
-                        ErrorDialogState(
-                            isVisible = true,
-                            title = if (event.isEmbedding) {
-                                LocalizationManager.getString("error.llama_server.start_failed.title.embedding")
-                            } else {
-                                LocalizationManager.getString("error.llama_server.start_failed.title.chat")
-                            },
-                            message = withForumHint(
-                                LocalizationManager.getString(
-                                    "error.llama_server.start_failed.message",
-                                    event.modelFileName,
-                                    event.reason,
-                                ),
-                            ),
-                            details = event.cause.stackTraceToString(),
-                        ),
-                    )
-                }
-
-                is SendMessageErrorEvent -> {
-                    val mapped = ExceptionMapper.map(event.throwable)
-                    val localizedMsg = ExceptionHandler.localizedMessage(mapped)
-                    val isProviderConfigError = mapped is AuthenticationException ||
-                        mapped is ProviderNotConfiguredException ||
-                        mapped is ModelNotFoundChatException
-
-                    onStateChange(
-                        ErrorDialogState(
-                            isVisible = true,
-                            title = LocalizationManager.getString("error.send_message.title"),
-                            message = withForumHint(localizedMsg),
-                            actionLabel = if (isProviderConfigError) {
-                                LocalizationManager.getString("error.action.configure_provider")
-                            } else {
-                                null
-                            },
-                            // Posts a navigation event so the UI layer can open the wizard
-                            // without this component holding any reference to the UI.
-                            action = if (isProviderConfigError) {
-                                { EventBus.post(NavigateToProviderSettingsEvent(windowId = windowId)) }
-                            } else {
-                                null
-                            },
-                        ),
-                    )
-                }
-
-                is AppErrorEvent -> {
-                    onStateChange(
-                        ErrorDialogState(
-                            isVisible = true,
-                            title = event.title,
-                            message = withForumHint(event.message),
-                            details = event.cause?.message,
-                        ),
-                    )
-                }
-            }
+            errorDialogState(event, windowId)?.let(onStateChange)
         }
     }
+}
+
+private fun errorDialogState(event: Event, windowId: String): ErrorDialogState? = when (event) {
+    is IndexingErrorEvent -> indexingErrorState(event)
+
+    is ModelNotAvailableEvent -> modelNotAvailableState(event)
+
+    is LlamaServerStartFailedEvent -> llamaServerErrorState(event)
+
+    is SendMessageErrorEvent -> sendMessageErrorState(event, windowId)
+
+    is AppErrorEvent -> ErrorDialogState(
+        isVisible = true,
+        title = event.title,
+        message = withForumHint(event.message),
+        details = event.cause?.message,
+    )
+
+    else -> null
+}
+
+private fun indexingErrorState(event: IndexingErrorEvent): ErrorDialogState = when (event.errorType) {
+    IndexingErrorType.EMBEDDING_MODEL_NOT_FOUND -> ErrorDialogState(
+        isVisible = true,
+        title = LocalizationManager.getString("error.indexing.model_not_found.title"),
+        message = withForumHint(
+            LocalizationManager.getString(
+                "error.indexing.model_not_found.message",
+                event.details["modelName"] ?: "unknown",
+                event.details["provider"] ?: "AI provider",
+            ),
+        ),
+    )
+
+    IndexingErrorType.EMBEDDING_INPUT_TOO_LARGE -> ErrorDialogState(
+        isVisible = true,
+        title = LocalizationManager.getString("error.indexing.input_too_large.title"),
+        message = withForumHint(
+            LocalizationManager.getString("error.indexing.input_too_large.message", event.details["files"] ?: "unknown"),
+        ),
+        details = event.details["message"],
+    )
+
+    IndexingErrorType.IO_ERROR -> indexingMessageState(event, "io_error")
+
+    IndexingErrorType.UNKNOWN_ERROR -> indexingMessageState(event, "unknown")
+}
+
+private fun indexingMessageState(event: IndexingErrorEvent, kind: String) = ErrorDialogState(
+    isVisible = true,
+    title = LocalizationManager.getString("error.indexing.$kind.title"),
+    message = withForumHint(event.details["message"] ?: LocalizationManager.getString("error.indexing.$kind.message")),
+)
+
+private fun modelNotAvailableState(event: ModelNotAvailableEvent): ErrorDialogState {
+    val kind = if (event.isEmbedding) "embedding" else "chat"
+    return ErrorDialogState(
+        isVisible = true,
+        title = LocalizationManager.getString("error.model.not_available.title.$kind"),
+        message = withForumHint(LocalizationManager.getString("error.model.not_available.message.$kind", event.modelName)),
+        linkText = if (event.isEmbedding) LocalizationManager.getString("error.model.not_available.config_link") else null,
+        linkUrl = if (event.isEmbedding) LocalizationManager.getString("error.model.not_available.config_url") else null,
+    )
+}
+
+private fun llamaServerErrorState(event: LlamaServerStartFailedEvent): ErrorDialogState {
+    val kind = if (event.isEmbedding) "embedding" else "chat"
+    return ErrorDialogState(
+        isVisible = true,
+        title = LocalizationManager.getString("error.llama_server.start_failed.title.$kind"),
+        message = withForumHint(
+            LocalizationManager.getString("error.llama_server.start_failed.message", event.modelFileName, event.reason),
+        ),
+        details = event.cause.stackTraceToString(),
+    )
+}
+
+private fun sendMessageErrorState(event: SendMessageErrorEvent, windowId: String): ErrorDialogState {
+    val mapped = ExceptionMapper.map(event.throwable)
+    val isProviderConfigError = mapped is AuthenticationException ||
+        mapped is ProviderNotConfiguredException ||
+        mapped is ModelNotFoundChatException
+    return ErrorDialogState(
+        isVisible = true,
+        title = LocalizationManager.getString("error.send_message.title"),
+        message = withForumHint(ExceptionHandler.localizedMessage(mapped)),
+        actionLabel = if (isProviderConfigError) LocalizationManager.getString("error.action.configure_provider") else null,
+        action = if (isProviderConfigError) {
+            { EventBus.post(NavigateToProviderSettingsEvent(windowId = windowId)) }
+        } else {
+            null
+        },
+    )
 }

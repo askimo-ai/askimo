@@ -77,21 +77,7 @@ private fun skillRunHistoryPanelRow(
     val isError = record.error != null
     val timeLabel = TimeUtil.format(record.createdAt, RUN_TIME_PATTERN)
     val tooltipText = remember(record, agentName) {
-        buildString {
-            append(timeLabel)
-            if (agentName != null) {
-                append(" · ")
-                append(agentName)
-            }
-            if (record.userInput.isNotBlank()) {
-                append("\n")
-                append(record.userInput)
-            }
-            if (isError) {
-                append("\n⚠ ")
-                append(record.error)
-            }
-        }
+        historyRowTooltip(record, agentName, timeLabel)
     }
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
@@ -121,53 +107,74 @@ private fun skillRunHistoryPanelRow(
                 modifier = Modifier.size(12.dp),
                 tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                ) {
-                    if (record.isPinned) {
-                        Icon(
-                            Icons.Default.PushPin,
-                            contentDescription = stringResource("agents.view.history.pinned"),
-                            modifier = Modifier.size(12.dp),
-                            tint = AppColors.tertiaryIconColor(),
-                        )
-                    }
-                    Text(
-                        timeLabel,
-                        style = AppTextStyles.caption,
-                    )
-                    // Which agent ran this turn (e.g. Claude Code, GitHub Copilot CLI) — surfaced so a
-                    // workspace's history stays legible once multiple agents have been used
-                    // across its runs, not just the timestamp/title.
-                    if (agentName != null) {
-                        Text(
-                            "·",
-                            style = AppTextStyles.caption,
-                            color = AppColors.tertiaryIconColor(),
-                        )
-                        Text(
-                            agentName,
-                            style = AppTextStyles.caption,
-                            color = AppColors.tertiaryIconColor(),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                if (record.title.isNotBlank()) {
-                    Text(
-                        record.title,
-                        color = AppColors.secondaryIconColor(),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            historyRowDetails(record, agentName, timeLabel, Modifier.weight(1f))
             if (isHovered) {
                 historyRowActions(pinned = record.isPinned, onTogglePin = onTogglePin, onDelete = onDelete)
             }
+        }
+    }
+}
+
+private fun historyRowTooltip(record: AgentRunRecord, agentName: String?, timeLabel: String): String = buildString {
+    append(timeLabel)
+    if (agentName != null) {
+        append(" · ")
+        append(agentName)
+    }
+    if (record.userInput.isNotBlank()) {
+        append("\n")
+        append(record.userInput)
+    }
+    if (record.error != null) {
+        append("\n⚠ ")
+        append(record.error)
+    }
+}
+
+@Composable
+private fun historyRowDetails(record: AgentRunRecord, agentName: String?, timeLabel: String, modifier: Modifier) {
+    Column(modifier = modifier) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
+        ) {
+            if (record.isPinned) {
+                Icon(
+                    Icons.Default.PushPin,
+                    contentDescription = stringResource("agents.view.history.pinned"),
+                    modifier = Modifier.size(12.dp),
+                    tint = AppColors.tertiaryIconColor(),
+                )
+            }
+            Text(
+                timeLabel,
+                style = AppTextStyles.caption,
+            )
+            // Which agent ran this turn (e.g. Claude Code, GitHub Copilot CLI) — surfaced so a
+            // workspace's history stays legible once multiple agents have been used
+            // across its runs, not just the timestamp/title.
+            if (agentName != null) {
+                Text(
+                    "·",
+                    style = AppTextStyles.caption,
+                    color = AppColors.tertiaryIconColor(),
+                )
+                Text(
+                    agentName,
+                    style = AppTextStyles.caption,
+                    color = AppColors.tertiaryIconColor(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (record.title.isNotBlank()) {
+            Text(
+                record.title,
+                color = AppColors.secondaryIconColor(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

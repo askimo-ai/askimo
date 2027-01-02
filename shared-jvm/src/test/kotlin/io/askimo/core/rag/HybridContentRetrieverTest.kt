@@ -185,6 +185,39 @@ class HybridContentRetrieverTest {
         assertEquals("document_summary", withInjection.last().textSegment().metadata().getString("source_type"))
     }
 
+    @Test
+    fun `summary injection skips existing chunk text and caps extra summaries after selection`() {
+        val result = HybridContentRetriever(
+            vectorRetriever = fixed(Content.from("summary of a"), chunk("other")),
+            keywordRetriever = fixed(),
+            maxResults = 1,
+            k = 60,
+            documentSummaryRetriever = fixed(summaryChunk("a"), summaryChunk("b"), summaryChunk("c"), summaryChunk("d")),
+            shouldInjectDocumentSummaries = true,
+        ).retrieve(Query.from("q"))
+
+        assertEquals(listOf("summary of a", "summary of b", "summary of c"), result.map { it.textSegment().text() })
+    }
+
+    @Test
+    fun `empty retrieval does not query document summaries`() {
+        var summaryCalls = 0
+        val retriever = HybridContentRetriever(
+            vectorRetriever = fixed(),
+            keywordRetriever = fixed(),
+            maxResults = 10,
+            k = 60,
+            documentSummaryRetriever = ContentRetriever {
+                summaryCalls++
+                listOf(summaryChunk("a"))
+            },
+            shouldInjectDocumentSummaries = true,
+        )
+
+        assertEquals(emptyList(), retriever.retrieve(Query.from("q")))
+        assertEquals(0, summaryCalls)
+    }
+
     /** A vector-leg chunk carrying a [ContentMetadata.SCORE], as `EmbeddingStoreContentRetriever`
      *  attaches natively (`rag.md` Section 4). */
     private fun scoredChunk(name: String, score: Double, folder: Path = docs): Content = Content.from(

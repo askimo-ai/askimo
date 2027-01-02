@@ -4,6 +4,7 @@
  */
 package io.askimo.ui.agent.model
 
+import io.askimo.core.agent.service.AgentWorkspaceFileIO
 import java.io.File
 import java.nio.file.Files
 
@@ -214,3 +215,31 @@ internal fun workspaceFileFor(workDir: File, path: String): File? = runCatching 
         null
     }
 }.getOrNull()
+
+/**
+ * The file an editor tab for [path] shows: a workspace file with the workspace root's spelling, or any other regular
+ * file as its absolute path. `null` for a folder, a missing file or an invalid path.
+ */
+internal fun editorFileFor(workDir: File, path: String): File? = workspaceFileFor(workDir, path)
+    ?: runCatching { File(path).absoluteFile.normalize().takeIf { Files.isRegularFile(it.toPath()) } }.getOrNull()
+
+/** Whether [file] is UTF-8 text of at most [maxBytes], so the editor can show it. */
+internal fun isEditorReadable(file: File, maxBytes: Long): Boolean = runCatching {
+    val path = file.toPath()
+    Files.size(path) <= maxBytes && AgentWorkspaceFileIO.read(path, maxBytes) is AgentWorkspaceFileIO.Text
+}.getOrDefault(false)
+
+/**
+ * [file] as the editor labels it, with `/` separators: relative to [workDir] inside the workspace, `~/…` under the
+ * home folder, otherwise absolute.
+ */
+internal fun agentEditorDisplayPath(file: File, workDir: File, home: File = File(System.getProperty("user.home"))): String {
+    val path = file.toPath().toAbsolutePath().normalize()
+    val root = workDir.toPath().toAbsolutePath().normalize()
+    val homePath = home.toPath().toAbsolutePath().normalize()
+    return when {
+        path.startsWith(root) && path != root -> root.relativize(path).joinToString("/")
+        path.startsWith(homePath) && path != homePath -> "~/" + homePath.relativize(path).joinToString("/")
+        else -> path.toString().replace(File.separatorChar, '/')
+    }
+}

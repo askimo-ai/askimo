@@ -179,23 +179,7 @@ class ProcessBuilderExt private constructor(command: List<String>, pathResolver:
 
             val windowsExtensions = if (isWindows()) listOf(".exe", ".cmd", ".bat", ".com") else listOf("")
 
-            val windowsBasePaths = if (isWindows()) {
-                val localAppData = System.getenv("LOCALAPPDATA")
-                val appData = System.getenv("APPDATA")
-                listOfNotNull(
-                    System.getenv("ProgramFiles"),
-                    System.getenv("ProgramFiles(x86)"),
-                    localAppData,
-                    (System.getenv("windir") ?: "C:\\Windows") + "\\System32",
-                    // Common per-tool installer layout: %LOCALAPPDATA%\<tool>\bin\<tool>.exe
-                    // (e.g. several Node-based CLI installers).
-                    localAppData?.let { "$it\\$executableName\\bin" },
-                    localAppData?.let { "$it\\Programs\\$executableName" },
-                    appData?.let { "$it\\$executableName\\bin" },
-                )
-            } else {
-                emptyList()
-            }
+            val windowsBasePaths = if (isWindows()) windowsBasePaths(executableName) else emptyList()
 
             val commonPaths = listOf(
                 "/usr/local/bin",
@@ -236,26 +220,25 @@ class ProcessBuilderExt private constructor(command: List<String>, pathResolver:
             val resolvedPath = resolveViaShell(executableName)
 
             if (resolvedPath != null && isWindows()) {
-                for (ext in listOf(".exe", ".cmd", ".bat", ".com", "")) {
-                    val candidate = if (ext.isEmpty()) {
-                        resolvedPath
-                    } else if (resolvedPath.endsWith(ext, ignoreCase = true)) {
-                        resolvedPath
-                    } else {
-                        val dotIndex = resolvedPath.lastIndexOf('.')
-                        val lastSlash = maxOf(resolvedPath.lastIndexOf('\\'), resolvedPath.lastIndexOf('/'))
-                        if (dotIndex > lastSlash) {
-                            resolvedPath.substring(0, dotIndex) + ext
-                        } else {
-                            resolvedPath + ext
-                        }
-                    }
-                    val f = File(candidate)
-                    if (f.exists() && !f.isDirectory) return candidate
-                }
+                windowsShellCandidates(resolvedPath).firstOrNull { File(it).let { f -> f.exists() && !f.isDirectory } }
+                    ?.let { return it }
             }
 
             return resolvedPath ?: executableName
+        }
+
+        private fun windowsBasePaths(executableName: String): List<String> {
+            val localAppData = System.getenv("LOCALAPPDATA")
+            val appData = System.getenv("APPDATA")
+            return listOfNotNull(
+                System.getenv("ProgramFiles"),
+                System.getenv("ProgramFiles(x86)"),
+                localAppData,
+                (System.getenv("windir") ?: "C:\\Windows") + "\\System32",
+                localAppData?.let { "$it\\$executableName\\bin" },
+                localAppData?.let { "$it\\Programs\\$executableName" },
+                appData?.let { "$it\\$executableName\\bin" },
+            )
         }
 
         private fun resolveViaShell(executableName: String): String? = if (isWindows()) {
@@ -272,6 +255,16 @@ class ProcessBuilderExt private constructor(command: List<String>, pathResolver:
                 )
         } else {
             runShellCommand(listOf("/bin/sh", "-c", "which $executableName"))
+        }
+
+        internal fun windowsShellCandidates(resolvedPath: String): List<String> = listOf(".exe", ".cmd", ".bat", ".com", "").map { ext ->
+            if (ext.isEmpty() || resolvedPath.endsWith(ext, ignoreCase = true)) {
+                resolvedPath
+            } else {
+                val dotIndex = resolvedPath.lastIndexOf('.')
+                val lastSlash = maxOf(resolvedPath.lastIndexOf('\\'), resolvedPath.lastIndexOf('/'))
+                if (dotIndex > lastSlash) resolvedPath.substring(0, dotIndex) + ext else resolvedPath + ext
+            }
         }
 
         /**

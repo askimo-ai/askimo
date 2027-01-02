@@ -169,38 +169,43 @@ class RAGContentProcessor(
      * Caps at [GREP_OUTPUT_LIMIT] characters and 200 match lines.
      */
     private fun kotlinSearch(searchTerm: String, paths: List<String>): String {
-        val termLower = searchTerm.lowercase()
-        val matchLines = mutableListOf<String>()
-        var totalChars = 0
-
-        fun isLimitReached(): Boolean = matchLines.size >= 200 || totalChars >= GREP_OUTPUT_LIMIT
-
+        val matches = KotlinSearchMatches(searchTerm.lowercase())
         for (rootPath in paths) {
             val root = File(rootPath)
             if (!root.exists()) continue
             val files = if (root.isDirectory) root.walkTopDown().filter { it.isFile } else sequenceOf(root)
 
-            // Skip binaries and large files (> 1 MB)
             for (file in files.filter { it.length() <= 1_048_576L && !isBinaryFile(it) }) {
-                try {
-                    file.bufferedReader().useLines { lines ->
-                        for ((lineIdx, line) in lines.withIndex()) {
-                            if (line.lowercase().contains(termLower)) {
-                                val entry = "${file.absolutePath}:${lineIdx + 1}: $line"
-                                matchLines.add(entry)
-                                totalChars += entry.length + 1
-                                if (isLimitReached()) break
-                            }
+                matches.scan(file)
+                if (matches.isLimitReached()) break
+            }
+            if (matches.isLimitReached()) break
+        }
+        return matches.result()
+    }
+
+    private class KotlinSearchMatches(private val termLower: String) {
+        private val matchLines = mutableListOf<String>()
+        private var totalChars = 0
+
+        fun isLimitReached(): Boolean = matchLines.size >= 200 || totalChars >= GREP_OUTPUT_LIMIT
+
+        fun result(): String = matchLines.joinToString("\n")
+
+        fun scan(file: File) {
+            try {
+                file.bufferedReader().useLines { lines ->
+                    for ((lineIdx, line) in lines.withIndex()) {
+                        if (line.lowercase().contains(termLower)) {
+                            val entry = "${file.absolutePath}:${lineIdx + 1}: $line"
+                            matchLines.add(entry)
+                            totalChars += entry.length + 1
+                            if (isLimitReached()) break
                         }
                     }
-                } catch (_: Exception) { /* skip unreadable files */ }
-
-                if (isLimitReached()) break
-            }
-            if (isLimitReached()) break
+                }
+            } catch (_: Exception) { /* skip unreadable files */ }
         }
-
-        return matchLines.joinToString("\n")
     }
 
     /** Heuristic binary detection: check first 512 bytes for null bytes. */

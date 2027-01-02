@@ -92,36 +92,51 @@ private fun sourceLines(text: String, spans: List<CodeSpan>, language: CodeLangu
         val lineBreak = if (line + 1 < starts.size) starts[line + 1] - 1 else text.length
         val end = if (lineBreak > start && text[lineBreak - 1] == '\r') lineBreak - 1 else lineBreak
         while (spanIndex < spans.size && spans[spanIndex].end <= start) spanIndex++
-        val first = spans.getOrNull(spanIndex)?.takeIf { it.start <= start && it.kind != CodeSpanKind.CODE }
-        val startSpan = first?.takeIf { it.start < start || it.kind == CodeSpanKind.TEMPLATE_TEXT }
-        val code = StringBuilder()
-        val brackets = mutableListOf<Bracket>()
-        var isTemplateEnd = false
-        var index = spanIndex
-        while (index < spans.size && spans[index].start < end) {
-            val span = spans[index]
-            when (span.kind) {
-                CodeSpanKind.CODE -> for (offset in maxOf(span.start, start) until minOf(span.end, end)) {
-                    val char = text[offset]
-                    if (char in OPENERS || char in CLOSERS) brackets += Bracket(char, offset, code.length)
-                    code.append(char)
-                }
-
-                CodeSpanKind.STRING, CodeSpanKind.MARKUP -> if (span.start >= start || span.end <= end) code.append('"')
-
-                CodeSpanKind.COMMENT -> code.append(' ')
-
-                CodeSpanKind.TEMPLATE_TEXT -> {
-                    code.append(' ')
-                    if (span.end in (start + 1)..lineBreak && span.end < text.length) isTemplateEnd = true
-                }
-            }
-            index++
-        }
-        SourceLine(start, text.substring(start, end), text.substring(end, lineBreak), startSpan, code.toString(), brackets, isTemplateEnd)
+        buildSourceLine(text, spans, spanIndex, start, end, lineBreak)
     }
     classifyLines(lines, language)
     return lines
+}
+
+private fun buildSourceLine(
+    text: String,
+    spans: List<CodeSpan>,
+    spanIndex: Int,
+    start: Int,
+    end: Int,
+    lineBreak: Int,
+): SourceLine {
+    val first = spans.getOrNull(spanIndex)?.takeIf { it.start <= start && it.kind != CodeSpanKind.CODE }
+    val startSpan = first?.takeIf { it.start < start || it.kind == CodeSpanKind.TEMPLATE_TEXT }
+    val code = StringBuilder()
+    val brackets = mutableListOf<Bracket>()
+    var isTemplateEnd = false
+    var index = spanIndex
+    while (index < spans.size && spans[index].start < end) {
+        val span = spans[index]
+        when (span.kind) {
+            CodeSpanKind.CODE -> appendCodeSpan(text, span, start, end, code, brackets)
+
+            CodeSpanKind.STRING, CodeSpanKind.MARKUP -> if (span.start >= start || span.end <= end) code.append('"')
+
+            CodeSpanKind.COMMENT -> code.append(' ')
+
+            CodeSpanKind.TEMPLATE_TEXT -> {
+                code.append(' ')
+                if (span.end in (start + 1)..lineBreak && span.end < text.length) isTemplateEnd = true
+            }
+        }
+        index++
+    }
+    return SourceLine(start, text.substring(start, end), text.substring(end, lineBreak), startSpan, code.toString(), brackets, isTemplateEnd)
+}
+
+private fun appendCodeSpan(text: String, span: CodeSpan, start: Int, end: Int, code: StringBuilder, brackets: MutableList<Bracket>) {
+    for (offset in maxOf(span.start, start) until minOf(span.end, end)) {
+        val char = text[offset]
+        if (char in OPENERS || char in CLOSERS) brackets += Bracket(char, offset, code.length)
+        code.append(char)
+    }
 }
 
 private fun classifyLines(lines: List<SourceLine>, language: CodeLanguage) {

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -73,27 +74,7 @@ import java.net.URI
 
 @Composable
 fun providerWizardDialog(viewModel: ProviderWizardViewModel) {
-    val title = when (viewModel.wizardStep) {
-        WizardStep.MODEL -> stringResource("settings.model.select.title")
-
-        WizardStep.TYPE_PICKER -> stringResource("provider.type.picker.title")
-
-        WizardStep.CONFIG -> {
-            if (viewModel.isAddingNewInstance) {
-                // Prefer the pre-filled display name so template providers (Groq, NVIDIA NIM, etc.)
-                // show their own name rather than the generic "OpenAI Compatible" type label.
-                val providerName = viewModel.newInstanceDisplayName.ifBlank {
-                    viewModel.selectedProvider?.let { ProviderRegistry.getProviderDisplayName(it) }.orEmpty()
-                }
-                stringResource("provider.configure.new.title", providerName)
-            } else {
-                stringResource("provider.edit.title", viewModel.editingInstance?.displayName.orEmpty())
-            }
-        }
-    }
-
-    // ── Model-picker search state hoisted here so stickyHeader can reference it.
-    // remember(wizardStep) resets both values whenever the user navigates to a new step.
+    // Both values reset whenever the user navigates to a new step.
     var searchQuery by remember(viewModel.wizardStep) { mutableStateOf("") }
     var isShowingAll by remember(viewModel.wizardStep) { mutableStateOf(false) }
 
@@ -121,152 +102,204 @@ fun providerWizardDialog(viewModel: ProviderWizardViewModel) {
         onCloseRequest = { viewModel.closeProviderWizard() },
         width = 860.dp,
         showSectionDividers = true,
-        title = {
-            Text(text = title)
-        },
+        title = { Text(text = providerWizardTitle(viewModel)) },
         stickyHeader = if (isModelPickerReady) {
             {
-                val providerDisplayName = viewModel.selectedProvider
-                    ?.let { ProviderRegistry.getProviderDisplayName(it) }.orEmpty()
-                Text(
-                    text = stringResource("settings.model.select", providerDisplayName),
-                    style = AppTextStyles.body,
+                modelPickerHeader(
+                    viewModel = viewModel,
+                    searchQuery = searchQuery,
+                    onSearchChange = { searchQuery = it },
+                    filteredCount = filteredModels.size,
+                    displayCount = displayModels.size,
                 )
-
-                viewModel.pendingModelForNewProvider?.let { selectedModel ->
-                    Card(modifier = Modifier.fillMaxWidth(), colors = AppColors.cardColors(AppColors.Elevation.RAISED)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(Spacing.large),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(text = stringResource("settings.model.selected"), style = AppTextStyles.fieldLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(text = selectedModel, style = AppTextStyles.body)
-                            }
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text(stringResource("settings.model.search.placeholder")) },
-                    label = { Text(stringResource("settings.model.search")) },
-                    singleLine = true,
-                    colors = AppColors.outlinedTextFieldColors(),
-                )
-
-                if (searchQuery.isNotBlank() && filteredModels.isNotEmpty()) {
-                    Text(
-                        text = stringResource("settings.model.filtered", filteredModels.size, displayModels.size),
-                        style = AppTextStyles.caption,
-                    )
-                }
             }
         } else {
             null
         },
-        actions = {
-            // Left side: testing indicator + Cancel
-            if (viewModel.wizardStep == WizardStep.CONFIG && viewModel.isFetchingModelsForConfig) {
-                val infiniteTransition = rememberInfiniteTransition(label = "dots")
-                val tick by infiniteTransition.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 4f,
-                    animationSpec = infiniteRepeatable(animation = tween(1_200, easing = LinearEasing)),
-                    label = "dots_tick",
-                )
-                val dots = ".".repeat((tick.toInt() % 4).coerceAtLeast(1))
-                Text(
-                    text = stringResource("settings.test.connection.testing") + dots,
-                    style = AppTextStyles.caption,
-                )
-                Spacer(Modifier.width(Spacing.small))
-            }
-            secondaryButton(onClick = { viewModel.closeProviderWizard() }) {
-                Text(stringResource("settings.cancel"))
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            // Right side: navigation + primary action
-            when (viewModel.wizardStep) {
-                WizardStep.MODEL -> {
-                    secondaryButton(onClick = { viewModel.wizardBack() }) {
-                        Text(stringResource("action.back"))
-                    }
-                    Spacer(Modifier.width(Spacing.small))
-                    primaryButton(
-                        onClick = { viewModel.saveProvider() },
-                        enabled = viewModel.pendingModelForNewProvider != null,
-                    ) {
-                        Text(stringResource("settings.save"))
-                    }
-                }
-
-                WizardStep.CONFIG -> {
-                    secondaryButton(onClick = { viewModel.wizardBack() }) {
-                        Text(stringResource("action.back"))
-                    }
-                    Spacer(Modifier.width(Spacing.small))
-
-                    if (viewModel.isAddingNewInstance) {
-                        // Add mode: explicit Next button, enabled once connection verified
-                        primaryButton(
-                            onClick = { viewModel.advanceToModelPicker() },
-                            enabled = viewModel.isConnectionTestSuccess && !viewModel.isFetchingModelsForConfig,
-                        ) {
-                            if (viewModel.isFetchingModelsForConfig) {
-                                AppComponents.loadingSpinner(size = 16.dp)
-                                Spacer(Modifier.width(Spacing.small))
-                            }
-                            Text(stringResource("action.next"))
-                        }
-                    } else {
-                        // Edit mode: save directly
-                        primaryButton(
-                            onClick = { viewModel.saveProvider() },
-                            enabled = !viewModel.isTestingConnection && !viewModel.isFetchingModelsForConfig,
-                        ) {
-                            if (viewModel.isTestingConnection) {
-                                AppComponents.loadingSpinner(size = 16.dp)
-                                Spacer(Modifier.width(Spacing.small))
-                            }
-                            Text(stringResource("settings.save"))
-                        }
-                    }
-                }
-
-                WizardStep.TYPE_PICKER -> {
-                    primaryButton(
-                        onClick = { viewModel.connectEntry() },
-                        enabled = viewModel.selectedEntry != null,
-                    ) {
-                        Text(stringResource("provider.connect.button"))
-                    }
-                }
-            }
-        },
+        actions = { providerWizardActions(viewModel) },
     ) {
-        when (viewModel.wizardStep) {
-            WizardStep.TYPE_PICKER -> providerTypePickerScreen(viewModel)
+        providerWizardContent(viewModel, filteredModels, searchQuery, isFiltered, isShowingAll) {
+            isShowingAll = true
+        }
+    }
+}
 
-            WizardStep.CONFIG -> Column(modifier = Modifier.padding(vertical = AppComponents.dialogSectionSpacing)) {
-                instanceConfigScreen(viewModel)
-            }
+@Composable
+private fun providerWizardTitle(viewModel: ProviderWizardViewModel): String = when (viewModel.wizardStep) {
+    WizardStep.MODEL -> stringResource("settings.model.select.title")
 
-            WizardStep.MODEL -> Column(modifier = Modifier.padding(vertical = AppComponents.dialogSectionSpacing)) {
-                modelPickerScreen(
-                    viewModel = viewModel,
-                    filteredModels = filteredModels,
-                    searchQuery = searchQuery,
-                    isFiltered = isFiltered,
-                    showAll = isShowingAll,
-                    onShowAll = { isShowingAll = true },
-                )
+    WizardStep.TYPE_PICKER -> stringResource("provider.type.picker.title")
+
+    WizardStep.CONFIG -> {
+        if (viewModel.isAddingNewInstance) {
+            // Prefer the pre-filled display name so template providers (Groq, NVIDIA NIM, etc.)
+            // show their own name rather than the generic "OpenAI Compatible" type label.
+            val providerName = viewModel.newInstanceDisplayName.ifBlank {
+                viewModel.selectedProvider?.let { ProviderRegistry.getProviderDisplayName(it) }.orEmpty()
             }
+            stringResource("provider.configure.new.title", providerName)
+        } else {
+            stringResource("provider.edit.title", viewModel.editingInstance?.displayName.orEmpty())
+        }
+    }
+}
+
+@Composable
+private fun modelPickerHeader(
+    viewModel: ProviderWizardViewModel,
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
+    filteredCount: Int,
+    displayCount: Int,
+) {
+    val providerDisplayName = viewModel.selectedProvider
+        ?.let { ProviderRegistry.getProviderDisplayName(it) }.orEmpty()
+    Text(
+        text = stringResource("settings.model.select", providerDisplayName),
+        style = AppTextStyles.body,
+    )
+
+    viewModel.pendingModelForNewProvider?.let { selectedModel ->
+        Card(modifier = Modifier.fillMaxWidth(), colors = AppColors.cardColors(AppColors.Elevation.RAISED)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(Spacing.large),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = stringResource("settings.model.selected"), style = AppTextStyles.fieldLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(text = selectedModel, style = AppTextStyles.body)
+                }
+            }
+        }
+    }
+
+    OutlinedTextField(
+        value = searchQuery,
+        onValueChange = onSearchChange,
+        modifier = Modifier.fillMaxWidth(),
+        placeholder = { Text(stringResource("settings.model.search.placeholder")) },
+        label = { Text(stringResource("settings.model.search")) },
+        singleLine = true,
+        colors = AppColors.outlinedTextFieldColors(),
+    )
+
+    if (searchQuery.isNotBlank() && filteredCount > 0) {
+        Text(
+            text = stringResource("settings.model.filtered", filteredCount, displayCount),
+            style = AppTextStyles.caption,
+        )
+    }
+}
+
+@Composable
+private fun RowScope.providerWizardActions(viewModel: ProviderWizardViewModel) {
+    // Left side: testing indicator + Cancel
+    if (viewModel.wizardStep == WizardStep.CONFIG && viewModel.isFetchingModelsForConfig) {
+        val infiniteTransition = rememberInfiniteTransition(label = "dots")
+        val tick by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 4f,
+            animationSpec = infiniteRepeatable(animation = tween(1_200, easing = LinearEasing)),
+            label = "dots_tick",
+        )
+        val dots = ".".repeat((tick.toInt() % 4).coerceAtLeast(1))
+        Text(
+            text = stringResource("settings.test.connection.testing") + dots,
+            style = AppTextStyles.caption,
+        )
+        Spacer(Modifier.width(Spacing.small))
+    }
+    secondaryButton(onClick = { viewModel.closeProviderWizard() }) {
+        Text(stringResource("settings.cancel"))
+    }
+
+    Spacer(Modifier.weight(1f))
+
+    // Right side: navigation + primary action
+    when (viewModel.wizardStep) {
+        WizardStep.MODEL -> {
+            secondaryButton(onClick = { viewModel.wizardBack() }) {
+                Text(stringResource("action.back"))
+            }
+            Spacer(Modifier.width(Spacing.small))
+            primaryButton(
+                onClick = { viewModel.saveProvider() },
+                enabled = viewModel.pendingModelForNewProvider != null,
+            ) {
+                Text(stringResource("settings.save"))
+            }
+        }
+
+        WizardStep.CONFIG -> {
+            secondaryButton(onClick = { viewModel.wizardBack() }) {
+                Text(stringResource("action.back"))
+            }
+            Spacer(Modifier.width(Spacing.small))
+
+            if (viewModel.isAddingNewInstance) {
+                // Add mode: explicit Next button, enabled once connection verified
+                primaryButton(
+                    onClick = { viewModel.advanceToModelPicker() },
+                    enabled = viewModel.isConnectionTestSuccess && !viewModel.isFetchingModelsForConfig,
+                ) {
+                    if (viewModel.isFetchingModelsForConfig) {
+                        AppComponents.loadingSpinner(size = 16.dp)
+                        Spacer(Modifier.width(Spacing.small))
+                    }
+                    Text(stringResource("action.next"))
+                }
+            } else {
+                // Edit mode: save directly
+                primaryButton(
+                    onClick = { viewModel.saveProvider() },
+                    enabled = !viewModel.isTestingConnection && !viewModel.isFetchingModelsForConfig,
+                ) {
+                    if (viewModel.isTestingConnection) {
+                        AppComponents.loadingSpinner(size = 16.dp)
+                        Spacer(Modifier.width(Spacing.small))
+                    }
+                    Text(stringResource("settings.save"))
+                }
+            }
+        }
+
+        WizardStep.TYPE_PICKER -> {
+            primaryButton(
+                onClick = { viewModel.connectEntry() },
+                enabled = viewModel.selectedEntry != null,
+            ) {
+                Text(stringResource("provider.connect.button"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun providerWizardContent(
+    viewModel: ProviderWizardViewModel,
+    filteredModels: List<ModelDTO>,
+    searchQuery: String,
+    isFiltered: Boolean,
+    isShowingAll: Boolean,
+    onShowAll: () -> Unit,
+) {
+    when (viewModel.wizardStep) {
+        WizardStep.TYPE_PICKER -> providerTypePickerScreen(viewModel)
+
+        WizardStep.CONFIG -> Column(modifier = Modifier.padding(vertical = AppComponents.dialogSectionSpacing)) {
+            instanceConfigScreen(viewModel)
+        }
+
+        WizardStep.MODEL -> Column(modifier = Modifier.padding(vertical = AppComponents.dialogSectionSpacing)) {
+            modelPickerScreen(
+                viewModel = viewModel,
+                filteredModels = filteredModels,
+                searchQuery = searchQuery,
+                isFiltered = isFiltered,
+                showAll = isShowingAll,
+                onShowAll = onShowAll,
+            )
         }
     }
 }
@@ -300,99 +333,115 @@ private fun providerTypePickerScreen(viewModel: ProviderWizardViewModel) {
             .fillMaxWidth()
             .height(460.dp),
     ) {
-        // ── Left column: search field + scrollable provider list ──────────────────────────
-        val listState = rememberLazyListState()
-        Column(modifier = Modifier.width(260.dp).fillMaxHeight()) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
-                placeholder = { Text(stringResource("provider.search.placeholder"), style = AppTextStyles.caption) },
-                singleLine = true,
-                colors = AppColors.outlinedTextFieldColors(),
-                textStyle = AppTextStyles.caption,
-            )
-            Box(modifier = Modifier.weight(1f)) {
-                LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                    if (filteredMainEntries.isEmpty() && searchQuery.isNotBlank()) {
-                        item(key = "no_results") {
-                            Text(
-                                text = stringResource("provider.search.no_results"),
-                                style = AppTextStyles.caption,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.medium),
-                            )
-                        }
-                    } else {
-                        items(filteredMainEntries, key = { entry ->
-                            when (entry) {
-                                is ProviderEntry.Native -> "native_${entry.provider.name}"
-                                is ProviderEntry.Template -> "template_${entry.template.name}"
-                                is ProviderEntry.Custom -> "custom"
-                            }
-                        }) { entry ->
-                            providerPickerEntryRow(
-                                entry = entry,
-                                isSelected = viewModel.selectedEntry == entry,
-                                onClick = { viewModel.selectEntryForPreview(entry) },
-                            )
-                        }
-                    }
-
-                    if (hasCustom) {
-                        item(key = "custom_divider") {
-                            HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.extraSmall))
-                        }
-                        item(key = "custom_entry") {
-                            providerPickerEntryRow(
-                                entry = ProviderEntry.Custom,
-                                isSelected = viewModel.selectedEntry is ProviderEntry.Custom,
-                                onClick = { viewModel.selectEntryForPreview(ProviderEntry.Custom) },
-                            )
-                        }
-                    }
-                }
-                VerticalScrollbar(
-                    adapter = rememberScrollbarAdapter(listState),
-                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = Spacing.micro),
-                    style = AppComponents.scrollbarStyle(),
-                )
-            }
-        }
-
-        // ── Vertical divider ──────────────────────────────────────────────────────────────
+        providerPickerList(
+            viewModel = viewModel,
+            entries = filteredMainEntries,
+            hasCustom = hasCustom,
+            searchQuery = searchQuery,
+            onSearchChange = { searchQuery = it },
+        )
         Box(
             modifier = Modifier
                 .width(1.dp)
                 .fillMaxHeight()
                 .background(MaterialTheme.colorScheme.outlineVariant),
         )
-
-        // ── Right column: detail panel or empty hint ──────────────────────────────────────
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
                 .padding(Spacing.medium),
         ) {
-            val selected = viewModel.selectedEntry
-            if (selected == null) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        text = stringResource("provider.type.picker.select.hint"),
-                        style = AppTextStyles.caption,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            } else {
-                providerPickerDetail(entry = selected)
-            }
+            providerPickerPreview(viewModel.selectedEntry)
         }
+    }
+}
+
+@Composable
+private fun providerPickerList(
+    viewModel: ProviderWizardViewModel,
+    entries: List<ProviderEntry>,
+    hasCustom: Boolean,
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
+) {
+    val listState = rememberLazyListState()
+    Column(modifier = Modifier.width(260.dp).fillMaxHeight()) {
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = onSearchChange,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+            placeholder = { Text(stringResource("provider.search.placeholder"), style = AppTextStyles.caption) },
+            singleLine = true,
+            colors = AppColors.outlinedTextFieldColors(),
+            textStyle = AppTextStyles.caption,
+        )
+        Box(modifier = Modifier.weight(1f)) {
+            LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                if (entries.isEmpty() && searchQuery.isNotBlank()) {
+                    item(key = "no_results") {
+                        Text(
+                            text = stringResource("provider.search.no_results"),
+                            style = AppTextStyles.caption,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.medium),
+                        )
+                    }
+                } else {
+                    items(entries, key = { entry ->
+                        when (entry) {
+                            is ProviderEntry.Native -> "native_${entry.provider.name}"
+                            is ProviderEntry.Template -> "template_${entry.template.name}"
+                            is ProviderEntry.Custom -> "custom"
+                        }
+                    }) { entry ->
+                        providerPickerEntryRow(
+                            entry = entry,
+                            isSelected = viewModel.selectedEntry == entry,
+                            onClick = { viewModel.selectEntryForPreview(entry) },
+                        )
+                    }
+                }
+
+                if (hasCustom) {
+                    item(key = "custom_divider") {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.extraSmall))
+                    }
+                    item(key = "custom_entry") {
+                        providerPickerEntryRow(
+                            entry = ProviderEntry.Custom,
+                            isSelected = viewModel.selectedEntry is ProviderEntry.Custom,
+                            onClick = { viewModel.selectEntryForPreview(ProviderEntry.Custom) },
+                        )
+                    }
+                }
+            }
+            VerticalScrollbar(
+                adapter = rememberScrollbarAdapter(listState),
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = Spacing.micro),
+                style = AppComponents.scrollbarStyle(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun providerPickerPreview(selected: ProviderEntry?) {
+    if (selected == null) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = stringResource("provider.type.picker.select.hint"),
+                style = AppTextStyles.caption,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+        }
+    } else {
+        providerPickerDetail(entry = selected)
     }
 }
 
@@ -451,74 +500,9 @@ private fun providerPickerDetail(
         verticalArrangement = Arrangement.spacedBy(Spacing.medium),
     ) {
         when (entry) {
-            is ProviderEntry.Native -> {
-                Text(
-                    text = ProviderRegistry.getProviderDisplayName(entry.provider),
-                    style = AppTextStyles.sectionTitle,
-                )
-                val description = ProviderRegistry.getProviderShortDescription(entry.provider)
-                if (description.isNotBlank()) {
-                    Text(
-                        text = description,
-                        style = AppTextStyles.bodySecondary,
-                    )
-                }
-                val apiKeyUrl = ProviderRegistry.getProviderApiKeyUrl(entry.provider)
-                if (apiKeyUrl.isNotBlank()) {
-                    linkButton(
-                        onClick = {
-                            try {
-                                Desktop.getDesktop().browse(URI(apiKeyUrl))
-                            } catch (_: Exception) {}
-                        },
-                        modifier = Modifier.padding(0.dp),
-                    ) {
-                        Text(
-                            text = stringResource("provider.template.get.apikey"),
-                            style = AppTextStyles.caption,
-                        )
-                    }
-                }
-            }
+            is ProviderEntry.Native -> nativeProviderDetail(entry)
 
-            is ProviderEntry.Template -> {
-                Text(
-                    text = entry.template.displayName,
-                    style = AppTextStyles.sectionTitle,
-                )
-                Text(
-                    text = stringResource(entry.template.taglineKey),
-                    style = AppTextStyles.bodySecondary,
-                )
-
-                if (entry.template.apiKeyUrl.isNotBlank()) {
-                    linkButton(
-                        onClick = {
-                            try {
-                                Desktop.getDesktop().browse(URI(entry.template.apiKeyUrl))
-                            } catch (_: Exception) {}
-                        },
-                        modifier = Modifier.padding(0.dp),
-                    ) {
-                        Text(
-                            text = stringResource("provider.template.get.apikey"),
-                            style = AppTextStyles.caption,
-                        )
-                    }
-                }
-
-                // Setup instructions specific to this template
-                Card(colors = AppColors.cardColors(AppColors.Elevation.RAISED)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(Spacing.medium),
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(text = stringResource(entry.template.helpTextKey), style = AppTextStyles.caption)
-                    }
-                }
-            }
+            is ProviderEntry.Template -> templateProviderDetail(entry)
 
             is ProviderEntry.Custom -> {
                 Text(
@@ -530,6 +514,50 @@ private fun providerPickerDetail(
                     style = AppTextStyles.bodySecondary,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun nativeProviderDetail(entry: ProviderEntry.Native) {
+    Text(text = ProviderRegistry.getProviderDisplayName(entry.provider), style = AppTextStyles.sectionTitle)
+    val description = ProviderRegistry.getProviderShortDescription(entry.provider)
+    if (description.isNotBlank()) {
+        Text(text = description, style = AppTextStyles.bodySecondary)
+    }
+    providerApiKeyLink(ProviderRegistry.getProviderApiKeyUrl(entry.provider))
+}
+
+@Composable
+private fun templateProviderDetail(entry: ProviderEntry.Template) {
+    Text(text = entry.template.displayName, style = AppTextStyles.sectionTitle)
+    Text(text = stringResource(entry.template.taglineKey), style = AppTextStyles.bodySecondary)
+    providerApiKeyLink(entry.template.apiKeyUrl)
+
+    Card(colors = AppColors.cardColors(AppColors.Elevation.RAISED)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(Spacing.medium),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(text = stringResource(entry.template.helpTextKey), style = AppTextStyles.caption)
+        }
+    }
+}
+
+@Composable
+private fun providerApiKeyLink(url: String) {
+    if (url.isNotBlank()) {
+        linkButton(
+            onClick = {
+                try {
+                    Desktop.getDesktop().browse(URI(url))
+                } catch (_: Exception) {}
+            },
+            modifier = Modifier.padding(0.dp),
+        ) {
+            Text(text = stringResource("provider.template.get.apikey"), style = AppTextStyles.caption)
         }
     }
 }
@@ -567,141 +595,165 @@ private fun instanceConfigScreen(viewModel: ProviderWizardViewModel) {
         }
         HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.small))
 
-        // Provider config fields (API key, base URL, etc.)
-        if (viewModel.providerConfigFields.isNotEmpty()) {
-            Text(text = stringResource("provider.configure.prompt"), style = AppTextStyles.sectionTitle)
+        instanceProviderFields(viewModel)
+    }
+}
 
-            viewModel.providerConfigFields.forEach { field ->
-                when (field) {
-                    is ProviderConfigField.InfoField -> {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(Spacing.medium),
-                                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Icon(Icons.Default.Info, contentDescription = "Info", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(text = field.message, style = AppTextStyles.caption)
-                            }
-                        }
-                    }
+@Composable
+private fun instanceProviderFields(viewModel: ProviderWizardViewModel) {
+    // Provider config fields (API key, base URL, etc.)
+    if (viewModel.providerConfigFields.isNotEmpty()) {
+        Text(text = stringResource("provider.configure.prompt"), style = AppTextStyles.sectionTitle)
 
-                    is ProviderConfigField.ApiKeyField,
-                    is ProviderConfigField.BaseUrlField,
-                    is ProviderConfigField.SelectField,
-                    -> {
-                        val fieldHint: (@Composable () -> Unit)? = if (field is ProviderConfigField.SelectField) {
-                            val currentValue = viewModel.providerFieldValues[field.name] ?: field.value
-                            field.options.find { it.value == currentValue }?.description
-                                ?.takeIf { it.isNotBlank() }
-                                ?.let { desc -> { Text(text = desc, style = AppTextStyles.caption) } }
-                        } else {
-                            null
-                        }
+        viewModel.providerConfigFields.forEach { field ->
+            instanceProviderField(viewModel, field)
+        }
 
-                        AppComponents.formField(
-                            label = field.label,
-                            description = field.description,
-                            required = field.isRequired,
-                            hint = fieldHint,
-                        ) {
-                            when (field) {
-                                is ProviderConfigField.ApiKeyField -> {
-                                    AppComponents.appSecretTextField(
-                                        value = viewModel.providerFieldValues[field.name].orEmpty(),
-                                        onValueChange = { viewModel.updateProviderField(field.name, it) },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        placeholder = {
-                                            Text(if (field.hasExistingValue) stringResource("provider.apikey.stored") else stringResource("provider.apikey.enter"))
-                                        },
-                                    )
-                                    Card(
-                                        modifier = Modifier.fillMaxWidth().padding(top = Spacing.small),
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                                    ) {
-                                        Column(modifier = Modifier.fillMaxWidth().padding(Spacing.medium), verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
-                                            Text(text = stringResource("provider.apikey.security.message"), style = AppTextStyles.caption)
-                                            linkButton(onClick = {
-                                                try {
-                                                    Desktop.getDesktop().browse(URI("https://$DOMAIN/security/"))
-                                                } catch (_: Exception) {}
-                                            }, modifier = Modifier.padding(0.dp)) {
-                                                Text(text = stringResource("provider.apikey.security.link"), style = AppTextStyles.caption)
-                                            }
-                                        }
-                                    }
-                                }
+        instanceProviderFeedback(viewModel)
+    }
+}
 
-                                is ProviderConfigField.BaseUrlField -> {
-                                    OutlinedTextField(
-                                        value = viewModel.providerFieldValues[field.name].orEmpty(),
-                                        onValueChange = { viewModel.updateProviderField(field.name, it) },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        singleLine = true,
-                                        placeholder = { Text(stringResource("settings.placeholder.baseurl")) },
-                                        colors = AppColors.outlinedTextFieldColors(),
-                                    )
-                                }
-
-                                is ProviderConfigField.SelectField -> {
-                                    val currentValue = viewModel.providerFieldValues[field.name] ?: field.value
-                                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                                        field.options.forEach { option ->
-                                            if (currentValue == option.value) {
-                                                primaryButton(onClick = {}) {
-                                                    Text(option.label)
-                                                }
-                                            } else {
-                                                secondaryButton(onClick = { viewModel.updateProviderField(field.name, option.value) }) {
-                                                    Text(option.label)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Rendered by the outer `when` above.
-                                is ProviderConfigField.InfoField -> Unit
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Help link
-            viewModel.selectedProvider?.let { provider ->
-                linkButton(
-                    onClick = {
-                        try {
-                            Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/desktop/providers/${provider.name.lowercase()}/"))
-                        } catch (_: Exception) {}
-                    },
-                    modifier = Modifier.padding(0.dp),
+@Composable
+private fun instanceProviderField(viewModel: ProviderWizardViewModel, field: ProviderConfigField) {
+    when (field) {
+        is ProviderConfigField.InfoField -> {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(Spacing.medium),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Help, contentDescription = "Help", modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(Spacing.extraSmall))
-                    Text(
-                        text = stringResource("provider.setup.guide", ProviderRegistry.getProviderDisplayName(provider)),
-                        style = AppTextStyles.caption,
-                    )
+                    Icon(Icons.Default.Info, contentDescription = "Info", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(text = field.message, style = AppTextStyles.caption)
                 }
             }
+        }
 
-            // Connection error
-            if (viewModel.connectionError != null) {
-                Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(Spacing.medium), horizontalArrangement = Arrangement.spacedBy(Spacing.small), verticalAlignment = Alignment.Top) {
-                        Icon(Icons.Default.Warning, contentDescription = "Error", tint = MaterialTheme.colorScheme.error)
-                        Column {
-                            Text(text = viewModel.connectionError.orEmpty(), style = AppTextStyles.body, color = MaterialTheme.colorScheme.onErrorContainer)
-                            viewModel.connectionErrorHelp?.let { help ->
-                                Spacer(Modifier.height(Spacing.extraSmall))
-                                Text(text = help, style = AppTextStyles.caption, color = AppColors.cardSecondaryContentColor(MaterialTheme.colorScheme.onErrorContainer))
-                            }
+        is ProviderConfigField.ApiKeyField,
+        is ProviderConfigField.BaseUrlField,
+        is ProviderConfigField.SelectField,
+        -> {
+            val fieldHint: (@Composable () -> Unit)? = if (field is ProviderConfigField.SelectField) {
+                val currentValue = viewModel.providerFieldValues[field.name] ?: field.value
+                field.options.find { it.value == currentValue }?.description
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { desc -> { Text(text = desc, style = AppTextStyles.caption) } }
+            } else {
+                null
+            }
+
+            AppComponents.formField(
+                label = field.label,
+                description = field.description,
+                required = field.isRequired,
+                hint = fieldHint,
+            ) {
+                instanceProviderFieldInput(viewModel, field)
+            }
+        }
+    }
+}
+
+@Composable
+private fun instanceProviderFieldInput(viewModel: ProviderWizardViewModel, field: ProviderConfigField) {
+    when (field) {
+        is ProviderConfigField.ApiKeyField -> {
+            instanceApiKeyInput(viewModel, field)
+        }
+
+        is ProviderConfigField.BaseUrlField -> {
+            OutlinedTextField(
+                value = viewModel.providerFieldValues[field.name].orEmpty(),
+                onValueChange = { viewModel.updateProviderField(field.name, it) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text(stringResource("settings.placeholder.baseurl")) },
+                colors = AppColors.outlinedTextFieldColors(),
+            )
+        }
+
+        is ProviderConfigField.SelectField -> {
+            val currentValue = viewModel.providerFieldValues[field.name] ?: field.value
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
+                field.options.forEach { option ->
+                    if (currentValue == option.value) {
+                        primaryButton(onClick = {}) {
+                            Text(option.label)
                         }
+                    } else {
+                        secondaryButton(onClick = { viewModel.updateProviderField(field.name, option.value) }) {
+                            Text(option.label)
+                        }
+                    }
+                }
+            }
+        }
+
+        is ProviderConfigField.InfoField -> Unit
+    }
+}
+
+@Composable
+private fun instanceApiKeyInput(viewModel: ProviderWizardViewModel, field: ProviderConfigField.ApiKeyField) {
+    AppComponents.appSecretTextField(
+        value = viewModel.providerFieldValues[field.name].orEmpty(),
+        onValueChange = { viewModel.updateProviderField(field.name, it) },
+        modifier = Modifier.fillMaxWidth(),
+        placeholder = {
+            Text(if (field.hasExistingValue) stringResource("provider.apikey.stored") else stringResource("provider.apikey.enter"))
+        },
+    )
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(top = Spacing.small),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(Spacing.medium), verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
+            Text(text = stringResource("provider.apikey.security.message"), style = AppTextStyles.caption)
+            linkButton(onClick = {
+                try {
+                    Desktop.getDesktop().browse(URI("https://$DOMAIN/security/"))
+                } catch (_: Exception) {}
+            }, modifier = Modifier.padding(0.dp)) {
+                Text(text = stringResource("provider.apikey.security.link"), style = AppTextStyles.caption)
+            }
+        }
+    }
+}
+
+@Composable
+private fun instanceProviderFeedback(viewModel: ProviderWizardViewModel) {
+    // Help link
+    viewModel.selectedProvider?.let { provider ->
+        linkButton(
+            onClick = {
+                try {
+                    Desktop.getDesktop().browse(URI("https://$DOMAIN/docs/desktop/providers/${provider.name.lowercase()}/"))
+                } catch (_: Exception) {}
+            },
+            modifier = Modifier.padding(0.dp),
+        ) {
+            Icon(Icons.AutoMirrored.Filled.Help, contentDescription = "Help", modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(Spacing.extraSmall))
+            Text(
+                text = stringResource("provider.setup.guide", ProviderRegistry.getProviderDisplayName(provider)),
+                style = AppTextStyles.caption,
+            )
+        }
+    }
+
+    // Connection error
+    if (viewModel.connectionError != null) {
+        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+            Row(modifier = Modifier.fillMaxWidth().padding(Spacing.medium), horizontalArrangement = Arrangement.spacedBy(Spacing.small), verticalAlignment = Alignment.Top) {
+                Icon(Icons.Default.Warning, contentDescription = "Error", tint = MaterialTheme.colorScheme.error)
+                Column {
+                    Text(text = viewModel.connectionError.orEmpty(), style = AppTextStyles.body, color = MaterialTheme.colorScheme.onErrorContainer)
+                    viewModel.connectionErrorHelp?.let { help ->
+                        Spacer(Modifier.height(Spacing.extraSmall))
+                        Text(text = help, style = AppTextStyles.caption, color = AppColors.cardSecondaryContentColor(MaterialTheme.colorScheme.onErrorContainer))
                     }
                 }
             }

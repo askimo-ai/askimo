@@ -148,46 +148,20 @@ fun mcpServerTemplatesSection() {
                         }
                     }
 
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = AppColors.cardColors(AppColors.Elevation.RAISED),
-                    ) {
-                        if (mcpInstances.isEmpty()) {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(Spacing.extraLarge),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = stringResource("mcp.instances.empty"),
-                                    style = AppTextStyles.bodySecondary,
-                                )
+                    mcpInstancesCard(
+                        instances = mcpInstances,
+                        onToggle = { instance ->
+                            scope.launch {
+                                mcpService.updateInstance(
+                                    instanceId = instance.id,
+                                    enabled = !instance.isEnabled,
+                                ).onFailure { log.warn("Failed to toggle MCP server '${instance.name}'", it) }
+                                mcpInstances = mcpService.getInstances()
                             }
-                        } else {
-                            Column(
-                                modifier = Modifier.padding(Spacing.medium),
-                                verticalArrangement = Arrangement.spacedBy(Spacing.small),
-                            ) {
-                                mcpInstances.forEach { instance ->
-                                    key(instance.id) {
-                                        mcpInstanceCard(
-                                            instance = instance,
-                                            onToggleEnabled = {
-                                                scope.launch {
-                                                    mcpService.updateInstance(
-                                                        instanceId = instance.id,
-                                                        enabled = !instance.isEnabled,
-                                                    ).onFailure { log.warn("Failed to toggle MCP server '${instance.name}'", it) }
-                                                    mcpInstances = mcpService.getInstances()
-                                                }
-                                            },
-                                            onEdit = { editingMcpInstance = instance },
-                                            onDelete = { deletingMcpInstance = instance },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                        },
+                        onEdit = { editingMcpInstance = it },
+                        onDelete = { deletingMcpInstance = it },
+                    )
 
                     Text(
                         text = stringResource("mcp.instances.count", mcpInstances.size.toString()),
@@ -290,6 +264,47 @@ fun mcpServerTemplatesSection() {
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun mcpInstancesCard(
+    instances: List<McpInstance>,
+    onToggle: (McpInstance) -> Unit,
+    onEdit: (McpInstance) -> Unit,
+    onDelete: (McpInstance) -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = AppColors.cardColors(AppColors.Elevation.RAISED),
+    ) {
+        if (instances.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(Spacing.extraLarge),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource("mcp.instances.empty"),
+                    style = AppTextStyles.bodySecondary,
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier.padding(Spacing.medium),
+                verticalArrangement = Arrangement.spacedBy(Spacing.small),
+            ) {
+                instances.forEach { instance ->
+                    key(instance.id) {
+                        mcpInstanceCard(
+                            instance = instance,
+                            onToggleEnabled = { onToggle(instance) },
+                            onEdit = { onEdit(instance) },
+                            onDelete = { onDelete(instance) },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

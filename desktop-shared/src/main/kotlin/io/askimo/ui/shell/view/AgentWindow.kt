@@ -55,6 +55,7 @@ import io.askimo.ui.shell.composeTopMenuBar
 import io.askimo.ui.shell.globalErrorHandler
 import io.askimo.ui.shell.menu.AgentMenuActions
 import io.askimo.ui.shell.menu.quickRunMenuActions
+import io.askimo.ui.shell.notification.toastHost
 import io.askimo.ui.shell.rememberThemeState
 import io.askimo.ui.shell.state.AgentHostState
 import io.askimo.ui.shell.state.AgentWindowController
@@ -62,7 +63,6 @@ import io.askimo.ui.shell.state.AgentWindowEntry
 import io.askimo.ui.shell.state.LocalAgentWindowController
 import io.askimo.ui.shell.state.MainWindowCommand
 import io.askimo.ui.shell.state.rememberAgentHostState
-import io.askimo.ui.shell.toastHost
 import io.askimo.ui.util.Platform
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance

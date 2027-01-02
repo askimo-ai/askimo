@@ -109,94 +109,8 @@ internal object IgnorePatterns {
             pattern = pattern.substring(3) // Remove **/ prefix
         }
 
-        // Convert .gitignore pattern to regex
-        val regexPattern = buildString {
-            var i = 0
-            while (i < pattern.length) {
-                when (val c = pattern[i]) {
-                    '*' -> {
-                        if (i + 1 < pattern.length && pattern[i + 1] == '*') {
-                            val isPrecededBySlash = isNotEmpty() && last() == '/'
-                            val isFollowedBySlash = i + 2 < pattern.length && pattern[i + 2] == '/'
-                            if (isPrecededBySlash && isFollowedBySlash) {
-                                // "/**/" matches zero or more path segments
-                                append("(?:.*/)?")
-                                i += 2 // Skip the second '*' and the following '/'
-                            } else {
-                                // ** at the start/end (no slash on both sides) - matches any number of directories
-                                append(".*")
-                                i++ // Skip next *
-                            }
-                        } else {
-                            // * matches anything except /
-                            append("[^/]*")
-                        }
-                    }
-
-                    '?' -> append("[^/]")
-
-                    '.' -> append("\\.")
-
-                    '/' -> append("/")
-
-                    '[' -> {
-                        val closeIdx = findClosingBracket(pattern, i)
-                        if (closeIdx != -1) {
-                            var content = pattern.substring(i + 1, closeIdx)
-                            // git's wildmatch treats both '!' and '^' right after '[' as class
-                            // negation (see NEGATE_CLASS / NEGATE_CLASS2 in wildmatch.c) - there is
-                            // no way to escape a literal leading '^' in a non-negated class.
-                            content = if (content.startsWith("!") || content.startsWith("^")) {
-                                "^" + content.substring(1)
-                            } else {
-                                content
-                            }
-                            append("[").append(content).append("]")
-                            i = closeIdx // Advance to the closing ']' (loop will i++ past it)
-                        } else {
-                            // No closing ']' - treat '[' as a literal character
-                            append(Regex.escape("["))
-                        }
-                    }
-
-                    '\\' -> {
-                        // Backslash escapes the next character so it is matched literally
-                        if (i + 1 < pattern.length) {
-                            append(Regex.escape(pattern[i + 1].toString()))
-                            i++ // Skip the escaped character
-                        } else {
-                            append(Regex.escape("\\"))
-                        }
-                    }
-
-                    else -> append(Regex.escape(c.toString()))
-                }
-                i++
-            }
-        }
-
-        val tail = if (matchDescendants) "(/.*|\$)" else "\$"
-
-        // Anchor pattern appropriately
-        val finalPattern = when {
-            // Pattern started with **/ - match at any level
-            hasLeadingDoubleAsterisk -> "(^|.*/)$regexPattern$tail"
-
-            // Pattern starts with / - anchored to root (relative to .gitignore location)
-            pattern.startsWith("/") -> "^${regexPattern.substring(1)}$tail"
-
-            // Pattern contains / - match from current directory down
-            pattern.contains("/") -> "^$regexPattern$tail"
-
-            // Pattern contains wildcards (* or ?) - match at any level
-            pattern.contains("*") || pattern.contains("?") -> "(^|.*/)$regexPattern$tail"
-
-            // Simple literal pattern without / or wildcards
-            literalNamesAtAnyDepth -> "(^|.*/)$regexPattern$tail"
-
-            // ... matched only at the .gitignore directory level
-            else -> "^$regexPattern$tail"
-        }
+        val regexPattern = globToRegex(pattern)
+        val finalPattern = anchorRegex(pattern, regexPattern, hasLeadingDoubleAsterisk, literalNamesAtAnyDepth, matchDescendants)
 
         log.trace("Parsed pattern: '$line' -> regex: '$finalPattern' (negation=$isNegation, dirOnly=$isDirectoryOnly)")
 
@@ -207,5 +121,80 @@ internal object IgnorePatterns {
             regex = Regex(finalPattern),
             baseDir = baseDir,
         )
+    }
+
+    private fun globToRegex(pattern: String): String = buildString {
+        var i = 0
+        while (i < pattern.length) {
+            when (val c = pattern[i]) {
+                '*' -> i = appendAsterisk(pattern, i)
+
+                '?' -> append("[^/]")
+
+                '.' -> append("\\.")
+
+                '/' -> append("/")
+
+                '[' -> i = appendCharacterClass(pattern, i)
+
+                '\\' -> {
+                    if (i + 1 < pattern.length) {
+                        append(Regex.escape(pattern[++i].toString()))
+                    } else {
+                        append(Regex.escape("\\"))
+                    }
+                }
+
+                else -> append(Regex.escape(c.toString()))
+            }
+            i++
+        }
+    }
+
+    private fun StringBuilder.appendAsterisk(pattern: String, index: Int): Int {
+        if (index + 1 >= pattern.length || pattern[index + 1] != '*') {
+            append("[^/]*")
+            return index
+        }
+        val isBetweenSlashes = isNotEmpty() && last() == '/' && index + 2 < pattern.length && pattern[index + 2] == '/'
+        return if (isBetweenSlashes) {
+            append("(?:.*/)?")
+            index + 2
+        } else {
+            append(".*")
+            index + 1
+        }
+    }
+
+    private fun StringBuilder.appendCharacterClass(pattern: String, index: Int): Int {
+        val closeIdx = findClosingBracket(pattern, index)
+        if (closeIdx == -1) {
+            append(Regex.escape("["))
+            return index
+        }
+        var content = pattern.substring(index + 1, closeIdx)
+        if (content.startsWith("!") || content.startsWith("^")) {
+            content = "^" + content.substring(1)
+        }
+        append("[").append(content).append("]")
+        return closeIdx
+    }
+
+    private fun anchorRegex(
+        pattern: String,
+        regexPattern: String,
+        hasLeadingDoubleAsterisk: Boolean,
+        literalNamesAtAnyDepth: Boolean,
+        matchDescendants: Boolean,
+    ): String {
+        val tail = if (matchDescendants) "(/.*|\$)" else "\$"
+        return when {
+            hasLeadingDoubleAsterisk -> "(^|.*/)$regexPattern$tail"
+            pattern.startsWith("/") -> "^${regexPattern.substring(1)}$tail"
+            pattern.contains("/") -> "^$regexPattern$tail"
+            pattern.contains("*") || pattern.contains("?") -> "(^|.*/)$regexPattern$tail"
+            literalNamesAtAnyDepth -> "(^|.*/)$regexPattern$tail"
+            else -> "^$regexPattern$tail"
+        }
     }
 }

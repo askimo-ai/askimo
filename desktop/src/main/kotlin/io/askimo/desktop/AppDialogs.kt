@@ -288,33 +288,33 @@ internal fun sessionDialogs(sessionsViewModel: SessionsViewModel, onSessionRenam
             selectedFormat = sessionsViewModel.exportFormat,
             defaultFilename = sessionsViewModel.exportDefaultFilename,
             onFormatChange = { format ->
-                sessionsViewModel.updateExportFormat(format)
+                sessionsViewModel.export.updateExportFormat(format)
             },
-            onDismiss = { sessionsViewModel.dismissExportDialog() },
+            onDismiss = { sessionsViewModel.export.dismissExportDialog() },
             onExport = { fullPath ->
-                sessionsViewModel.executeExport(fullPath)
+                sessionsViewModel.export.executeExport(fullPath)
             },
         )
     }
 
     sessionsViewModel.successMessage?.let { message ->
-        sessionExportSuccessDialog(message = message, onDismiss = { sessionsViewModel.dismissSuccessMessage() })
+        sessionExportSuccessDialog(message = message, onDismiss = { sessionsViewModel.export.dismissSuccessMessage() })
     }
 
     if (sessionsViewModel.isOverwriteConfirmationVisible) {
         fileOverwriteDialog(
             path = sessionsViewModel.pendingExportPath,
-            onCancel = { sessionsViewModel.cancelOverwrite() },
-            onConfirm = { sessionsViewModel.confirmOverwrite() },
+            onCancel = { sessionsViewModel.export.cancelOverwrite() },
+            onConfirm = { sessionsViewModel.export.confirmOverwrite() },
         )
     }
 
     if (sessionsViewModel.isRenameDialogVisible) {
         renameSessionDialog(
             currentTitle = sessionsViewModel.renameCurrentTitle,
-            onDismiss = { sessionsViewModel.dismissRenameDialog() },
+            onDismiss = { sessionsViewModel.rename.dismissRenameDialog() },
             onRename = { newTitle ->
-                sessionsViewModel.executeRename(newTitle)
+                sessionsViewModel.rename.executeRename(newTitle)
                 // Refresh the session title in ChatViewModel if currently viewing this session
                 onSessionRenamed()
             },

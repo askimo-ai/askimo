@@ -108,6 +108,38 @@ class QuickRunControlTest {
     }
 
     @Test
+    fun `header menu starts selected quick run and closes`(@TempDir tempDir: Path) = runBlocking {
+        val harness = newQuickRunHarness(tempDir, this@QuickRunControlTest)
+        try {
+            awaitCondition { harness.quickRunStore.isReady.value && harness.panel.activeWorkspaceContext != null }
+            val quickRuns = listOf(
+                QuickRun("build", "Build", longRunningCommand()),
+                QuickRun("serve", "Serve", longRunningCommand()),
+            )
+            harness.quickRunStore.save(quickRuns)
+            awaitCondition { harness.quickRunStore.state.value.items == quickRuns }
+            var showPanelCalls = 0
+
+            runComposeUiTest {
+                setContent {
+                    askimoTheme(lightColorScheme(), FontSettings()) {
+                        quickRunControl(harness.panel, onShowQuickRuns = { showPanelCalls++ })
+                    }
+                }
+
+                onNodeWithTag("quick-run-header-menu").performClick()
+                onNodeWithTag("quick-run-menu-item-serve").performClick()
+                waitUntil(timeoutMillis = 20_000) { harness.panel.sessions.singleOrNull()?.quickRun?.id == "serve" }
+                onNodeWithTag("quick-run-menu-item-build").assertDoesNotExist()
+                assertEquals("serve", harness.panel.selectedSessionId)
+                assertEquals(1, showPanelCalls)
+            }
+        } finally {
+            closeQuickRunHarness(harness)
+        }
+    }
+
+    @Test
     fun `header menu can edit and delete a quick run`(@TempDir tempDir: Path) = runBlocking {
         val harness = newQuickRunHarness(tempDir, this@QuickRunControlTest)
         try {

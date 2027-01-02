@@ -94,21 +94,7 @@ fun mcpServerCatalogDialog(
     }
 
     val visibleTemplates = remember(searchQuery, selectedCategory, allTemplates, templatesByCategory) {
-        val byCategory = if (selectedCategory == "All") {
-            allTemplates
-        } else {
-            templatesByCategory[selectedCategory].orEmpty()
-        }
-        if (searchQuery.isBlank()) {
-            byCategory
-        } else {
-            val q = searchQuery.trim().lowercase()
-            byCategory.filter { definition ->
-                definition.name.lowercase().contains(q) ||
-                    definition.description.lowercase().contains(q) ||
-                    definition.tags.any { t -> t.contains(q) }
-            }
-        }
+        filterCatalogTemplates(searchQuery, selectedCategory, allTemplates, templatesByCategory)
     }
 
     AppComponents.scaffoldDialog(
@@ -176,39 +162,55 @@ fun mcpServerCatalogDialog(
             }
         },
     ) {
-        // ── Template grid ─────────────────────────────────────────────────────
-        if (visibleTemplates.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
-                contentAlignment = Alignment.Center,
+        catalogGrid(visibleTemplates, templateSectionLabel, sections.size > 1, onSelectTemplate)
+    }
+}
+
+private fun filterCatalogTemplates(
+    query: String,
+    category: String,
+    allTemplates: List<McpServerDefinition>,
+    templatesByCategory: Map<String, List<McpServerDefinition>>,
+): List<McpServerDefinition> {
+    val byCategory = if (category == "All") allTemplates else templatesByCategory[category].orEmpty()
+    if (query.isBlank()) return byCategory
+    val q = query.trim().lowercase()
+    return byCategory.filter { definition ->
+        definition.name.lowercase().contains(q) ||
+            definition.description.lowercase().contains(q) ||
+            definition.tags.any { it.contains(q) }
+    }
+}
+
+@Composable
+private fun catalogGrid(
+    templates: List<McpServerDefinition>,
+    sectionLabels: Map<String, String>,
+    showSectionLabels: Boolean,
+    onSelectTemplate: (McpServerDefinition) -> Unit,
+) {
+    if (templates.isEmpty()) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text = stringResource("mcp.catalog.search.empty"), style = AppTextStyles.bodySecondary)
+        }
+    } else {
+        templates.chunked(2).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
             ) {
-                Text(
-                    text = stringResource("mcp.catalog.search.empty"),
-                    style = AppTextStyles.bodySecondary,
-                )
-            }
-        } else {
-            // Two-column layout
-            visibleTemplates.chunked(2).forEach { row ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                ) {
-                    row.forEach { template ->
-                        mcpTemplateCatalogCard(
-                            template = template,
-                            // Prefer the real author; categories aren't sources, so only fall
-                            // back to the section label (e.g. "Organization") when there's no
-                            // author and more than one section is shown.
-                            sourceLabel = template.author
-                                ?: if (sections.size > 1) templateSectionLabel[template.id] else null,
-                            modifier = Modifier.weight(1f),
-                            onSelect = { onSelectTemplate(template) },
-                        )
-                    }
-                    // Pad the last row if odd number of cards
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                row.forEach { template ->
+                    mcpTemplateCatalogCard(
+                        template = template,
+                        sourceLabel = template.author ?: if (showSectionLabels) sectionLabels[template.id] else null,
+                        modifier = Modifier.weight(1f),
+                        onSelect = { onSelectTemplate(template) },
+                    )
                 }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }

@@ -274,28 +274,9 @@ private fun gitSwitchDoneText(success: GitWriteSuccess, summary: VcsRepoSummary)
 private fun gitWriteDoneText(success: GitWriteSuccess, summary: VcsRepoSummary): String = when (success.action) {
     GitWriteAction.SWITCH, GitWriteAction.CHECKOUT -> gitSwitchDoneText(success, summary)
 
-    GitWriteAction.FETCH -> {
-        val behind = if (summary.upstream != null) {
-            summary.behindUpstream
-        } else {
-            summary.target?.takeIf { it.ref.fullName.startsWith(GIT_REMOTE_REF_PREFIX) }?.behind
-        }
-        if (behind != null) {
-            stringResource("agents.workspace.gitRepo.fetch.done", behind.toString())
-        } else {
-            stringResource("agents.workspace.gitRepo.fetch.doneNoCount")
-        }
-    }
+    GitWriteAction.FETCH -> gitFetchDoneText(summary)
 
-    GitWriteAction.PULL -> {
-        val upstream = summary.upstream?.shortName ?: gitBranchLogLabel(summary)
-        when {
-            success.hasStashConflict -> stringResource("agents.workspace.gitRepo.pull.stashConflict", upstream)
-            success.isUpToDate -> stringResource("agents.workspace.gitRepo.pull.upToDate", upstream)
-            success.hasStashedChanges -> stringResource("agents.workspace.gitRepo.pull.doneRestored", upstream)
-            else -> stringResource("agents.workspace.gitRepo.pull.done", upstream)
-        }
-    }
+    GitWriteAction.PULL -> gitPullDoneText(success, summary)
 
     GitWriteAction.STASH -> stringResource("agents.workspace.gitRepo.stash.done")
 
@@ -314,15 +295,7 @@ private fun gitWriteDoneText(success: GitWriteSuccess, summary: VcsRepoSummary):
 
     GitWriteAction.FORCE_PUSH -> stringResource("agents.workspace.gitRepo.push.forceDone", summary.upstream?.shortName ?: gitBranchLogLabel(summary))
 
-    GitWriteAction.REBASE -> {
-        val branch = success.branch ?: gitBranchLogLabel(summary)
-        val onto = success.onto.orEmpty()
-        when {
-            success.hasStashConflict -> stringResource("agents.workspace.gitRepo.rebase.stashConflict")
-            success.isUpToDate -> stringResource("agents.workspace.gitRepo.rebase.upToDate", branch, onto)
-            else -> stringResource("agents.workspace.gitRepo.rebase.done", branch, onto)
-        }
-    }
+    GitWriteAction.REBASE -> gitRebaseDoneText(success, summary)
 
     GitWriteAction.CHERRY_PICK -> {
         val commit = success.commit.orEmpty()
@@ -371,6 +344,42 @@ private fun gitWriteDoneText(success: GitWriteSuccess, summary: VcsRepoSummary):
     GitWriteAction.DELETE_TAG -> gitDeleteTagDoneText(success)
 
     GitWriteAction.CREATE_TAG -> gitCreateTagDoneText(success)
+}
+
+@Composable
+private fun gitFetchDoneText(summary: VcsRepoSummary): String {
+    val behind = if (summary.upstream != null) {
+        summary.behindUpstream
+    } else {
+        summary.target?.takeIf { it.ref.fullName.startsWith(GIT_REMOTE_REF_PREFIX) }?.behind
+    }
+    return if (behind != null) {
+        stringResource("agents.workspace.gitRepo.fetch.done", behind.toString())
+    } else {
+        stringResource("agents.workspace.gitRepo.fetch.doneNoCount")
+    }
+}
+
+@Composable
+private fun gitPullDoneText(success: GitWriteSuccess, summary: VcsRepoSummary): String {
+    val upstream = summary.upstream?.shortName ?: gitBranchLogLabel(summary)
+    return when {
+        success.hasStashConflict -> stringResource("agents.workspace.gitRepo.pull.stashConflict", upstream)
+        success.isUpToDate -> stringResource("agents.workspace.gitRepo.pull.upToDate", upstream)
+        success.hasStashedChanges -> stringResource("agents.workspace.gitRepo.pull.doneRestored", upstream)
+        else -> stringResource("agents.workspace.gitRepo.pull.done", upstream)
+    }
+}
+
+@Composable
+private fun gitRebaseDoneText(success: GitWriteSuccess, summary: VcsRepoSummary): String {
+    val branch = success.branch ?: gitBranchLogLabel(summary)
+    val onto = success.onto.orEmpty()
+    return when {
+        success.hasStashConflict -> stringResource("agents.workspace.gitRepo.rebase.stashConflict")
+        success.isUpToDate -> stringResource("agents.workspace.gitRepo.rebase.upToDate", branch, onto)
+        else -> stringResource("agents.workspace.gitRepo.rebase.done", branch, onto)
+    }
 }
 
 /** Reset's caption: the branch and the commit it stands at now, and the tip it left when that is known. */

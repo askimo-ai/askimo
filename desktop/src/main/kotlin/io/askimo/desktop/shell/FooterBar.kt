@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import io.askimo.core.context.AppContext
+import io.askimo.core.context.AppContextConfigInfo
 import io.askimo.core.context.getConfigInfo
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.ModelChangedEvent
@@ -70,7 +72,7 @@ import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.ui.clickableCard
 import io.askimo.ui.common.ui.themedTooltip
-import io.askimo.ui.shell.notificationIcon
+import io.askimo.ui.shell.notification.notificationIcon
 import kotlinx.coroutines.launch
 import org.koin.java.KoinJavaComponent.get
 
@@ -234,35 +236,7 @@ private fun aiConfigInfo(
     // When no provider is configured, show a prominent "Add Provider" CTA so
     // users have an obvious entry point directly in the footer.
     if (hasNoProvider) {
-        themedTooltip(text = stringResource("provider.setup.required.title")) {
-            Card(
-                modifier = Modifier
-                    .clickableCard { onAddProvider() }
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .widthIn(min = 120.dp, max = 320.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                ),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.extraSmall),
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                    Text(
-                        text = stringResource("provider.setup.empty.state.button"),
-                        style = AppTextStyles.caption,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                }
-            }
-        }
+        addProviderFooterButton(onAddProvider)
         return
     }
 
@@ -278,75 +252,22 @@ private fun aiConfigInfo(
             triggerWidthPx = coords.size.width
         },
     ) {
-        // ── Trigger button ────────────────────────────────────────────────────────────────
-        themedTooltip(text = stringResource("system.ai.provider.tooltip", ProviderRegistry.getProviderDisplayName(configInfo.provider))) {
-            Card(
-                modifier = Modifier
-                    .clickableCard {
-                        if (!isPanelExpanded) {
-                            panelState.init()
-                            isPanelExpanded = true
-                        }
-                    }
-                    .widthIn(min = 120.dp, max = 320.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                ),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.extraSmall),
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = providerIconTint,
-                        )
-                        if (isLocalLlm && isLocalLlmBinaryInstalled) {
-                            Box(modifier = Modifier.align(Alignment.BottomEnd)) {
-                                localLlmStatusBadge(
-                                    proxyRunning = proxyStatus.isRunning,
-                                    modelLoaded = llmStatus.isRunning,
-                                    port = llmStatus.port ?: proxyStatus.port,
-                                    onClick = { scope.launch { val _ = runCatching { LocalAIProcessManager.startProxy() } } },
-                                )
-                            }
-                        }
-                    }
-                    val instanceLabel = configInfo.instanceDisplayName.ifBlank {
-                        ProviderRegistry.getProviderDisplayName(configInfo.provider)
-                    }
-                    Text(
-                        text = instanceLabel,
-                        style = AppTextStyles.caption,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (configInfo.model.isNotBlank()) {
-                        Text(
-                            text = "·",
-                            style = AppTextStyles.caption,
-                        )
-                        Text(
-                            text = configInfo.model,
-                            style = AppTextStyles.caption,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Icon(
-                        imageVector = if (isPanelExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        providerConfigTrigger(
+            configInfo = configInfo,
+            providerIconTint = providerIconTint,
+            isLocalLlm = isLocalLlm && isLocalLlmBinaryInstalled,
+            proxyRunning = proxyStatus.isRunning,
+            modelLoaded = llmStatus.isRunning,
+            port = llmStatus.port ?: proxyStatus.port,
+            isPanelExpanded = isPanelExpanded,
+            onStartProxy = { scope.launch { val _ = runCatching { LocalAIProcessManager.startProxy() } } },
+            onOpen = {
+                if (!isPanelExpanded) {
+                    panelState.init()
+                    isPanelExpanded = true
                 }
-            }
-        }
+            },
+        )
 
         // ── Two-column panel ──────────────────────────────────────────────────────────────
         // Shift left so the panel centre aligns with the trigger card centre.
@@ -369,6 +290,117 @@ private fun aiConfigInfo(
                 onAddProvider()
             },
         )
+    }
+}
+
+@Composable
+internal fun addProviderFooterButton(onAddProvider: () -> Unit) {
+    themedTooltip(text = stringResource("provider.setup.required.title")) {
+        Card(
+            modifier = Modifier
+                .clickableCard { onAddProvider() }
+                .pointerHoverIcon(PointerIcon.Hand)
+                .widthIn(min = 120.dp, max = 320.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+            ),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.extraSmall),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Text(
+                    text = stringResource("provider.setup.empty.state.button"),
+                    style = AppTextStyles.caption,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun providerConfigTrigger(
+    configInfo: AppContextConfigInfo,
+    providerIconTint: Color,
+    isLocalLlm: Boolean,
+    proxyRunning: Boolean,
+    modelLoaded: Boolean,
+    port: Int?,
+    isPanelExpanded: Boolean,
+    onStartProxy: () -> Unit,
+    onOpen: () -> Unit,
+) {
+    // ── Trigger button ────────────────────────────────────────────────────────────────
+    themedTooltip(text = stringResource("system.ai.provider.tooltip", ProviderRegistry.getProviderDisplayName(configInfo.provider))) {
+        Card(
+            modifier = Modifier
+                .clickableCard(onClick = onOpen)
+                .widthIn(min = 120.dp, max = 320.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            ),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.extraSmall),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = providerIconTint,
+                    )
+                    if (isLocalLlm) {
+                        Box(modifier = Modifier.align(Alignment.BottomEnd)) {
+                            localLlmStatusBadge(
+                                proxyRunning = proxyRunning,
+                                modelLoaded = modelLoaded,
+                                port = port,
+                                onClick = onStartProxy,
+                            )
+                        }
+                    }
+                }
+                val instanceLabel = configInfo.instanceDisplayName.ifBlank {
+                    ProviderRegistry.getProviderDisplayName(configInfo.provider)
+                }
+                Text(
+                    text = instanceLabel,
+                    style = AppTextStyles.caption,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (configInfo.model.isNotBlank()) {
+                    Text(
+                        text = "·",
+                        style = AppTextStyles.caption,
+                    )
+                    Text(
+                        text = configInfo.model,
+                        style = AppTextStyles.caption,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(
+                    imageVector = if (isPanelExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 

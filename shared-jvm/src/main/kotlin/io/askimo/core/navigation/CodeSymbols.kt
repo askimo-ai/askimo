@@ -50,6 +50,22 @@ object CodeSymbols {
         var end = index + 1
         while (end < text.length && isPart(text[end])) end++
 
+        val (adjustedStart, adjustedEnd) = adjustLanguageBounds(text, start, end, language)
+        val name = text.substring(adjustedStart, adjustedEnd)
+        val bare = name.trimStart('$', '@')
+        if (bare.isEmpty() || bare[0].isDigit()) return null
+        if (navigation?.isReserved(bare) == true) return null
+        return CodeSymbol(name, adjustedStart, adjustedEnd, isMemberAccess = text.isMemberAccessBefore(adjustedStart))
+    }
+
+    private fun adjustLanguageBounds(
+        text: CharSequence,
+        initialStart: Int,
+        initialEnd: Int,
+        language: CodeLanguage?,
+    ): Pair<Int, Int> {
+        var start = initialStart
+        var end = initialEnd
         when (language) {
             CodeLanguage.PHP -> if (start > 0 && text[start - 1] == '$') start--
 
@@ -72,12 +88,7 @@ object CodeSymbols {
             CodeLanguage.RAZOR, CodeLanguage.ERB, null,
             -> Unit
         }
-
-        val name = text.substring(start, end)
-        val bare = name.trimStart('$', '@')
-        if (bare.isEmpty() || bare[0].isDigit()) return null
-        if (navigation?.isReserved(bare) == true) return null
-        return CodeSymbol(name, start, end, isMemberAccess = text.isMemberAccessBefore(start))
+        return start to end
     }
 
     /**

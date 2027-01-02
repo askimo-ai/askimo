@@ -10,6 +10,14 @@ import org.junit.jupiter.api.Test
 class WorkspaceSearchGlobsTest {
 
     @Test
+    fun `adding preset masks preserves custom masks and avoids duplicates`() {
+        assertEquals("*.java", WorkspaceSearchGlobs.appendPreset("", "*.java"))
+        assertEquals("src/**, *.{kt,kts}", WorkspaceSearchGlobs.appendPreset("src/**, ", "*.{kt,kts}"))
+        assertEquals("*.{kt,kts}, *.java", WorkspaceSearchGlobs.appendPreset("*.{kt,kts}", "*.java"))
+        assertEquals("*.{kt,kts}, *.java", WorkspaceSearchGlobs.appendPreset("*.{kt,kts}, *.java", "*.{kt,kts}"))
+    }
+
+    @Test
     fun `split ignores commas inside brace alternatives and blank entries`() {
         assertEquals(listOf("*.{kt,kts}", "src/**", "docs"), WorkspaceSearchGlobs.split(" *.{kt,kts}, src/** ,, docs ,"))
     }

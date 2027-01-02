@@ -33,7 +33,7 @@ import io.askimo.core.i18n.LocalizationManager
 import io.askimo.test.extensions.AskimoTestHome
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
-import io.askimo.ui.shell.toastHost
+import io.askimo.ui.shell.notification.toastHost
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

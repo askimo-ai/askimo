@@ -7,9 +7,10 @@
         </encoder>
     </appender>
 
-    <!-- File appender for persistent logs — path is reconfigured at runtime by
-         LogbackConfigurator.configureLogDirectory() after AskimoHome is registered.
-         This fallback is only used for the brief startup window before that call. -->
+    <!-- File appender for Logback logs. Desktop application logs use Kermit's
+         rolling file writer, configured by LoggingService.initialize(), which
+         archives the previous session before opening askimo-desktop.log only
+         when developer mode is enabled and active. -->
     <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <file>${user.home}/.askimo/logs/askimo-desktop.log</file>
         <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">

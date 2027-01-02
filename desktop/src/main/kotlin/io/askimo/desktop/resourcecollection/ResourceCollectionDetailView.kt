@@ -77,11 +77,24 @@ import io.askimo.ui.common.theme.Spacing
 import io.askimo.ui.common.theme.ThemePreferences
 import io.askimo.ui.common.ui.overflowTooltipText
 import io.askimo.ui.common.ui.themedTooltip
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
 import org.koin.core.parameter.parametersOf
 
 private val log = currentFileLogger()
+
+private class CollectionDialogState {
+    var isMenuVisible by mutableStateOf(false)
+    var isDeleteVisible by mutableStateOf(false)
+    var isEditVisible by mutableStateOf(false)
+    var isReindexVisible by mutableStateOf(false)
+}
+
+private class CollectionSourceState {
+    var isAddVisible by mutableStateOf(false)
+    var selected by mutableStateOf<KnowledgeSourceConfig?>(null)
+}
 
 @Composable
 fun resourceCollectionView(
@@ -95,12 +108,8 @@ fun resourceCollectionView(
         GlobalContext.get().get<ResourceCollectionDetailViewModel> { parametersOf(scope, collectionId) }
     }
 
-    var isCollectionMenuVisible by remember { mutableStateOf(false) }
-    var isDeleteDialogVisible by remember { mutableStateOf(false) }
-    var isEditDialogVisible by remember { mutableStateOf(false) }
-    var isReIndexConfirmDialogVisible by remember { mutableStateOf(false) }
-    var isAddReferenceMaterialDialogVisible by remember(collectionId) { mutableStateOf(false) }
-    var selectedSourceForTree by remember(collectionId) { mutableStateOf<KnowledgeSourceConfig?>(null) }
+    val dialogs = remember { CollectionDialogState() }
+    val sources = remember(collectionId) { CollectionSourceState() }
 
     val currentCollection = viewModel.currentCollection
 
@@ -163,97 +172,9 @@ fun resourceCollectionView(
                     }
 
                     if (currentCollection != null) {
-                        collectionHeroCard(
-                            currentCollection = currentCollection,
-                            showCollectionMenu = isCollectionMenuVisible,
-                            onMenuStateChange = { isCollectionMenuVisible = it },
-                            onEditClick = { isEditDialogVisible = true },
-                            onDeleteClick = { isDeleteDialogVisible = true },
-                            onReindexClick = {
-                                if (!viewModel.isEmbeddingModelConfigured) {
-                                    // No-op: banner above already prompts the user to
-                                    // configure an embedding model first.
-                                } else if (viewModel.indexProgress.status == IndexStatus.INDEXING) {
-                                    isReIndexConfirmDialogVisible = true
-                                } else {
-                                    EventBus.post(
-                                        ReIndexEvent(
-                                            containerId = currentCollection.id,
-                                            containerType = IndexingContainerType.RESOURCE_COLLECTION,
-                                            reason = "Manual re-index requested by user from collection menu",
-                                        ),
-                                    )
-                                }
-                            },
-                        )
-
-                        if (!viewModel.isEmbeddingModelConfigured && onNavigateToAiProviderSettings != null) {
-                            embeddingModelNotConfiguredBanner(
-                                providerSupportsEmbedding = viewModel.isEmbeddingSupportedByProvider,
-                                onConfigureClick = onNavigateToAiProviderSettings,
-                                notConfiguredMessageKey = "resourcecollections.rag.embedding.not.configured",
-                                unsupportedProviderMessageKey = "resourcecollections.rag.embedding.unsupported.provider",
-                                configureActionKey = "resourcecollections.rag.embedding.configure",
-                                switchProviderActionKey = "resourcecollections.rag.embedding.switch.provider",
-                            )
-                            Spacer(modifier = Modifier.height(Spacing.medium))
-                        }
-
-                        // Knowledge Sources Panel — shared collapsible component (see
-                        // io.askimo.desktop.knowledgesource.knowledgeSourcesPanel), also used by
-                        // the Project view.
-                        knowledgeSourcesPanel(
-                            key = currentCollection.id,
-                            knowledgeSources = currentCollection.knowledgeSources,
-                            indexProgress = viewModel.indexProgress,
-                            embeddingModelConfigured = viewModel.isEmbeddingModelConfigured,
-                            onShowAddDialog = { isAddReferenceMaterialDialogVisible = true },
-                            modifier = Modifier.padding(bottom = Spacing.medium),
-                        ) { source ->
-                            knowledgeSourceItemForCollection(
-                                source = source,
-                                isSelected = selectedSourceForTree?.resourceIdentifier == source.resourceIdentifier,
-                                onSelect = {
-                                    selectedSourceForTree = if (selectedSourceForTree?.resourceIdentifier == source.resourceIdentifier) {
-                                        null
-                                    } else {
-                                        source
-                                    }
-                                },
-                                onDelete = {
-                                    if (selectedSourceForTree?.resourceIdentifier == source.resourceIdentifier) {
-                                        selectedSourceForTree = null
-                                    }
-                                    viewModel.deleteKnowledgeSource(source)
-                                },
-                                onWatchToggle = { watch ->
-                                    if (source is LocalFoldersKnowledgeSourceConfig) {
-                                        viewModel.toggleWatchForChanges(source, watch)
-                                    }
-                                },
-                                onPriorityChange = { priority -> viewModel.setPriority(source, priority) },
-                            )
-                        }
+                        collectionDetailContent(currentCollection, viewModel, dialogs, sources, onNavigateToAiProviderSettings)
                     } else {
-                        Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                            if (viewModel.isLoading) {
-                                AppComponents.loadingSpinner()
-                            } else if (viewModel.errorMessage != null) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                                    Text(
-                                        stringResource("resourcecollections.error", viewModel.errorMessage.orEmpty()),
-                                        style = AppTextStyles.body,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                    TextButton(onClick = {
-                                        viewModel.clearError()
-                                        viewModel.loadCollection()
-                                    }) {
-                                        Text(stringResource("action.retry"))
-                                    }
-                                }
-                            }
-                        }
+                        collectionDetailLoading(viewModel)
                     }
                 }
             }
@@ -264,81 +185,188 @@ fun resourceCollectionView(
             // relies on ragSourcesTree's own internal scrollbar. Reuses the shared
             // ragSourcesTree component so this stays consistent with the Project view
             // without coupling the two packages.
-            selectedSourceForTree?.let { source ->
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Card(
-                        modifier = Modifier
-                            .widthIn(max = ThemePreferences.CONTENT_MAX_WIDTH)
-                            .fillMaxWidth()
-                            .fillMaxHeight()
-                            .padding(start = Spacing.extraLarge, end = Spacing.extraLarge, bottom = Spacing.large),
-                        colors = AppColors.cardColors(AppColors.Elevation.RAISED),
-                    ) {
-                        Column(modifier = Modifier.fillMaxSize().padding(Spacing.large)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = source.resourceIdentifier,
-                                    style = AppTextStyles.fieldLabel,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                IconButton(
-                                    onClick = { selectedSourceForTree = null },
-                                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                                ) {
-                                    Icon(Icons.Default.Close, contentDescription = stringResource("action.close"))
-                                }
-                            }
-                            ragSourcesTreeWithPreview(
-                                sources = listOf(source),
-                                indexedPaths = viewModel.indexedPaths,
-                                modifier = Modifier.fillMaxWidth().weight(1f),
-                                onRemove = { sourceToRemove ->
-                                    selectedSourceForTree = null
-                                    viewModel.deleteKnowledgeSource(sourceToRemove)
-                                },
-                                onWatchToggle = { updatedSource, watch ->
-                                    viewModel.toggleWatchForChanges(updatedSource, watch)
-                                },
-                            )
-                        }
-                    }
-                }
+            sources.selected?.let { source ->
+                collectionSourceTree(source, viewModel, sources, Modifier.weight(1f))
             }
         }
     }
 
-    if (isDeleteDialogVisible && currentCollection != null) {
+    collectionDetailDialogs(currentCollection, viewModel, dialogs, sources, scope, onBack)
+}
+
+@Composable
+private fun collectionDetailContent(
+    collection: ResourceCollection,
+    viewModel: ResourceCollectionDetailViewModel,
+    dialogs: CollectionDialogState,
+    sources: CollectionSourceState,
+    onNavigateToAiProviderSettings: (() -> Unit)?,
+) {
+    collectionHeroCard(
+        currentCollection = collection,
+        showCollectionMenu = dialogs.isMenuVisible,
+        onMenuStateChange = { dialogs.isMenuVisible = it },
+        onEditClick = { dialogs.isEditVisible = true },
+        onDeleteClick = { dialogs.isDeleteVisible = true },
+        onReindexClick = {
+            if (viewModel.isEmbeddingModelConfigured) {
+                if (viewModel.indexProgress.status == IndexStatus.INDEXING) {
+                    dialogs.isReindexVisible = true
+                } else {
+                    EventBus.post(
+                        ReIndexEvent(
+                            containerId = collection.id,
+                            containerType = IndexingContainerType.RESOURCE_COLLECTION,
+                            reason = "Manual re-index requested by user from collection menu",
+                        ),
+                    )
+                }
+            }
+        },
+    )
+    if (!viewModel.isEmbeddingModelConfigured && onNavigateToAiProviderSettings != null) {
+        embeddingModelNotConfiguredBanner(
+            providerSupportsEmbedding = viewModel.isEmbeddingSupportedByProvider,
+            onConfigureClick = onNavigateToAiProviderSettings,
+            notConfiguredMessageKey = "resourcecollections.rag.embedding.not.configured",
+            unsupportedProviderMessageKey = "resourcecollections.rag.embedding.unsupported.provider",
+            configureActionKey = "resourcecollections.rag.embedding.configure",
+            switchProviderActionKey = "resourcecollections.rag.embedding.switch.provider",
+        )
+        Spacer(modifier = Modifier.height(Spacing.medium))
+    }
+    collectionKnowledgeSources(collection, viewModel, sources)
+}
+
+@Composable
+private fun collectionKnowledgeSources(
+    collection: ResourceCollection,
+    viewModel: ResourceCollectionDetailViewModel,
+    sources: CollectionSourceState,
+) {
+    knowledgeSourcesPanel(
+        key = collection.id,
+        knowledgeSources = collection.knowledgeSources,
+        indexProgress = viewModel.indexProgress,
+        embeddingModelConfigured = viewModel.isEmbeddingModelConfigured,
+        onShowAddDialog = { sources.isAddVisible = true },
+        modifier = Modifier.padding(bottom = Spacing.medium),
+    ) { source ->
+        knowledgeSourceItemForCollection(
+            source = source,
+            isSelected = sources.selected?.resourceIdentifier == source.resourceIdentifier,
+            onSelect = {
+                sources.selected = if (sources.selected?.resourceIdentifier == source.resourceIdentifier) null else source
+            },
+            onDelete = {
+                if (sources.selected?.resourceIdentifier == source.resourceIdentifier) sources.selected = null
+                viewModel.deleteKnowledgeSource(source)
+            },
+            onWatchToggle = { watch ->
+                if (source is LocalFoldersKnowledgeSourceConfig) viewModel.toggleWatchForChanges(source, watch)
+            },
+            onPriorityChange = { viewModel.setPriority(source, it) },
+        )
+    }
+}
+
+@Composable
+private fun collectionDetailLoading(viewModel: ResourceCollectionDetailViewModel) {
+    Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+        if (viewModel.isLoading) {
+            AppComponents.loadingSpinner()
+        } else if (viewModel.errorMessage != null) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+                Text(
+                    stringResource("resourcecollections.error", viewModel.errorMessage.orEmpty()),
+                    style = AppTextStyles.body,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                TextButton(onClick = {
+                    viewModel.clearError()
+                    viewModel.loadCollection()
+                }) {
+                    Text(stringResource("action.retry"))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun collectionSourceTree(
+    source: KnowledgeSourceConfig,
+    viewModel: ResourceCollectionDetailViewModel,
+    sources: CollectionSourceState,
+    modifier: Modifier,
+) {
+    Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Card(
+            modifier = Modifier
+                .widthIn(max = ThemePreferences.CONTENT_MAX_WIDTH)
+                .fillMaxWidth()
+                .fillMaxHeight()
+                .padding(start = Spacing.extraLarge, end = Spacing.extraLarge, bottom = Spacing.large),
+            colors = AppColors.cardColors(AppColors.Elevation.RAISED),
+        ) {
+            Column(modifier = Modifier.fillMaxSize().padding(Spacing.large)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = source.resourceIdentifier,
+                        style = AppTextStyles.fieldLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { sources.selected = null }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
+                        Icon(Icons.Default.Close, contentDescription = stringResource("action.close"))
+                    }
+                }
+                ragSourcesTreeWithPreview(
+                    sources = listOf(source),
+                    indexedPaths = viewModel.indexedPaths,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    onRemove = { sourceToRemove ->
+                        sources.selected = null
+                        viewModel.deleteKnowledgeSource(sourceToRemove)
+                    },
+                    onWatchToggle = { updatedSource, watch -> viewModel.toggleWatchForChanges(updatedSource, watch) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun collectionDetailDialogs(
+    currentCollection: ResourceCollection?,
+    viewModel: ResourceCollectionDetailViewModel,
+    dialogs: CollectionDialogState,
+    sources: CollectionSourceState,
+    scope: CoroutineScope,
+    onBack: () -> Unit,
+) {
+    if (dialogs.isDeleteVisible && currentCollection != null) {
         deleteResourceCollectionDialog(
             collectionName = currentCollection.name,
             onConfirm = {
-                isDeleteDialogVisible = false
+                dialogs.isDeleteVisible = false
                 scope.launch {
                     viewModel.deleteCollection()
                     onBack()
                 }
             },
-            onDismiss = { isDeleteDialogVisible = false },
+            onDismiss = { dialogs.isDeleteVisible = false },
         )
     }
 
-    if (isEditDialogVisible && currentCollection != null) {
+    if (dialogs.isEditVisible && currentCollection != null) {
         editResourceCollectionDialog(
             collection = currentCollection,
-            onDismiss = { isEditDialogVisible = false },
+            onDismiss = { dialogs.isEditVisible = false },
             onSave = { _, name, description, knowledgeSources ->
                 val wasSaved = viewModel.updateCollection(name, description, knowledgeSources)
-                if (wasSaved) isEditDialogVisible = false
+                if (wasSaved) dialogs.isEditVisible = false
                 wasSaved
             },
         )
@@ -346,9 +374,9 @@ fun resourceCollectionView(
 
     // Add reference material dialog — mirrors ProjectView's equivalent, but persistence
     // and indexing are delegated to the ViewModel instead of duplicating the logic here.
-    if (isAddReferenceMaterialDialogVisible && currentCollection != null) {
+    if (sources.isAddVisible && currentCollection != null) {
         addReferenceMaterialDialog(
-            onDismiss = { isAddReferenceMaterialDialogVisible = false },
+            onDismiss = { sources.isAddVisible = false },
             onAdd = { newSources ->
                 viewModel.addKnowledgeSources(buildKnowledgeSourceConfigs(newSources))
             },
@@ -357,11 +385,11 @@ fun resourceCollectionView(
 
     // Re-index confirmation dialog (shown when user requests re-index while the collection is
     // actively indexing)
-    if (isReIndexConfirmDialogVisible && currentCollection != null) {
+    if (dialogs.isReindexVisible && currentCollection != null) {
         reIndexConfirmDialog(
             projectName = currentCollection.name,
             onConfirm = {
-                isReIndexConfirmDialogVisible = false
+                dialogs.isReindexVisible = false
                 EventBus.post(
                     ReIndexEvent(
                         containerId = currentCollection.id,
@@ -370,7 +398,7 @@ fun resourceCollectionView(
                     ),
                 )
             },
-            onDismiss = { isReIndexConfirmDialogVisible = false },
+            onDismiss = { dialogs.isReindexVisible = false },
         )
     }
 }

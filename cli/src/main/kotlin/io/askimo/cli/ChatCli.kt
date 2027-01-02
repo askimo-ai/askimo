@@ -132,57 +132,16 @@ fun main(args: Array<String>) {
         DeleteRecipeCommandHandler(),
     )
 
-    // Helper function to convert interactive keyword to non-interactive flag
-    fun keywordToFlag(keyword: String): String = "--" + keyword.removePrefix(":")
-
     // Set up help command with non-interactive commands
     (nonInteractiveCommandHandlers.find { it.keyword == ":help" } as? HelpCommandHandler)?.setCommands(nonInteractiveCommandHandlers)
 
-    // Check for composite command (multiple non-interactive commands)
-    if (CompositeCommandExecutor.hasMultipleCommands(args, nonInteractiveCommandHandlers)) {
-        val commandHandlerMap = nonInteractiveCommandHandlers.associateBy { keywordToFlag(it.keyword) }
-        CompositeCommandExecutor.executeCommands(args, commandHandlerMap)
-        return
-    }
-
-    // Check for single non-interactive commands
-    for (handler in nonInteractiveCommandHandlers) {
-        val flag = keywordToFlag(handler.keyword)
-
-        if (args.any { it == flag }) {
-            // Special handling for help command to set non-interactive mode
-            if (handler is HelpCommandHandler) {
-                handler.setNonInteractiveMode(true)
-            }
-
-            // Check if command takes arguments
-            val flagArgs = NonInteractiveCommandParser.extractFlagArguments(args, flag)
-            if (!flagArgs.isNullOrEmpty()) {
-                // Command with arguments
-                val parsedLine = NonInteractiveCommandParser.createParameterizedParsedLine(handler.keyword, *flagArgs.toTypedArray())
-                handler.handle(parsedLine)
-            } else {
-                // Command without arguments
-                handler.handle(NonInteractiveCommandParser.createEmptyParsedLine())
-            }
-            return
-        }
-    }
+    if (dispatchNonInteractiveCommands(args, nonInteractiveCommandHandlers)) return
 
     try {
         val cliCommandName = args.getFlagValue("-r", "--recipe")
         if (cliCommandName != null) {
             val overrides = args.extractOverrides("--set")
-            // Extract external args: all args after the recipe name that are not flags or overrides
-            val recipeFlagIndex = args.indexOfFirst { it == "-r" || it == "--recipe" }
-            val externalArgs =
-                if (recipeFlagIndex != -1 && recipeFlagIndex + 2 <= args.size) {
-                    args
-                        .drop(recipeFlagIndex + 2)
-                        .filter { !it.startsWith("--") && !it.startsWith("-") && !it.contains("=") }
-                } else {
-                    emptyList()
-                }
+            val externalArgs = args.recipeExternalArgs("-r", "--recipe")
             try {
                 runYamlCommand(appContext, cliCommandName, overrides, externalArgs)
             } catch (e: RecipeNotFoundException) {
@@ -194,16 +153,7 @@ fun main(args: Array<String>) {
         val recipeFile = args.getFlagValue("-f", "--recipe-file")
         if (recipeFile != null) {
             val overrides = args.extractOverrides("--set")
-            // Extract external args: all args after the file path that are not flags or overrides
-            val recipeFlagIndex = args.indexOfFirst { it == "-f" || it == "--recipe-file" }
-            val externalArgs =
-                if (recipeFlagIndex != -1 && recipeFlagIndex + 2 <= args.size) {
-                    args
-                        .drop(recipeFlagIndex + 2)
-                        .filter { !it.startsWith("--") && !it.startsWith("-") && !it.contains("=") }
-                } else {
-                    emptyList()
-                }
+            val externalArgs = args.recipeExternalArgs("-f", "--recipe-file")
             try {
                 runYamlFileCommand(appContext, recipeFile, overrides, externalArgs)
             } catch (e: RecipeNotFoundException) {
@@ -224,126 +174,158 @@ fun main(args: Array<String>) {
             return
         }
 
-        // go to interactive mode
-        val chatSessionService = ChatSessionService(appContext = appContext)
-
-        val terminal =
-            TerminalBuilder
-                .builder()
-                .jna(true)
-                .system(true)
-                .build()
-
-        // Clear the terminal screen when entering interactive mode
-        terminal.puts(InfoCmp.Capability.clear_screen)
-        terminal.flush()
-
-        // Setup parser with multi-line support
-        val parser = object : DefaultParser() {
-            override fun isEscapeChar(ch: Char): Boolean = ch == '\\'
-
-            override fun parse(line: String, cursor: Int, context: ParseContext?): ParsedLine {
-                // Check if line ends with backslash (continuation)
-                if (context == ParseContext.ACCEPT_LINE && line.trimEnd().endsWith("\\")) {
-                    throw EOFError(-1, -1, "Line continuation")
-                }
-                return super.parse(line, cursor, context)
-            }
-        }
-
-        val completer =
-            AggregateCompleter(
-                CliCommandCompleter(),
-            )
-
-        val reader =
-            LineReaderBuilder
-                .builder()
-                .terminal(terminal)
-                .parser(parser)
-                .variable(LineReader.COMPLETION_STYLE_LIST_SELECTION, "fg:blue")
-                .variable(LineReader.LIST_MAX, 5)
-                .variable(LineReader.COMPLETION_STYLE_STARTING, "")
-                .variable(LineReader.SECONDARY_PROMPT_PATTERN, "%B..>%b ")
-                .completer(completer)
-                .build()
-
-        // Get the main keymap for history search bindings
-        @Suppress("UNCHECKED_CAST")
-        val mainMap = reader.keyMaps[LineReader.MAIN] as KeyMap<Any>
-
-        // Setup history search bindings
-        mainMap.bind(Reference("reverse-search-history"), KeyMap.ctrl('R'))
-        mainMap.bind(Reference("forward-search-history"), KeyMap.ctrl('S'))
-
-        // Display banner and version
-        displayBanner()
-
-        terminal.writer().println("askimo> Ask anything. Type :help for commands.")
-        terminal.writer().println("💡 Tip 1: End line with \\ for multi-line, Enter to send.")
-        terminal.writer().println("💡 Tip 2: Use ↑ / ↓ to browse, Ctrl+R to search history.")
-        terminal.flush()
-
-        // Check for updates silently in the background
-        checkForUpdatesAsync()
-
-        // Create command handlers for interactive mode (shared + interactive-only commands)
-        val interactiveCommandHandlers: List<CommandHandler> = sharedCommandHandlers + listOf(
-            CopyCommandHandler(),
-            ListSessionsCommandHandler(appContext),
-            NewSessionCommandHandler(chatSessionService),
-            ResumeSessionCommandHandler(chatSessionService),
-            DeleteSessionCommandHandler(appContext),
-            ExitCommandHandler(),
-        )
-
-        (interactiveCommandHandlers.find { it.keyword == ":help" } as? HelpCommandHandler)?.setCommands(interactiveCommandHandlers)
-
-        while (true) {
-            val input = reader.readLine("askimo> ") ?: continue
-            val parsedLine = parser.parse(input, 0)
-
-            // Exit handling
-            val trimmed = input.trim()
-            if (trimmed.equals("exit", true) ||
-                trimmed.equals(
-                    "quit",
-                    true,
-                ) ||
-                trimmed == ":exit" ||
-                trimmed == ":quit"
-            ) {
-                terminal.writer().println("Thank you for using askimo. Goodbye!")
-                terminal.flush()
-                terminal.close()
-                // Force JVM exit: lingering non-daemon threads (JLine input pump, etc.)
-                // otherwise keep the process alive after main() returns.
-                kotlin.system.exitProcess(0)
-            }
-
-            val keyword = parsedLine.words().firstOrNull()
-
-            if (keyword != null && keyword.startsWith(":")) {
-                val handler = interactiveCommandHandlers.find { it.keyword == keyword }
-                if (handler != null) {
-                    handler.handle(parsedLine)
-                } else {
-                    terminal.writer().println("❌ Unknown command: $keyword")
-                    terminal.writer().println("💡 Type `:help` to see a list of available commands.")
-                }
-            } else {
-                val prompt = parsedLine.line()
-                val output = sendChatMessage(prompt, reader.terminal, chatSessionService)
-                CliInteractiveContext.setLastResponse(output)
-                reader.terminal.writer().println()
-                reader.terminal.writer().flush()
-            }
-
-            terminal.flush()
-        }
+        runInteractive(appContext, sharedCommandHandlers)
     } catch (e: IOException) {
         log.displayError("❌ Error: ${e.message ?: e.javaClass.simpleName}", e)
     }
+}
+
+internal fun dispatchNonInteractiveCommands(args: Array<String>, handlers: List<CommandHandler>): Boolean {
+    fun keywordToFlag(keyword: String): String = "--" + keyword.removePrefix(":")
+
+    if (CompositeCommandExecutor.hasMultipleCommands(args, handlers)) {
+        CompositeCommandExecutor.executeCommands(args, handlers.associateBy { keywordToFlag(it.keyword) })
+        return true
+    }
+    for (handler in handlers) {
+        val flag = keywordToFlag(handler.keyword)
+        if (args.any { it == flag }) {
+            if (handler is HelpCommandHandler) handler.setNonInteractiveMode(true)
+            val flagArgs = NonInteractiveCommandParser.extractFlagArguments(args, flag)
+            val parsedLine = if (!flagArgs.isNullOrEmpty()) {
+                NonInteractiveCommandParser.createParameterizedParsedLine(handler.keyword, *flagArgs.toTypedArray())
+            } else {
+                NonInteractiveCommandParser.createEmptyParsedLine()
+            }
+            handler.handle(parsedLine)
+            return true
+        }
+    }
+    return false
+}
+
+internal fun Array<String>.recipeExternalArgs(shortFlag: String, longFlag: String): List<String> {
+    val flagIndex = indexOfFirst { it == shortFlag || it == longFlag }
+    return if (flagIndex != -1 && flagIndex + 2 <= size) {
+        drop(flagIndex + 2).filter { !it.startsWith("--") && !it.startsWith("-") && !it.contains("=") }
+    } else {
+        emptyList()
+    }
+}
+
+private fun runInteractive(appContext: AppContext, sharedCommandHandlers: List<CommandHandler>) {
+    val chatSessionService = ChatSessionService(appContext = appContext)
+
+    val terminal =
+        TerminalBuilder
+            .builder()
+            .system(true)
+            .build()
+
+    // Clear the terminal screen when entering interactive mode
+    terminal.puts(InfoCmp.Capability.clear_screen)
+    terminal.flush()
+
+    // Setup parser with multi-line support
+    val parser = object : DefaultParser() {
+        override fun isEscapeChar(ch: Char): Boolean = ch == '\\'
+
+        override fun parse(line: String, cursor: Int, context: ParseContext?): ParsedLine {
+            // Check if line ends with backslash (continuation)
+            if (context == ParseContext.ACCEPT_LINE && line.trimEnd().endsWith("\\")) {
+                throw EOFError(-1, -1, "Line continuation")
+            }
+            return super.parse(line, cursor, context)
+        }
+    }
+
+    val completer =
+        AggregateCompleter(
+            CliCommandCompleter(),
+        )
+
+    val reader =
+        LineReaderBuilder
+            .builder()
+            .terminal(terminal)
+            .parser(parser)
+            .variable(LineReader.COMPLETION_STYLE_LIST_SELECTION, "fg:blue")
+            .variable(LineReader.LIST_MAX, 5)
+            .variable(LineReader.COMPLETION_STYLE_STARTING, "")
+            .variable(LineReader.SECONDARY_PROMPT_PATTERN, "%B..>%b ")
+            .completer(completer)
+            .build()
+
+    // Get the main keymap for history search bindings
+    @Suppress("UNCHECKED_CAST")
+    val mainMap = reader.keyMaps[LineReader.MAIN] as KeyMap<Any>
+
+    // Setup history search bindings
+    mainMap.bind(Reference("reverse-search-history"), KeyMap.ctrl('R'))
+    mainMap.bind(Reference("forward-search-history"), KeyMap.ctrl('S'))
+
+    // Display banner and version
+    displayBanner()
+
+    terminal.writer().println("askimo> Ask anything. Type :help for commands.")
+    terminal.writer().println("💡 Tip 1: End line with \\ for multi-line, Enter to send.")
+    terminal.writer().println("💡 Tip 2: Use ↑ / ↓ to browse, Ctrl+R to search history.")
+    terminal.flush()
+
+    // Check for updates silently in the background
+    checkForUpdatesAsync()
+
+    // Create command handlers for interactive mode (shared + interactive-only commands)
+    val interactiveCommandHandlers: List<CommandHandler> = sharedCommandHandlers + listOf(
+        CopyCommandHandler(),
+        ListSessionsCommandHandler(appContext),
+        NewSessionCommandHandler(chatSessionService),
+        ResumeSessionCommandHandler(chatSessionService),
+        DeleteSessionCommandHandler(appContext),
+        ExitCommandHandler(),
+    )
+
+    (interactiveCommandHandlers.find { it.keyword == ":help" } as? HelpCommandHandler)?.setCommands(interactiveCommandHandlers)
+
+    while (true) {
+        val input = reader.readLine("askimo> ") ?: continue
+        val parsedLine = parser.parse(input, 0)
+
+        // Exit handling
+        if (isExitCommand(input)) {
+            terminal.writer().println("Thank you for using askimo. Goodbye!")
+            terminal.flush()
+            terminal.close()
+            // Force JVM exit: lingering non-daemon threads (JLine input pump, etc.)
+            // otherwise keep the process alive after main() returns.
+            kotlin.system.exitProcess(0)
+        }
+
+        val keyword = parsedLine.words().firstOrNull()
+
+        if (keyword != null && keyword.startsWith(":")) {
+            val handler = interactiveCommandHandlers.find { it.keyword == keyword }
+            if (handler != null) {
+                handler.handle(parsedLine)
+            } else {
+                terminal.writer().println("❌ Unknown command: $keyword")
+                terminal.writer().println("💡 Type `:help` to see a list of available commands.")
+            }
+        } else {
+            val prompt = parsedLine.line()
+            val output = sendChatMessage(prompt, reader.terminal, chatSessionService)
+            CliInteractiveContext.setLastResponse(output)
+            reader.terminal.writer().println()
+            reader.terminal.writer().flush()
+        }
+
+        terminal.flush()
+    }
+}
+
+internal fun isExitCommand(input: String): Boolean {
+    val trimmed = input.trim()
+    return trimmed.equals("exit", true) || trimmed.equals("quit", true) || trimmed == ":exit" || trimmed == ":quit"
 }
 
 private fun sendNonInteractiveChatMessage(
@@ -526,7 +508,7 @@ private fun Array<String>.getFlagValue(vararg flags: String): String? {
     return null
 }
 
-private fun Array<String>.extractOverrides(flag: String): Map<String, String> {
+internal fun Array<String>.extractOverrides(flag: String): Map<String, String> {
     val map = mutableMapOf<String, String>()
     var i = 0
     while (i < size) {

@@ -17,7 +17,7 @@ import kotlin.time.Instant
  * Emitted when the `llama-server` engine binary download starts (Settings > Local LLM's binary
  * Switch). Shown in the notification footer (deduped/updated in place by [platformId] as the
  * download progresses to completed/failed — see `llamaBinaryDownloadNotificationId`-style
- * handling in `NotificationComponents.kt`, mirroring [WhisperModelDownloadStartedEvent]) so the
+ * handling in `NotificationState.kt`, mirroring [WhisperModelDownloadStartedEvent]) so the
  * user can tell a background download has begun even if they navigate away from Settings.
  */
 data class LlamaBinaryDownloadStartedEvent(
@@ -74,7 +74,7 @@ data class LlamaBinaryDownloadFailedEvent(
  * Emitted when a `.gguf` model download starts (Settings > Local LLM's model list). Shown in the
  * notification footer (deduped/updated in place by [fileName] as the download progresses to
  * completed/failed — see `llamaModelDownloadNotificationId`-style handling in
- * `NotificationComponents.kt`, mirroring [WhisperModelDownloadStartedEvent]) so the user can tell
+ * `NotificationState.kt`, mirroring [WhisperModelDownloadStartedEvent]) so the user can tell
  * a background download has begun even if they navigate away from Settings.
  */
 data class LlamaModelDownloadStartedEvent(
@@ -132,7 +132,7 @@ data class LlamaModelDownloadFailedEvent(
  * (e.g. clicking "Cancel" mid-download). Unlike started/completed/failed, this isn't meant to be
  * displayed as its own card — the notification footer uses it purely as a signal to remove the
  * in-progress card for [platformId] (see `llamaBinaryDownloadNotificationId`-style handling in
- * `NotificationComponents.kt`).
+ * `NotificationState.kt`).
  */
 data class LlamaBinaryDownloadCancelledEvent(
     /** Stable dedup key — [io.askimo.core.providers.llama.LlamaPlatformId] name. */
@@ -150,7 +150,7 @@ data class LlamaBinaryDownloadCancelledEvent(
  * "Cancel" mid-download). Unlike started/completed/failed, this isn't meant to be displayed as
  * its own card — the notification footer uses it purely as a signal to remove the in-progress
  * card for [fileName] (see `llamaModelDownloadNotificationId`-style handling in
- * `NotificationComponents.kt`).
+ * `NotificationState.kt`).
  */
 data class LlamaModelDownloadCancelledEvent(
     /** Stable dedup key — [io.askimo.core.providers.llama.LlamaModelEntry.fileName]. */

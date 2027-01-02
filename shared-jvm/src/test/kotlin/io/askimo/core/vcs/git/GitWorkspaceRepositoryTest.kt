@@ -289,7 +289,7 @@ class GitWorkspaceRepositoryTest {
     }
 
     @Test
-    fun `lists and counts each uncommitted path once in the whole repository`() = runBlocking {
+    fun `lists and counts each uncommitted path and untracked file once in the whole repository`() = runBlocking {
         commit(work, "tracked", file = "1-old.txt")
         assertEquals(0, uncommittedCount())
 
@@ -302,13 +302,16 @@ class GitWorkspaceRepositoryTest {
         write(work, "folder/one.txt", "1\n")
         write(work, "folder/nested/two.txt", "2\n")
         write(work, "loose.txt", "loose\n")
+        Files.writeString(work.resolve(".git/info/exclude"), "*.ignored\n")
+        write(work, "folder/nested/skip.ignored", "ignored\n")
 
-        assertEquals(4, uncommittedCount())
+        assertEquals(5, uncommittedCount())
         assertEquals(
             listOf(
                 VcsWorktreeEntry("a.txt", null, 'M', 'M', VcsFileStatus.MODIFIED),
                 VcsWorktreeEntry("new.txt", "1-old.txt", 'R', '.', VcsFileStatus.RENAMED),
-                VcsWorktreeEntry("folder", null, '?', '?', VcsFileStatus.UNTRACKED, isDirectory = true),
+                VcsWorktreeEntry("folder/nested/two.txt", null, '?', '?', VcsFileStatus.UNTRACKED),
+                VcsWorktreeEntry("folder/one.txt", null, '?', '?', VcsFileStatus.UNTRACKED),
                 VcsWorktreeEntry("loose.txt", null, '?', '?', VcsFileStatus.UNTRACKED),
             ),
             worktreeStatus(),

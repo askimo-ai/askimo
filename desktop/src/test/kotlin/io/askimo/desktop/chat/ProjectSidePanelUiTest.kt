@@ -60,7 +60,7 @@ import io.askimo.core.i18n.LocalizationManager
 import io.askimo.core.rag.container.IndexingContainerType
 import io.askimo.core.rag.state.IndexStateManager
 import io.askimo.test.extensions.AskimoTestHome
-import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.common.preferences.PanelLayoutPreferences
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
@@ -292,7 +292,7 @@ class ProjectSidePanelUiTest {
 
     @Test
     fun `the expanded width comes from the saved preference`() = runComposeUiTest {
-        ApplicationPreferences.setProjectSidePanelWidth(320)
+        PanelLayoutPreferences.setProjectSidePanelWidth(320)
         show(createProject())
 
         assertEquals(320, panelWidth())
@@ -867,7 +867,7 @@ class ProjectSidePanelUiTest {
 
         val width = panelWidth()
         assertTrue(width > DEFAULT_WIDTH && width < 600, "width $width")
-        assertEquals(width, ApplicationPreferences.getProjectSidePanelWidth())
+        assertEquals(width, PanelLayoutPreferences.getProjectSidePanelWidth())
     }
 
     @Test
@@ -878,7 +878,7 @@ class ProjectSidePanelUiTest {
 
         val width = panelWidth()
         assertTrue(width < DEFAULT_WIDTH && width > 250, "width $width")
-        assertEquals(width, ApplicationPreferences.getProjectSidePanelWidth())
+        assertEquals(width, PanelLayoutPreferences.getProjectSidePanelWidth())
     }
 
     @Test
@@ -887,20 +887,20 @@ class ProjectSidePanelUiTest {
             show(createProject())
             dragPanelEdge(-400f, -400f)
             assertEquals(600, panelWidth())
-            assertEquals(600, ApplicationPreferences.getProjectSidePanelWidth())
+            assertEquals(600, PanelLayoutPreferences.getProjectSidePanelWidth())
         }
         runComposeUiTest {
             show(createProject())
             dragPanelEdge(900f, 900f)
             assertEquals(250, panelWidth())
-            assertEquals(250, ApplicationPreferences.getProjectSidePanelWidth())
+            assertEquals(250, PanelLayoutPreferences.getProjectSidePanelWidth())
         }
     }
 
     // The handle between the tree and the viewer sits where the tree ends: below the header, at (1 - ratio) of the rest.
     private fun ComposeUiTest.dragViewerHandle(vararg moves: Float) {
         val total = (WINDOW_HEIGHT - CONTENT_TOP).toFloat()
-        val ratio = ApplicationPreferences.getFileViewerHeightRatio()
+        val ratio = PanelLayoutPreferences.getFileViewerHeightRatio()
         val handleY = CONTENT_TOP + (1f - ratio) * (total - HANDLE_HEIGHT) + HANDLE_HEIGHT / 2f
         onNodeWithTag("panel").performTouchInput {
             down(Offset(200f, handleY))
@@ -919,7 +919,7 @@ class ProjectSidePanelUiTest {
 
         val after = onNodeWithText(text("file.viewer.select.prompt")).fetchSemanticsNode().boundsInRoot.top
         assertTrue(after < before, "prompt moved from $before to $after")
-        val saved = (ApplicationPreferences.getFileViewerHeightRatio() * 100).toInt()
+        val saved = (PanelLayoutPreferences.getFileViewerHeightRatio() * 100).toInt()
         assertTrue(saved > DEFAULT_VIEWER_RATIO_PERCENT && saved < 80, "saved $saved")
     }
 
@@ -928,19 +928,19 @@ class ProjectSidePanelUiTest {
         runComposeUiTest {
             show(createProject())
             dragViewerHandle(-1000f, -1000f)
-            assertEquals(80, (ApplicationPreferences.getFileViewerHeightRatio() * 100).toInt())
+            assertEquals(80, (PanelLayoutPreferences.getFileViewerHeightRatio() * 100).toInt())
         }
         runComposeUiTest {
             show(createProject())
             dragViewerHandle(1000f, 1000f)
-            assertEquals(20, (ApplicationPreferences.getFileViewerHeightRatio() * 100).toInt())
+            assertEquals(20, (PanelLayoutPreferences.getFileViewerHeightRatio() * 100).toInt())
         }
     }
 
     @Test
     fun `the viewer ratio comes from the saved preference`() {
         fun promptTop(ratio: Float): Float {
-            ApplicationPreferences.setFileViewerHeightRatio(ratio)
+            PanelLayoutPreferences.setFileViewerHeightRatio(ratio)
             var top = 0f
             runComposeUiTest {
                 show(createProject())

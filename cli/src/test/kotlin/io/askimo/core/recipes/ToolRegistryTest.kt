@@ -7,6 +7,7 @@ package io.askimo.core.recipes
 import dev.langchain4j.agent.tool.Tool
 import io.askimo.cli.recipes.ToolRegistry
 import io.askimo.core.util.JsonUtils.json
+import io.askimo.test.extensions.AskimoTestHome
 import io.askimo.tools.fs.LocalFsTools
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -97,8 +98,12 @@ class TestTools {
         doubleVal: Double,
         floatVal: Float,
     ): String = "int=$intVal, long=$longVal, double=$doubleVal, float=$floatVal"
+
+    @Tool("Nullable scalar parameters")
+    fun nullableScalars(flag: Boolean?, intVal: Int?, longVal: Long?, doubleVal: Double?, floatVal: Float?): String = "flag=$flag, int=$intVal, long=$longVal, double=$doubleVal, float=$floatVal"
 }
 
+@AskimoTestHome
 class ToolRegistryTest {
     @TempDir
     lateinit var tempDir: Path
@@ -187,6 +192,31 @@ class ToolRegistryTest {
         val reg = ToolRegistry.from(listOf(TestTools()))
         val result = reg.invoke("multipleParams", listOf("Charlie")) as String
         assertEquals("name=Charlie, count=0, enabled=false", result)
+    }
+
+    @Test
+    fun `invalid scalar values use existing primitive defaults`() {
+        val reg = ToolRegistry.from(listOf(TestTools()))
+        assertEquals("name=17, count=0, enabled=false", reg.invoke("multipleParams", listOf(17, "bad", "not true")))
+        assertEquals("int=0, long=0, double=0.0, float=0.0", reg.invoke("numericParams", mapOf("intVal" to "bad", "longVal" to null)))
+    }
+
+    @Test
+    fun `nullable scalar parameters preserve nulls and coerce non-null values`() {
+        val reg = ToolRegistry.from(listOf(TestTools()))
+        assertEquals("flag=null, int=null, long=null, double=null, float=null", reg.invoke("nullableScalars", emptyMap<String, Any>()))
+        assertEquals(
+            "flag=true, int=12, long=34, double=5.5, float=6.5",
+            reg.invoke("nullableScalars", listOf("true", "12", "34", "5.5", "6.5")),
+        )
+    }
+
+    @Test
+    fun `array arguments are passed without coercion`() {
+        val reg = ToolRegistry.from(listOf(TestTools()))
+        assertThrows(IllegalArgumentException::class.java) {
+            reg.invoke("multipleParams", arrayOf<Any>("Alice", "42", true))
+        }
     }
 
     // ========== Map Args Tests ==========

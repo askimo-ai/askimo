@@ -4,6 +4,7 @@
  */
 package io.askimo.ui.agent.view
 
+import androidx.compose.ui.text.TextRange
 import io.askimo.core.vcs.VcsBlame
 import io.askimo.core.vcs.VcsBlameLine
 import io.askimo.core.vcs.diff.LineChange
@@ -81,6 +82,15 @@ class AgentCodeEditorSupportTest {
         val cannotFormat = FakeTarget(canFormat = false)
         assertFalse(handle(cannotFormat, AppShortcut.FORMAT_DOCUMENT))
         assertFalse(cannotFormat.shouldSwallowTypedFormatKey)
+    }
+
+    @Test
+    fun `editor selection is retained on blur but cleared by a focused caret`() {
+        val selected = TextRange(4, 8)
+
+        assertEquals(selected, retainEditorSelection(retained = null, current = selected, isTextFieldFocused = true))
+        assertEquals(selected, retainEditorSelection(retained = selected, current = TextRange(8), isTextFieldFocused = false))
+        assertEquals(null, retainEditorSelection(retained = selected, current = TextRange(8), isTextFieldFocused = true))
     }
 
     @Test

@@ -10,7 +10,9 @@ import io.askimo.core.chat.service.ChatSessionService
 import io.askimo.core.db.Pageable
 import io.askimo.core.event.EventBus
 import io.askimo.core.event.internal.BookmarkToggledEvent
+import io.askimo.core.event.internal.SessionCreatedEvent
 import io.askimo.core.event.internal.SessionTitleUpdatedEvent
+import io.askimo.core.event.internal.SessionsRefreshEvent
 import io.askimo.core.i18n.LocalizationManager
 import io.askimo.test.extensions.AskimoTestHome
 import kotlinx.coroutines.CoroutineScope
@@ -172,6 +174,44 @@ class SessionsViewModelTest {
         EventBus.emit(BookmarkToggledEvent(sessionId = "s1", delta = -1))
         advanceUntilIdle()
         assertEquals(emptyMap<String, Int>(), viewModel.bookmarkCountsBySession)
+
+        EventBus.emit(BookmarkToggledEvent(sessionId = "s1", delta = -2))
+        advanceUntilIdle()
+        assertEquals(emptyMap<String, Int>(), viewModel.bookmarkCountsBySession)
+    }
+
+    @Test
+    fun `title changes update matching paged and recent sessions without a reload`() = runTest {
+        val old = ChatSession(id = "s1", title = "Old")
+        val other = ChatSession(id = "s2", title = "Other")
+        whenever(service.getSessionsWithoutProject(any(), any())).thenReturn(listOf(old, other))
+        val viewModel = newViewModel()
+        whenever(service.getSessionsPagedWithoutProject(any(), any(), any())).thenReturn(page(old, other))
+        viewModel.refresh()
+        advanceUntilIdle()
+        EventBus.emit(SessionTitleUpdatedEvent(sessionId = "s1", newTitle = "New"))
+        advanceUntilIdle()
+
+        assertEquals(listOf("New", "Other"), viewModel.recentSessions.map { it.title })
+        assertEquals(listOf("New", "Other"), viewModel.pagedSessions!!.items.map { it.title })
+        verify(service, times(2)).getSessionsWithoutProject(any(), any())
+        verify(service, times(2)).getSessionsPagedWithoutProject(any(), any(), any())
+    }
+
+    @Test
+    fun `creation refreshes only unprojected sessions while refresh updates recent and starred`() = runTest {
+        newViewModel()
+        EventBus.emit(SessionCreatedEvent("in-project", "p"))
+        advanceUntilIdle()
+        verify(service, times(1)).getSessionsWithoutProject(any(), any())
+        EventBus.emit(SessionCreatedEvent("unprojected", null))
+        advanceUntilIdle()
+        verify(service, times(2)).getSessionsWithoutProject(any(), any())
+        verify(service, times(1)).getStarredSessions()
+        EventBus.emit(SessionsRefreshEvent("test"))
+        advanceUntilIdle()
+        verify(service, times(3)).getSessionsWithoutProject(any(), any())
+        verify(service, times(2)).getStarredSessions()
     }
 
     @Test
@@ -191,16 +231,16 @@ class SessionsViewModelTest {
         viewModel.toggleLabelFilter("l1")
         assertEquals(listOf(session), viewModel.sidebarVisibleSessions)
 
-        viewModel.showRenameDialog("s1")
+        viewModel.rename.showRenameDialog("s1")
         advanceUntilIdle()
         assertTrue(viewModel.isRenameDialogVisible)
         assertEquals("Plan", viewModel.renameCurrentTitle)
-        viewModel.executeRename("Renamed")
+        viewModel.rename.executeRename("Renamed")
         advanceUntilIdle()
         assertFalse(viewModel.isRenameDialogVisible)
         assertEquals(1, renameCompleted)
 
-        viewModel.exportSession("missing")
+        viewModel.export.exportSession("missing")
         advanceUntilIdle()
         assertEquals(LocalizationManager.getString("sessions.error.not.found"), viewModel.errorMessage)
         assertFalse(viewModel.isExportDialogVisible)

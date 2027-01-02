@@ -15,12 +15,14 @@ import io.askimo.core.agent.AgentCancelledException
 import io.askimo.core.agent.AgentMode
 import io.askimo.core.agent.AgentPermissionGate
 import io.askimo.core.agent.AgentReadiness
+import io.askimo.core.agent.AgentRunCancellation
 import io.askimo.core.agent.AgentRunOptions
 import io.askimo.core.agent.AgentSlashEntry
 import io.askimo.core.agent.AgentUsage
 import io.askimo.core.agent.AgentWarning
 import io.askimo.core.agent.ExternalAgent
 import io.askimo.core.agent.ExternalAgentLoader
+import io.askimo.core.agent.changes.service.WorkspaceChangeTracker
 import io.askimo.core.agent.domain.AgentAttachment
 import io.askimo.core.agent.domain.AgentKind
 import io.askimo.core.agent.domain.AgentRunRecord
@@ -56,6 +58,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -63,6 +66,7 @@ import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.file.Path
 import java.util.UUID
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -91,15 +95,21 @@ internal class AgentRunViewModel(
     initialSkillsLoaded: Boolean = true,
     approvalTimeout: Duration = AGENT_APPROVAL_TIMEOUT,
     private val cancelTimeout: Duration = AGENT_CANCEL_TIMEOUT,
+    changeTrackerFactory: (Path) -> WorkspaceChangeTracker? = AgentChangeReview.DEFAULT_TRACKER_FACTORY,
 ) {
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val workDir: File = File(workspace.path)
+
+    /** The files agents changed in this workspace, waiting to be accepted or denied. */
+    val changeReview = AgentChangeReview(workDir, changeTrackerFactory)
 
     @Volatile
     private var skills: List<SkillDefinition> = skills
 
     @Volatile
     private var areSkillsLoaded = initialSkillsLoaded
+
+    private val skillDiscoveryRefresh = SkillDiscoveryRefreshState()
 
     var selectedAgentWarning by mutableStateOf<AgentWarning?>(null)
         private set
@@ -280,7 +290,7 @@ internal class AgentRunViewModel(
         }
         skills = updatedSkills.toList()
         slashEntriesState.invalidateSkills()
-        refreshSlashEntries(force = true)
+        if (!skillDiscoveryRefresh.deferIfRunning(isRunning)) refreshSlashEntries(force = true)
     }
 
     fun refreshSlashEntries(force: Boolean = false) {
@@ -368,6 +378,7 @@ internal class AgentRunViewModel(
     // `isAgentSelectionLocked`), but kept separate so cancellation never depends on selection
     // state still matching what's actually in flight.
     private var runningAgent: ExternalAgent? = null
+    private var runningCancellation: AgentRunCancellation? = null
     private var currentRunJob: Job? = null
 
     // The current turn's event stream, set in [startTurn] and read by cancelRun()'s
@@ -386,6 +397,20 @@ internal class AgentRunViewModel(
     }
 
     /**
+     * Puts [path] back as it was before the agent changed it, or every listed file when `null`. While a turn runs,
+     * stops the agent first and puts the files back once the turn has ended, so the agent can't write them again.
+     */
+    fun stopAndDeny(path: String?) {
+        scope.launch {
+            when {
+                changeReview.denyAfterTurn(path) -> cancelRun()
+                path == null -> changeReview.denyAll()
+                else -> changeReview.deny(path)
+            }
+        }
+    }
+
+    /**
      * Best-effort request to stop the turn currently in flight. Delegates to
      * [ExternalAgent.cancel] (kills the OS process) off the calling thread, since that can
      * block for a few seconds. No-op if nothing is running.
@@ -400,6 +425,7 @@ internal class AgentRunViewModel(
     fun cancelRun() {
         if (!isRunning) return
         val agent = runningAgent ?: return
+        val cancellation = runningCancellation
         log.debug("Cancel requested for active agent run (agent={})", agent.id)
         // Captured so the delayed fallback below can verify it's still acting on *this* turn
         // once it fires — see the guard inside scope.launch.
@@ -407,7 +433,7 @@ internal class AgentRunViewModel(
         scope.launch {
             approvals.denyTurn(turnId)
             withContext(Dispatchers.IO) {
-                agent.cancel()
+                if (cancellation != null) agent.cancel(cancellation) else agent.cancel()
             }
         }
         cancelTimeoutJob?.cancel()
@@ -430,7 +456,8 @@ internal class AgentRunViewModel(
     /** Finishes a turn whose agent did not stop after [cancelRun], and saves it as cancelled. */
     private suspend fun forceFinishCancelledTurn(agent: ExternalAgent, turnId: Long) {
         approvals.denyTurn(turnId)
-        currentRunJob?.cancel()
+        val runJob = currentRunJob
+        runJob?.cancel()
         // Invalidate this turn so any event still in flight (not a child of currentRunJob, so
         // cancelling it above does not stop them) can no longer change the timeline once it is
         // read below.
@@ -463,7 +490,16 @@ internal class AgentRunViewModel(
         isRunning = false
         isWaitingForFirstEvent = false
         runningAgent = null
+        runningCancellation = null
         currentRunJob = null
+        if (skillDiscoveryRefresh.hasPending && runJob != null) {
+            scope.launch {
+                runJob.join()
+                if (skillDiscoveryRefresh.consumeIfReady(isRunning)) refreshSlashEntries(force = true)
+            }
+        } else {
+            if (skillDiscoveryRefresh.consumeIfReady(isRunning)) refreshSlashEntries(force = true)
+        }
     }
 
     init {
@@ -518,6 +554,7 @@ internal class AgentRunViewModel(
         conversationTitle = null
         isAgentSelectionLocked = false
         resetConversationPermissions(reason = "new")
+        changeReview.startConversation(scope)
         authRequiredAgentIds.clear()
         refreshAgentStates()
         // Bumped synchronously (not suspend) so any callback still in flight from a
@@ -556,6 +593,7 @@ internal class AgentRunViewModel(
             isAgentSelectionLocked = false
         }
         resetConversationPermissions(reason = "preload")
+        changeReview.startConversation(scope).join()
         isRunning = false
         isWaitingForFirstEvent = false
     }
@@ -588,7 +626,11 @@ internal class AgentRunViewModel(
             // Skill tool finds it — no catalog/content duplication needed.
             systemPrompt = buildAgenticSystemPrompt(turnSkills, agentHasNativeSkillDiscovery = agent.isNativeSkillDiscoverySupported),
             agentInput = AgentAttachmentPrompt.compose(input, attachments),
-            runOptions = AgentRunOptions(mode = selectedMode, permissionGate = permissionGate),
+            runOptions = AgentRunOptions(
+                mode = selectedMode,
+                permissionGate = permissionGate,
+                cancellation = AgentRunCancellation(),
+            ),
         )
         val stream = startTurn(request)
         currentRunJob = scope.launch {
@@ -599,7 +641,19 @@ internal class AgentRunViewModel(
             turnTimeline.reset()
             // runTracked may still lower the mode (see showModeChange); this tracks the mode the turn really ran in.
             var turnMode = resolveEffectiveMode(request.runOptions.mode, agent.supportedModes)
-            val result = withContext(Dispatchers.IO) { runTurn(request, stream) { mode -> turnMode = mode } }
+            val changeTurn = changeReview.beginTurn()
+            val changeWatch = changeReview.watch(changeTurn, scope) { turnMode }
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    runTurn(request, stream, onToolCall = { changeWatch.onActivity() }) { mode -> turnMode = mode }
+                }
+            } finally {
+                // Also after a forced cancel, so the review leaves its running state.
+                withContext(NonCancellable) {
+                    changeWatch.stop()
+                    changeReview.finishTurn(changeTurn, turnMode)
+                }
+            }
             completeTurn(request, stream, result, turnMode)
         }
     }
@@ -643,12 +697,18 @@ internal class AgentRunViewModel(
         isAgentSelectionLocked = true
         startElapsedTimer()
         runningAgent = request.agent
+        runningCancellation = request.runOptions.cancellation
         return AgentTurnStream(turnId, turnTimeline, onEvent = { isWaitingForFirstEvent = false })
             .also { activeTurnStream = it }
     }
 
     /** Runs the agent for one turn, blocking; call it off the UI thread. */
-    private suspend fun runTurn(request: AgentTurnRequest, stream: AgentTurnStream, onModeChanged: (AgentMode) -> Unit): Result<String> {
+    private suspend fun runTurn(
+        request: AgentTurnRequest,
+        stream: AgentTurnStream,
+        onToolCall: () -> Unit,
+        onModeChanged: (AgentMode) -> Unit,
+    ): Result<String> {
         val agent = request.agent
         // Attached files are read by the agent from disk, so push any unsaved editor
         // edits for them out first.
@@ -670,7 +730,10 @@ internal class AgentRunViewModel(
                 workDir = workDir,
                 resumeSessionId = request.resumeSessionId,
                 onToken = stream::onToken,
-                onToolCall = stream::onToolCall,
+                onToolCall = { call ->
+                    stream.onToolCall(call)
+                    onToolCall()
+                },
                 onStatus = stream::onStatus,
                 onThinking = stream::onThinking,
                 onApprovalRequest = { approvalRequest -> approvals.enqueue(stream.turnId, approvalRequest) },
@@ -726,6 +789,7 @@ internal class AgentRunViewModel(
         approvals.denyTurn(turnId)
         isRunning = false
         isWaitingForFirstEvent = false
+        if (skillDiscoveryRefresh.consumeIfReady(isRunning)) refreshSlashEntries(force = true)
         // Await full drain before the final snapshot below — run() returning doesn't mean every
         // received event has applied yet. Drains this turn's own stream, not the
         // `activeTurnStream` field: `isRunning` just flipped false, so the next turn may already
@@ -779,6 +843,7 @@ internal class AgentRunViewModel(
         // timer, making its cancelRun() a silent no-op. See AgentRunViewModelTurnIsolationTest.
         if (turnTimeline.isCurrent(turnId)) {
             runningAgent = null
+            runningCancellation = null
             currentRunJob = null
             // Normal completion path reached — the cancelRun() safety net (if one was
             // started) is no longer needed.
@@ -826,6 +891,7 @@ internal class AgentRunViewModel(
      */
     fun close() {
         approvals.close()
+        changeReview.close()
         // Kill any orphaned OS process, same as cancelRun(). Runs on a plain thread (not
         // scope.launch, since scope.cancel() below would race with/abandon it) because this is
         // invoked synchronously from onDispose on the UI thread, and cancel() can block a few

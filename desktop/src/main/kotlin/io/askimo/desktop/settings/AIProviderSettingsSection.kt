@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -178,7 +179,6 @@ fun aiProviderSettingsSection(viewModel: AIProviderViewModel) {
 @Composable
 private fun providerModelConfigCard(instance: ProviderInstance, viewModel: AIProviderViewModel) {
     val provider = instance.providerType
-    val isLocalProvider = false
     val isEmbeddingSupported = provider in setOf(
         ModelProvider.OPENAI,
         ModelProvider.GEMINI,
@@ -232,86 +232,42 @@ private fun providerModelConfigCard(instance: ProviderInstance, viewModel: AIPro
                 style = AppTextStyles.caption,
             )
 
-            // Utility model
-            var isUtilityModelDialogVisible by remember { mutableStateOf(false) }
-            providerModelSelectorField(
+            providerModelOverrideField(
+                instance = instance,
+                viewModel = viewModel,
+                modelType = SpecialModelType.UTILITY,
+                settingField = SettingField.UTILITY_MODEL,
                 label = stringResource("settings.utility.models.title"),
-                hint = if (isLocalProvider) {
-                    stringResource("settings.utility.models.local.note", provider.name)
-                } else {
-                    stringResource("settings.provider.model.utility.hint")
-                },
+                hint = stringResource("settings.provider.model.utility.hint"),
                 value = instance.settings.utilityModel,
-                placeholder = if (isLocalProvider) {
-                    stringResource("settings.utility.models.uses.selected")
-                } else {
-                    stringResource("settings.model.placeholder.enter", "utility")
-                },
-                onClick = { isUtilityModelDialogVisible = true },
+                placeholder = stringResource("settings.model.placeholder.enter", "utility"),
             )
-
-            if (isUtilityModelDialogVisible) {
-                providerModelTypePickerDialog(
-                    instance = instance,
-                    modelType = SpecialModelType.UTILITY,
-                    currentValue = instance.settings.utilityModel,
-                    onDismiss = { isUtilityModelDialogVisible = false },
-                    onSelect = { model ->
-                        viewModel.updateInstanceModelOverride(instance.id, SettingField.UTILITY_MODEL, model)
-                        isUtilityModelDialogVisible = false
-                    },
-                )
-            }
 
             HorizontalDivider()
 
-            // Vision model
-            var isVisionModelDialogVisible by remember { mutableStateOf(false) }
-            providerModelSelectorField(
+            providerModelOverrideField(
+                instance = instance,
+                viewModel = viewModel,
+                modelType = SpecialModelType.VISION,
+                settingField = SettingField.VISION_MODEL,
                 label = stringResource("settings.vision.models.title"),
                 hint = stringResource("settings.provider.model.vision.hint"),
                 value = instance.settings.visionModel,
                 placeholder = stringResource("settings.model.placeholder.enter", "vision"),
-                onClick = { isVisionModelDialogVisible = true },
             )
-
-            if (isVisionModelDialogVisible) {
-                providerModelTypePickerDialog(
-                    instance = instance,
-                    modelType = SpecialModelType.VISION,
-                    currentValue = instance.settings.visionModel,
-                    onDismiss = { isVisionModelDialogVisible = false },
-                    onSelect = { model ->
-                        viewModel.updateInstanceModelOverride(instance.id, SettingField.VISION_MODEL, model)
-                        isVisionModelDialogVisible = false
-                    },
-                )
-            }
 
             HorizontalDivider()
 
-            // Image model
-            var isImageModelDialogVisible by remember { mutableStateOf(false) }
-            providerModelSelectorField(
+            providerModelOverrideField(
+                instance = instance,
+                viewModel = viewModel,
+                modelType = SpecialModelType.IMAGE,
+                settingField = SettingField.IMAGE_MODEL,
                 label = stringResource("settings.image.models.title"),
                 hint = stringResource("settings.provider.model.image.hint"),
                 value = instance.settings.imageModel,
                 placeholder = stringResource("settings.model.placeholder.enter", "image"),
-                onClick = { isImageModelDialogVisible = true },
             )
-
-            if (isImageModelDialogVisible) {
-                providerModelTypePickerDialog(
-                    instance = instance,
-                    modelType = SpecialModelType.IMAGE,
-                    currentValue = instance.settings.imageModel,
-                    onDismiss = { isImageModelDialogVisible = false },
-                    onSelect = { model ->
-                        viewModel.updateInstanceModelOverride(instance.id, SettingField.IMAGE_MODEL, model)
-                        isImageModelDialogVisible = false
-                    },
-                )
-            }
 
             // Provider-specific configurable fields (e.g. maxTokens for Anthropic)
             val configurableFields = instance.settings.getConfigurableFields { key -> LocalizationManager.getString(key) }
@@ -332,29 +288,45 @@ private fun providerModelConfigCard(instance: ProviderInstance, viewModel: AIPro
             if (isEmbeddingSupported) {
                 HorizontalDivider()
 
-                var isEmbeddingModelDialogVisible by remember { mutableStateOf(false) }
-                providerModelSelectorField(
+                providerModelOverrideField(
+                    instance = instance,
+                    viewModel = viewModel,
+                    modelType = SpecialModelType.EMBEDDING,
+                    settingField = SettingField.EMBEDDING_MODEL,
                     label = stringResource("settings.rag.embedding.models"),
                     hint = stringResource("settings.provider.model.embedding.hint"),
                     value = instance.settings.embeddingModel,
                     placeholder = stringResource("settings.model.placeholder.enter", "embedding"),
-                    onClick = { isEmbeddingModelDialogVisible = true },
                 )
-
-                if (isEmbeddingModelDialogVisible) {
-                    providerModelTypePickerDialog(
-                        instance = instance,
-                        modelType = SpecialModelType.EMBEDDING,
-                        currentValue = instance.settings.embeddingModel,
-                        onDismiss = { isEmbeddingModelDialogVisible = false },
-                        onSelect = { model ->
-                            viewModel.updateInstanceModelOverride(instance.id, SettingField.EMBEDDING_MODEL, model)
-                            isEmbeddingModelDialogVisible = false
-                        },
-                    )
-                }
             }
         }
+    }
+}
+
+@Composable
+private fun providerModelOverrideField(
+    instance: ProviderInstance,
+    viewModel: AIProviderViewModel,
+    modelType: SpecialModelType,
+    settingField: String,
+    label: String,
+    hint: String,
+    value: String,
+    placeholder: String,
+) {
+    var isDialogVisible by remember { mutableStateOf(false) }
+    providerModelSelectorField(label = label, hint = hint, value = value, placeholder = placeholder, onClick = { isDialogVisible = true })
+    if (isDialogVisible) {
+        providerModelTypePickerDialog(
+            instance = instance,
+            modelType = modelType,
+            currentValue = value,
+            onDismiss = { isDialogVisible = false },
+            onSelect = { model ->
+                viewModel.updateInstanceModelOverride(instance.id, settingField, model)
+                isDialogVisible = false
+            },
+        )
     }
 }
 
@@ -429,7 +401,6 @@ private fun providerModelTypePickerDialog(
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit,
 ) {
-    val provider = instance.providerType
     var selectedModel by remember(currentValue) { mutableStateOf(currentValue.takeIf { it.isNotBlank() }) }
     var searchQuery by remember { mutableStateOf("") }
     var availableModels by remember { mutableStateOf<List<ModelDTO>>(emptyList()) }
@@ -443,34 +414,16 @@ private fun providerModelTypePickerDialog(
         errorMessage = null
         errorHelp = null
         withContext(Dispatchers.IO) {
-            try {
-                val factory = ProviderRegistry.getFactory(provider)
-                if (factory == null) {
-                    errorMessage = "No model factory found for ${provider.name}"
-                    isLoading = false
-                } else {
-                    // Use this specific instance's settings (not the first instance of the type).
-                    val settings = instance.settings
-
-                    @Suppress("UNCHECKED_CAST")
-                    val typedFactory = factory as ChatModelFactory<ProviderSettings>
-                    val models = if (modelType == SpecialModelType.EMBEDDING) {
-                        typedFactory.availableEmbeddingModels(settings)
-                    } else {
-                        typedFactory.availableModels(settings)
-                    }
-                    if (models.isEmpty()) {
-                        errorMessage = "No models available for ${provider.name.lowercase()}"
-                        errorHelp = factory.getNoModelsHelpText()
-                    } else {
-                        availableModels = models
-                    }
-                }
-            } catch (e: Exception) {
-                errorMessage = "Failed to load models: ${e.message ?: e.javaClass.simpleName}"
-            } finally {
-                isLoading = false
-            }
+            loadProviderModels(
+                instance = instance,
+                modelType = modelType,
+                onModels = { availableModels = it },
+                onError = { message, help ->
+                    errorMessage = message
+                    errorHelp = help
+                },
+                onFinished = { isLoading = false },
+            )
         }
     }
 
@@ -501,104 +454,175 @@ private fun providerModelTypePickerDialog(
         },
         stickyHeader = if (areModelsReady) {
             {
-                if (currentValue.isNotBlank()) {
-                    Card(modifier = Modifier.fillMaxWidth(), colors = AppColors.cardColors(AppColors.Elevation.ACCENT)) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(Spacing.large),
-                            verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall),
-                        ) {
-                            Text(text = stringResource("settings.model.current"), style = AppTextStyles.fieldLabel, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Text(text = currentValue, style = AppTextStyles.sectionTitle, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                        }
-                    }
-                }
-
-                if (selectedModel != null && selectedModel != currentValue) {
-                    Card(modifier = Modifier.fillMaxWidth(), colors = AppColors.cardColors(AppColors.Elevation.ACCENT)) {
-                        Row(modifier = Modifier.fillMaxWidth().padding(Spacing.large), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(text = stringResource("settings.model.new"), style = AppTextStyles.fieldLabel, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Text(text = selectedModel.orEmpty(), style = AppTextStyles.body, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            }
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text(stringResource("settings.model.search.placeholder")) },
-                    label = { Text(stringResource("settings.model.search")) },
-                    singleLine = true,
-                    colors = AppColors.outlinedTextFieldColors(),
+                providerModelPickerHeader(
+                    currentValue = currentValue,
+                    selectedModel = selectedModel,
+                    searchQuery = searchQuery,
+                    onSearchChange = { searchQuery = it },
+                    filteredCount = filteredModels.size,
+                    displayCount = displayModels.size,
                 )
-
-                if (searchQuery.isNotBlank() && filteredModels.isNotEmpty()) {
-                    Text(
-                        text = stringResource("settings.model.filtered", filteredModels.size, displayModels.size),
-                        style = AppTextStyles.caption,
-                    )
-                }
             }
         } else {
             null
         },
         actions = {
-            // "Use default" is only relevant when an override is already set
-            if (currentValue.isNotBlank()) {
-                secondaryButton(onClick = { onSelect("") }) {
-                    Text(stringResource("settings.model.use.default"))
-                }
-                Spacer(modifier = Modifier.weight(1f))
-            }
-            secondaryButton(onClick = onDismiss) { Text(stringResource("action.cancel")) }
-            Spacer(modifier = Modifier.width(Spacing.small))
-            primaryButton(
-                onClick = { selectedModel?.let { onSelect(it) } },
-                enabled = selectedModel != null && !isLoading,
-            ) {
-                Text(stringResource("action.save"))
-            }
+            providerModelPickerActions(currentValue, selectedModel, isLoading, onDismiss, onSelect)
         },
     ) {
-        when {
-            isLoading -> {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    AppComponents.loadingSpinner()
-                    Text(text = stringResource("settings.model.loading"), modifier = Modifier.padding(start = Spacing.large))
-                }
-            }
-
-            errorMessage != null -> {
-                Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                    Text(text = errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error, style = AppTextStyles.body)
-                    errorHelp?.let { helpText ->
-                        Card(colors = AppColors.cardColors(AppColors.Elevation.RAISED)) {
-                            Text(text = helpText, style = AppTextStyles.caption, modifier = Modifier.padding(Spacing.medium))
-                        }
+        providerModelPickerContent(
+            isLoading = isLoading,
+            errorMessage = errorMessage,
+            errorHelp = {
+                errorHelp?.let { helpText ->
+                    Card(colors = AppColors.cardColors(AppColors.Elevation.RAISED)) {
+                        Text(text = helpText, style = AppTextStyles.caption, modifier = Modifier.padding(Spacing.medium))
                     }
                 }
+            },
+            availableModels = availableModels,
+            filteredModels = filteredModels,
+            selectedModel = selectedModel,
+            onModelSelect = { selectedModel = it },
+            showAllLink = isFiltered && !isShowingAll && searchQuery.isBlank(),
+            onShowAll = { isShowingAll = true },
+        )
+    }
+}
+
+private fun loadProviderModels(
+    instance: ProviderInstance,
+    modelType: SpecialModelType,
+    onModels: (List<ModelDTO>) -> Unit,
+    onError: (String, String?) -> Unit,
+    onFinished: () -> Unit,
+) {
+    val provider = instance.providerType
+    try {
+        val factory = ProviderRegistry.getFactory(provider)
+        if (factory == null) {
+            onError("No model factory found for ${provider.name}", null)
+        } else {
+            @Suppress("UNCHECKED_CAST")
+            val typedFactory = factory as ChatModelFactory<ProviderSettings>
+            val models = if (modelType == SpecialModelType.EMBEDDING) {
+                typedFactory.availableEmbeddingModels(instance.settings)
+            } else {
+                typedFactory.availableModels(instance.settings)
             }
-
-            availableModels.isEmpty() -> {
-                Text(text = stringResource("settings.model.none"), style = AppTextStyles.bodySecondary)
+            if (models.isEmpty()) {
+                onError("No models available for ${provider.name.lowercase()}", factory.getNoModelsHelpText())
+            } else {
+                onModels(models)
             }
+        }
+    } catch (e: Exception) {
+        onError("Failed to load models: ${e.message ?: e.javaClass.simpleName}", null)
+    } finally {
+        onFinished()
+    }
+}
 
-            else -> {
-                Text(text = stringResource("settings.model.change.description"), style = AppTextStyles.body)
-
-                if (filteredModels.isEmpty()) {
-                    Text(text = stringResource("settings.model.no.match"), style = AppTextStyles.caption, modifier = Modifier.padding(Spacing.large))
-                } else {
-                    groupedModelListAsCards(models = filteredModels, selectedModelId = selectedModel, onModelClick = { selectedModel = it }, showHeaders = true)
+@Composable
+private fun providerModelPickerHeader(
+    currentValue: String,
+    selectedModel: String?,
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
+    filteredCount: Int,
+    displayCount: Int,
+) {
+    if (currentValue.isNotBlank()) {
+        Card(modifier = Modifier.fillMaxWidth(), colors = AppColors.cardColors(AppColors.Elevation.ACCENT)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(Spacing.large), verticalArrangement = Arrangement.spacedBy(Spacing.extraSmall)) {
+                Text(text = stringResource("settings.model.current"), style = AppTextStyles.fieldLabel, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Text(text = currentValue, style = AppTextStyles.sectionTitle, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
+    }
+    if (selectedModel != null && selectedModel != currentValue) {
+        Card(modifier = Modifier.fillMaxWidth(), colors = AppColors.cardColors(AppColors.Elevation.ACCENT)) {
+            Row(modifier = Modifier.fillMaxWidth().padding(Spacing.large), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = stringResource("settings.model.new"), style = AppTextStyles.fieldLabel, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Text(text = selectedModel, style = AppTextStyles.body, color = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
+                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
+    }
+    OutlinedTextField(
+        value = searchQuery,
+        onValueChange = onSearchChange,
+        modifier = Modifier.fillMaxWidth(),
+        placeholder = { Text(stringResource("settings.model.search.placeholder")) },
+        label = { Text(stringResource("settings.model.search")) },
+        singleLine = true,
+        colors = AppColors.outlinedTextFieldColors(),
+    )
+    if (searchQuery.isNotBlank() && filteredCount > 0) {
+        Text(text = stringResource("settings.model.filtered", filteredCount, displayCount), style = AppTextStyles.caption)
+    }
+}
 
-                if (isFiltered && !isShowingAll && searchQuery.isBlank()) {
-                    linkButton(onClick = { isShowingAll = true }, modifier = Modifier.padding(top = Spacing.small)) {
-                        Text(text = "Show all ${availableModels.size} models", style = AppTextStyles.caption)
-                    }
+@Composable
+private fun RowScope.providerModelPickerActions(
+    currentValue: String,
+    selectedModel: String?,
+    isLoading: Boolean,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit,
+) {
+    if (currentValue.isNotBlank()) {
+        secondaryButton(onClick = { onSelect("") }) { Text(stringResource("settings.model.use.default")) }
+        Spacer(modifier = Modifier.weight(1f))
+    }
+    secondaryButton(onClick = onDismiss) { Text(stringResource("action.cancel")) }
+    Spacer(modifier = Modifier.width(Spacing.small))
+    primaryButton(onClick = { selectedModel?.let(onSelect) }, enabled = selectedModel != null && !isLoading) {
+        Text(stringResource("action.save"))
+    }
+}
+
+@Composable
+private fun providerModelPickerContent(
+    isLoading: Boolean,
+    errorMessage: String?,
+    errorHelp: @Composable () -> Unit,
+    availableModels: List<ModelDTO>,
+    filteredModels: List<ModelDTO>,
+    selectedModel: String?,
+    onModelSelect: (String) -> Unit,
+    showAllLink: Boolean,
+    onShowAll: () -> Unit,
+) {
+    when {
+        isLoading -> {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                AppComponents.loadingSpinner()
+                Text(text = stringResource("settings.model.loading"), modifier = Modifier.padding(start = Spacing.large))
+            }
+        }
+
+        errorMessage != null -> {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+                Text(text = errorMessage, color = MaterialTheme.colorScheme.error, style = AppTextStyles.body)
+                errorHelp()
+            }
+        }
+
+        availableModels.isEmpty() -> Text(text = stringResource("settings.model.none"), style = AppTextStyles.bodySecondary)
+
+        else -> {
+            Text(text = stringResource("settings.model.change.description"), style = AppTextStyles.body)
+            if (filteredModels.isEmpty()) {
+                Text(text = stringResource("settings.model.no.match"), style = AppTextStyles.caption, modifier = Modifier.padding(Spacing.large))
+            } else {
+                groupedModelListAsCards(models = filteredModels, selectedModelId = selectedModel, onModelClick = onModelSelect, showHeaders = true)
+            }
+            if (showAllLink) {
+                linkButton(onClick = onShowAll, modifier = Modifier.padding(top = Spacing.small)) {
+                    Text(text = "Show all ${availableModels.size} models", style = AppTextStyles.caption)
                 }
             }
         }

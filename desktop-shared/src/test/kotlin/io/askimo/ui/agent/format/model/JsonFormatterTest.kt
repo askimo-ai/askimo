@@ -132,6 +132,18 @@ class JsonFormatterTest {
     }
 
     @Test
+    fun `validates nested containers across comments and trailing commas`() {
+        assertEquals(
+            "[ /*a*/\n  {\n    \"x\": [\n      1,\n    ],\n  }, /*b*/\n]",
+            formatted("""[/*a*/{"x":[1,],},/*b*/]"""),
+        )
+        assertEquals(FormatResult.Problem(1, 6, 5, FormatProblemKind.UNEXPECTED, "1"), format("""{"a" 1}"""))
+        assertEquals(FormatResult.Problem(1, 9, 8, FormatProblemKind.UNEXPECTED, "}"), format("""{"a":[1,}]}"""))
+        assertEquals(FormatResult.Problem(1, 8, 7, FormatProblemKind.UNEXPECTED, "]"), format("""{"a":1,]}"""))
+        assertEquals(FormatResult.Problem(1, 6, 5, FormatProblemKind.UNEXPECTED_END, null), format("[1,  "))
+    }
+
+    @Test
     fun `truncates long unexpected text`() {
         val result = format("[abcdefghijklmnopqrstuvwxyz]")
 

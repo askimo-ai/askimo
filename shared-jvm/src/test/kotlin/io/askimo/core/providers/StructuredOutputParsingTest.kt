@@ -142,6 +142,20 @@ class StructuredOutputParsingTest {
     }
 
     @Test
+    fun `repairs arrays containing escaped strings and complete literals`() {
+        val raw = """{"values":["a\"b",true,42,"unfinished"""
+
+        assertEquals("""{"values":["a\"b",true,42]}""", repairTruncatedJson(raw))
+    }
+
+    @Test
+    fun `closes nested containers after the last complete value`() {
+        val raw = """{"a":[1,{"b":"ok","c":"""
+
+        assertEquals("""{"a":[1,{"b":"ok"}]}""", repairTruncatedJson(raw))
+    }
+
+    @Test
     fun `leaves already-valid json untouched`() {
         val raw = """{"keyFacts":{},"mainTopics":["a"],"recentContext":"x"}"""
 

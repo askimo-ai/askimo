@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.askimo.core.chat.domain.ChatSession
 import io.askimo.core.chat.domain.Label
+import io.askimo.core.db.Pageable
 import io.askimo.core.util.TimeUtil
 import io.askimo.ui.common.components.tablePageSizeSelector
 import io.askimo.ui.common.components.tablePagination
@@ -101,190 +102,21 @@ fun sessionsView(
                     .fillMaxWidth()
                     .padding(start = Spacing.extraLarge, end = Spacing.scrollbarGutter, top = Spacing.extraLarge, bottom = Spacing.extraLarge),
             ) {
-                // ── Header ────────────────────────────────────────────────────
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource("sessions.title"),
-                        style = AppTextStyles.pageTitle,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Button(
-                        onClick = onNewChat,
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text(stringResource("chat.new"))
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(Spacing.large))
-
-                // ── Search ────────────────────────────────────────────────────
-                OutlinedTextField(
-                    value = viewModel.searchQuery,
-                    onValueChange = { viewModel.updateSearch(it) },
-                    placeholder = {
-                        Text(
-                            text = stringResource("sessions.search.placeholder"),
-                            style = AppTextStyles.body,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    trailingIcon = {
-                        if (viewModel.searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.clearSearch() }) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "Clear search",
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    textStyle = AppTextStyles.body,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = AppColors.outlinedTextFieldColors(),
-                )
-
-                Spacer(modifier = Modifier.height(Spacing.large))
-
-                // ── Success banner ────────────────────────────────────────────
-                viewModel.successMessage?.let { message ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.small),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = MaterialTheme.shapes.medium,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(Spacing.large),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Text(message, style = AppTextStyles.body, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            }
-                            IconButton(onClick = { viewModel.dismissSuccessMessage() }) {
-                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                            }
-                        }
-                    }
-                }
-
-                // ── Content ───────────────────────────────────────────────────
+                sessionsHeader(onNewChat)
+                sessionsSearch(viewModel)
+                sessionsSuccessBanner(viewModel)
                 val pagedSessions = viewModel.pagedSessions
-                when {
-                    viewModel.isLoading -> {
-                        Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                            AppComponents.loadingSpinner()
-                        }
-                    }
-
-                    viewModel.errorMessage != null -> {
-                        Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                                Text(
-                                    text = stringResource("sessions.error", viewModel.errorMessage.orEmpty()),
-                                    style = AppTextStyles.body,
-
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                                TextButton(onClick = {
-                                    viewModel.clearError()
-                                    viewModel.refresh()
-                                }) {
-                                    Text(stringResource("action.retry"))
-                                }
-                            }
-                        }
-                    }
-
-                    pagedSessions?.isEmpty == true -> {
-                        Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                                if (viewModel.searchQuery.isNotBlank()) {
-                                    Text(
-                                        stringResource("sessions.search.empty", viewModel.searchQuery),
-
-                                        style = AppTextStyles.bodySecondary,
-                                    )
-                                } else {
-                                    Text(stringResource("sessions.empty"), style = AppTextStyles.bodySecondary)
-                                    Text(stringResource("sessions.empty.hint"), style = AppTextStyles.bodySecondary)
-                                }
-                            }
-                        }
-                    }
-
-                    pagedSessions != null -> {
-                        sessionTable(
-                            sessions = pagedSessions.items,
-                            onResumeSession = onResumeSession,
-                            onDeleteSession = { viewModel.deleteSession(it) },
-                            onStarSession = { id, starred -> viewModel.updateSessionStarred(id, starred) },
-                            allLabels = viewModel.allLabels,
-                            labelsBySessionId = viewModel.labelsBySessionId,
-                            onToggleLabel = viewModel::toggleSessionLabel,
-                            onManageLabels = viewModel::openManageLabelsDialog,
-                            sortColumn = sortColumn,
-                            sortDirection = sortDirection,
-                            onSortChange = { col ->
-                                if (sortColumn == col) {
-                                    sortDirection = if (sortDirection == SortDirection.DESC) SortDirection.ASC else SortDirection.DESC
-                                } else {
-                                    sortColumn = col
-                                    sortDirection = SortDirection.DESC
-                                }
-                            },
-                        )
+                sessionsContent(viewModel, pagedSessions, onResumeSession, sortColumn, sortDirection) { col ->
+                    if (sortColumn == col) {
+                        sortDirection = if (sortDirection == SortDirection.DESC) SortDirection.ASC else SortDirection.DESC
+                    } else {
+                        sortColumn = col
+                        sortDirection = SortDirection.DESC
                     }
                 }
-
-                // ── Pagination ────────────────────────────────────────────────
-                if (pagedSessions != null && pagedSessions.totalPages > 1) {
-                    Spacer(modifier = Modifier.height(Spacing.small))
-                    tablePagination(
-                        currentPage = pagedSessions.currentPage,
-                        totalPages = pagedSessions.totalPages,
-                        hasPrevious = pagedSessions.hasPreviousPage,
-                        hasNext = pagedSessions.hasNextPage,
-                        pageSize = pageSize,
-                        onPrevious = { viewModel.previousPage() },
-                        onNext = { viewModel.nextPage() },
-                        onPageSizeChange = { size ->
-                            pageSize = size
-                            viewModel.setPageSize(size)
-                        },
-                    )
-                } else if (viewModel.pagedSessions != null) {
-                    // Still show page size selector even on single page
-                    Spacer(modifier = Modifier.height(Spacing.small))
-                    tablePageSizeSelector(
-                        pageSize = pageSize,
-                        onPageSizeChange = { size ->
-                            pageSize = size
-                            viewModel.setPageSize(size)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                sessionsPagination(viewModel, pagedSessions, pageSize) { size ->
+                    pageSize = size
+                    viewModel.setPageSize(size)
                 }
             }
         }
@@ -293,6 +125,197 @@ fun sessionsView(
             adapter = rememberScrollbarAdapter(scrollState),
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
             style = AppComponents.scrollbarStyle(),
+        )
+    }
+}
+
+@Composable
+private fun sessionsHeader(onNewChat: () -> Unit) {
+    // ── Header ────────────────────────────────────────────────────
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource("sessions.title"),
+            style = AppTextStyles.pageTitle,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+        Button(
+            onClick = onNewChat,
+            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+        ) {
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.size(6.dp))
+            Text(stringResource("chat.new"))
+        }
+    }
+
+    Spacer(modifier = Modifier.height(Spacing.large))
+}
+
+@Composable
+private fun sessionsSearch(viewModel: SessionsViewModel) {
+    // ── Search ────────────────────────────────────────────────────
+    OutlinedTextField(
+        value = viewModel.searchQuery,
+        onValueChange = { viewModel.updateSearch(it) },
+        placeholder = {
+            Text(
+                text = stringResource("sessions.search.placeholder"),
+                style = AppTextStyles.body,
+            )
+        },
+        leadingIcon = {
+            Icon(
+                Icons.Default.Search,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        trailingIcon = {
+            if (viewModel.searchQuery.isNotEmpty()) {
+                IconButton(onClick = { viewModel.clearSearch() }) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "Clear search",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        singleLine = true,
+        textStyle = AppTextStyles.body,
+        modifier = Modifier.fillMaxWidth(),
+        colors = AppColors.outlinedTextFieldColors(),
+    )
+
+    Spacer(modifier = Modifier.height(Spacing.large))
+}
+
+@Composable
+private fun sessionsSuccessBanner(viewModel: SessionsViewModel) {
+    // ── Success banner ────────────────────────────────────────────
+    viewModel.successMessage?.let { message ->
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.small),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = MaterialTheme.shapes.medium,
+        ) {
+            Row(
+                modifier = Modifier.padding(Spacing.large),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(message, style = AppTextStyles.body, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+                IconButton(onClick = { viewModel.export.dismissSuccessMessage() }) {
+                    Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun sessionsContent(viewModel: SessionsViewModel, pagedSessions: Pageable<ChatSession>?, onResumeSession: (String) -> Unit, sortColumn: SessionSortColumn, sortDirection: SortDirection, onSortChange: (SessionSortColumn) -> Unit) {
+    // ── Content ───────────────────────────────────────────────────
+    when {
+        viewModel.isLoading -> {
+            Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+                AppComponents.loadingSpinner()
+            }
+        }
+
+        viewModel.errorMessage != null -> {
+            Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+                    Text(
+                        text = stringResource("sessions.error", viewModel.errorMessage.orEmpty()),
+                        style = AppTextStyles.body,
+
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    TextButton(onClick = {
+                        viewModel.clearError()
+                        viewModel.refresh()
+                    }) {
+                        Text(stringResource("action.retry"))
+                    }
+                }
+            }
+        }
+
+        pagedSessions?.isEmpty == true -> {
+            Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+                    if (viewModel.searchQuery.isNotBlank()) {
+                        Text(
+                            stringResource("sessions.search.empty", viewModel.searchQuery),
+
+                            style = AppTextStyles.bodySecondary,
+                        )
+                    } else {
+                        Text(stringResource("sessions.empty"), style = AppTextStyles.bodySecondary)
+                        Text(stringResource("sessions.empty.hint"), style = AppTextStyles.bodySecondary)
+                    }
+                }
+            }
+        }
+
+        pagedSessions != null -> {
+            sessionTable(
+                sessions = pagedSessions.items,
+                onResumeSession = onResumeSession,
+                onDeleteSession = { viewModel.deleteSession(it) },
+                onStarSession = { id, starred -> viewModel.updateSessionStarred(id, starred) },
+                allLabels = viewModel.allLabels,
+                labelsBySessionId = viewModel.labelsBySessionId,
+                onToggleLabel = viewModel::toggleSessionLabel,
+                onManageLabels = viewModel::openManageLabelsDialog,
+                sortColumn = sortColumn,
+                sortDirection = sortDirection,
+                onSortChange = onSortChange,
+            )
+        }
+    }
+}
+
+@Composable
+private fun sessionsPagination(viewModel: SessionsViewModel, pagedSessions: Pageable<ChatSession>?, pageSize: Int, onPageSizeChange: (Int) -> Unit) {
+    // ── Pagination ────────────────────────────────────────────────
+    if (pagedSessions != null && pagedSessions.totalPages > 1) {
+        Spacer(modifier = Modifier.height(Spacing.small))
+        tablePagination(
+            currentPage = pagedSessions.currentPage,
+            totalPages = pagedSessions.totalPages,
+            hasPrevious = pagedSessions.hasPreviousPage,
+            hasNext = pagedSessions.hasNextPage,
+            pageSize = pageSize,
+            onPrevious = { viewModel.previousPage() },
+            onNext = { viewModel.nextPage() },
+            onPageSizeChange = { size ->
+                onPageSizeChange(size)
+            },
+        )
+    } else if (viewModel.pagedSessions != null) {
+        // Still show page size selector even on single page
+        Spacer(modifier = Modifier.height(Spacing.small))
+        tablePageSizeSelector(
+            pageSize = pageSize,
+            onPageSizeChange = { size ->
+                onPageSizeChange(size)
+            },
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -526,57 +549,82 @@ private fun sessionRow(
             modifier = Modifier.widthIn(min = 140.dp).padding(horizontal = Spacing.large),
         )
 
-        // Actions menu
-        Box {
-            IconButton(
-                onClick = { isMenuVisible = true },
-                modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand),
-            ) {
-                Icon(
-                    Icons.Default.MoreVert,
-                    contentDescription = "More options",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            dropdownMenu(expanded = isMenuVisible, onDismissRequest = { isMenuVisible = false }) {
-                DropdownMenuItem(
-                    text = { Text(if (session.isStarred) stringResource("action.unpin") else stringResource("action.pin")) },
-                    onClick = {
-                        isMenuVisible = false
-                        onStarSession(session.id, !session.isStarred)
-                    },
-                    leadingIcon = {
-                        Icon(
-                            if (session.isStarred) Icons.Default.StarBorder else Icons.Default.Star,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                )
-                labelsMenuItem(
-                    allLabels = allLabels,
-                    assignedLabelIds = assignedLabels.map { it.id }.toSet(),
-                    onToggleLabel = onToggleLabel,
-                    onManageLabels = {
-                        isMenuVisible = false
-                        onManageLabels()
-                    },
-                    onDismiss = { isMenuVisible = false },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
-                    onClick = {
-                        isMenuVisible = false
-                        isDeleteDialogVisible = true
-                    },
-                    leadingIcon = {
-                        Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                    },
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                )
-            }
+        sessionRowActions(
+            session = session,
+            onStarSession = onStarSession,
+            allLabels = allLabels,
+            assignedLabels = assignedLabels,
+            onToggleLabel = onToggleLabel,
+            onManageLabels = onManageLabels,
+            isMenuVisible = isMenuVisible,
+            onMenuVisibilityChange = { isMenuVisible = it },
+            onDeleteRequest = { isDeleteDialogVisible = true },
+        )
+    }
+}
+
+@Composable
+private fun sessionRowActions(
+    session: ChatSession,
+    onStarSession: (String, Boolean) -> Unit,
+    allLabels: List<Label>,
+    assignedLabels: List<Label>,
+    onToggleLabel: (String) -> Unit,
+    onManageLabels: () -> Unit,
+    isMenuVisible: Boolean,
+    onMenuVisibilityChange: (Boolean) -> Unit,
+    onDeleteRequest: () -> Unit,
+) {
+    // Actions menu
+    Box {
+        IconButton(
+            onClick = { onMenuVisibilityChange(true) },
+            modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand),
+        ) {
+            Icon(
+                Icons.Default.MoreVert,
+                contentDescription = "More options",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        dropdownMenu(expanded = isMenuVisible, onDismissRequest = { onMenuVisibilityChange(false) }) {
+            DropdownMenuItem(
+                text = { Text(if (session.isStarred) stringResource("action.unpin") else stringResource("action.pin")) },
+                onClick = {
+                    onMenuVisibilityChange(false)
+                    onStarSession(session.id, !session.isStarred)
+                },
+                leadingIcon = {
+                    Icon(
+                        if (session.isStarred) Icons.Default.StarBorder else Icons.Default.Star,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            )
+            labelsMenuItem(
+                allLabels = allLabels,
+                assignedLabelIds = assignedLabels.map { it.id }.toSet(),
+                onToggleLabel = onToggleLabel,
+                onManageLabels = {
+                    onMenuVisibilityChange(false)
+                    onManageLabels()
+                },
+                onDismiss = { onMenuVisibilityChange(false) },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
+                onClick = {
+                    onMenuVisibilityChange(false)
+                    onDeleteRequest()
+                },
+                leadingIcon = {
+                    Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                },
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            )
         }
     }
 }

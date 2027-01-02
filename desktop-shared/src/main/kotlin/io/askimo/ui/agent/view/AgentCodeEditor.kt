@@ -102,6 +102,8 @@ internal fun agentCodeEditor(
     canAddFileToAgent: Boolean = true,
     onOpenTerminal: (() -> Unit)? = null,
     lineChanges: List<LineChange> = emptyList(),
+    shouldHighlightLineChanges: Boolean = false,
+    agentHunkActions: AgentHunkActions? = null,
     gitBlameEnabled: Boolean = false,
     gitBlame: VcsBlame? = null,
     onToggleGitBlame: (() -> Unit)? = null,
@@ -166,6 +168,8 @@ internal fun agentCodeEditor(
             canAddFileToAgent = canAddFileToAgent,
             onOpenTerminal = onOpenTerminal,
             lineChanges = lineChanges,
+            shouldHighlightLineChanges = shouldHighlightLineChanges,
+            agentHunkActions = agentHunkActions,
             gitBlameEnabled = gitBlameEnabled,
             gitBlame = gitBlame,
             onToggleGitBlame = onToggleGitBlame,
@@ -205,6 +209,8 @@ private fun editableDocument(
     canAddFileToAgent: Boolean,
     onOpenTerminal: (() -> Unit)?,
     lineChanges: List<LineChange>,
+    shouldHighlightLineChanges: Boolean,
+    agentHunkActions: AgentHunkActions?,
     gitBlameEnabled: Boolean,
     gitBlame: VcsBlame?,
     onToggleGitBlame: (() -> Unit)?,
@@ -278,6 +284,8 @@ private fun editableDocument(
         editorBody(
             editor = editor,
             gutterModel = rememberEditorGutterModel(editor, lineChanges, gitBlame, gitBlameEnabled),
+            shouldHighlightLineChanges = shouldHighlightLineChanges,
+            agentHunkActions = agentHunkActions,
             debug = debug,
             blame = EditorGitBlameActions(
                 isEnabled = gitBlameEnabled,
@@ -307,8 +315,8 @@ private fun rememberAgentEditorController(
     onNavigate: ((AgentEditorNavigationAction, AgentEditorNavigationTarget) -> Unit)?,
     onPreviewDefinition: (suspend (AgentEditorNavigationTarget) -> DefinitionPreview)?,
 ): AgentEditorController {
-    val state = rememberAgentEditorState(path, initialText)
     val editorConfig = AppConfig.editor
+    val state = rememberAgentEditorState(path, initialText, editorConfig.isSoftWrapDefault(path))
     val language = remember(path) { CodeLanguage.fromFileName(File(path).name) }
     val editorText = state.editorText
     val editorLineStarts = remember(editorText) { lineStartOffsets(editorText) }
@@ -486,6 +494,8 @@ private fun editorNotices(
 private fun ColumnScope.editorBody(
     editor: AgentEditorController,
     gutterModel: EditorGutterModel,
+    shouldHighlightLineChanges: Boolean,
+    agentHunkActions: AgentHunkActions?,
     debug: EditorDebugMarkers,
     blame: EditorGitBlameActions,
     menuActions: EditorTextMenuActions,
@@ -504,10 +514,11 @@ private fun ColumnScope.editorBody(
                     .fillMaxWidth(),
             ) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    editorGutter(editor, gutterModel, debug, blame)
+                    editorGutter(editor, gutterModel, debug, blame, agentHunkActions)
                     editorTextArea(
                         editor = editor,
                         debug = debug,
+                        changedLines = if (shouldHighlightLineChanges) gutterModel.lineMarkers else emptyMap(),
                         menuActions = menuActions,
                         textStyle = AppTextStyles.editor.copy(color = AppColors.codeBlockContentColor()),
                         modifier = Modifier.weight(1f),
@@ -520,7 +531,7 @@ private fun ColumnScope.editorBody(
                 }
             }
 
-            if (state.horizontalScrollState.maxValue > 0) {
+            if (!state.isSoftWrapEnabled && state.horizontalScrollState.maxValue > 0) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

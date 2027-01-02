@@ -152,7 +152,7 @@ class AccountPreferences private constructor(private val prefs: PropertyFilePref
     }
 
     /** Days elapsed since the very first app launch on this device/account. */
-    fun getDaysSinceFirstUse(): Long {
+    private fun getDaysSinceFirstUse(): Long {
         val firstUse = getFirstUseDate() ?: return 0
         return Duration.between(firstUse, LocalDateTime.now()).toDays()
     }

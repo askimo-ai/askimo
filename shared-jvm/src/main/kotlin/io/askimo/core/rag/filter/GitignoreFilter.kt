@@ -111,40 +111,8 @@ class GitignoreParser(private val rootPath: Path) {
 
         // Apply patterns in order (later patterns override earlier ones)
         for (pattern in patterns) {
-            // Get the directory where this .gitignore is located (relative to root)
-            val patternDir = try {
-                rootPath.relativize(pattern.baseDir).toString().replace('\\', '/')
-            } catch (_: Exception) {
-                ""
-            }
-
-            // Skip if this .gitignore doesn't apply to the path
-            // (path must be within or under the .gitignore's directory)
-            if (patternDir.isNotEmpty() && !absoluteRelativePath.startsWith("$patternDir/") && absoluteRelativePath != patternDir) {
-                continue
-            }
-
-            // Make path relative to the .gitignore file's directory
-            val pathRelativeToGitignore = if (patternDir.isEmpty()) {
-                absoluteRelativePath
-            } else {
-                absoluteRelativePath.removePrefix("$patternDir/")
-            }
-
-            // Check if pattern matches the path relative to .gitignore location
-            val isMatch = pattern.regex.matches(pathRelativeToGitignore)
-
-            if (isMatch) {
-                // Directory-only patterns only match directories
-                if (pattern.isDirectoryOnly && !isDirectory) {
-                    continue
-                }
-
-                isIgnored = if (pattern.isNegation) {
-                    false // Negation pattern un-ignores the file
-                } else {
-                    true // Normal pattern ignores the file
-                }
+            if (matchesPattern(pattern, absoluteRelativePath, isDirectory)) {
+                isIgnored = !pattern.isNegation
                 matchedPattern = pattern
             }
         }
@@ -164,6 +132,19 @@ class GitignoreParser(private val rootPath: Path) {
         }
 
         return isIgnored
+    }
+
+    private fun matchesPattern(pattern: IgnorePattern, absoluteRelativePath: String, isDirectory: Boolean): Boolean {
+        val patternDir = try {
+            rootPath.relativize(pattern.baseDir).toString().replace('\\', '/')
+        } catch (_: Exception) {
+            ""
+        }
+        if (patternDir.isNotEmpty() && !absoluteRelativePath.startsWith("$patternDir/") && absoluteRelativePath != patternDir) {
+            return false
+        }
+        val relativePath = if (patternDir.isEmpty()) absoluteRelativePath else absoluteRelativePath.removePrefix("$patternDir/")
+        return pattern.regex.matches(relativePath) && (!pattern.isDirectoryOnly || isDirectory)
     }
 
     /**

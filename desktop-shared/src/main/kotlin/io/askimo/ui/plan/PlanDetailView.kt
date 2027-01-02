@@ -87,7 +87,7 @@ import io.askimo.ui.common.components.primaryButton
 import io.askimo.ui.common.components.secondaryButton
 import io.askimo.ui.common.export.ExportFormat
 import io.askimo.ui.common.i18n.stringResource
-import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.common.preferences.PanelLayoutPreferences
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.AppComponents
 import io.askimo.ui.common.theme.AppTextStyles
@@ -159,9 +159,9 @@ private fun PlansViewModel.clearAndRun() {
 /** Whether the history panel is open, remembered across sessions. */
 @Composable
 private fun rememberHistoryPanelExpanded(): MutableState<Boolean> {
-    val expanded = remember { mutableStateOf(ApplicationPreferences.getPlanHistorySidePanelExpanded()) }
+    val expanded = remember { mutableStateOf(PanelLayoutPreferences.getPlanHistorySidePanelExpanded()) }
     LaunchedEffect(expanded.value) {
-        ApplicationPreferences.setPlanHistorySidePanelExpanded(expanded.value)
+        PanelLayoutPreferences.setPlanHistorySidePanelExpanded(expanded.value)
     }
     return expanded
 }

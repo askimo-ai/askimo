@@ -51,87 +51,17 @@ class GitTools {
     }
 
     private fun preprocessDiff(diff: String): String {
-        val lines = diff.lines()
         val result = mutableListOf<String>()
-        var currentFile: String? = null
-        var isNewFile = false
-        var isDeletedFile = false
-        var addedLines = 0
-        var deletedLines = 0
-        val contentLines = mutableListOf<String>()
-
-        fun flushCurrentFile() {
-            currentFile?.let { file ->
-                when {
-                    isNewFile -> result.add("new file: $file")
-
-                    isDeletedFile -> result.add("deleted file: $file")
-
-                    else -> {
-                        result.add("$file (+$addedLines -$deletedLines)")
-                        // For modified files, include some context but limit to 20 lines
-                        if (contentLines.size <= 20) {
-                            result.addAll(contentLines)
-                        } else {
-                            result.addAll(contentLines.take(10))
-                            result.add("... (${contentLines.size - 20} lines omitted) ...")
-                            result.addAll(contentLines.takeLast(10))
-                        }
-                    }
-                }
+        var currentFile = DiffFileSummary()
+        for (line in diff.lines()) {
+            if (line.startsWith("diff --git")) {
+                currentFile.appendTo(result)
+                currentFile = DiffFileSummary(line)
+            } else {
+                currentFile.accept(line)
             }
         }
-
-        for (line in lines) {
-            when {
-                line.startsWith("diff --git") -> {
-                    flushCurrentFile()
-
-                    // Extract filename from "diff --git a/file b/file"
-                    currentFile = line.substringAfter("b/").takeIf { it.isNotBlank() }
-                    isNewFile = false
-                    isDeletedFile = false
-                    addedLines = 0
-                    deletedLines = 0
-                    contentLines.clear()
-                    contentLines.add(line)
-                }
-
-                line.startsWith("new file mode") -> {
-                    isNewFile = true
-                }
-
-                line.startsWith("deleted file mode") -> {
-                    isDeletedFile = true
-                }
-
-                line.startsWith("index ") || line.startsWith("---") || line.startsWith("+++") -> {
-                    if (!isNewFile && !isDeletedFile) contentLines.add(line)
-                }
-
-                line.startsWith("@@") -> {
-                    if (!isNewFile && !isDeletedFile) contentLines.add(line)
-                }
-
-                line.startsWith("+") && !line.startsWith("+++") -> {
-                    addedLines++
-                    if (!isNewFile && !isDeletedFile) contentLines.add(line)
-                }
-
-                line.startsWith("-") && !line.startsWith("---") -> {
-                    deletedLines++
-                    if (!isNewFile && !isDeletedFile) contentLines.add(line)
-                }
-
-                line.isNotBlank() -> {
-                    if (!isNewFile && !isDeletedFile) contentLines.add(line)
-                }
-            }
-        }
-
-        // Flush the last file
-        flushCurrentFile()
-
+        currentFile.appendTo(result)
         return result.joinToString("\n")
     }
 
@@ -150,7 +80,6 @@ class GitTools {
         return text
     }
 
-    @Suppress("ktlint:standard:max-line-length")
     private fun execWithStdinOrThrow(
         cmd: List<String>,
         input: String,
@@ -163,46 +92,103 @@ class GitTools {
         val code = p.waitFor()
         val text = out.toString(StandardCharsets.UTF_8).trim()
 
-        if (code != 0) {
-            val hints =
-                buildString {
-                    if (text.contains("nothing to commit", ignoreCase = true)) {
-                        appendLine("Hint: Nothing to commit (no staged files?). Run `git add -A`.")
-                    }
-                    if (text.contains("pre-commit", ignoreCase = true)) {
-                        appendLine("Hint: A pre-commit hook failed. Try fixing issues or run with noVerify=true.")
-                    }
-                    if (text.contains("gpg", ignoreCase = true) || text.contains("signing", ignoreCase = true)) {
-                        appendLine("Hint: GPG signing failed. Configure GPG or disable signing with `git config commit.gpgsign false`.")
-                    }
-                    if (text.contains("merge", ignoreCase = true) && text.contains("in progress", ignoreCase = true)) {
-                        appendLine(
-                            "Hint: Merge/rebase in progress. Resolve conflicts or run `git merge --continue` / `git rebase --continue`.",
-                        )
-                    }
-                    if (text.contains("user.name", ignoreCase = true) || text.contains("user.email", ignoreCase = true)) {
-                        appendLine(
-                            "Hint: Missing user identity. Run `git config user.name 'Your Name'` and `git config user.email you@example.com`.",
-                        )
-                    }
-                }.trim()
-
-            val msg =
-                buildString {
-                    appendLine("Command failed ($code): ${cmd.joinToString(" ")}")
-                    if (text.isNotBlank()) {
-                        appendLine("Output:")
-                        appendLine(text)
-                    }
-                    if (hints.isNotBlank()) {
-                        appendLine()
-                        appendLine(hints)
-                    }
-                }.trim()
-
-            error(msg)
-        }
+        if (code != 0) error(gitFailureMessage(cmd, code, text))
 
         return text
     }
 }
+
+private class DiffFileSummary(header: String? = null) {
+    private val file = header?.run { substringAfter("b/").takeIf { it.isNotBlank() } }
+    private var isNewFile = false
+    private var isDeletedFile = false
+    private var addedLines = 0
+    private var deletedLines = 0
+    private val contentLines = mutableListOf<String>().apply { if (header != null) add(header) }
+
+    fun accept(line: String) {
+        when {
+            line.startsWith("new file mode") -> isNewFile = true
+
+            line.startsWith("deleted file mode") -> isDeletedFile = true
+
+            line.startsWith("index ") || line.startsWith("---") || line.startsWith("+++") || line.startsWith("@@") ->
+                addContent(line)
+
+            line.startsWith("+") -> {
+                addedLines++
+                addContent(line)
+            }
+
+            line.startsWith("-") -> {
+                deletedLines++
+                addContent(line)
+            }
+
+            line.isNotBlank() -> addContent(line)
+        }
+    }
+
+    private fun addContent(line: String) {
+        if (!isNewFile && !isDeletedFile) contentLines.add(line)
+    }
+
+    fun appendTo(result: MutableList<String>) {
+        val name = file ?: return
+        when {
+            isNewFile -> result.add("new file: $name")
+
+            isDeletedFile -> result.add("deleted file: $name")
+
+            else -> {
+                result.add("$name (+$addedLines -$deletedLines)")
+                if (contentLines.size <= 20) {
+                    result.addAll(contentLines)
+                } else {
+                    result.addAll(contentLines.take(10))
+                    result.add("... (${contentLines.size - 20} lines omitted) ...")
+                    result.addAll(contentLines.takeLast(10))
+                }
+            }
+        }
+    }
+}
+
+private fun gitFailureMessage(cmd: List<String>, code: Int, text: String): String {
+    val hints = gitFailureHints(text)
+    return buildString {
+        appendLine("Command failed ($code): ${cmd.joinToString(" ")}")
+        if (text.isNotBlank()) {
+            appendLine("Output:")
+            appendLine(text)
+        }
+        if (hints.isNotBlank()) {
+            appendLine()
+            appendLine(hints)
+        }
+    }.trim()
+}
+
+private fun gitFailureHints(text: String): String = buildString {
+    if (text.contains("nothing to commit", ignoreCase = true)) {
+        appendLine("Hint: Nothing to commit (no staged files?). Run `git add -A`.")
+    }
+    if (text.contains("pre-commit", ignoreCase = true)) {
+        appendLine("Hint: A pre-commit hook failed. Try fixing issues or run with noVerify=true.")
+    }
+    if (text.contains("gpg", ignoreCase = true) || text.contains("signing", ignoreCase = true)) {
+        appendLine(
+            "Hint: GPG signing failed. Configure GPG or disable signing with `git config commit.gpgsign false`.",
+        )
+    }
+    if (text.contains("merge", ignoreCase = true) && text.contains("in progress", ignoreCase = true)) {
+        appendLine(
+            "Hint: Merge/rebase in progress. Resolve conflicts or run `git merge --continue` / `git rebase --continue`.",
+        )
+    }
+    if (text.contains("user.name", ignoreCase = true) || text.contains("user.email", ignoreCase = true)) {
+        appendLine(
+            "Hint: Missing user identity. Run `git config user.name 'Your Name'` and `git config user.email you@example.com`.",
+        )
+    }
+}.trim()

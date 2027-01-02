@@ -112,6 +112,9 @@ internal val DEFAULT_CONFIG_YAML: String =
     suggestions:
       ai_extraction_enabled: false
 
+    editor:
+      soft_wrap_extensions: [md, txt, rst, adoc]
+
     git_status:
       enabled: true
       max_concurrent_processes: 2

@@ -125,16 +125,20 @@ class SkillsScreenStateTest {
 
     @Test
     fun `deleting the selected skill clears the selection but deleting another keeps it`() {
-        val (state, repository) = newState()
+        var catalogChanges = 0
+        val repository = SkillRepository()
+        val state = SkillsScreenState(repository) { catalogChanges++ }
         val alpha = repository.saveSkill("alpha/skill.md", "alpha")
         val beta = repository.saveSkill("beta/skill.md", "beta")
         state.selectSkill(alpha)
 
         state.deleteSkill(beta)
+        assertEquals(1, catalogChanges)
         assertEquals(alpha, state.selectedSkill)
         assertFalse(Files.exists(beta.absolutePath))
 
         state.deleteSkill(alpha)
+        assertEquals(2, catalogChanges)
         assertNull(state.selectedSkill)
         assertNull(state.selectedLeaf)
         assertFalse(Files.exists(alpha.absolutePath))
@@ -192,12 +196,15 @@ class SkillsScreenStateTest {
 
     @Test
     fun `deleting all skills clears the selection and the tree`() {
-        val (state, repository) = newState()
+        var catalogChanges = 0
+        val repository = SkillRepository()
+        val state = SkillsScreenState(repository) { catalogChanges++ }
         state.selectSkill(repository.saveSkill("alpha/skill.md", "alpha"))
         repository.saveSkill("beta/skill.md", "beta")
 
         state.deleteAll()
 
+        assertEquals(1, catalogChanges)
         assertNull(state.selectedSkill)
         assertNull(state.selectedLeaf)
         assertTrue(state.loadTree().isEmpty())

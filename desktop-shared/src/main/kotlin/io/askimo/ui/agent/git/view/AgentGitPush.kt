@@ -58,7 +58,6 @@ internal fun gitPushDialog(writes: GitWriteCoordinator, summary: VcsRepoSummary,
     val upstream = summary.upstream?.shortName
     val ahead = summary.aheadOfUpstream
     val behind = summary.behindUpstream
-    val isBehind = (behind ?: 0) > 0
     val isForcing = isForce && upstream != null
     // Force Push at ↑0 still removes the upstream's own commits; with none of those either, there is nothing to do.
     val isNothing = upstream != null && ahead == 0 && (!isForcing || behind == 0)
@@ -84,43 +83,60 @@ internal fun gitPushDialog(writes: GitWriteCoordinator, summary: VcsRepoSummary,
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                if (upstream != null) {
-                    Text(text = gitPushCounts(summary), style = AppTextStyles.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (isBehind && !isForce) gitAmberLine(stringResource("agents.workspace.gitRepo.push.behind", upstream, branch))
-                    gitPushForceRow(isChecked = isForce, onCheckedChange = { isForce = it })
-                    Text(
-                        text = stringResource("agents.workspace.gitRepo.push.force.text", upstream, branch),
-                        style = AppTextStyles.caption,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (isForce && behind != null && behind > 0) {
-                        val key = if (behind == 1) "agents.workspace.gitRepo.push.force.removes.one" else "agents.workspace.gitRepo.push.force.removes"
-                        gitAmberLine(stringResource(key, behind.toString(), upstream, branch))
-                    }
-                } else {
-                    Text(text = stringResource("agents.workspace.gitRepo.push.publish", branch), style = AppTextStyles.body)
-                }
-            }
+            gitPushDetails(summary, branch, upstream, isForce, onForceChange = { isForce = it })
         },
         confirmButton = {
-            themedTooltip(text = reason.orEmpty()) {
-                val modifier = Modifier.pointerHoverIcon(if (canPush) PointerIcon.Hand else PointerIcon.Default).testTag(GIT_PUSH_CONFIRM_TEST_TAG)
-                if (isForcing) {
-                    dangerButton(onClick = push, enabled = canPush, modifier = modifier) {
-                        Text(stringResource("agents.workspace.gitRepo.push.force.action"))
-                    }
-                } else {
-                    primaryButton(onClick = push, enabled = canPush, modifier = modifier) {
-                        Text(stringResource("agents.workspace.gitRepo.push.title"))
-                    }
-                }
-            }
+            gitPushConfirmButton(reason, canPush, isForcing, push)
         },
         dismissButton = {
             secondaryButton(onClick = close, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) { Text(stringResource("action.cancel")) }
         },
     )
+}
+
+@Composable
+private fun gitPushDetails(
+    summary: VcsRepoSummary,
+    branch: String,
+    upstream: String?,
+    isForce: Boolean,
+    onForceChange: (Boolean) -> Unit,
+) {
+    val behind = summary.behindUpstream
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+        if (upstream != null) {
+            Text(text = gitPushCounts(summary), style = AppTextStyles.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if ((behind ?: 0) > 0 && !isForce) gitAmberLine(stringResource("agents.workspace.gitRepo.push.behind", upstream, branch))
+            gitPushForceRow(isChecked = isForce, onCheckedChange = onForceChange)
+            Text(
+                text = stringResource("agents.workspace.gitRepo.push.force.text", upstream, branch),
+                style = AppTextStyles.caption,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (isForce && behind != null && behind > 0) {
+                val key = if (behind == 1) "agents.workspace.gitRepo.push.force.removes.one" else "agents.workspace.gitRepo.push.force.removes"
+                gitAmberLine(stringResource(key, behind.toString(), upstream, branch))
+            }
+        } else {
+            Text(text = stringResource("agents.workspace.gitRepo.push.publish", branch), style = AppTextStyles.body)
+        }
+    }
+}
+
+@Composable
+private fun gitPushConfirmButton(reason: String?, canPush: Boolean, isForcing: Boolean, push: () -> Unit) {
+    themedTooltip(text = reason.orEmpty()) {
+        val modifier = Modifier.pointerHoverIcon(if (canPush) PointerIcon.Hand else PointerIcon.Default).testTag(GIT_PUSH_CONFIRM_TEST_TAG)
+        if (isForcing) {
+            dangerButton(onClick = push, enabled = canPush, modifier = modifier) {
+                Text(stringResource("agents.workspace.gitRepo.push.force.action"))
+            }
+        } else {
+            primaryButton(onClick = push, enabled = canPush, modifier = modifier) {
+                Text(stringResource("agents.workspace.gitRepo.push.title"))
+            }
+        }
+    }
 }
 
 /** "↑2 to push · ↓1 to pull, as of the last fetch (2026-01-05 14:03)"; "?" for a count that is not known. */

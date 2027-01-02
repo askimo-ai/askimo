@@ -42,7 +42,6 @@ class CopilotAgent : AcpExternalAgent() {
     }
 
     private val slashEntriesByWorkDir = ConcurrentHashMap<String, CachedSlashEntries>()
-    private val discoveryLock = Any()
 
     private data class CachedSlashEntries(
         val expiresAtMillis: Long,
@@ -76,12 +75,12 @@ class CopilotAgent : AcpExternalAgent() {
     }
 
     override fun discoverSlashEntries(workDir: File, askimoSkills: List<SkillDefinition>): Result<List<AgentSlashEntry>> = runCatching {
-        synchronized(discoveryLock) { discoverSlashEntriesLocked(workDir, askimoSkills) }
+        withExclusiveOperation { discoverSlashEntriesLocked(workDir, askimoSkills) }
     }.onFailure { error ->
         log.warn("{} slash-entry discovery failed: {}", name, error.message, error)
     }
 
-    /** Body of [discoverSlashEntries]; callers must hold `discoveryLock`. */
+    /** Body of [discoverSlashEntries]; callers must hold the ACP operation lock. */
     private fun discoverSlashEntriesLocked(workDir: File, askimoSkills: List<SkillDefinition>): List<AgentSlashEntry> {
         val key = workDir.absoluteFile.normalize().path
         val signature = askimoSkills.joinToString("|") {
@@ -98,7 +97,6 @@ class CopilotAgent : AcpExternalAgent() {
         val agentPath = resolveAgentPath() ?: error("$name binary not found on PATH")
         if (!workDir.exists() && !workDir.mkdirs()) error("Could not create Copilot working directory: $workDir")
         require(workDir.isDirectory) { "Copilot working directory is not a directory: $workDir" }
-        check(currentProcess?.isAlive != true) { "Cannot refresh Copilot skills while an agent run is active" }
 
         val process = startProcess(agentPath, AgentRunOptions(), workDir)
         currentProcess = process

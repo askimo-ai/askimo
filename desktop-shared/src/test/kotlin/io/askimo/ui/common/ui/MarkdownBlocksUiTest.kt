@@ -4,8 +4,10 @@
  */
 package io.askimo.ui.common.ui
 
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -30,6 +32,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import io.askimo.core.executable.RunnableLanguage
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.LocalCodeFontFamily
@@ -124,6 +127,26 @@ class MarkdownBlocksUiTest {
         assertEquals(role.left, lead.left)
         assertEquals(role.left, dev.left)
         assertTrue(role.left > name.left)
+    }
+
+    @Test
+    fun `source wrapped paragraph flows across the available width next to a table`() = runComposeUiTest {
+        setContent {
+            askimoTheme(lightColorScheme(), FontSettings()) {
+                markdownText(
+                    markdown = "A short source line\ncontinues here.\n\n| Name | Role |\n|------|------|\n| Ada | Lead |",
+                    modifier = Modifier.width(800.dp),
+                )
+            }
+        }
+
+        val layouts = mutableListOf<TextLayoutResult>()
+        assertTrue(
+            onNodeWithText("A short source line continues here.")
+                .fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts) == true,
+        )
+        assertEquals(1, layouts.single().lineCount)
+        onNodeWithText("Ada").assertExists()
     }
 
     @Test

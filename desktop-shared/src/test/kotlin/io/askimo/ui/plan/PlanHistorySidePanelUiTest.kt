@@ -33,7 +33,7 @@ import io.askimo.core.plan.domain.PlanExecution
 import io.askimo.core.plan.domain.PlanExecutionStatus
 import io.askimo.core.util.TimeUtil
 import io.askimo.test.extensions.AskimoTestHome
-import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.common.preferences.PanelLayoutPreferences
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -447,7 +447,7 @@ class PlanHistorySidePanelUiTest {
 
     @Test
     fun `the panel starts at the width that was saved`() = runComposeUiTest {
-        ApplicationPreferences.setPlanHistorySidePanelWidth(400)
+        PanelLayoutPreferences.setPlanHistorySidePanelWidth(400)
         show(emptyList())
 
         assertEquals(400f, panelWidth(), 1f)
@@ -462,41 +462,41 @@ class PlanHistorySidePanelUiTest {
 
     @Test
     fun `dragging the handle left widens the panel but never past 600`() = runComposeUiTest {
-        ApplicationPreferences.setPlanHistorySidePanelWidth(400)
+        PanelLayoutPreferences.setPlanHistorySidePanelWidth(400)
         show(emptyList())
 
         dragHandle(-1_000f)
 
         assertEquals(600f, panelWidth(), 1f)
-        assertEquals(600, ApplicationPreferences.getPlanHistorySidePanelWidth())
+        assertEquals(600, PanelLayoutPreferences.getPlanHistorySidePanelWidth())
     }
 
     @Test
     fun `dragging the handle right narrows the panel but never below 240`() = runComposeUiTest {
-        ApplicationPreferences.setPlanHistorySidePanelWidth(400)
+        PanelLayoutPreferences.setPlanHistorySidePanelWidth(400)
         show(emptyList())
 
         dragHandle(1_000f)
 
         assertEquals(240f, panelWidth(), 1f)
-        assertEquals(240, ApplicationPreferences.getPlanHistorySidePanelWidth())
+        assertEquals(240, PanelLayoutPreferences.getPlanHistorySidePanelWidth())
     }
 
     @Test
     fun `a short drag moves the width by about that much and saves it`() = runComposeUiTest {
-        ApplicationPreferences.setPlanHistorySidePanelWidth(400)
+        PanelLayoutPreferences.setPlanHistorySidePanelWidth(400)
         show(emptyList())
 
         dragHandle(-100f)
 
         val width = panelWidth()
         assertTrue(width > 400f && width <= 500f, "width was $width")
-        assertEquals(width, ApplicationPreferences.getPlanHistorySidePanelWidth().toFloat(), 1f, "saved width")
+        assertEquals(width, PanelLayoutPreferences.getPlanHistorySidePanelWidth().toFloat(), 1f, "saved width")
     }
 
     @Test
     fun `the width is saved only when the drag ends`() = runComposeUiTest {
-        ApplicationPreferences.setPlanHistorySidePanelWidth(400)
+        PanelLayoutPreferences.setPlanHistorySidePanelWidth(400)
         show(emptyList())
 
         onRoot().performMouseInput {
@@ -507,16 +507,16 @@ class PlanHistorySidePanelUiTest {
         }
         waitForIdle()
         assertTrue(panelWidth() > 400f)
-        assertEquals(400, ApplicationPreferences.getPlanHistorySidePanelWidth())
+        assertEquals(400, PanelLayoutPreferences.getPlanHistorySidePanelWidth())
 
         onRoot().performMouseInput { release() }
         waitForIdle()
-        assertEquals(panelWidth(), ApplicationPreferences.getPlanHistorySidePanelWidth().toFloat(), 1f)
+        assertEquals(panelWidth(), PanelLayoutPreferences.getPlanHistorySidePanelWidth().toFloat(), 1f)
     }
 
     @Test
     fun `the width is kept while the panel is collapsed and expanded again`() = runComposeUiTest {
-        ApplicationPreferences.setPlanHistorySidePanelWidth(400)
+        PanelLayoutPreferences.setPlanHistorySidePanelWidth(400)
         val panel = show(emptyList())
         dragHandle(-1_000f)
 

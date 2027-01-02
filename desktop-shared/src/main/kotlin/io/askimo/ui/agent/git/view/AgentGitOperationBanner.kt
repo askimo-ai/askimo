@@ -90,42 +90,9 @@ internal fun gitRepoOperationBanner(
                 tint = AppColors.eventSeverityAccentColor(EventSeverity.WARNING),
                 modifier = Modifier.size(18.dp),
             )
-            Column(modifier = Modifier.weight(1f)) {
-                val step = progress?.step
-                val total = progress?.total
-                Text(
-                    text = if (isRebase && step != null && total != null) {
-                        stringResource("agents.workspace.gitRepo.operation.rebase.progress", branch, step.toString(), total.toString())
-                    } else {
-                        stringResource(operation.messageKey())
-                    },
-                    style = AppTextStyles.body,
-                )
-                val detail = when {
-                    isRebase && progress?.hasAutostash == true -> stringResource("agents.workspace.gitRepo.operation.rebase.autostash")
-                    operation == VcsRepoOperation.MERGE -> stringResource("agents.workspace.gitRepo.operation.merge.resolve")
-                    isCherryPick -> stringResource("agents.workspace.gitRepo.operation.cherryPick.resolve")
-                    isRevert -> stringResource("agents.workspace.gitRepo.operation.revert.resolve")
-                    else -> null
-                }
-                if (detail != null) Text(text = detail, style = AppTextStyles.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            gitOperationDetails(operation, summary, branch, isRebase, Modifier.weight(1f))
             if (hasSteps) {
-                gitOperationStepButton(
-                    step = VcsOperationStep.CONTINUE,
-                    writes = writes,
-                    block = block,
-                    disabledReason = conflicts?.takeIf { it > 0 }?.let { count ->
-                        if (count == 1) {
-                            stringResource("agents.workspace.gitRepo.operation.continue.conflicts.one")
-                        } else {
-                            stringResource("agents.workspace.gitRepo.operation.continue.conflicts", count.toString())
-                        }
-                    },
-                    onClick = { writes.operationStep(VcsOperationStep.CONTINUE) },
-                )
-                if (isRebase || isCherryPick || isRevert) gitOperationStepButton(VcsOperationStep.SKIP, writes, block, onClick = { confirming = VcsOperationStep.SKIP })
-                gitOperationStepButton(VcsOperationStep.ABORT, writes, block, onClick = { confirming = VcsOperationStep.ABORT })
+                gitOperationActions(writes, block, conflicts, isRebase || isCherryPick || isRevert) { confirming = it }
             }
             TextButton(onClick = onOpenTerminal, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
                 Text(stringResource("agents.workspace.gitRepo.openInTerminal"))
@@ -146,6 +113,62 @@ internal fun gitRepoOperationBanner(
             onDismiss = { confirming = null },
         )
     }
+}
+
+@Composable
+private fun gitOperationDetails(
+    operation: VcsRepoOperation,
+    summary: VcsRepoSummary,
+    branch: String,
+    isRebase: Boolean,
+    modifier: Modifier,
+) {
+    val progress = summary.rebase.takeIf { operation == VcsRepoOperation.REBASE }
+    Column(modifier = modifier) {
+        val step = progress?.step
+        val total = progress?.total
+        Text(
+            text = if (isRebase && step != null && total != null) {
+                stringResource("agents.workspace.gitRepo.operation.rebase.progress", branch, step.toString(), total.toString())
+            } else {
+                stringResource(operation.messageKey())
+            },
+            style = AppTextStyles.body,
+        )
+        val detail = when {
+            isRebase && progress?.hasAutostash == true -> stringResource("agents.workspace.gitRepo.operation.rebase.autostash")
+            operation == VcsRepoOperation.MERGE -> stringResource("agents.workspace.gitRepo.operation.merge.resolve")
+            operation == VcsRepoOperation.CHERRY_PICK -> stringResource("agents.workspace.gitRepo.operation.cherryPick.resolve")
+            operation == VcsRepoOperation.REVERT -> stringResource("agents.workspace.gitRepo.operation.revert.resolve")
+            else -> null
+        }
+        if (detail != null) Text(text = detail, style = AppTextStyles.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun gitOperationActions(
+    writes: GitWriteCoordinator,
+    block: GitWriteBlock?,
+    conflicts: Int?,
+    canSkip: Boolean,
+    onConfirmStep: (VcsOperationStep) -> Unit,
+) {
+    gitOperationStepButton(
+        step = VcsOperationStep.CONTINUE,
+        writes = writes,
+        block = block,
+        disabledReason = conflicts?.takeIf { it > 0 }?.let { count ->
+            if (count == 1) {
+                stringResource("agents.workspace.gitRepo.operation.continue.conflicts.one")
+            } else {
+                stringResource("agents.workspace.gitRepo.operation.continue.conflicts", count.toString())
+            }
+        },
+        onClick = { writes.operationStep(VcsOperationStep.CONTINUE) },
+    )
+    if (canSkip) gitOperationStepButton(VcsOperationStep.SKIP, writes, block, onClick = { onConfirmStep(VcsOperationStep.SKIP) })
+    gitOperationStepButton(VcsOperationStep.ABORT, writes, block, onClick = { onConfirmStep(VcsOperationStep.ABORT) })
 }
 
 @Composable

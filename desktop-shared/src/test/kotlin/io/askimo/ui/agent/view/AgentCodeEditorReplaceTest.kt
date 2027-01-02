@@ -6,15 +6,20 @@ package io.askimo.ui.agent.view
 
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.text.TextRange
 import io.askimo.core.config.AppConfig
 import io.askimo.test.extensions.AskimoTestHome
 import io.askimo.ui.agent.common.state.AgentWorkspaceDocumentSessions
@@ -34,6 +39,43 @@ import kotlin.time.Duration.Companion.milliseconds
 @OptIn(ExperimentalTestApi::class)
 @AskimoTestHome
 class AgentCodeEditorReplaceTest {
+
+    @Test
+    fun `editing a search match keeps the caret in the edited text`(@TempDir root: Path) {
+        val file = root.resolve("notes.txt")
+        Files.writeString(file, "foo foo")
+        val session = AgentWorkspaceDocumentSessions.get(file.toString())
+        try {
+            runBlocking { withTimeout(10_000.milliseconds) { session.state.first { it.isLoaded } } }
+            runComposeUiTest {
+                setContent {
+                    askimoTheme(lightColorScheme(), FontSettings()) {
+                        agentCodeEditor(
+                            path = file.toString(),
+                            displayName = "notes.txt",
+                            session = session,
+                            openSearchRequest = AgentEditorSearchRequest.FIND,
+                        )
+                    }
+                }
+                val search = onNodeWithTag("agent-editor-search-query")
+                val editor = onNodeWithTag("agent-editor-text")
+                search.performTextInput("foo")
+                editor.requestFocus()
+                editor.performTextInputSelection(TextRange(1))
+                editor.performTextInput("x")
+                editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(2)))
+                editor.performTextInput("y")
+                waitUntil(timeoutMillis = 5_000) { session.state.value.text == "fxyoo foo" }
+
+                search.requestFocus()
+                search.performKeyInput { pressKey(Key.Enter) }
+                editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(6, 9)))
+            }
+        } finally {
+            AgentWorkspaceDocumentSessions.remove(file.toString())
+        }
+    }
 
     @Test
     fun `replace changes the current match, replace all goes past the find limit, and each is one undo step`(@TempDir root: Path) {

@@ -656,6 +656,20 @@ internal object AppConfigFieldUpdates {
         )
     }
 
+    fun normalizeAgentChangesConfig(config: AgentChangesConfig): AgentChangesConfig = config.copy(
+        snapshotTimeoutMillis = config.snapshotTimeoutMillis.coerceIn(
+            AgentChangesConfig.MIN_SNAPSHOT_TIMEOUT_MILLIS,
+            AgentChangesConfig.MAX_SNAPSHOT_TIMEOUT_MILLIS,
+        ),
+        maxUntrackedFileBytes = config.maxUntrackedFileBytes.coerceIn(AgentChangesConfig.MIN_FILE_BYTES, AgentChangesConfig.MAX_FILE_BYTES),
+        maxCopyFileBytes = config.maxCopyFileBytes.coerceIn(AgentChangesConfig.MIN_FILE_BYTES, AgentChangesConfig.MAX_FILE_BYTES),
+        maxCopyFiles = config.maxCopyFiles.coerceIn(AgentChangesConfig.MIN_COPY_FILES, AgentChangesConfig.MAX_COPY_FILES),
+        maxCopyTotalBytes = config.maxCopyTotalBytes.coerceIn(
+            AgentChangesConfig.MIN_COPY_TOTAL_BYTES,
+            AgentChangesConfig.MAX_COPY_TOTAL_BYTES,
+        ),
+    )
+
     /** Updates a single [GitStatusConfig] field by name; unknown fields are ignored. */
     fun updateGitStatusField(config: GitStatusConfig, field: String, value: Any): GitStatusConfig = when (field) {
         "enabled" -> config.copy(isEnabled = value as Boolean)

@@ -14,9 +14,11 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.v2.runComposeUiTest
-import androidx.compose.ui.unit.dp
+import io.askimo.core.i18n.LocalizationManager
+import io.askimo.ui.common.hasInkOf
 import io.askimo.ui.common.theme.AppColors
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
@@ -27,6 +29,37 @@ import kotlin.math.abs
 
 @OptIn(ExperimentalTestApi::class)
 class CollapsedNavigationSidebarTest {
+
+    @Test
+    fun `the collapsed new chat icon uses the chat content type color`() {
+        listOf(false, true).forEach { isDark ->
+            var icon: PixelMap? = null
+            runComposeUiTest {
+                setContent {
+                    askimoTheme(if (isDark) darkColorScheme() else lightColorScheme(), FontSettings()) {
+                        collapsedNavigationSidebar(
+                            animatedWidth = COLLAPSED_NAVIGATION_SIDEBAR_WIDTH,
+                            navItems = emptyList(),
+                            isSessionsSelected = false,
+                            onToggleExpand = {},
+                            onNewChat = {},
+                            onNavigateToSessions = {},
+                            userProfileContent = {},
+                        )
+                    }
+                }
+                icon = onNodeWithContentDescription(
+                    LocalizationManager.getString("chat.new"),
+                    useUnmergedTree = true,
+                ).captureToImage().toPixelMap()
+            }
+
+            assertTrue(
+                icon!!.hasInkOf(AppColors.ContentType.CHAT.hue.colors(isDark).fill),
+                "New Chat icon, isDark=$isDark",
+            )
+        }
+    }
 
     @Test
     fun `the collapsed rail has a border down its right edge and none inside`() {
@@ -40,7 +73,7 @@ class CollapsedNavigationSidebarTest {
                         border = AppColors.codeBlockBorderColor()
                         Box(Modifier.testTag(RAIL)) {
                             collapsedNavigationSidebar(
-                                animatedWidth = 72.dp,
+                                animatedWidth = COLLAPSED_NAVIGATION_SIDEBAR_WIDTH,
                                 navItems = emptyList(),
                                 isSessionsSelected = false,
                                 onToggleExpand = {},
@@ -62,7 +95,7 @@ class CollapsedNavigationSidebarTest {
                 assertTrue(pixels[edge, y].isCloseTo(border), "right edge at y=$y, $theme theme: ${pixels[edge, y]}")
                 assertTrue(!pixels[edge - 3, y].isCloseTo(border), "inside the rail at y=$y, $theme theme")
             }
-            assertEquals(72, pixels.width)
+            assertEquals(COLLAPSED_NAVIGATION_SIDEBAR_WIDTH.value.toInt(), pixels.width)
         }
     }
 

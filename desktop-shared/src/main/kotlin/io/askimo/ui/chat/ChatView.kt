@@ -65,7 +65,7 @@ import io.askimo.core.memory.MemoryPressureLevel
 import io.askimo.ui.common.components.linkButton
 import io.askimo.ui.common.i18n.stringResource
 import io.askimo.ui.common.keymap.KeyMapManager
-import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.common.preferences.PanelLayoutPreferences
 import io.askimo.ui.common.theme.AppTextStyles
 import io.askimo.ui.common.theme.LocalBackgroundActive
 import io.askimo.ui.common.theme.Spacing
@@ -160,9 +160,9 @@ fun chatView(
     val indexedPaths by projectIndexStateManager.indexedPaths.collectAsState()
 
     // Side panel state (RAG sources, MCP, etc.)
-    var isSidePanelExpanded by remember { mutableStateOf(ApplicationPreferences.getProjectSidePanelExpanded()) }
+    var isSidePanelExpanded by remember { mutableStateOf(PanelLayoutPreferences.getProjectSidePanelExpanded()) }
     LaunchedEffect(isSidePanelExpanded) {
-        ApplicationPreferences.setProjectSidePanelExpanded(isSidePanelExpanded)
+        PanelLayoutPreferences.setProjectSidePanelExpanded(isSidePanelExpanded)
     }
 
     // Keep project-index cache in sync with the currently open project.

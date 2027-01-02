@@ -190,129 +190,118 @@ class ClaudeAgent : ExternalAgentTemplate() {
         }
         log.debug("claude event: type={} line {}", event.type, line)
         when (event.type) {
-            "system" -> {
-                val subtype = event.fields["subtype"] as? String
-                if (subtype == "init") {
-                    // Claude's own session id — capture it so a follow-up turn can pass it
-                    // back via `--resume` and continue this conversation (Claude manages
-                    // the transcript internally, not Askimo).
-                    val sessionId = event.fields["session_id"] as? String
-                    if (!sessionId.isNullOrBlank()) updateExecutionMetadata(sessionId = sessionId)
+            "system" -> handleSystemEvent(event.fields, turn, onStatus)
+            "assistant" -> handleAssistantEvent(event.fields, onToken, onToolCall, onThinking)
+            "user" -> handleUserEvent(event.fields, onStatus)
+            "result" -> handleResultEvent(event.fields, turn, output, onToken, onStatus)
+        }
+    }
 
-                    // An organization policy can disable bypass mode; Claude then keeps asking.
-                    val activePermissionMode = event.fields["permissionMode"] as? String
-                    if (turn.mode == AgentMode.AUTOPILOT && activePermissionMode != null && activePermissionMode != "bypassPermissions") {
-                        turn.changeMode(AgentMode.AGENT, LocalizationManager.getString("agents.mode.autopilot.blocked", name))
-                    }
+    private fun handleSystemEvent(fields: Map<String, Any>, turn: AgentTurnChannel, onStatus: (String) -> Unit) {
+        if (fields["subtype"] != "init") return
+        val sessionId = fields["session_id"] as? String
+        if (!sessionId.isNullOrBlank()) updateExecutionMetadata(sessionId = sessionId)
 
-                    val model = event.fields["model"] as? String
+        val permissionMode = fields["permissionMode"] as? String
+        if (turn.mode == AgentMode.AUTOPILOT && permissionMode != null && permissionMode != "bypassPermissions") {
+            turn.changeMode(AgentMode.AGENT, LocalizationManager.getString("agents.mode.autopilot.blocked", name))
+        }
 
-                    if (AppConfig.developer.isEnabled && AppConfig.developer.isActive) {
-                        // Dev mode: surface model, permission mode, tool/MCP counts, cwd —
-                        // useful for debugging how the CLI is actually running.
-                        val toolCount = (event.fields["tools"] as? String)
-                            ?.let { ClaudeStreamJsonEventParser.parseArray(it).size }
-                        val mcpCount = (event.fields["mcp_servers"] as? String)
-                            ?.let { ClaudeStreamJsonEventParser.parseArray(it).size }
-                        val permissionMode = event.fields["permissionMode"] as? String
-                        val cwd = event.fields["cwd"] as? String
+        val model = fields["model"] as? String
+        if (AppConfig.developer.isEnabled && AppConfig.developer.isActive) {
+            val toolCount = (fields["tools"] as? String)?.let { ClaudeStreamJsonEventParser.parseArray(it).size }
+            val mcpCount = (fields["mcp_servers"] as? String)?.let { ClaudeStreamJsonEventParser.parseArray(it).size }
+            val cwd = fields["cwd"] as? String
+            onStatus(
+                buildString {
+                    append("init")
+                    model?.let { append(" | model=$it") }
+                    permissionMode?.let { append(" | permission=$it") }
+                    toolCount?.let { append(" | tools=$it") }
+                    mcpCount?.let { append(" | mcp=$it") }
+                    cwd?.let { append(" | cwd=$it") }
+                },
+            )
+        } else if (!model.isNullOrBlank()) {
+            onStatus("model: $model")
+        }
+    }
 
-                        onStatus(
-                            buildString {
-                                append("init")
-                                model?.let { append(" | model=$it") }
-                                permissionMode?.let { append(" | permission=$it") }
-                                toolCount?.let { append(" | tools=$it") }
-                                mcpCount?.let { append(" | mcp=$it") }
-                                cwd?.let { append(" | cwd=$it") }
-                            },
-                        )
-                    } else if (!model.isNullOrBlank()) {
-                        // Non-dev: just a brief, low-noise hint of which model answered.
-                        onStatus("model: $model")
-                    }
+    private fun handleAssistantEvent(
+        fields: Map<String, Any>,
+        onToken: (String) -> Unit,
+        onToolCall: (AgentToolCall) -> Unit,
+        onThinking: (String) -> Unit,
+    ) {
+        for ((type, blockFields, raw) in ClaudeStreamJsonEventParser.extractContentBlocks(fields)) {
+            when (type) {
+                "text" -> {
+                    val text = blockFields["text"] as? String ?: continue
+                    if (text.isNotBlank()) onToken(text)
+                }
+
+                "tool_use" -> {
+                    val toolName = blockFields["name"] as? String ?: "tool"
+                    val input = raw["input"] as? JsonObject
+                    onToolCall(
+                        AgentToolCall(
+                            name = toolName,
+                            rawInput = input?.toString(),
+                            display = ClaudeToolCallDisplays.from(toolName, input),
+                        ),
+                    )
+                }
+
+                "thinking" -> {
+                    val thinking = blockFields["thinking"] as? String
+                    if (thinking.isNullOrBlank()) continue
+                    log.debug("claude thinking: {}", thinking.take(200))
+                    onThinking(thinking)
+                }
+            }
+        }
+    }
+
+    private fun handleUserEvent(fields: Map<String, Any>, onStatus: (String) -> Unit) {
+        when (val toolResult = ClaudeStreamJsonEventParser.extractToolUseResult(fields)) {
+            is Map<*, *> -> {
+                val opType = toolResult["type"] as? String
+                val filePath = toolResult["filePath"] as? String
+                if (opType != null && filePath != null) {
+                    val shortPath = filePath.substringAfterLast("/")
+                    onStatus("✓ $opType: $shortPath")
                 }
             }
 
-            "assistant" -> {
-                val blocks = ClaudeStreamJsonEventParser.extractContentBlocks(event.fields)
-                for ((type, fields, raw) in blocks) {
-                    when (type) {
-                        "text" -> {
-                            val text = fields["text"] as? String ?: continue
-                            if (text.isNotBlank()) onToken(text)
-                        }
+            is String -> log.debug("claude tool_use_result: {}", toolResult.take(200))
+        }
+    }
 
-                        "tool_use" -> {
-                            val toolName = fields["name"] as? String ?: "tool"
-                            val input = raw["input"] as? JsonObject
-                            onToolCall(
-                                AgentToolCall(
-                                    name = toolName,
-                                    rawInput = input?.toString(),
-                                    display = ClaudeToolCallDisplays.from(toolName, input),
-                                ),
-                            )
-                        }
-
-                        "thinking" -> {
-                            val thinking = fields["thinking"] as? String
-                            if (thinking.isNullOrBlank()) continue
-                            log.debug("claude thinking: {}", thinking.take(200))
-                            onThinking(thinking)
-                        }
-                    }
-                }
+    private fun handleResultEvent(
+        fields: Map<String, Any>,
+        turn: AgentTurnChannel,
+        output: StringBuilder,
+        onToken: (String) -> Unit,
+        onStatus: (String) -> Unit,
+    ) {
+        turn.endInput()
+        val subtype = fields["subtype"] as? String
+        val isError = fields["is_error"] as? Boolean == true
+        val result = fields["result"] as? String
+        if (isError) {
+            val errMsg = result?.takeIf { it.isNotBlank() } ?: "Claude Code reported an error"
+            onStatus("result: error | $errMsg")
+            reportResultError(errMsg)
+            return
+        }
+        if (subtype == "success") {
+            if (!result.isNullOrBlank()) {
+                output.append(result)
+                onToken(result)
             }
-
-            "user" -> {
-                when (val toolResult = ClaudeStreamJsonEventParser.extractToolUseResult(event.fields)) {
-                    is Map<*, *> -> {
-                        @Suppress("UNCHECKED_CAST")
-                        val resultMap = toolResult as Map<String, Any>
-                        val opType = resultMap["type"] as? String
-                        val filePath = resultMap["filePath"] as? String
-                        if (opType != null && filePath != null) {
-                            val shortPath = filePath.substringAfterLast("/")
-                            onStatus("✓ $opType: $shortPath")
-                        }
-                    }
-
-                    is String -> {
-                        log.debug("claude tool_use_result: {}", toolResult.take(200))
-                    }
-                }
-            }
-
-            "result" -> {
-                // One user message per turn: closing stdin lets Claude exit once it is done.
-                turn.endInput()
-                val subtype = event.fields["subtype"] as? String
-                val isError = event.fields["is_error"] as? Boolean == true
-                val result = event.fields["result"] as? String
-
-                if (isError) {
-                    val errMsg = result?.takeIf { it.isNotBlank() } ?: "Claude Code reported an error"
-                    onStatus("result: error | $errMsg")
-                    reportResultError(errMsg)
-                    return
-                }
-
-                if (subtype == "success") {
-                    if (!result.isNullOrBlank()) {
-                        output.append(result)
-                        onToken(result)
-                    }
-
-                    // Claude's "result" event carries a nested "usage" object (best-effort —
-                    // exact key names verified against real CLI output per agent; the
-                    // extractor also falls back to top-level "duration_ms" captured above).
-                    @Suppress("UNCHECKED_CAST")
-                    val usageMap = event.fields["usage"] as? Map<String, Any>
-                    updateExecutionUsage(AgentUsageExtractor.extract(event.fields, usageMap))
-                    // Pure lifecycle marker — nothing worth surfacing to the user as a status row.
-                }
-            }
+            @Suppress("UNCHECKED_CAST")
+            val usageMap = fields["usage"] as? Map<String, Any>
+            updateExecutionUsage(AgentUsageExtractor.extract(fields, usageMap))
         }
     }
 

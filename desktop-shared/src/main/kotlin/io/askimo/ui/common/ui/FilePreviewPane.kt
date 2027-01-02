@@ -125,216 +125,230 @@ fun filePreviewPane(
     ) {
         if (!readOnlyTextArea) HorizontalDivider()
 
-        // ── Header bar ──────────────────────────────────────────────────────
+        filePreviewHeader(path, displayName, viewerState, onClose, readOnlyTextArea)
+        HorizontalDivider()
+        filePreviewBody(path, viewerState, readOnlyTextArea)
+    }
+}
+
+@Composable
+private fun filePreviewHeader(
+    path: String,
+    displayName: String,
+    viewerState: FilePreviewState,
+    onClose: (() -> Unit)?,
+    readOnlyTextArea: Boolean,
+) {
+    // ── Header bar ──────────────────────────────────────────────────────
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // File name + line count
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Spacing.small, vertical = Spacing.extraSmall),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
             verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f),
         ) {
-            // File name + line count
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f),
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
+                contentDescription = null,
+                tint = AppColors.secondaryIconColor(),
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = displayName,
+                style = AppTextStyles.fieldLabel,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (viewerState is FilePreviewState.Content) {
+                Text(
+                    text = stringResource(
+                        "file.viewer.lines",
+                        viewerState.lineCount,
+                    ),
+                    style = AppTextStyles.hint,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+
+        // Action buttons
+        Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+            // In the text-area mode, non-content states already show a larger external-open action.
+            if (!readOnlyTextArea || viewerState is FilePreviewState.Content) {
+                themedTooltip(text = stringResource("file.viewer.open.external")) {
+                    IconButton(
+                        onClick = { openFilePreviewExternally(path) },
+                        modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = stringResource("file.viewer.open.external"),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
+            }
+            if (viewerState is FilePreviewState.Content) {
+                themedTooltip(text = stringResource("file.viewer.copy")) {
+                    IconButton(
+                        onClick = { copyFilePreviewToClipboard(viewerState.text) },
+                        modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = stringResource("file.viewer.copy"),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
+            }
+            if (onClose != null) {
+                themedTooltip(text = stringResource("file.viewer.close")) {
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = stringResource("file.viewer.close"),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun filePreviewBody(path: String, viewerState: FilePreviewState, readOnlyTextArea: Boolean) {
+    when (val state = viewerState) {
+        FilePreviewState.Loading -> {
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(Spacing.extraLarge),
+                contentAlignment = Alignment.Center,
             ) {
+                Text(
+                    text = stringResource("file.viewer.loading"),
+                    style = AppTextStyles.caption,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        is FilePreviewState.Content -> {
+            if (readOnlyTextArea) {
+                OutlinedTextField(
+                    value = state.text,
+                    onValueChange = {},
+                    readOnly = true,
+                    modifier = Modifier.fillMaxSize().padding(Spacing.small),
+                    textStyle = AppTextStyles.editor,
+                    maxLines = Int.MAX_VALUE,
+                    colors = AppColors.outlinedTextFieldColors(
+                        focusedBorderColor = AppColors.codeBlockBorderColor(),
+                        unfocusedBorderColor = AppColors.codeBlockBorderColor(),
+                        focusedTextColor = AppColors.codeBlockContentColor(),
+                        unfocusedTextColor = AppColors.codeBlockContentColor(),
+                        cursorColor = MaterialTheme.colorScheme.primary,
+                        containerColor = AppColors.codeBlockBackground(),
+                    ),
+                )
+            } else {
+                val language = CodeLanguage.fromFileName(File(path).name)?.id
+                val vScrollState = rememberScrollState()
+                val hScrollState = rememberScrollState()
+                // Outer Box: stacks scrollable content + fixed scrollbar overlays
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(vScrollState)
+                            .padding(end = Spacing.small, bottom = Spacing.small), // room for scrollbars
+                    ) {
+                        codeViewerBlock(
+                            code = state.text,
+                            language = language,
+                            hScrollState = hScrollState,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    // Vertical scrollbar — always visible on the right
+                    VerticalScrollbar(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .padding(bottom = Spacing.small),
+                        adapter = rememberScrollbarAdapter(vScrollState),
+                        style = AppComponents.scrollbarStyle(),
+                    )
+                    // Horizontal scrollbar — always visible at the bottom, never scrolls away
+                    HorizontalScrollbar(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(end = Spacing.small), // room for vertical scrollbar
+                        adapter = rememberScrollbarAdapter(hScrollState),
+                        style = AppComponents.scrollbarStyle(),
+                    )
+                }
+            }
+        }
+
+        is FilePreviewState.TooLarge -> filePreviewPlaceholder(
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(32.dp),
+                )
+            },
+            message = stringResource("file.viewer.too.large", state.sizeKb),
+            actionLabel = stringResource("file.viewer.open.external"),
+            onAction = { openFilePreviewExternally(path) },
+        )
+
+        FilePreviewState.Binary -> filePreviewPlaceholder(
+            icon = {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
                     contentDescription = null,
-                    tint = AppColors.secondaryIconColor(),
-                    modifier = Modifier.size(15.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(32.dp),
                 )
-                Text(
-                    text = displayName,
-                    style = AppTextStyles.fieldLabel,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+            },
+            message = stringResource("file.viewer.binary"),
+            actionLabel = stringResource("file.viewer.open.external"),
+            onAction = { openFilePreviewExternally(path) },
+        )
+
+        is FilePreviewState.Error -> filePreviewPlaceholder(
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(32.dp),
                 )
-                if (viewerState is FilePreviewState.Content) {
-                    Text(
-                        text = stringResource(
-                            "file.viewer.lines",
-                            (viewerState as FilePreviewState.Content).lineCount,
-                        ),
-                        style = AppTextStyles.hint,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
-
-            // Action buttons
-            Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
-                // In the text-area mode, non-content states already show a larger external-open action.
-                if (!readOnlyTextArea || viewerState is FilePreviewState.Content) {
-                    themedTooltip(text = stringResource("file.viewer.open.external")) {
-                        IconButton(
-                            onClick = { openFilePreviewExternally(path) },
-                            modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = stringResource("file.viewer.open.external"),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                    }
-                }
-                if (viewerState is FilePreviewState.Content) {
-                    themedTooltip(text = stringResource("file.viewer.copy")) {
-                        IconButton(
-                            onClick = { copyFilePreviewToClipboard((viewerState as FilePreviewState.Content).text) },
-                            modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = stringResource("file.viewer.copy"),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                    }
-                }
-                if (onClose != null) {
-                    themedTooltip(text = stringResource("file.viewer.close")) {
-                        IconButton(
-                            onClick = onClose,
-                            modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource("file.viewer.close"),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        HorizontalDivider()
-
-        when (val state = viewerState) {
-            FilePreviewState.Loading -> {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(Spacing.extraLarge),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = stringResource("file.viewer.loading"),
-                        style = AppTextStyles.caption,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            is FilePreviewState.Content -> {
-                if (readOnlyTextArea) {
-                    OutlinedTextField(
-                        value = state.text,
-                        onValueChange = {},
-                        readOnly = true,
-                        modifier = Modifier.fillMaxSize().padding(Spacing.small),
-                        textStyle = AppTextStyles.editor,
-                        maxLines = Int.MAX_VALUE,
-                        colors = AppColors.outlinedTextFieldColors(
-                            focusedBorderColor = AppColors.codeBlockBorderColor(),
-                            unfocusedBorderColor = AppColors.codeBlockBorderColor(),
-                            focusedTextColor = AppColors.codeBlockContentColor(),
-                            unfocusedTextColor = AppColors.codeBlockContentColor(),
-                            cursorColor = MaterialTheme.colorScheme.primary,
-                            containerColor = AppColors.codeBlockBackground(),
-                        ),
-                    )
-                } else {
-                    val language = CodeLanguage.fromFileName(File(path).name)?.id
-                    val vScrollState = rememberScrollState()
-                    val hScrollState = rememberScrollState()
-                    // Outer Box: stacks scrollable content + fixed scrollbar overlays
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(vScrollState)
-                                .padding(end = Spacing.small, bottom = Spacing.small), // room for scrollbars
-                        ) {
-                            codeViewerBlock(
-                                code = state.text,
-                                language = language,
-                                hScrollState = hScrollState,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        // Vertical scrollbar — always visible on the right
-                        VerticalScrollbar(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .fillMaxHeight()
-                                .padding(bottom = Spacing.small),
-                            adapter = rememberScrollbarAdapter(vScrollState),
-                            style = AppComponents.scrollbarStyle(),
-                        )
-                        // Horizontal scrollbar — always visible at the bottom, never scrolls away
-                        HorizontalScrollbar(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .padding(end = Spacing.small), // room for vertical scrollbar
-                            adapter = rememberScrollbarAdapter(hScrollState),
-                            style = AppComponents.scrollbarStyle(),
-                        )
-                    }
-                }
-            }
-
-            is FilePreviewState.TooLarge -> filePreviewPlaceholder(
-                icon = {
-                    Icon(
-                        imageVector = Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.size(32.dp),
-                    )
-                },
-                message = stringResource("file.viewer.too.large", state.sizeKb),
-                actionLabel = stringResource("file.viewer.open.external"),
-                onAction = { openFilePreviewExternally(path) },
-            )
-
-            FilePreviewState.Binary -> filePreviewPlaceholder(
-                icon = {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(32.dp),
-                    )
-                },
-                message = stringResource("file.viewer.binary"),
-                actionLabel = stringResource("file.viewer.open.external"),
-                onAction = { openFilePreviewExternally(path) },
-            )
-
-            is FilePreviewState.Error -> filePreviewPlaceholder(
-                icon = {
-                    Icon(
-                        imageVector = Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(32.dp),
-                    )
-                },
-                message = stringResource("file.viewer.error", state.message),
-                actionLabel = stringResource("file.viewer.open.external"),
-                onAction = { openFilePreviewExternally(path) },
-            )
-        }
+            },
+            message = stringResource("file.viewer.error", state.message),
+            actionLabel = stringResource("file.viewer.open.external"),
+            onAction = { openFilePreviewExternally(path) },
+        )
     }
 }
 

@@ -17,7 +17,7 @@ import kotlin.time.Instant
  * Emitted when a Whisper speech-to-text model download starts (Settings > Voice >
  * [io.askimo.core.config.VoiceProvider.LOCAL_WHISPER_FFM]). Shown in the notification footer
  * (deduped/updated in place by [tierName] as the download progresses to completed/failed — see
- * `indexingNotificationId`-style handling in `NotificationComponents.kt`) so the user can tell a
+ * `indexingNotificationId`-style handling in `NotificationState.kt`) so the user can tell a
  * background download has begun even if they navigate away from Settings.
  */
 data class WhisperModelDownloadStartedEvent(

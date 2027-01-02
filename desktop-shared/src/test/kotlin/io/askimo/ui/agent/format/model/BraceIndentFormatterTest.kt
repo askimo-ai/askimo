@@ -321,6 +321,14 @@ class BraceIndentFormatterTest {
     }
 
     @Test
+    fun `tracks code after multiline comments and strings on the same line`() {
+        val input = "f {\r\n/* { ignored\r\n */ g(\r\n1)\r\nval s = \"\"\"[\r\n]\"\"\"; h()\r\n}"
+        val expected = "f {\r\n    /* { ignored\r\n     */ g(\r\n         1)\r\n    val s = \"\"\"[\r\n]\"\"\"; h()\r\n}"
+        assertEquals(expected, reindented(input, CodeLanguage.KOTLIN))
+        assertEquals(FormatResult.Unchanged, formatDocument(expected, CodeLanguage.KOTLIN))
+    }
+
+    @Test
     fun `reports unbalanced brackets and unclosed literals`() {
         assertEquals(
             FormatResult.Problem(1, 9, 8, FormatProblemKind.UNCLOSED_BRACKET, "{"),

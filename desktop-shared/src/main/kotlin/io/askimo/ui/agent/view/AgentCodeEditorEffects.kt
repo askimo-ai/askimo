@@ -38,7 +38,10 @@ internal fun editorDocumentEffects(
     val searchQueryState = state.searchQueryState
     // Any query edit, including undo, starts again from the first match.
     LaunchedEffect(searchQueryState) {
-        snapshotFlow { searchQueryState.text.toString() }.drop(1).collect { state.currentSearchMatchIndex = 0 }
+        snapshotFlow { searchQueryState.text.toString() }.drop(1).collect {
+            state.currentSearchMatchIndex = 0
+            state.searchMatchRevealRequest++
+        }
     }
 
     LaunchedEffect(editor.foldRegions) {
@@ -49,15 +52,30 @@ internal fun editorDocumentEffects(
     val editorText = state.editorText
     val editorSelection = state.textState.selection
     LaunchedEffect(editor.path, editorText, editorSelection, editor.runTargets) {
+        state.view.retainedSelection = retainEditorSelection(
+            retained = state.view.retainedSelection,
+            current = editorSelection,
+            isTextFieldFocused = state.view.isTextFieldFocused,
+        )?.let { retained ->
+            TextRange(
+                retained.start.coerceIn(0, editorText.length),
+                retained.end.coerceIn(0, editorText.length),
+            )
+        }
         val lineStarts = editor.editorLineStarts
-        val offset = editorSelection.start.coerceIn(0, editorText.length)
+        val selection = editor.currentSelection()
+        val retainedOffset = state.view.retainedSelection?.start
+        val offset = when {
+            !editorSelection.collapsed -> editorSelection.start
+            else -> retainedOffset ?: editorSelection.start
+        }.coerceIn(0, editorText.length)
         val lineIndex = logicalLineAt(lineStarts, offset).coerceIn(0, lineStarts.lastIndex)
         onCursorChange(
             AgentEditorCursor(
                 path = editor.path,
                 line = lineIndex + 1,
                 column = offset - lineStarts[lineIndex] + 1,
-                selection = editor.currentSelection(),
+                selection = selection,
                 offset = offset,
                 runTarget = RunService.shared.targetAt(editor.runTargets, offset),
             ),
@@ -194,22 +212,24 @@ internal fun editorScrollEffects(editor: AgentEditorController) {
         state.isSearchVisible,
         state.searchQuery,
         state.isSearchCaseSensitive,
-        state.editorText,
-        editor.activeSearchMatchIndex,
-        state.foldedRegionIds,
-        editor.foldingTransformation,
+        state.searchMatchRevealRequest,
     ) {
         editor.revealActiveSearchMatch()
     }
 
     val horizontalScrollState = state.horizontalScrollState
     LaunchedEffect(
+        state.isSoftWrapEnabled,
         state.textState.selection,
         view.textLayout,
         horizontalScrollState.maxValue,
         horizontalScrollState.viewportSize,
     ) {
-        editor.scrollCaretIntoHorizontalView()
+        if (state.isSoftWrapEnabled) {
+            horizontalScrollState.scrollTo(0)
+        } else {
+            editor.scrollCaretIntoHorizontalView()
+        }
     }
 
     LaunchedEffect(state.caretRevealRequest, view.textLayout, state.scrollState.viewportSize, editor.foldingTransformation) {
@@ -228,12 +248,12 @@ private suspend fun AgentEditorController.revealActiveSearchMatch() {
     )
     if (hiddenRegionIds.isNotEmpty()) {
         state.foldedRegionIds = state.foldedRegionIds - hiddenRegionIds
-        return
     }
 
     state.textState.edit {
         selection = TextRange(match.start.coerceAtMost(length), match.end.coerceAtMost(length))
     }
+    state.caretRevealRequest++
     val layout = state.view.textLayout ?: return
     if (layout.layoutInput.text.text != foldingTransformation.text.text) return
     val displayedOffset = foldingTransformation.offsetMapping.originalToTransformed(match.start)

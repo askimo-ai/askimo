@@ -179,112 +179,81 @@ class TextProcessor(
      * types behave exactly as before structure-aware chunking was introduced.
      */
     private fun chunkTextWithLineNumbersLegacy(text: String): List<ChunkWithLineNumbers> {
-        if (text.isBlank()) {
-            return emptyList()
-        }
+        if (text.isBlank()) return emptyList()
+        val chunker = LegacyChunker(maxCharsPerChunk, chunkOverlap)
+        text.lines().forEach(chunker::appendLine)
+        return chunker.finish()
+    }
 
-        val maxChars = maxCharsPerChunk
-        val overlap = chunkOverlap
+    private inner class LegacyChunker(private val maxChars: Int, private val overlap: Int) {
+        private val chunks = mutableListOf<ChunkWithLineNumbers>()
+        private var currentChunk = StringBuilder()
+        private var currentStartLine = 1
+        private var currentLine = 1
 
-        val lines = text.lines()
-        val chunks = mutableListOf<ChunkWithLineNumbers>()
-
-        var currentChunk = StringBuilder()
-        var currentStartLine = 1
-        var currentLine = 1
-
-        for (line in lines) {
-            val lineWithNewline = line + "\n"
-
-            // Handle long lines that exceed maxChars by splitting them
+        fun appendLine(line: String) {
+            val lineWithNewline = "$line\n"
             if (lineWithNewline.length > maxChars) {
-                // Save current chunk if it has content
-                if (currentChunk.isNotEmpty()) {
-                    val chunkText = currentChunk.toString()
-                    if (chunkText.isNotBlank()) {
-                        chunks.add(ChunkWithLineNumbers(chunkText, currentStartLine, currentLine - 1))
-                    }
-                    currentChunk.clear()
-                }
-
-                // Split the long line into multiple chunks
-                var lineStart = 0
-                while (lineStart < lineWithNewline.length) {
-                    val lineEnd = minOf(lineStart + maxChars, lineWithNewline.length)
-                    val linePart = lineWithNewline.substring(lineStart, lineEnd)
-
-                    if (linePart.isNotBlank()) {
-                        chunks.add(ChunkWithLineNumbers(linePart, currentLine, currentLine))
-                        log.trace(
-                            "Split long line {} into chunk of {} chars (line length: {})",
-                            currentLine,
-                            linePart.length,
-                            lineWithNewline.length,
-                        )
-                    }
-
-                    lineStart += maxChars
-                }
-
-                // Move to next line and reset for a fresh chunk
+                emitCurrent()
+                currentChunk.clear()
+                splitLongLine(lineWithNewline)
                 currentLine++
                 currentStartLine = currentLine
-                continue
+                return
             }
-
-            // If adding this line would exceed max chars, save current chunk and start new one
             if (currentChunk.isNotEmpty() && currentChunk.length + lineWithNewline.length > maxChars) {
                 val chunkText = currentChunk.toString()
-                if (chunkText.isNotBlank()) {
-                    chunks.add(ChunkWithLineNumbers(chunkText, currentStartLine, currentLine - 1))
-                }
-
-                // Start new chunk with overlap
-                // Calculate how many chars of overlap we need
-                val overlapText = if (overlap > 0) {
-                    // Take last few lines that fit in overlap size
-                    val chunkLines = chunkText.lines()
-                    val overlapLines = mutableListOf<String>()
-                    var overlapSize = 0
-
-                    for (i in chunkLines.indices.reversed()) {
-                        val testLine = chunkLines[i] + "\n"
-                        if (overlapSize + testLine.length <= overlap) {
-                            overlapLines.add(0, chunkLines[i])
-                            overlapSize += testLine.length
-                        } else {
-                            break
-                        }
-                    }
-
-                    if (overlapLines.isNotEmpty()) {
-                        currentStartLine = currentLine - overlapLines.size
-                        overlapLines.joinToString("\n") + "\n"
-                    } else {
-                        currentStartLine = currentLine
-                        ""
-                    }
-                } else {
-                    currentStartLine = currentLine
-                    ""
-                }
-
-                currentChunk = StringBuilder(overlapText)
+                emitCurrent()
+                currentChunk = StringBuilder(overlapText(chunkText))
             }
-
             currentChunk.append(lineWithNewline)
             currentLine++
         }
 
-        // Add final chunk
-        if (currentChunk.isNotEmpty()) {
+        fun finish(): List<ChunkWithLineNumbers> {
+            emitCurrent()
+            return chunks
+        }
+
+        private fun emitCurrent() {
             val chunkText = currentChunk.toString()
             if (chunkText.isNotBlank()) {
                 chunks.add(ChunkWithLineNumbers(chunkText, currentStartLine, currentLine - 1))
             }
         }
 
-        return chunks
+        private fun splitLongLine(line: String) {
+            var lineStart = 0
+            while (lineStart < line.length) {
+                val lineEnd = minOf(lineStart + maxChars, line.length)
+                val linePart = line.substring(lineStart, lineEnd)
+                if (linePart.isNotBlank()) {
+                    chunks.add(ChunkWithLineNumbers(linePart, currentLine, currentLine))
+                    log.trace(
+                        "Split long line {} into chunk of {} chars (line length: {})",
+                        currentLine,
+                        linePart.length,
+                        line.length,
+                    )
+                }
+                lineStart += maxChars
+            }
+        }
+
+        private fun overlapText(chunkText: String): String {
+            val overlapLines = mutableListOf<String>()
+            var overlapSize = 0
+            if (overlap > 0) {
+                for (line in chunkText.lines().asReversed()) {
+                    val lineSize = line.length + 1
+                    if (overlapSize + lineSize > overlap) break
+                    overlapLines.add(0, line)
+                    overlapSize += lineSize
+                }
+            }
+            currentStartLine = currentLine - overlapLines.size
+            return if (overlapLines.isNotEmpty()) overlapLines.joinToString("\n") + "\n" else ""
+        }
     }
 
     /**

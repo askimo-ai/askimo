@@ -98,7 +98,10 @@ internal class RipgrepSearchBackend(
         }
 
         val exitCode = process.waitFor()
-        val errorText = stderr.await()
+        finishSearch(parser, exitCode, stderr.await())
+    }
+
+    private fun ProducerScope<WorkspaceSearchEvent>.finishSearch(parser: RipgrepJsonParser, exitCode: Int, errorText: String) {
         when {
             exitCode == 0 || exitCode == 1 -> trySendBlocking(completed(parser, parser.isTruncated, emptyList()))
 

@@ -52,7 +52,7 @@ import io.askimo.core.plan.domain.WorkflowNode
 import io.askimo.core.util.TimeUtil
 import io.askimo.test.extensions.AskimoTestHome
 import io.askimo.ui.common.export.ExportFormat
-import io.askimo.ui.common.preferences.ApplicationPreferences
+import io.askimo.ui.common.preferences.PanelLayoutPreferences
 import io.askimo.ui.common.theme.FontSettings
 import io.askimo.ui.common.theme.askimoTheme
 import io.askimo.ui.plan.PlanExportService.ExportMode
@@ -117,7 +117,7 @@ class PlanDetailViewUiTest {
         releases.forEach { it.countDown() }
         scope.cancel()
         AppContext.reset()
-        ApplicationPreferences.setPlanHistorySidePanelExpanded(true)
+        PanelLayoutPreferences.setPlanHistorySidePanelExpanded(true)
     }
 
     private fun text(key: String, vararg args: Any) = LocalizationManager.getString(key, *args)
@@ -1171,7 +1171,7 @@ class PlanDetailViewUiTest {
     fun `the history panel opens as the preference says`() {
         listOf(true, false).forEach { expanded ->
             runComposeUiTest {
-                ApplicationPreferences.setPlanHistorySidePanelExpanded(expanded)
+                PanelLayoutPreferences.setPlanHistorySidePanelExpanded(expanded)
                 show()
 
                 assertEquals(expanded, exists(text("plans.history.title")))
@@ -1181,13 +1181,13 @@ class PlanDetailViewUiTest {
 
     @Test
     fun `collapsing the history panel is remembered`() = runComposeUiTest {
-        ApplicationPreferences.setPlanHistorySidePanelExpanded(true)
+        PanelLayoutPreferences.setPlanHistorySidePanelExpanded(true)
         show()
 
         onNodeWithContentDescription(text("panel.collapse")).performClick()
 
         awaitGone(text("plans.history.title"))
-        waitUntil(timeoutMillis = 30_000) { !ApplicationPreferences.getPlanHistorySidePanelExpanded() }
+        waitUntil(timeoutMillis = 30_000) { !PanelLayoutPreferences.getPlanHistorySidePanelExpanded() }
     }
 
     @Test

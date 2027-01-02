@@ -46,6 +46,12 @@ internal object WorkspaceSearchGlobs {
 
     fun excludeGlobs(text: String): List<String> = split(text).mapNotNull(::normalizeExclude).distinct()
 
+    fun appendPreset(text: String, preset: String): String {
+        if (preset in split(text)) return text
+        val existing = text.trimEnd().trimEnd(',').trimEnd()
+        return if (existing.isBlank()) preset else "$existing, $preset"
+    }
+
     internal fun expandInclude(glob: String): List<String> {
         if (glob.startsWith("!")) return listOf(glob)
         val isDirOnly = glob.endsWith("/")

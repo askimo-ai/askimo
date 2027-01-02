@@ -4,6 +4,10 @@
  */
 package io.askimo.ui.agent.git.model
 
+import io.askimo.core.config.GitDiffConfig
+import io.askimo.core.vcs.VcsCommitPatch
+import java.nio.charset.StandardCharsets
+
 private val hunkHeaderPattern = Regex("""^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@""")
 
 private const val CUT_LINE_SUFFIX = "…"
@@ -27,6 +31,48 @@ internal data class GitDiffLine(
 internal fun isBinaryGitPatch(patch: String): Boolean = patch.lineSequence().any { it == "GIT binary patch" || isBinaryFilesLine(it) }
 
 private fun isBinaryFilesLine(line: String): Boolean = line.startsWith("Binary files ") && line.endsWith(" differ")
+
+/** Makes a bounded unified patch from a new file's text without asking Git to diff the working tree. */
+internal fun untrackedFilePatch(text: String, limits: GitDiffConfig): VcsCommitPatch.Text {
+    if (text.isEmpty()) return VcsCommitPatch.Text("")
+    val totalLines = text.count { it == '\n' } + if (text.endsWith('\n')) 0 else 1
+    val header = buildString {
+        append("diff --git a/untracked b/untracked\n")
+        append("new file mode 100644\n")
+        append("--- /dev/null\n")
+        append("+++ b/untracked\n")
+        append("@@ -0,0 +1,$totalLines @@\n")
+    }
+    val output = StringBuilder(header)
+    var bytes = header.toByteArray(StandardCharsets.UTF_8).size
+    var shownLines = 0
+    var isTruncated = false
+    val lineLimit = (limits.maxPatchLines - header.count { it == '\n' }).coerceAtLeast(0)
+    for (line in text.gitDiffLines()) {
+        val rendered = "+$line\n"
+        val lineBytes = rendered.toByteArray(StandardCharsets.UTF_8).size
+        if (shownLines >= lineLimit || bytes + lineBytes > limits.maxPatchBytes) {
+            isTruncated = true
+            break
+        }
+        output.append(rendered)
+        bytes += lineBytes
+        shownLines++
+    }
+    if (shownLines < totalLines) isTruncated = true
+    return VcsCommitPatch.Text(output.toString(), isTruncated = isTruncated, added = totalLines, removed = 0)
+}
+
+private fun String.gitDiffLines(): Sequence<String> = sequence {
+    var start = 0
+    for (index in indices) {
+        if (this@gitDiffLines[index] == '\n') {
+            yield(substring(start, index).removeSuffix("\r"))
+            start = index + 1
+        }
+    }
+    if (start < length) yield(substring(start).removeSuffix("\r"))
+}
 
 /**
  * Splits a unified [patch] into display lines. The line counts in each `@@` header decide where a

@@ -222,6 +222,15 @@ interface ExternalAgent {
     fun cancel() {}
 
     /**
+     * Requests cancellation of one run. Implementations that support concurrent or queued work
+     * should cancel only when [cancellation] owns the active operation.
+     * The default intentionally does not cancel another run.
+     */
+    fun cancel(cancellation: AgentRunCancellation) {
+        cancel()
+    }
+
+    /**
      * Runs the skill non-interactively.
      *
      * The agent receives the combined prompt through its native runtime:

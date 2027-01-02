@@ -56,4 +56,4 @@ private val agentOwnedSlashSources = setOf(
 )
 
 /** Slash entries that are the agent's own skills, as opposed to Askimo skills and plain commands. */
-internal fun agentOwnedSkillCount(entries: List<AgentSlashEntry>): Int = entries.count { it.source in agentOwnedSlashSources }
+internal fun agentOwnedSkills(entries: List<AgentSlashEntry>): List<AgentSlashEntry> = entries.filter { it.source in agentOwnedSlashSources }

@@ -110,39 +110,23 @@ internal fun agentGitCloneDialog(
         title = { Text(stringResource("agents.view.workspace.clone.title")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                    VcsCloneTransport.entries.forEach { option ->
-                        AppComponents.filterChip(
-                            label = stringResource(gitCloneTransportKey(option)),
-                            selected = transport == option,
-                            onClick = {
-                                transport = option
-                                VcsCloneUrl.convert(url, option)?.let { url = it }
-                            },
-                            enabled = !coordinator.isRunning,
-                            modifier = Modifier.testTag("$GIT_CLONE_TRANSPORT_TEST_TAG-${option.name}"),
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { typed ->
+                gitCloneAddressFields(
+                    url = url,
+                    transport = transport,
+                    isUrlValid = isUrlValid,
+                    urlExample = urlExample,
+                    isRunning = coordinator.isRunning,
+                    focusRequester = focusRequester,
+                    onTransportChange = { option ->
+                        transport = option
+                        VcsCloneUrl.convert(url, option)?.let { url = it }
+                    },
+                    onUrlChange = { typed ->
                         url = typed
                         // A pasted address says how it connects, so the chips follow it.
                         VcsCloneUrl.transportOf(typed)?.let { transport = it }
                     },
-                    label = { Text(stringResource("agents.view.workspace.clone.url")) },
-                    placeholder = { Text(urlExample) },
-                    supportingText = if (address.isNotEmpty() && !isUrlValid) {
-                        { Text(stringResource("agents.view.workspace.clone.url.invalid", urlExample)) }
-                    } else {
-                        null
-                    },
-                    isError = address.isNotEmpty() && !isUrlValid,
-                    enabled = !coordinator.isRunning,
-                    singleLine = true,
-                    colors = AppColors.outlinedTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).submitOnEnter(startClone).testTag(GIT_CLONE_URL_TEST_TAG),
+                    onSubmit = startClone,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
                     OutlinedTextField(
@@ -159,20 +143,12 @@ internal fun agentGitCloneDialog(
                         enabled = !coordinator.isRunning,
                     ) { Text(stringResource("agents.view.workspace.clone.browse")) }
                 }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { typedName = it },
-                    label = { Text(stringResource("agents.view.workspace.clone.name")) },
-                    supportingText = if (name.isNotEmpty() && !isNameValid) {
-                        { Text(stringResource("agents.view.workspace.clone.name.invalid")) }
-                    } else {
-                        null
-                    },
-                    isError = name.isNotEmpty() && !isNameValid,
-                    enabled = !coordinator.isRunning,
-                    singleLine = true,
-                    colors = AppColors.outlinedTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth().submitOnEnter(startClone).testTag(GIT_CLONE_NAME_TEST_TAG),
+                gitCloneNameField(
+                    name = name,
+                    isValid = isNameValid,
+                    isRunning = coordinator.isRunning,
+                    onNameChange = { typedName = it },
+                    onSubmit = startClone,
                 )
                 if (isUrlValid && isNameValid && parentPath.isNotEmpty()) {
                     Text(
@@ -197,6 +173,74 @@ internal fun agentGitCloneDialog(
         },
     )
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
+}
+
+@Composable
+private fun gitCloneAddressFields(
+    url: String,
+    transport: VcsCloneTransport,
+    isUrlValid: Boolean,
+    urlExample: String,
+    isRunning: Boolean,
+    focusRequester: FocusRequester,
+    onTransportChange: (VcsCloneTransport) -> Unit,
+    onUrlChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.small)) {
+        VcsCloneTransport.entries.forEach { option ->
+            AppComponents.filterChip(
+                label = stringResource(gitCloneTransportKey(option)),
+                selected = transport == option,
+                onClick = { onTransportChange(option) },
+                enabled = !isRunning,
+                modifier = Modifier.testTag("$GIT_CLONE_TRANSPORT_TEST_TAG-${option.name}"),
+            )
+        }
+    }
+    val isError = url.trim().isNotEmpty() && !isUrlValid
+    OutlinedTextField(
+        value = url,
+        onValueChange = onUrlChange,
+        label = { Text(stringResource("agents.view.workspace.clone.url")) },
+        placeholder = { Text(urlExample) },
+        supportingText = if (isError) {
+            { Text(stringResource("agents.view.workspace.clone.url.invalid", urlExample)) }
+        } else {
+            null
+        },
+        isError = isError,
+        enabled = !isRunning,
+        singleLine = true,
+        colors = AppColors.outlinedTextFieldColors(),
+        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).submitOnEnter(onSubmit).testTag(GIT_CLONE_URL_TEST_TAG),
+    )
+}
+
+@Composable
+private fun gitCloneNameField(
+    name: String,
+    isValid: Boolean,
+    isRunning: Boolean,
+    onNameChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+) {
+    val isError = name.isNotEmpty() && !isValid
+    OutlinedTextField(
+        value = name,
+        onValueChange = onNameChange,
+        label = { Text(stringResource("agents.view.workspace.clone.name")) },
+        supportingText = if (isError) {
+            { Text(stringResource("agents.view.workspace.clone.name.invalid")) }
+        } else {
+            null
+        },
+        isError = isError,
+        enabled = !isRunning,
+        singleLine = true,
+        colors = AppColors.outlinedTextFieldColors(),
+        modifier = Modifier.fillMaxWidth().submitOnEnter(onSubmit).testTag(GIT_CLONE_NAME_TEST_TAG),
+    )
 }
 
 /** The string keys of [transport]'s chip, and of an example address that connects that way. */

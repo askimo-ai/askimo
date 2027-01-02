@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.askimo.core.AppConstants.DOMAIN
 import io.askimo.core.chat.domain.Project
+import io.askimo.core.db.Pageable
 import io.askimo.core.util.TimeUtil
 import io.askimo.ui.common.components.contentTypeIcon
 import io.askimo.ui.common.components.embeddingModelNotConfiguredBanner
@@ -109,195 +111,48 @@ fun projectsView(
                     .fillMaxWidth()
                     .padding(start = Spacing.extraLarge, end = Spacing.scrollbarGutter, top = Spacing.extraLarge, bottom = Spacing.extraLarge),
             ) {
-                // ── Title + New Project button ─────────────────────────────────
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        contentTypeIcon(AppColors.ContentType.PROJECT)
-                        Text(
-                            text = stringResource("projects.title"),
-                            style = AppTextStyles.pageTitle,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                    }
-                    Button(
-                        onClick = onNewProject,
-                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text(stringResource("project.new"))
-                    }
-                }
-
-                Text(
-                    text = stringResource("projects.description"),
-                    style = AppTextStyles.bodySecondary,
-                    modifier = Modifier.padding(top = Spacing.extraSmall, bottom = Spacing.extraSmall),
+                projectsHeader(
+                    onNewProject = onNewProject,
+                    onLearnMore = { uriHandler.openUri("https://$DOMAIN/docs/desktop/rag/") },
+                    embeddingModelConfigured = viewModel.isEmbeddingModelConfigured,
+                    embeddingSupportedByProvider = viewModel.isEmbeddingSupportedByProvider,
+                    onNavigateToAiProviderSettings = onNavigateToAiProviderSettings,
                 )
-
-                linkButton(onClick = { uriHandler.openUri("https://$DOMAIN/docs/desktop/rag/") }) {
-                    Text(
-                        text = stringResource("rag.learn.more"),
-                        style = AppTextStyles.caption,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-
-                if (!viewModel.isEmbeddingModelConfigured && onNavigateToAiProviderSettings != null) {
-                    Spacer(modifier = Modifier.height(Spacing.medium))
-                    embeddingModelNotConfiguredBanner(
-                        providerSupportsEmbedding = viewModel.isEmbeddingSupportedByProvider,
-                        onConfigureClick = onNavigateToAiProviderSettings,
-                    )
-                }
-
                 Spacer(modifier = Modifier.height(Spacing.large))
-
-                // ── Search ─────────────────────────────────────────────────────
-                OutlinedTextField(
-                    value = viewModel.searchQuery,
-                    onValueChange = { viewModel.updateSearch(it) },
-                    placeholder = {
-                        Text(
-                            text = stringResource("projects.search.placeholder"),
-                            style = AppTextStyles.body,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    trailingIcon = {
-                        if (viewModel.searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.clearSearch() }) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "Clear search",
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    textStyle = AppTextStyles.body,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = AppColors.outlinedTextFieldColors(),
+                projectsSearch(
+                    searchQuery = viewModel.searchQuery,
+                    onSearchChange = { viewModel.updateSearch(it) },
+                    onClearSearch = { viewModel.clearSearch() },
                 )
-
                 Spacer(modifier = Modifier.height(Spacing.large))
 
                 val pagedProjects = viewModel.pagedProjects
-
-                // ── Loading / error / empty ────────────────────────────────────
-                when {
-                    viewModel.isLoading -> {
-                        Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                            AppComponents.loadingSpinner()
+                projectsResults(
+                    viewModel = viewModel,
+                    pagedProjects = pagedProjects,
+                    onSelectProject = onSelectProject,
+                    onEditProject = onEditProject,
+                    sortColumn = sortColumn,
+                    sortDirection = sortDirection,
+                    onSortChange = { col ->
+                        if (sortColumn == col) {
+                            sortDirection = if (sortDirection == ProjectSortDirection.DESC) ProjectSortDirection.ASC else ProjectSortDirection.DESC
+                        } else {
+                            sortColumn = col
+                            sortDirection = ProjectSortDirection.DESC
                         }
-                    }
-
-                    viewModel.errorMessage != null -> {
-                        Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                                Text(
-                                    stringResource("projects.error", viewModel.errorMessage.orEmpty()),
-                                    style = AppTextStyles.body,
-
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                                TextButton(onClick = {
-                                    viewModel.clearError()
-                                    viewModel.refresh()
-                                }) {
-                                    Text(stringResource("action.retry"))
-                                }
-                            }
-                        }
-                    }
-
-                    pagedProjects?.isEmpty == true -> {
-                        Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                                if (viewModel.searchQuery.isNotBlank()) {
-                                    Text(
-                                        stringResource("projects.search.empty", viewModel.searchQuery),
-
-                                        style = AppTextStyles.bodySecondary,
-                                    )
-                                } else {
-                                    Text(stringResource("projects.empty"), style = AppTextStyles.bodySecondary)
-                                    Text(stringResource("projects.empty.hint"), style = AppTextStyles.bodySecondary)
-                                }
-                            }
-                        }
-                    }
-
-                    pagedProjects != null -> {
-                        projectTable(
-                            projects = pagedProjects.items,
-                            onSelectProject = onSelectProject,
-                            onEditProject = onEditProject,
-                            onDeleteProject = { viewModel.deleteProject(it) },
-                            onStarProject = { id, starred -> viewModel.starProject(id, starred) },
-                            onReindexProject = { projectId ->
-                                if (viewModel.isEmbeddingModelConfigured) {
-                                    viewModel.reindexProject(projectId)
-                                }
-                            },
-                            embeddingModelConfigured = viewModel.isEmbeddingModelConfigured,
-                            sortColumn = sortColumn,
-                            sortDirection = sortDirection,
-                            onSortChange = { col ->
-                                if (sortColumn == col) {
-                                    sortDirection = if (sortDirection == ProjectSortDirection.DESC) ProjectSortDirection.ASC else ProjectSortDirection.DESC
-                                } else {
-                                    sortColumn = col
-                                    sortDirection = ProjectSortDirection.DESC
-                                }
-                            },
-                        )
-                    }
-                }
-
-                // ── Pagination ─────────────────────────────────────────────────
-                if (pagedProjects != null && pagedProjects.totalPages > 1) {
-                    Spacer(modifier = Modifier.height(Spacing.small))
-                    tablePagination(
-                        currentPage = pagedProjects.currentPage,
-                        totalPages = pagedProjects.totalPages,
-                        hasPrevious = pagedProjects.hasPreviousPage,
-                        hasNext = pagedProjects.hasNextPage,
-                        pageSize = pageSize,
-                        onPrevious = { viewModel.previousPage() },
-                        onNext = { viewModel.nextPage() },
-                        onPageSizeChange = { size ->
-                            pageSize = size
-                            viewModel.setPageSize(size)
-                        },
-                    )
-                } else if (viewModel.pagedProjects != null) {
-                    Spacer(modifier = Modifier.height(Spacing.small))
-                    tablePageSizeSelector(
-                        pageSize = pageSize,
-                        onPageSizeChange = { size ->
-                            pageSize = size
-                            viewModel.setPageSize(size)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                    },
+                )
+                projectsPagination(
+                    pagedProjects = pagedProjects,
+                    pageSize = pageSize,
+                    onPrevious = { viewModel.previousPage() },
+                    onNext = { viewModel.nextPage() },
+                    onPageSizeChange = { size ->
+                        pageSize = size
+                        viewModel.setPageSize(size)
+                    },
+                )
             }
         }
 
@@ -305,6 +160,195 @@ fun projectsView(
             adapter = rememberScrollbarAdapter(scrollState),
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
             style = AppComponents.scrollbarStyle(),
+        )
+    }
+}
+
+@Composable
+private fun projectsHeader(
+    onNewProject: () -> Unit,
+    onLearnMore: () -> Unit,
+    embeddingModelConfigured: Boolean,
+    embeddingSupportedByProvider: Boolean,
+    onNavigateToAiProviderSettings: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            contentTypeIcon(AppColors.ContentType.PROJECT)
+            Text(
+                text = stringResource("projects.title"),
+                style = AppTextStyles.pageTitle,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+        }
+        Button(onClick = onNewProject, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.size(6.dp))
+            Text(stringResource("project.new"))
+        }
+    }
+    Text(
+        text = stringResource("projects.description"),
+        style = AppTextStyles.bodySecondary,
+        modifier = Modifier.padding(top = Spacing.extraSmall, bottom = Spacing.extraSmall),
+    )
+    linkButton(onClick = onLearnMore) {
+        Text(
+            text = stringResource("rag.learn.more"),
+            style = AppTextStyles.caption,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+    if (!embeddingModelConfigured && onNavigateToAiProviderSettings != null) {
+        Spacer(modifier = Modifier.height(Spacing.medium))
+        embeddingModelNotConfiguredBanner(
+            providerSupportsEmbedding = embeddingSupportedByProvider,
+            onConfigureClick = onNavigateToAiProviderSettings,
+        )
+    }
+}
+
+@Composable
+private fun projectsSearch(searchQuery: String, onSearchChange: (String) -> Unit, onClearSearch: () -> Unit) {
+    OutlinedTextField(
+        value = searchQuery,
+        onValueChange = onSearchChange,
+        placeholder = { Text(text = stringResource("projects.search.placeholder"), style = AppTextStyles.body) },
+        leadingIcon = {
+            Icon(
+                Icons.Default.Search,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        trailingIcon = {
+            if (searchQuery.isNotEmpty()) {
+                IconButton(onClick = onClearSearch) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "Clear search",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        singleLine = true,
+        textStyle = AppTextStyles.body,
+        modifier = Modifier.fillMaxWidth(),
+        colors = AppColors.outlinedTextFieldColors(),
+    )
+}
+
+@Composable
+private fun projectsResults(
+    viewModel: ProjectsViewModel,
+    pagedProjects: Pageable<Project>?,
+    onSelectProject: (String) -> Unit,
+    onEditProject: (String) -> Unit,
+    sortColumn: ProjectSortColumn,
+    sortDirection: ProjectSortDirection,
+    onSortChange: (ProjectSortColumn) -> Unit,
+) {
+    when {
+        viewModel.isLoading -> {
+            Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+                AppComponents.loadingSpinner()
+            }
+        }
+
+        viewModel.errorMessage != null -> {
+            projectsError(viewModel.errorMessage.orEmpty()) {
+                viewModel.clearError()
+                viewModel.refresh()
+            }
+        }
+
+        pagedProjects?.isEmpty == true -> projectsEmpty(viewModel.searchQuery)
+
+        pagedProjects != null -> projectTable(
+            projects = pagedProjects.items,
+            onSelectProject = onSelectProject,
+            onEditProject = onEditProject,
+            onDeleteProject = { viewModel.deleteProject(it) },
+            onStarProject = { id, starred -> viewModel.starProject(id, starred) },
+            onReindexProject = { projectId ->
+                if (viewModel.isEmbeddingModelConfigured) {
+                    viewModel.reindexProject(projectId)
+                }
+            },
+            embeddingModelConfigured = viewModel.isEmbeddingModelConfigured,
+            sortColumn = sortColumn,
+            sortDirection = sortDirection,
+            onSortChange = onSortChange,
+        )
+    }
+}
+
+@Composable
+private fun projectsError(errorMessage: String, onRetry: () -> Unit) {
+    Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+            Text(
+                stringResource("projects.error", errorMessage),
+                style = AppTextStyles.body,
+                color = MaterialTheme.colorScheme.error,
+            )
+            TextButton(onClick = onRetry) {
+                Text(stringResource("action.retry"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun projectsEmpty(searchQuery: String) {
+    Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
+            if (searchQuery.isNotBlank()) {
+                Text(stringResource("projects.search.empty", searchQuery), style = AppTextStyles.bodySecondary)
+            } else {
+                Text(stringResource("projects.empty"), style = AppTextStyles.bodySecondary)
+                Text(stringResource("projects.empty.hint"), style = AppTextStyles.bodySecondary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun projectsPagination(
+    pagedProjects: Pageable<Project>?,
+    pageSize: Int,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onPageSizeChange: (Int) -> Unit,
+) {
+    if (pagedProjects != null && pagedProjects.totalPages > 1) {
+        Spacer(modifier = Modifier.height(Spacing.small))
+        tablePagination(
+            currentPage = pagedProjects.currentPage,
+            totalPages = pagedProjects.totalPages,
+            hasPrevious = pagedProjects.hasPreviousPage,
+            hasNext = pagedProjects.hasNextPage,
+            pageSize = pageSize,
+            onPrevious = onPrevious,
+            onNext = onNext,
+            onPageSizeChange = onPageSizeChange,
+        )
+    } else if (pagedProjects != null) {
+        Spacer(modifier = Modifier.height(Spacing.small))
+        tablePageSizeSelector(
+            pageSize = pageSize,
+            onPageSizeChange = onPageSizeChange,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -490,124 +534,136 @@ private fun projectRow(
             .padding(horizontal = Spacing.large, vertical = Spacing.small),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Star toggle
-        IconButton(
-            onClick = { onStarProject(project.id, !project.isStarred) },
-            modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand),
-        ) {
-            Icon(
-                imageVector = if (project.isStarred) Icons.Default.Star else Icons.Outlined.StarOutline,
-                contentDescription = if (project.isStarred) "Unstar project" else "Star project",
-                tint = if (project.isStarred) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    AppColors.tertiaryIconColor()
-                },
-                modifier = Modifier.size(16.dp),
+        projectStarToggle(project, onStarProject)
+        projectRowDetails(project)
+        projectRowActions(
+            project = project,
+            isMenuVisible = isMenuVisible,
+            onMenuVisibilityChange = { isMenuVisible = it },
+            onEditProject = onEditProject,
+            onStarProject = onStarProject,
+            onReindexProject = onReindexProject,
+            embeddingModelConfigured = embeddingModelConfigured,
+            onDelete = { isDeleteDialogVisible = true },
+        )
+    }
+}
+
+@Composable
+private fun projectStarToggle(project: Project, onStarProject: (String, Boolean) -> Unit) {
+    IconButton(
+        onClick = { onStarProject(project.id, !project.isStarred) },
+        modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand),
+    ) {
+        Icon(
+            imageVector = if (project.isStarred) Icons.Default.Star else Icons.Outlined.StarOutline,
+            contentDescription = if (project.isStarred) "Unstar project" else "Star project",
+            tint = if (project.isStarred) MaterialTheme.colorScheme.onSurface else AppColors.tertiaryIconColor(),
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+@Composable
+private fun RowScope.projectRowDetails(project: Project) {
+    Column(modifier = Modifier.weight(1f)) {
+        themedTooltip(text = project.name) {
+            Text(
+                text = project.name,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-
-        // Name + description
-        Column(modifier = Modifier.weight(1f)) {
-            themedTooltip(text = project.name) {
-                Text(
-                    text = project.name,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            project.description?.let { desc ->
-                Text(
-                    text = desc,
-
-                    style = AppTextStyles.caption,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+        project.description?.let { desc ->
+            Text(text = desc, style = AppTextStyles.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+    }
+    Text(
+        text = TimeUtil.formatDisplay(project.createdAt),
+        style = AppTextStyles.caption,
+        modifier = Modifier.widthIn(min = 140.dp).padding(horizontal = Spacing.large),
+    )
+    Text(
+        text = TimeUtil.formatDisplay(project.updatedAt),
+        style = AppTextStyles.caption,
+        modifier = Modifier.widthIn(min = 140.dp).padding(horizontal = Spacing.large),
+    )
+}
 
-        // Created date
-        Text(
-            text = TimeUtil.formatDisplay(project.createdAt),
-
-            style = AppTextStyles.caption,
-            modifier = Modifier.widthIn(min = 140.dp).padding(horizontal = Spacing.large),
-        )
-
-        // Modified date
-        Text(
-            text = TimeUtil.formatDisplay(project.updatedAt),
-
-            style = AppTextStyles.caption,
-            modifier = Modifier.widthIn(min = 140.dp).padding(horizontal = Spacing.large),
-        )
-
-        // Actions
-        Box {
-            IconButton(
-                onClick = { isMenuVisible = true },
-                modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand),
-            ) {
-                Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-            }
-            AppComponents.dropdownMenu(expanded = isMenuVisible, onDismissRequest = { isMenuVisible = false }) {
-                DropdownMenuItem(
-                    text = { Text(if (project.isStarred) stringResource("action.unpin") else stringResource("action.pin")) },
-                    onClick = {
-                        isMenuVisible = false
-                        onStarProject(project.id, !project.isStarred)
-                    },
-                    leadingIcon = {
-                        Icon(
-                            if (project.isStarred) Icons.Default.StarBorder else Icons.Default.Star,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    },
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource("action.edit")) },
-                    onClick = {
-                        isMenuVisible = false
-                        onEditProject(project.id)
-                    },
-                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource("project.reindex")) },
-                    onClick = {
-                        isMenuVisible = false
-                        onReindexProject(project.id)
-                    },
-                    enabled = embeddingModelConfigured,
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.Refresh,
-                            contentDescription = null,
-                            tint = if (embeddingModelConfigured) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                AppColors.disabledContentColor()
-                            },
-                        )
-                    },
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
-                    onClick = {
-                        isMenuVisible = false
-                        isDeleteDialogVisible = true
-                    },
-                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                )
-            }
+@Composable
+private fun projectRowActions(
+    project: Project,
+    isMenuVisible: Boolean,
+    onMenuVisibilityChange: (Boolean) -> Unit,
+    onEditProject: (String) -> Unit,
+    onStarProject: (String, Boolean) -> Unit,
+    onReindexProject: (String) -> Unit,
+    embeddingModelConfigured: Boolean,
+    onDelete: () -> Unit,
+) {
+    Box {
+        IconButton(
+            onClick = { onMenuVisibilityChange(true) },
+            modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand),
+        ) {
+            Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        }
+        AppComponents.dropdownMenu(expanded = isMenuVisible, onDismissRequest = { onMenuVisibilityChange(false) }) {
+            DropdownMenuItem(
+                text = { Text(if (project.isStarred) stringResource("action.unpin") else stringResource("action.pin")) },
+                onClick = {
+                    onMenuVisibilityChange(false)
+                    onStarProject(project.id, !project.isStarred)
+                },
+                leadingIcon = {
+                    Icon(
+                        if (project.isStarred) Icons.Default.StarBorder else Icons.Default.Star,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                },
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource("action.edit")) },
+                onClick = {
+                    onMenuVisibilityChange(false)
+                    onEditProject(project.id)
+                },
+                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource("project.reindex")) },
+                onClick = {
+                    onMenuVisibilityChange(false)
+                    onReindexProject(project.id)
+                },
+                enabled = embeddingModelConfigured,
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.Refresh,
+                        contentDescription = null,
+                        tint = if (embeddingModelConfigured) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            AppColors.disabledContentColor()
+                        },
+                    )
+                },
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource("action.delete"), color = MaterialTheme.colorScheme.error) },
+                onClick = {
+                    onMenuVisibilityChange(false)
+                    onDelete()
+                },
+                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+            )
         }
     }
 }
