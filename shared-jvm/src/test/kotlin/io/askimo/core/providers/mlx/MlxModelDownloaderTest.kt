@@ -44,7 +44,7 @@ class MlxModelDownloaderTest {
 
     @Test
     fun `keeps repo file paths inside the download directory`() {
-        val dir = Path.of("/tmp/models/x.part")
+        val dir = Path.of("models", "x.part").toAbsolutePath()
 
         assertEquals(dir.resolve("sub/model.safetensors"), MlxModelDownloader.safeChild(dir, "sub/model.safetensors"))
         for (path in listOf("../x", "a/../../x", "/etc/passwd", ".", "")) {
